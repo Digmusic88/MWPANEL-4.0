@@ -1,6 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ScheduleModule } from '@nestjs/schedule';
 import { FamiliesController } from './families.controller';
 import { FamiliesService } from './families.service';
 import { UsersModule } from '../users/users.module';
@@ -15,12 +14,14 @@ import { Student } from '../students/entities/student.entity';
 import { FamilyAlert } from './entities/family-alert.entity';
 import { FamilyNotificationPreferences } from './entities/family-notification-preferences.entity';
 import { FamilyEmailLog } from './entities/family-email-log.entity';
+import { FamilySettings } from './entities/family-settings.entity';
 import { Task } from '../tasks/entities/task.entity';
 import { TaskSubmission } from '../tasks/entities/task-submission.entity';
 import { AttendanceRecord } from '../attendance/entities/attendance-record.entity';
 import { FamilyAlertsService } from './services/family-alerts.service';
 import { FamilyEmailNotificationsService } from './services/family-email-notifications.service';
 import { FamilyNotificationPreferencesService } from './services/family-notification-preferences.service';
+import { FamilySettingsService } from './services/family-settings.service';
 import { FamilyAlertsController } from './controllers/family-alerts.controller';
 import { FamilyNotificationPreferencesController } from './controllers/family-notification-preferences.controller';
 import { EmailNotification } from '../communications/entities/email-notification.entity';
@@ -38,6 +39,7 @@ import { EmailAutomation } from '../communications/entities/email-automation.ent
       FamilyAlert,
       FamilyNotificationPreferences,
       FamilyEmailLog,
+      FamilySettings,
       Task,
       TaskSubmission,
       AttendanceRecord,
@@ -45,7 +47,6 @@ import { EmailAutomation } from '../communications/entities/email-automation.ent
       EmailTemplate,
       EmailAutomation,
     ]),
-    ScheduleModule.forRoot(),
     forwardRef(() => UsersModule),
     forwardRef(() => GradesModule),
     forwardRef(() => TasksModule),
@@ -53,7 +54,7 @@ import { EmailAutomation } from '../communications/entities/email-automation.ent
     forwardRef(() => CommunicationsModule)
   ],
   controllers: [FamilyAlertsController, FamilyNotificationPreferencesController, FamiliesController],
-  providers: [FamiliesService, FamilyAlertsService, FamilyEmailNotificationsService, FamilyNotificationPreferencesService],
+  providers: [FamiliesService, FamilyAlertsService, FamilyEmailNotificationsService, FamilyNotificationPreferencesService, FamilySettingsService],
   exports: [FamiliesService, FamilyAlertsService, TypeOrmModule],
 })
 export class FamiliesModule {}

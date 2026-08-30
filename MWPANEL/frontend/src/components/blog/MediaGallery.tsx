@@ -189,13 +189,6 @@ const MediaGallery: React.FC<MediaGalleryProps> = ({
     const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB chunks
     const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
     
-    // 🐛 DEBUG: Log chunk calculation details
-    console.log(`🔍 DEBUG CHUNK CALCULATION:
-    - File: ${file.name}
-    - File size: ${file.size} bytes (${(file.size / 1024 / 1024).toFixed(2)} MB)
-    - CHUNK_SIZE: ${CHUNK_SIZE} bytes (${CHUNK_SIZE / 1024 / 1024} MB)
-    - Total chunks: ${totalChunks}`);
-
     try {
       // Actualizar estado a uploading
       setUploadQueue(prev => prev.map((item, index) => 
@@ -204,7 +197,6 @@ const MediaGallery: React.FC<MediaGalleryProps> = ({
           : item
       ));
 
-      console.log(`🚀 Starting chunked upload for ${file.name} (${totalChunks} chunks)`);
 
       // 1. Crear sesión de upload
       const sessionResponse = await apiClient.post('/blog-media/create-upload-session', {
@@ -223,7 +215,6 @@ const MediaGallery: React.FC<MediaGalleryProps> = ({
           : item
       ));
 
-      console.log(`✅ Upload session created: ${sessionId} (${totalChunks} chunks)`);
 
       // 2. Subir chunks
       let uploadedBytes = 0;
@@ -266,10 +257,8 @@ const MediaGallery: React.FC<MediaGalleryProps> = ({
             : item
         ));
 
-        console.log(`📤 Chunk ${chunkIndex + 1}/${totalChunks} uploaded (${progress}%)`);
 
         if (completed && fileId) {
-          console.log(`🎉 Upload completed! FileId: ${fileId}`);
           
           // 3. Completar upload y crear registro en BD
           const values = form.getFieldsValue();
@@ -538,7 +527,7 @@ const MediaGallery: React.FC<MediaGalleryProps> = ({
             <div
               style={{
                 height: '200px',
-                background: `linear-gradient(135deg, #fa8c16 0%, rgba(0,0,0,0.1) 100%)`,
+                background: '#C47A32',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
@@ -563,7 +552,7 @@ const MediaGallery: React.FC<MediaGalleryProps> = ({
             <div
               style={{
                 height: '200px',
-                background: `linear-gradient(135deg, #52c41a 0%, rgba(0,0,0,0.1) 100%)`,
+                background: '#579172',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',

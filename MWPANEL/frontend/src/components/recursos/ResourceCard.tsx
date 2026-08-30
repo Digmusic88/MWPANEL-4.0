@@ -22,7 +22,7 @@
  * 
  * SISTEMA DE TIPOS Y COLORES:
  * - PDF: Rojo #ff4d4f con FilePdfOutlined
- * - VIDEO: Morado #722ed1 con VideoCameraOutlined
+ * - VIDEO: Morado #6D9F83 con VideoCameraOutlined
  * - IMAGE: Cyan #13c2c2 con PictureOutlined
  * - INTERACTIVE_HTML: Naranja #fa8c16 con Html5Outlined
  * - DOCUMENT: Azul #1890ff con FileOutlined
@@ -137,7 +137,7 @@ const resourceIcons: Record<keyof ResourceType, React.ReactNode> = {
 
 const resourceColors: Record<keyof ResourceType, string> = {
   PDF: '#ff4d4f',
-  VIDEO: '#722ed1',
+  VIDEO: '#6D9F83',
   IMAGE: '#13c2c2',
   INTERACTIVE_HTML: '#fa8c16',
   DOCUMENT: '#1890ff',

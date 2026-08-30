@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { backendAssetUrl } from '../../config/api';
 import { Upload, Avatar, Button, message, Modal } from 'antd';
 import { 
   UploadOutlined, 
@@ -80,12 +81,38 @@ const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
     },
   };
 
+  const deleteMutation = useMutation({
+    mutationFn: () => userId
+      ? usersApi.deleteUserPhoto(userId)
+      : usersApi.deleteMyPhoto(),
+    onSuccess: () => {
+      message.success('Foto de perfil eliminada');
+      onPhotoUpdated?.('');
+      setPreviewVisible(false);
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+      queryClient.invalidateQueries({ queryKey: ['teachers'] });
+      queryClient.invalidateQueries({ queryKey: ['me'] });
+    },
+    onError: (error: any) => {
+      message.error(error.response?.data?.message || 'No se pudo eliminar la foto');
+    },
+  });
+
+  const confirmDelete = () => {
+    Modal.confirm({
+      title: 'Eliminar foto de perfil',
+      content: 'Se retirará la foto actual. Podrás subir otra cuando quieras.',
+      okText: 'Eliminar',
+      okButtonProps: { danger: true },
+      cancelText: 'Cancelar',
+      onOk: () => deleteMutation.mutateAsync(),
+    });
+  };
+
   const getAvatarSrc = () => {
     if (currentPhotoUrl && currentPhotoUrl.startsWith('/uploads/')) {
       // Local uploaded photo - serve directly from nginx without /api/ prefix
-      const baseUrl = process.env.REACT_APP_API_URL || 'https://plataforma.mundoworld.school';
-      const cleanBaseUrl = baseUrl.replace('/api', ''); // Remove /api suffix if present
-      return `${cleanBaseUrl}${currentPhotoUrl}`;
+      return backendAssetUrl(currentPhotoUrl);
     }
     return currentPhotoUrl; // External URL
   };
@@ -143,10 +170,8 @@ const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
               icon={<DeleteOutlined />} 
               danger
               size="small"
-              onClick={() => {
-                // TODO: Implement delete functionality
-                message.info('Funcionalidad de eliminación en desarrollo');
-              }}
+              loading={deleteMutation.isPending}
+              onClick={confirmDelete}
             >
               Eliminar
             </Button>

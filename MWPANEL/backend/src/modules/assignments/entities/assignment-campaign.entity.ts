@@ -190,9 +190,10 @@ export class AssignmentCampaign {
    * Verifica si la campaña permite nuevas asignaciones
    */
   get canAssignNew(): boolean {
-    return this.status === CampaignStatus.ACTIVE &&
-           !this.isExpired &&
-           this.autoAssignment;
+    const acceptsAssignments =
+      this.status === CampaignStatus.ACTIVE ||
+      (this.status === CampaignStatus.DRAFT && this.autoAssignment);
+    return acceptsAssignments && !this.isExpired;
   }
 
   /**
@@ -200,9 +201,9 @@ export class AssignmentCampaign {
    */
   get urgencyLevel(): 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' {
     const daysUntilDue = this.daysUntilDue;
-    if (!daysUntilDue) return 'LOW';
+    if (daysUntilDue === null) return 'LOW';
     
-    if (daysUntilDue < 1) return 'CRITICAL';
+    if (daysUntilDue <= 0) return 'CRITICAL';
     if (daysUntilDue <= 3) return 'HIGH';
     if (daysUntilDue <= 7) return 'MEDIUM';
     return 'LOW';

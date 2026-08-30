@@ -200,8 +200,10 @@ export class UsersService {
 
     // Solo permitir cambio de contraseña y avatar para estudiantes
     if (updateStudentProfileDto.password) {
-      const hashedPassword = await bcrypt.hash(updateStudentProfileDto.password, 10);
-      user.password = hashedPassword;
+      // Se escribe el hash persistente directamente. Asignar aquí el hash al campo
+      // virtual `password` haría que el hook de la entidad lo hasheara por segunda vez.
+      user.passwordHash = await bcrypt.hash(updateStudentProfileDto.password, 10);
+      user.isPasswordTemporary = false;
       await this.usersRepository.save(user);
     }
 
@@ -224,20 +226,11 @@ export class UsersService {
   }
 
   async uploadProfilePhoto(userId: string, file: Express.Multer.File): Promise<{ message: string; avatarUrl: string }> {
-    console.log('🔍 [uploadProfilePhoto] Starting upload for user:', userId);
-    console.log('🔍 [uploadProfilePhoto] File received:', file ? { 
-      originalname: file.originalname, 
-      mimetype: file.mimetype, 
-      size: file.size 
-    } : 'NO FILE');
-
     if (!file) {
-      console.error('❌ [uploadProfilePhoto] No file provided');
       throw new BadRequestException('No se ha proporcionado ningún archivo');
     }
 
     const user = await this.findOne(userId);
-    console.log('🔍 [uploadProfilePhoto] User found:', user.id, user.email);
 
     try {
       // Use the profiles subdirectory within uploads
@@ -285,16 +278,39 @@ export class UsersService {
         await this.userProfileRepository.save(user.profile);
       }
 
-      console.log('✅ [uploadProfilePhoto] Photo uploaded successfully:', avatarUrl);
       return {
         message: 'Foto de perfil actualizada exitosamente',
         avatarUrl,
       };
     } catch (error) {
-      console.error('❌ [uploadProfilePhoto] Error uploading profile photo:', error);
-      console.error('❌ [uploadProfilePhoto] Error stack:', error.stack);
-      throw new BadRequestException(`Error al subir la foto de perfil: ${error.message}`);
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException('No se pudo guardar la foto de perfil');
     }
+  }
+
+  async deleteProfilePhoto(userId: string): Promise<{ message: string; avatarUrl: null }> {
+    const user = await this.findOne(userId);
+    const avatarUrl = user.profile?.avatarUrl;
+
+    if (user.profile && avatarUrl) {
+      user.profile.avatarUrl = null;
+      await this.userProfileRepository.save(user.profile);
+    }
+
+    if (avatarUrl?.startsWith('/uploads/profiles/')) {
+      const profilesDir = path.resolve(process.cwd(), 'uploads', 'profiles');
+      const filePath = path.resolve(process.cwd(), avatarUrl.replace(/^\//, ''));
+      const isInsideProfiles = filePath.startsWith(`${profilesDir}${path.sep}`);
+      if (isInsideProfiles && fs.existsSync(filePath)) {
+        try {
+          fs.unlinkSync(filePath);
+        } catch (error) {
+          console.warn('Warning: Could not delete profile photo file:', error.message);
+        }
+      }
+    }
+
+    return { message: 'Foto de perfil eliminada exitosamente', avatarUrl: null };
   }
 
   async remove(id: string): Promise<void> {
@@ -352,7 +368,11 @@ export class UsersService {
 
   async getProfilePhoto(filename: string, res: any): Promise<any> {
     try {
-      const filePath = path.join(process.cwd(), 'uploads', 'profiles', filename);
+      const safeFilename = path.basename(filename);
+      if (safeFilename !== filename || !/^[a-zA-Z0-9._-]+$/.test(safeFilename)) {
+        throw new BadRequestException('Nombre de archivo no válido');
+      }
+      const filePath = path.join(process.cwd(), 'uploads', 'profiles', safeFilename);
 
       // Check if file exists
       if (!fs.existsSync(filePath)) {

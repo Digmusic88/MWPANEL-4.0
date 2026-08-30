@@ -7,11 +7,13 @@ import { SubjectAssignment } from '../../students/entities/subject-assignment.en
 import { ApplicableCriteriaService } from './applicable-criteria.service';
 import { CriterionScaleConfigService } from './criterion-scale-config.service';
 import { CriterionNormalizationService } from './criterion-normalization.service';
+import { EvaluationPeriod } from '../../evaluations/entities/evaluation-period.entity';
 
 describe('CriterionAssessmentService', () => {
   let svc: CriterionAssessmentService;
   const caRepo = { findOne: jest.fn(), create: jest.fn((x) => x), save: jest.fn((x) => ({ id: 'new', ...x })), find: jest.fn() };
   const saRepo = { findOne: jest.fn() };
+  const epRepo = { findOne: jest.fn(), createQueryBuilder: jest.fn() };
   const applicable = { getForAssignment: jest.fn() };
   const scaleCfg = { getEffectiveConfig: jest.fn() };
   const norm = new CriterionNormalizationService();
@@ -22,6 +24,7 @@ describe('CriterionAssessmentService', () => {
         CriterionAssessmentService,
         { provide: getRepositoryToken(CriterionAssessment), useValue: caRepo },
         { provide: getRepositoryToken(SubjectAssignment), useValue: saRepo },
+        { provide: getRepositoryToken(EvaluationPeriod), useValue: epRepo },
         { provide: ApplicableCriteriaService, useValue: applicable },
         { provide: CriterionScaleConfigService, useValue: scaleCfg },
         { provide: CriterionNormalizationService, useValue: norm },
@@ -42,7 +45,13 @@ describe('CriterionAssessmentService', () => {
   });
 
   it('bulkUpsert normaliza y guarda (insert nuevo)', async () => {
-    saRepo.findOne.mockResolvedValue({ id: 'a1', teacherId: 't1', teacher: { user: { id: 'u1' } } });
+    saRepo.findOne.mockResolvedValue({
+      id: 'a1',
+      teacherId: 't1',
+      teacher: { user: { id: 'u1' } },
+      academicYear: { id: 'ay1' },
+    });
+    epRepo.findOne.mockResolvedValue({ id: 'p1', academicYear: { id: 'ay1' } });
     scaleCfg.getEffectiveConfig.mockResolvedValue({ scaleType: CriterionScaleType.LEVELS, numericMax: 10, levelMapping: { ACHIEVING: 80 } });
     caRepo.findOne.mockResolvedValue(null);
     const res = await svc.bulkUpsert('u1', 'teacher', {

@@ -121,7 +121,6 @@ const TaskAttachmentViewer: React.FC<TaskAttachmentViewerProps> = ({
         }
       }
       
-      console.log('✅ Task attachment loaded successfully:', attachmentId);
     } catch (error) {
       console.error('❌ Error loading task attachment:', error);
       message.error('Error al cargar el archivo adjunto');
@@ -215,10 +214,8 @@ const TaskAttachmentViewer: React.FC<TaskAttachmentViewerProps> = ({
                 title={attachmentInfo.originalName}
                 sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
                 onLoad={() => {
-                  console.log(`📄 Task attachment loaded successfully: ${attachmentInfo.originalName}`);
                 }}
                 onError={(e) => {
-                  console.log('📄 Task attachment preview fallback - this is normal behavior');
                 }}
               />
             </div>

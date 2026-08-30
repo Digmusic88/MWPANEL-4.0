@@ -73,9 +73,28 @@ export class BlogCategoryService {
     });
   }
 
+  async findAllPublic(): Promise<BlogCategory[]> {
+    return this.categoryRepository.find({
+      where: { isActive: true },
+      order: { sortOrder: 'ASC', name: 'ASC' },
+    });
+  }
+
   async findOne(id: string): Promise<BlogCategory> {
     const category = await this.categoryRepository.findOne({
       where: { id },
+    });
+
+    if (!category) {
+      throw new NotFoundException('Category not found');
+    }
+
+    return category;
+  }
+
+  async findOnePublic(id: string): Promise<BlogCategory> {
+    const category = await this.categoryRepository.findOne({
+      where: { id, isActive: true },
     });
 
     if (!category) {

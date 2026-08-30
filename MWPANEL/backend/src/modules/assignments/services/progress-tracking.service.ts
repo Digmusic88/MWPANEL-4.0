@@ -32,8 +32,8 @@ import {
   AssignmentProgress,
   ProgressStatus,
 } from '../entities/assignment-progress.entity';
-import { AssignmentCampaign } from '../entities/assignment-campaign.entity';
-import { CampaignTarget } from '../entities/campaign-target.entity';
+import { AssignmentCampaign, CampaignStatus } from '../entities/assignment-campaign.entity';
+import { CampaignTarget, TargetType } from '../entities/campaign-target.entity';
 import { CampaignResource } from '../entities/campaign-resource.entity';
 import { User } from '../../users/entities/user.entity';
 
@@ -162,9 +162,9 @@ export interface ProgressReport {
     priority: 'LOW' | 'MEDIUM' | 'HIGH';
   }>;
   trends: {
-    engagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING';
-    completionTrend: 'IMPROVING' | 'STABLE' | 'DECLINING';
-    timeManagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING';
+    engagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA';
+    completionTrend: 'IMPROVING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA';
+    timeManagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA';
   };
 }
 
@@ -184,6 +184,52 @@ export class ProgressTrackingService {
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
   ) {}
+
+  async getRecentActivities(
+    actorId: string,
+    isAdmin: boolean,
+    filters: { userId?: string; campaignId?: string; limit: number; offset: number },
+  ) {
+    const query = this.progressRepository
+      .createQueryBuilder('progress')
+      .leftJoinAndSelect('progress.user', 'user')
+      .leftJoinAndSelect('user.profile', 'profile')
+      .leftJoinAndSelect('progress.campaign', 'campaign')
+      .leftJoinAndSelect('progress.resource', 'resource')
+      .orderBy('progress.updatedAt', 'DESC')
+      .skip(filters.offset)
+      .take(filters.limit);
+
+    if (!isAdmin) {
+      query.andWhere('campaign.createdById = :actorId', { actorId });
+    }
+    if (filters.userId) {
+      query.andWhere('progress.userId = :activityUserId', { activityUserId: filters.userId });
+    }
+    if (filters.campaignId) {
+      query.andWhere('progress.campaignId = :activityCampaignId', { activityCampaignId: filters.campaignId });
+    }
+
+    const records = await query.getMany();
+    return records.map((progress) => ({
+      id: progress.id,
+      type: progress.isCompleted ? 'assignment_completed' : 'progress_updated',
+      title: progress.isCompleted ? 'Recurso completado' : 'Progreso actualizado',
+      description: `${progress.user?.profile
+        ? `${progress.user.profile.firstName} ${progress.user.profile.lastName}`.trim()
+        : progress.user?.email || 'Alumno'} · ${progress.resource?.title || 'Recurso'}`,
+      userId: progress.userId,
+      campaignId: progress.campaignId,
+      resourceId: progress.resourceId,
+      createdAt: progress.updatedAt,
+      priority: progress.isCompleted ? 'MEDIUM' : 'LOW',
+      metadata: {
+        percentage: Number(progress.completionPercentage || 0),
+        campaignName: progress.campaign?.name,
+        resourceName: progress.resource?.title,
+      },
+    }));
+  }
 
   /**
    * Registrar actividad de usuario
@@ -232,7 +278,7 @@ export class ProgressTrackingService {
 
     // Actualizar métricas de la campaña y recursos
     await this.updateCampaignMetrics(activityData.campaignId);
-    await this.updateResourceMetrics(activityData.resourceId);
+    await this.updateResourceMetrics(activityData.campaignId, activityData.resourceId);
 
     this.logger.log(`Activity recorded successfully for user ${userId}`);
     return savedProgress;
@@ -284,7 +330,7 @@ export class ProgressTrackingService {
 
     // Actualizar métricas
     await this.updateCampaignMetrics(completionData.campaignId);
-    await this.updateResourceMetrics(completionData.resourceId);
+    await this.updateResourceMetrics(completionData.campaignId, completionData.resourceId);
 
     this.logger.log(`Resource marked as completed for user ${userId}`);
     return savedProgress;
@@ -368,6 +414,149 @@ export class ProgressTrackingService {
     };
   }
 
+  async getAggregateProgressMetrics(
+    requesterId: string,
+    isAdmin: boolean,
+    filters: {
+      userIds?: string[];
+      campaignIds?: string[];
+      startDate?: Date;
+      endDate?: Date;
+      groupBy?: 'day' | 'week' | 'month';
+    },
+  ) {
+    let campaignIds = filters.campaignIds;
+    if (!isAdmin) {
+      const ownedCampaigns = await this.campaignRepository.find({
+        where: { createdById: requesterId },
+        select: ['id'],
+      });
+      const ownedIds = new Set(ownedCampaigns.map((campaign) => campaign.id));
+      campaignIds = campaignIds?.length
+        ? campaignIds.filter((id) => ownedIds.has(id))
+        : [...ownedIds];
+    }
+
+    if (campaignIds && campaignIds.length === 0) {
+      return this.buildAggregateMetrics([], filters);
+    }
+    const where: any = {};
+    if (campaignIds?.length) where.campaignId = In(campaignIds);
+    if (filters.userIds?.length) where.userId = In(filters.userIds);
+    if (filters.startDate || filters.endDate) {
+      where.createdAt = Between(filters.startDate || new Date(0), filters.endDate || new Date());
+    }
+    const records = await this.progressRepository.find({
+      where,
+      relations: ['campaign', 'resource'],
+      order: { createdAt: 'ASC' },
+    });
+    return this.buildAggregateMetrics(records, filters);
+  }
+
+  private buildAggregateMetrics(
+    records: AssignmentProgress[],
+    filters: { startDate?: Date; endDate?: Date; groupBy?: 'day' | 'week' | 'month' },
+  ) {
+    const average = (values: number[]) => values.length
+      ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2))
+      : 0;
+    const periodKey = (date: Date) => {
+      const value = new Date(date);
+      if (filters.groupBy === 'month') return value.toISOString().slice(0, 7);
+      if (filters.groupBy === 'week') {
+        const monday = new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
+        monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+        return monday.toISOString().slice(0, 10);
+      }
+      return value.toISOString().slice(0, 10);
+    };
+    const timeSeries = new Map<string, AssignmentProgress[]>();
+    const resources = new Map<string, AssignmentProgress[]>();
+    const hours = new Map<number, number>();
+    const weekdays = new Map<string, number>();
+    const users = new Map<string, AssignmentProgress[]>();
+    const resourceTypes = new Map<string, AssignmentProgress[]>();
+    for (const record of records) {
+      const key = periodKey(record.createdAt);
+      timeSeries.set(key, [...(timeSeries.get(key) || []), record]);
+      resources.set(record.resourceId, [...(resources.get(record.resourceId) || []), record]);
+      users.set(record.userId, [...(users.get(record.userId) || []), record]);
+      const resourceType = record.resource?.type || 'unknown';
+      resourceTypes.set(resourceType, [...(resourceTypes.get(resourceType) || []), record]);
+      const activityCount = Number(record.viewCount || 0) + Number(record.interactionCount || 0);
+      const activityDate = new Date(record.updatedAt || record.createdAt);
+      hours.set(activityDate.getUTCHours(), (hours.get(activityDate.getUTCHours()) || 0) + activityCount);
+      const weekday = activityDate.toLocaleDateString('es-ES', { weekday: 'long', timeZone: 'UTC' });
+      weekdays.set(weekday, (weekdays.get(weekday) || 0) + activityCount);
+    }
+    return {
+      timeRange: {
+        start: filters.startDate || records[0]?.createdAt || null,
+        end: filters.endDate || records[records.length - 1]?.createdAt || null,
+        groupBy: filters.groupBy || 'day',
+      },
+      aggregatedMetrics: {
+        totalActivities: records.reduce((sum, record) =>
+          sum + Number(record.viewCount || 0) + Number(record.interactionCount || 0) + Number(record.downloadCount || 0), 0),
+        averageCompletionRate: average(records.map((record) => Number(record.completionPercentage || 0))),
+        averageEngagementScore: average(records
+          .filter((record) => record.engagementScore !== null)
+          .map((record) => Number(record.engagementScore))),
+        totalTimeSpent: records.reduce((sum, record) => sum + Number(record.timeSpent || 0), 0),
+        uniqueParticipants: new Set(records.map((record) => record.userId)).size,
+      },
+      timeSeriesData: [...timeSeries.entries()].map(([period, values]) => ({
+        period,
+        activities: values.reduce((sum, record) => sum + Number(record.viewCount || 0) + Number(record.interactionCount || 0), 0),
+        averageCompletion: average(values.map((record) => Number(record.completionPercentage || 0))),
+        averageEngagement: average(values.filter((record) => record.engagementScore !== null)
+          .map((record) => Number(record.engagementScore))),
+        totalTimeSpent: values.reduce((sum, record) => sum + Number(record.timeSpent || 0), 0),
+        participants: new Set(values.map((record) => record.userId)).size,
+      })),
+      campaignBreakdown: [...new Map(records.map((record) => [record.campaignId, record.campaign])).values()]
+        .filter(Boolean)
+        .map((campaign) => ({
+          campaignId: campaign.id,
+          name: campaign.name,
+          participants: new Set(records.filter((record) => record.campaignId === campaign.id).map((record) => record.userId)).size,
+          completionRate: average(records.filter((record) => record.campaignId === campaign.id)
+            .map((record) => Number(record.completionPercentage || 0))),
+        })),
+      resourceEffectiveness: [...resources.entries()].map(([resourceId, values]) => ({
+        resourceId,
+        title: values[0]?.resource?.title || 'Recurso',
+        completionRate: average(values.map((record) => Number(record.completionPercentage || 0))),
+        engagementScore: average(values.filter((record) => record.engagementScore !== null)
+          .map((record) => Number(record.engagementScore))),
+      })),
+      activityPatterns: {
+        peakHours: [...hours.entries()]
+          .map(([hour, activities]) => ({ hour, activities }))
+          .sort((a, b) => b.activities - a.activities)
+          .slice(0, 5),
+        peakDays: [...weekdays.entries()]
+          .map(([day, activities]) => ({ day, activities }))
+          .sort((a, b) => b.activities - a.activities),
+      },
+      resourceTypeEngagement: [...resourceTypes.entries()].map(([type, values]) => ({
+        type,
+        engagementScore: average(values.filter((record) => record.engagementScore !== null)
+          .map((record) => Number(record.engagementScore))),
+        records: values.length,
+      })),
+      userSegmentation: [...users.values()].reduce((segments, values) => {
+        const score = average(values.filter((record) => record.engagementScore !== null)
+          .map((record) => Number(record.engagementScore)));
+        if (score >= 70) segments.highEngagement += 1;
+        else if (score >= 40) segments.mediumEngagement += 1;
+        else segments.lowEngagement += 1;
+        return segments;
+      }, { highEngagement: 0, mediumEngagement: 0, lowEngagement: 0 }),
+    };
+  }
+
   /**
    * Obtener progreso de una campaña específica
    */
@@ -394,10 +583,15 @@ export class ProgressTrackingService {
 
     // Calcular métricas agregadas
     const totalRecords = progressRecords.length;
-    const completedRecords = progressRecords.filter(p => p.isCompleted).length;
-    const inProgressRecords = progressRecords.filter(
-      p => p.status === ProgressStatus.IN_PROGRESS,
-    ).length;
+    const byUser = new Map<string, AssignmentProgress[]>();
+    for (const progress of progressRecords) {
+      byUser.set(progress.userId, [...(byUser.get(progress.userId) || []), progress]);
+    }
+    const totalParticipants = byUser.size;
+    const completedParticipants = [...byUser.values()]
+      .filter((records) => records.length > 0 && records.every((record) => record.isCompleted)).length;
+    const inProgressParticipants = [...byUser.values()]
+      .filter((records) => records.some((record) => record.status === ProgressStatus.IN_PROGRESS)).length;
 
     const averageCompletionPercentage = totalRecords > 0 
       ? progressRecords.reduce((sum, p) => sum + p.completionPercentage, 0) / totalRecords
@@ -413,15 +607,15 @@ export class ProgressTrackingService {
     const result = {
       campaign,
       metrics: {
-        totalParticipants: totalRecords,
-        completedParticipants: completedRecords,
-        inProgressParticipants: inProgressRecords,
-        completionRate: (completedRecords / totalRecords) * 100,
+        totalParticipants,
+        completedParticipants,
+        inProgressParticipants,
+        completionRate: totalParticipants > 0 ? (completedParticipants / totalParticipants) * 100 : 0,
         averageCompletionPercentage,
         averageEngagement: averageEngagement || 0,
         totalTimeSpent: progressRecords.reduce((sum, p) => sum + p.timeSpent, 0),
-        averageTimeSpent: totalRecords > 0 
-          ? progressRecords.reduce((sum, p) => sum + p.timeSpent, 0) / totalRecords
+        averageTimeSpent: totalParticipants > 0
+          ? progressRecords.reduce((sum, p) => sum + p.timeSpent, 0) / totalParticipants
           : 0,
       },
       individualProgress: includeIndividualProgress ? progressRecords : undefined,
@@ -461,9 +655,9 @@ export class ProgressTrackingService {
     });
   }
 
-  private async updateResourceMetrics(resourceId: string): Promise<void> {
+  private async updateResourceMetrics(campaignId: string, resourceId: string): Promise<void> {
     const progressRecords = await this.progressRepository.find({
-      where: { resourceId },
+      where: { campaignId, resourceId },
     });
 
     if (progressRecords.length === 0) return;
@@ -474,7 +668,21 @@ export class ProgressTrackingService {
       ? progressRecords.reduce((sum, p) => sum + p.timeSpent, 0) / progressRecords.length
       : 0;
 
-    // TODO: Actualizar métricas en CampaignResource
+    const ratings = progressRecords
+      .map((progress) => progress.averageRating)
+      .filter((rating): rating is number => rating !== null);
+    await this.campaignResourceRepository.update(
+      { campaignId, resourceId },
+      {
+        viewsCount,
+        completionsCount,
+        avgTimeSpent: Number(avgTimeSpent.toFixed(2)),
+        avgRating: ratings.length
+          ? Number((ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length).toFixed(2))
+          : null,
+        completionRate: Number(((completionsCount / progressRecords.length) * 100).toFixed(2)),
+      },
+    );
   }
 
   private async checkCampaignCompletion(userId: string, campaignId: string): Promise<void> {
@@ -496,74 +704,304 @@ export class ProgressTrackingService {
       completedResourceIds.includes(id),
     );
 
-    if (allRequiredCompleted) {
-      // TODO: Marcar target como completado y enviar notificaciones
-      this.logger.log(`User ${userId} completed campaign ${campaignId}`);
+    if (!requiredResourceIds.length || !allRequiredCompleted) return;
+
+    const individualTarget = await this.targetRepository.findOne({
+      where: {
+        campaignId,
+        targetType: TargetType.INDIVIDUAL,
+        targetId: userId,
+      },
+    });
+    if (individualTarget && !individualTarget.isCompleted) {
+      individualTarget.markAsCompleted();
+      await this.targetRepository.save(individualTarget);
     }
+
+    this.logger.log(`User ${userId} completed campaign ${campaignId}`);
   }
 
   private async getActiveCampaignsForStudent(studentId: string) {
-    // TODO: Implementar lógica para obtener campañas activas
-    return [];
+    const grouped = await this.getStudentCampaignProgress(studentId);
+    const now = new Date();
+    return grouped
+      .filter(({ campaign, records }) =>
+        campaign.status === CampaignStatus.ACTIVE
+        && (!campaign.endDate || new Date(campaign.endDate) >= now)
+        && !records.every((record) => record.isCompleted),
+      )
+      .map(({ campaign, records }) => {
+        const resources = campaign.campaignResources || [];
+        const completedIds = new Set(records.filter((record) => record.isCompleted).map((record) => record.resourceId));
+        const next = resources
+          .sort((a, b) => a.orderIndex - b.orderIndex)
+          .find((resource) => !completedIds.has(resource.resourceId));
+        const total = resources.length || records.length;
+        const completed = records.filter((record) => record.isCompleted).length;
+        return {
+          campaignId: campaign.id,
+          name: campaign.name,
+          dueDate: campaign.dueDate,
+          progressPercentage: total > 0
+            ? Number((records.reduce((sum, record) => sum + Number(record.completionPercentage || 0), 0) / total).toFixed(2))
+            : 0,
+          resourcesCompleted: completed,
+          resourcesTotal: total,
+          estimatedTimeRemaining: resources
+            .filter((resource) => !completedIds.has(resource.resourceId))
+            .reduce((sum, resource) => sum + Number(resource.estimatedTime || 0), 0),
+          urgencyLevel: campaign.urgencyLevel,
+          nextResource: next ? {
+            id: next.resourceId,
+            title: next.resource?.title || 'Recurso',
+            type: next.resource?.type || 'resource',
+            estimatedTime: Number(next.estimatedTime || 0),
+          } : undefined,
+        };
+      });
   }
 
   private async getCompletedCampaignsForStudent(studentId: string) {
-    // TODO: Implementar lógica para obtener campañas completadas
-    return [];
+    const grouped = await this.getStudentCampaignProgress(studentId);
+    return grouped
+      .filter(({ records }) => records.length > 0 && records.every((record) => record.isCompleted))
+      .map(({ campaign, records }) => {
+        const ratings = records.map((record) => record.averageRating).filter((value): value is number => value !== null);
+        return {
+          campaignId: campaign.id,
+          name: campaign.name,
+          completedAt: new Date(Math.max(...records.map((record) => new Date(record.completedAt || record.updatedAt).getTime()))),
+          totalTimeSpent: records.reduce((sum, record) => sum + Number(record.timeSpent || 0), 0),
+          avgRating: ratings.length ? Number((ratings.reduce((sum, value) => sum + value, 0) / ratings.length).toFixed(2)) : 0,
+          effectivenessScore: Number(campaign.effectivenessScore || 0),
+        };
+      });
   }
 
   private async getUpcomingDeadlinesForStudent(studentId: string) {
-    // TODO: Implementar lógica para obtener próximas fechas límite
-    return [];
+    const active = await this.getActiveCampaignsForStudent(studentId);
+    const now = Date.now();
+    return active
+      .filter((campaign) => campaign.dueDate)
+      .map((campaign) => ({
+        campaignId: campaign.campaignId,
+        name: campaign.name,
+        dueDate: campaign.dueDate as Date,
+        daysRemaining: Math.ceil((new Date(campaign.dueDate as Date).getTime() - now) / 86_400_000),
+        progressPercentage: campaign.progressPercentage,
+        isOverdue: new Date(campaign.dueDate as Date).getTime() < now,
+      }))
+      .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());
   }
 
   private async getAchievementsForStudent(studentId: string) {
-    // TODO: Implementar sistema de logros
-    return [];
+    const completedCampaigns = await this.getCompletedCampaignsForStudent(studentId);
+    return completedCampaigns.flatMap((campaign) => {
+      const achievements: StudentProgressDashboard['achievements'] = [{
+        type: 'COMPLETION',
+        title: 'Campaña completada',
+        description: `Completó "${campaign.name}"`,
+        earnedAt: campaign.completedAt,
+        icon: 'check-circle',
+      }];
+      if (campaign.avgRating >= 4) {
+        achievements.push({
+          type: 'QUALITY',
+          title: 'Trabajo de calidad',
+          description: `Alcanzó una valoración media de ${campaign.avgRating} en "${campaign.name}"`,
+          earnedAt: campaign.completedAt,
+          icon: 'star',
+        });
+      }
+      return achievements;
+    }).sort((a, b) => b.earnedAt.getTime() - a.earnedAt.getTime());
   }
 
   private async getOverallStatsForStudent(studentId: string) {
-    // TODO: Implementar estadísticas generales
+    const grouped = await this.getStudentCampaignProgress(studentId);
+    const records = grouped.flatMap((entry) => entry.records);
+    const completedCampaigns = grouped.filter((entry) => entry.records.length > 0 && entry.records.every((record) => record.isCompleted));
+    const ratings = records.map((record) => record.averageRating).filter((value): value is number => value !== null);
+    const completedRecords = records.filter((record) => record.isCompleted);
+    const completedDays = [...new Set(completedRecords
+      .map((record) => record.completedAt)
+      .filter(Boolean)
+      .map((date) => new Date(date as Date).toISOString().slice(0, 10)))]
+      .sort()
+      .reverse();
+    let currentStreak = 0;
+    if (completedDays.length > 0) {
+      const cursor = new Date(`${completedDays[0]}T00:00:00.000Z`);
+      for (const day of completedDays) {
+        if (day !== cursor.toISOString().slice(0, 10)) break;
+        currentStreak += 1;
+        cursor.setUTCDate(cursor.getUTCDate() - 1);
+      }
+    }
     return {
-      totalCampaignsAssigned: 0,
-      totalCampaignsCompleted: 0,
-      averageCompletionTime: 0,
-      averageRating: 0,
-      totalTimeSpent: 0,
-      currentStreak: 0,
+      totalCampaignsAssigned: grouped.length,
+      totalCampaignsCompleted: completedCampaigns.length,
+      averageCompletionTime: completedRecords.length
+        ? Number((completedRecords.reduce((sum, record) => sum + Number(record.timeSpent || 0), 0) / completedRecords.length).toFixed(2))
+        : 0,
+      averageRating: ratings.length
+        ? Number((ratings.reduce((sum, value) => sum + value, 0) / ratings.length).toFixed(2))
+        : 0,
+      totalTimeSpent: records.reduce((sum, record) => sum + Number(record.timeSpent || 0), 0),
+      currentStreak,
     };
+  }
+
+  private async getStudentCampaignProgress(studentId: string) {
+    const records = await this.progressRepository.find({
+      where: { userId: studentId },
+      relations: ['campaign', 'campaign.campaignResources', 'campaign.campaignResources.resource', 'resource'],
+      order: { createdAt: 'DESC' },
+    });
+    const grouped = new Map<string, { campaign: AssignmentCampaign; records: AssignmentProgress[] }>();
+    for (const record of records) {
+      if (!record.campaign) continue;
+      const entry = grouped.get(record.campaignId) || { campaign: record.campaign, records: [] };
+      entry.records.push(record);
+      grouped.set(record.campaignId, entry);
+    }
+    return [...grouped.values()];
   }
 
   private calculateProgressSummary(progressRecords: AssignmentProgress[]) {
     const total = progressRecords.length;
-    const completed = progressRecords.filter(p => p.isCompleted).length;
-    const active = progressRecords.filter(p => p.status === ProgressStatus.IN_PROGRESS).length;
+    const campaigns = new Map<string, AssignmentProgress[]>();
+    for (const progress of progressRecords) {
+      campaigns.set(progress.campaignId, [...(campaigns.get(progress.campaignId) || []), progress]);
+    }
+    const completed = [...campaigns.values()]
+      .filter((records) => records.length > 0 && records.every((record) => record.isCompleted)).length;
+    const active = [...campaigns.values()]
+      .filter((records) => records.some((record) => record.status === ProgressStatus.IN_PROGRESS)).length;
     
     return {
-      totalProgress: total > 0 ? (completed / total) * 100 : 0,
+      totalProgress: total > 0
+        ? Number((progressRecords.reduce((sum, progress) => sum + Number(progress.completionPercentage || 0), 0) / total).toFixed(2))
+        : 0,
       completedCampaigns: completed,
       activeCampaigns: active,
-      overdueCampaigns: 0, // TODO: Calcular overdue
-      averageEngagement: 0, // TODO: Calcular engagement promedio
+      overdueCampaigns: new Set(progressRecords
+        .filter((progress) => progress.campaign?.dueDate
+          && new Date(progress.campaign.dueDate).getTime() < Date.now()
+          && !progress.isCompleted)
+        .map((progress) => progress.campaignId)).size,
+      averageEngagement: progressRecords.filter((progress) => progress.engagementScore !== null).length
+        ? Number((progressRecords
+            .filter((progress) => progress.engagementScore !== null)
+            .reduce((sum, progress) => sum + Number(progress.engagementScore), 0)
+          / progressRecords.filter((progress) => progress.engagementScore !== null).length).toFixed(2))
+        : 0,
     };
   }
 
   private async calculateCampaignBreakdown(progressRecords: AssignmentProgress[]) {
-    // TODO: Implementar desglose detallado por campaña
-    return [];
+    const campaigns = new Map<string, AssignmentProgress[]>();
+    for (const progress of progressRecords) {
+      campaigns.set(progress.campaignId, [...(campaigns.get(progress.campaignId) || []), progress]);
+    }
+    return [...campaigns.entries()].map(([campaignId, records]) => ({
+      campaignId,
+      name: records[0]?.campaign?.name || 'Campaña',
+      progress: Number((records.reduce((sum, record) => sum + Number(record.completionPercentage || 0), 0) / records.length).toFixed(2)),
+      timeSpent: records.reduce((sum, record) => sum + Number(record.timeSpent || 0), 0),
+      lastActivity: new Date(Math.max(...records.map((record) => new Date(record.lastAccessedAt || record.updatedAt).getTime()))),
+      status: records.every((record) => record.isCompleted) ? ProgressStatus.COMPLETED : ProgressStatus.IN_PROGRESS,
+      resourceDetails: records.map((record) => ({
+        resourceId: record.resourceId,
+        title: record.resource?.title || 'Recurso',
+        status: record.status,
+        timeSpent: Number(record.timeSpent || 0),
+        completionPercentage: Number(record.completionPercentage || 0),
+        engagementScore: Number(record.engagementScore || 0),
+      })),
+    }));
   }
 
   private generateRecommendations(progressRecords: AssignmentProgress[]) {
-    // TODO: Implementar algoritmo de recomendaciones
-    return [];
+    if (progressRecords.length === 0) return [];
+    const recommendations: ProgressReport['recommendations'] = [];
+    const average = (values: number[]) => values.length
+      ? values.reduce((sum, value) => sum + value, 0) / values.length
+      : 0;
+    const incomplete = progressRecords.filter((record) => !record.isCompleted);
+    const averageCompletion = average(progressRecords.map((record) => Number(record.completionPercentage || 0)));
+    const engagementValues = progressRecords
+      .filter((record) => record.engagementScore !== null)
+      .map((record) => Number(record.engagementScore));
+    const overdue = incomplete.filter((record) => record.campaign?.dueDate
+      && new Date(record.campaign.dueDate).getTime() < Date.now());
+
+    if (overdue.length > 0) {
+      recommendations.push({
+        type: 'TIME_MANAGEMENT',
+        title: 'Priorizar campañas vencidas',
+        description: `${new Set(overdue.map((record) => record.campaignId)).size} campaña(s) tienen recursos pendientes fuera de plazo.`,
+        actionItems: ['Revisar primero los recursos vencidos', 'Ajustar fechas o apoyos cuando proceda'],
+        priority: 'HIGH',
+      });
+    }
+    if (averageCompletion < 60 && incomplete.length > 0) {
+      recommendations.push({
+        type: 'FOCUS_AREA',
+        title: 'Reforzar la finalización',
+        description: `El progreso medio observado es ${averageCompletion.toFixed(1)}%.`,
+        actionItems: ['Dividir los recursos pendientes en objetivos breves', 'Revisar bloqueos con el alumnado'],
+        priority: averageCompletion < 30 ? 'HIGH' : 'MEDIUM',
+      });
+    }
+    const averageEngagement = average(engagementValues);
+    if (engagementValues.length > 0 && averageEngagement < 50) {
+      recommendations.push({
+        type: 'ENGAGEMENT',
+        title: 'Revisar la implicación',
+        description: `La puntuación media de implicación es ${averageEngagement.toFixed(1)} sobre 100.`,
+        actionItems: ['Revisar la adecuación de los recursos', 'Solicitar retroalimentación al alumnado'],
+        priority: 'MEDIUM',
+      });
+    }
+    return recommendations;
   }
 
   private analyzeTrends(progressRecords: AssignmentProgress[]) {
-    // TODO: Implementar análisis de tendencias
+    if (progressRecords.length < 4) {
+      return {
+        engagementTrend: 'INSUFFICIENT_DATA' as const,
+        completionTrend: 'INSUFFICIENT_DATA' as const,
+        timeManagementTrend: 'INSUFFICIENT_DATA' as const,
+      };
+    }
+    const ordered = [...progressRecords].sort((a, b) =>
+      new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime());
+    const split = Math.floor(ordered.length / 2);
+    const earlier = ordered.slice(0, split);
+    const later = ordered.slice(split);
+    const average = (records: AssignmentProgress[], selector: (record: AssignmentProgress) => number) =>
+      records.reduce((sum, record) => sum + selector(record), 0) / records.length;
+    const classify = (before: number, after: number, inverse = false) => {
+      const delta = (after - before) * (inverse ? -1 : 1);
+      if (delta > 2) return 'IMPROVING' as const;
+      if (delta < -2) return 'DECLINING' as const;
+      return 'STABLE' as const;
+    };
+    const engagement = (record: AssignmentProgress) => Number(record.engagementScore || 0);
+    const completion = (record: AssignmentProgress) => Number(record.completionPercentage || 0);
+    const timePerCompletion = (record: AssignmentProgress) => {
+      const completed = Number(record.completionPercentage || 0);
+      return completed > 0 ? Number(record.timeSpent || 0) / completed : 0;
+    };
     return {
-      engagementTrend: 'STABLE' as const,
-      completionTrend: 'STABLE' as const,
-      timeManagementTrend: 'STABLE' as const,
+      engagementTrend: classify(average(earlier, engagement), average(later, engagement)),
+      completionTrend: classify(average(earlier, completion), average(later, completion)),
+      timeManagementTrend: classify(
+        average(earlier, timePerCompletion),
+        average(later, timePerCompletion),
+        true,
+      ),
     };
   }
 }

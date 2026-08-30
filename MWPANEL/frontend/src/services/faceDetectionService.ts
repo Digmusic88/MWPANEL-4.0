@@ -53,7 +53,6 @@ export class FaceDetectionService {
       });
 
       this.isInitialized = true;
-      console.log('MediaPipe Face Detector inicializado exitosamente');
     } catch (error) {
       console.error('Error inicializando MediaPipe:', error);
       throw new Error('No se pudo inicializar el detector de caras');

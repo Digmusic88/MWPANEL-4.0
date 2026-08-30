@@ -41,7 +41,6 @@ import {
 import {
   PlusOutlined,
   ReloadOutlined,
-  BarChartOutlined,
   ExportOutlined,
   BellOutlined,
   SettingOutlined,
@@ -84,8 +83,8 @@ const statusColors = {
   [CampaignStatus.ACTIVE]: '#52c41a',
   [CampaignStatus.PAUSED]: '#faad14',
   [CampaignStatus.COMPLETED]: '#1890ff',
+  [CampaignStatus.EXPIRED]: '#8c8c8c',
   [CampaignStatus.CANCELLED]: '#ff4d4f',
-  [CampaignStatus.ARCHIVED]: '#8c8c8c'
 };
 
 export const CampaignDashboard: React.FC<CampaignDashboardProps> = ({ 
@@ -300,9 +299,9 @@ export const CampaignDashboard: React.FC<CampaignDashboardProps> = ({
           await assignmentsService.campaigns.bulkUpdateStatus(campaignIds, CampaignStatus.PAUSED);
           message.success(`${campaigns.length} campañas pausadas`);
           break;
-        case 'archive':
-          await assignmentsService.campaigns.bulkUpdateStatus(campaignIds, CampaignStatus.ARCHIVED);
-          message.success(`${campaigns.length} campañas archivadas`);
+        case 'cancel':
+          await assignmentsService.campaigns.bulkUpdateStatus(campaignIds, CampaignStatus.CANCELLED);
+          message.success(`${campaigns.length} campañas canceladas`);
           break;
         case 'delete':
           Modal.confirm({
@@ -318,12 +317,7 @@ export const CampaignDashboard: React.FC<CampaignDashboardProps> = ({
             }
           });
           return;
-        case 'duplicate':
-          await assignmentsService.campaigns.bulkClone(campaignIds);
-          message.success(`${campaigns.length} campañas duplicadas`);
-          break;
         default:
-          message.info(`Acción "${action}" en desarrollo`);
           return;
       }
       
@@ -335,6 +329,32 @@ export const CampaignDashboard: React.FC<CampaignDashboardProps> = ({
       message.error(errorMessage);
     }
   }, [loadCampaigns, loadAnalytics]);
+
+  const exportVisibleCampaigns = useCallback(() => {
+    const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['Título', 'Tipo', 'Estado', 'Inicio', 'Fin', 'Recursos', 'Destinatarios'],
+      ...campaigns.map((campaign) => [
+        campaign.title,
+        campaign.type,
+        campaign.status,
+        campaign.startDate ? new Date(campaign.startDate).toLocaleDateString('es-ES') : '',
+        campaign.endDate ? new Date(campaign.endDate).toLocaleDateString('es-ES') : '',
+        campaign.resources?.length ?? 0,
+        campaign.targets?.length ?? 0,
+      ]),
+    ];
+    const blob = new Blob([
+      `\uFEFF${rows.map((row) => row.map(escape).join(';')).join('\n')}`,
+    ], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `campanas-asignacion-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    message.success(`${campaigns.length} campañas exportadas`);
+  }, [campaigns]);
 
   // Estadísticas calculadas
   const stats = useMemo(() => {
@@ -370,17 +390,11 @@ export const CampaignDashboard: React.FC<CampaignDashboardProps> = ({
           
           <Space>
             <Button 
-              icon={<BarChartOutlined />}
-              onClick={() => message.info('Analytics detallados en desarrollo')}
-            >
-              Analytics
-            </Button>
-            
-            <Button 
               icon={<ExportOutlined />}
-              onClick={() => message.info('Exportación en desarrollo')}
+              onClick={exportVisibleCampaigns}
+              disabled={campaigns.length === 0}
             >
-              Exportar
+              Exportar vista
             </Button>
 
             <Button 
@@ -506,7 +520,6 @@ export const CampaignDashboard: React.FC<CampaignDashboardProps> = ({
           onPaginationChange={setPagination}
           onRefresh={loadCampaigns}
           onCreate={() => setShowCreateModal(true)}
-          onView={(campaign) => message.info('Vista detallada en desarrollo')}
           onEdit={setEditingCampaign}
           onDelete={handleDeleteCampaign}
           onActivate={handleActivateCampaign}

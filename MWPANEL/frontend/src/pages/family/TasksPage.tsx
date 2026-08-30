@@ -9,7 +9,6 @@ import {
   Tag,
   Row,
   Col,
-  Statistic,
   Drawer,
   Avatar,
   Divider,
@@ -44,6 +43,7 @@ import {
 import { TaskAttachmentsSection } from '../../components/attachments';
 import AcademicYearSelector from '../../components/common/AcademicYearSelector';
 import { formatTaskGrade } from '../../utils/numberFormat';
+import { Page, PageHeader, StatCard, FilterBar, SectionCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -68,7 +68,7 @@ interface FamilyStudent {
   };
 }
 
-const FamilyTasksPage: React.FC = () => {
+const FamilyTasksPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   // Estados principales
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(false);
@@ -195,10 +195,8 @@ const FamilyTasksPage: React.FC = () => {
   const fetchRubricDetails = async (submissionId: string) => {
     try {
       setLoadingRubricDetails(true);
-      console.log('🔍 [FAMILY] Fetching rubric details for submission:', submissionId);
       
       const response = await apiClient.get(`/tasks/submissions/${submissionId}/rubric-details`);
-      console.log('📊 [FAMILY] Rubric details response:', response.data);
       
       setRubricDetails(response.data);
       setRubricModalVisible(true);
@@ -248,7 +246,7 @@ const FamilyTasksPage: React.FC = () => {
     }
     
     if (submission.needsRevision) {
-      return { status: 'needs_revision', color: '#722ed1', text: 'Necesita revisión' };
+      return { status: 'needs_revision', color: '#6D9F83', text: 'Necesita revisión' };
     }
     
     if (submission.status === 'submitted' || submission.status === 'late') {
@@ -274,7 +272,7 @@ const FamilyTasksPage: React.FC = () => {
     return (
       <Card
         key={`${task.id}-${studentId || 'all'}`}
-        className={`mb-4 hover:shadow-md transition-shadow duration-200 ${isTestYourself ? 'border-purple-200 bg-purple-50' : ''}`}
+        className={`mb-4 hover:shadow-sm transition-shadow duration-200 ${isTestYourself ? 'border-[#cfe0d6] bg-[#f3f8f5]' : ''}`}
         size="small"
         title={
           <div className="flex justify-between items-start">
@@ -282,7 +280,7 @@ const FamilyTasksPage: React.FC = () => {
               <div className="flex items-center gap-2 mb-1">
                 <Text strong>{task.title}</Text>
                 {isTestYourself && (
-                  <Tag color="purple">Test Yourself</Tag>
+                  <Tag color="green">Test Yourself</Tag>
                 )}
                 <Tag color={TASK_PRIORITY_COLORS[task.priority]}>
                   {TASK_PRIORITY_LABELS[task.priority]}
@@ -421,8 +419,8 @@ const FamilyTasksPage: React.FC = () => {
               <span className="text-blue-600">Total: {Math.max(0, stats.totalAssigned)}</span>
               <span className="text-orange-600">Pendientes: {Math.max(0, stats.pending)}</span>
               <span className="text-green-600">Entregadas: {Math.max(0, stats.submitted)}</span>
-              {stats.averageGrade > 0 && (
-                <span className="text-purple-600">Evaluado</span>
+              {stats.graded > 0 && (
+                <span className="text-[#579172]">Evaluado</span>
               )}
             </div>
           )}
@@ -443,153 +441,92 @@ const FamilyTasksPage: React.FC = () => {
     );
   };
 
-  return (
-    <div className="family-tasks-page">
-      {/* Header - Optimizado para móvil */}
-      <Row gutter={[12, 16]} className="mb-6">
-        <Col span={24}>
-          <Card
-            style={{
-              borderRadius: '12px',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
-            }}
-          >
-            <Row gutter={[12, 16]} align="middle">
-              <Col xs={24} md={12}>
-                <Space direction={window.innerWidth < 768 ? 'vertical' : 'horizontal'} size="small">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <BookOutlined style={{ fontSize: '28px', color: '#1890ff' }} />
-                    <div>
-                      <Title level={4} style={{ margin: 0, fontSize: window.innerWidth < 768 ? '18px' : '24px' }}>
-                        Tareas de mis Hijos
-                      </Title>
-                      <Text type="secondary" style={{ fontSize: window.innerWidth < 768 ? '13px' : '14px' }}>
-                        Supervisa el progreso académico de tus hijos
-                      </Text>
-                    </div>
-                  </div>
-                </Space>
-              </Col>
-              <Col xs={24} md={12}>
-                <Space
-                  direction={window.innerWidth < 768 ? 'vertical' : 'horizontal'}
-                  style={{ width: '100%' }}
-                  size="middle"
-                >
-                  <AcademicYearSelector value={selectedYearId} onChange={setSelectedYearId} />
-                  <Select
-                    value={viewMode}
-                    onChange={setViewMode}
-                    size="large"
-                    style={{ width: window.innerWidth < 768 ? '100%' : '150px' }}
-                  >
-                    <Option value="by-student">
-                      <div style={{ padding: '2px 0', fontSize: '15px' }}>Por Estudiante</div>
-                    </Option>
-                    <Option value="list">
-                      <div style={{ padding: '2px 0', fontSize: '15px' }}>Lista General</div>
-                    </Option>
-                  </Select>
-                  {viewMode === 'list' && (
-                    <Select
-                      placeholder="Seleccionar hijo"
-                      value={selectedStudent}
-                      onChange={(value) => {
-                        setSelectedStudent(value);
-                        setFilters({ ...filters, studentId: value, page: 1 });
-                      }}
-                      size="large"
-                      style={{ width: window.innerWidth < 768 ? '100%' : '200px' }}
-                      dropdownStyle={{ fontSize: '15px' }}
-                    >
-                      <Option value="">
-                        <div style={{ padding: '2px 0', fontSize: '15px' }}>Todos los hijos</div>
-                      </Option>
-                      {students.map(student => (
-                        <Option key={student.id} value={student.id}>
-                          <div style={{ padding: '2px 0', fontSize: '15px' }}>
-                            {student.user.profile.firstName} {student.user.profile.lastName}
-                          </div>
-                        </Option>
-                      ))}
-                    </Select>
-                  )}
-                </Space>
-              </Col>
-            </Row>
-          </Card>
-        </Col>
+  const inner = (
+    <>
+      {!embedded && (
+        <PageHeader
+          title="Tareas de mis Hijos"
+          subtitle="Supervisa el progreso académico de tus hijos"
+          icon={<BookOutlined />}
+        />
+      )}
 
-        {/* Estadísticas generales - Optimizadas para móvil */}
-        {Object.keys(statistics).length > 0 && (
-          <>
-            <Col xs={8} sm={6}>
-              <Card
-                size="small"
-                style={{
-                  borderRadius: '12px',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
-                }}
-                bodyStyle={{ padding: window.innerWidth < 768 ? '12px' : '16px' }}
-              >
-                <Statistic
-                  title="Total Tareas"
-                  value={Math.max(0, Object.values(statistics).reduce((sum, stat) => sum + Math.max(0, stat.totalAssigned), 0))}
-                  prefix={<BookOutlined style={{ fontSize: '14px' }} />}
-                  valueStyle={{
-                    color: '#1890ff',
-                    fontSize: window.innerWidth < 768 ? '18px' : '24px'
-                  }}
-                />
-              </Card>
-            </Col>
-            <Col xs={8} sm={6}>
-              <Card
-                size="small"
-                style={{
-                  borderRadius: '12px',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
-                }}
-                bodyStyle={{ padding: window.innerWidth < 768 ? '12px' : '16px' }}
-              >
-                <Statistic
-                  title="Pendientes"
-                  value={Math.max(0, Object.values(statistics).reduce((sum, stat) => sum + Math.max(0, stat.pending), 0))}
-                  prefix={<ClockCircleOutlined style={{ fontSize: '14px' }} />}
-                  valueStyle={{
-                    color: '#faad14',
-                    fontSize: window.innerWidth < 768 ? '18px' : '24px'
-                  }}
-                />
-              </Card>
-            </Col>
-            <Col xs={8} sm={6}>
-              <Card
-                size="small"
-                style={{
-                  borderRadius: '12px',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
-                }}
-                bodyStyle={{ padding: window.innerWidth < 768 ? '12px' : '16px' }}
-              >
-                <Statistic
-                  title="Entregadas"
-                  value={Math.max(0, Object.values(statistics).reduce((sum, stat) => sum + Math.max(0, stat.submitted), 0))}
-                  prefix={<CheckCircleOutlined style={{ fontSize: '14px' }} />}
-                  valueStyle={{
-                    color: '#52c41a',
-                    fontSize: window.innerWidth < 768 ? '18px' : '24px'
-                  }}
-                />
-              </Card>
-            </Col>
-          </>
-        )}
-      </Row>
+      <SectionCard>
+        <FilterBar>
+          <AcademicYearSelector value={selectedYearId} onChange={setSelectedYearId} />
+          <Select
+            value={viewMode}
+            onChange={setViewMode}
+            size="large"
+            style={{ width: 180 }}
+          >
+            <Option value="by-student">
+              <div style={{ padding: '2px 0', fontSize: '15px' }}>Por Estudiante</div>
+            </Option>
+            <Option value="list">
+              <div style={{ padding: '2px 0', fontSize: '15px' }}>Lista General</div>
+            </Option>
+          </Select>
+          {viewMode === 'list' && (
+            <Select
+              placeholder="Seleccionar hijo"
+              value={selectedStudent}
+              onChange={(value) => {
+                setSelectedStudent(value);
+                setFilters({ ...filters, studentId: value, page: 1 });
+              }}
+              size="large"
+              style={{ width: 220 }}
+              dropdownStyle={{ fontSize: '15px' }}
+            >
+              <Option value="">
+                <div style={{ padding: '2px 0', fontSize: '15px' }}>Todos los hijos</div>
+              </Option>
+              {students.map(student => (
+                <Option key={student.id} value={student.id}>
+                  <div style={{ padding: '2px 0', fontSize: '15px' }}>
+                    {student.user.profile.firstName} {student.user.profile.lastName}
+                  </div>
+                </Option>
+              ))}
+            </Select>
+          )}
+        </FilterBar>
+      </SectionCard>
+
+      {/* Estadísticas generales - Optimizadas para móvil */}
+      {Object.keys(statistics).length > 0 && (
+        <Row gutter={[12, 16]}>
+          <Col xs={8} sm={6}>
+            <StatCard
+              title="Total Tareas"
+              value={Math.max(0, Object.values(statistics).reduce((sum, stat) => sum + Math.max(0, stat.totalAssigned), 0))}
+              icon={<BookOutlined />}
+              tone="blue"
+            />
+          </Col>
+          <Col xs={8} sm={6}>
+            <StatCard
+              title="Pendientes"
+              value={Math.max(0, Object.values(statistics).reduce((sum, stat) => sum + Math.max(0, stat.pending), 0))}
+              icon={<ClockCircleOutlined />}
+              tone="amber"
+            />
+          </Col>
+          <Col xs={8} sm={6}>
+            <StatCard
+              title="Entregadas"
+              value={Math.max(0, Object.values(statistics).reduce((sum, stat) => sum + Math.max(0, stat.submitted), 0))}
+              icon={<CheckCircleOutlined />}
+              tone="green"
+            />
+          </Col>
+        </Row>
+      )}
 
       {/* Filtros para vista lista - Optimizados para móvil */}
       {viewMode === 'list' && (
-        <Row gutter={[12, 12]} className="mb-4">
+        <Row gutter={[12, 12]}>
           <Col xs={24} sm={12} md={8}>
             <Select
               placeholder="Estado de entrega"
@@ -1045,8 +982,9 @@ const FamilyTasksPage: React.FC = () => {
           </div>
         )}
       </Modal>
-    </div>
+    </>
   );
+  return embedded ? inner : <Page>{inner}</Page>;
 };
 
 export default FamilyTasksPage;

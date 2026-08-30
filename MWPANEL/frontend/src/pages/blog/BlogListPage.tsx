@@ -30,6 +30,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import apiClient from '@/services/apiClient';
 import { formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
+import BlogPageLayout from '@/components/blog/BlogPageLayout';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -42,7 +43,7 @@ interface BlogPost {
   slug: string;
   featuredImage?: string;
   status: 'draft' | 'published';
-  publishedAt: string;
+  publishDate?: string;
   createdAt: string;
   updatedAt: string;
   readTime?: number;
@@ -60,8 +61,8 @@ interface BlogPost {
     color: string;
   };
   tags?: string[];
-  viewCount?: number;
-  commentCount?: number;
+  views?: number;
+  comments?: Array<{ id: string }>;
 }
 
 interface BlogCategory {
@@ -118,7 +119,7 @@ const BlogListPage: React.FC = () => {
       if (sortBy) params.append('sortBy', sortBy);
 
       const response = await apiClient.get(`/blog-posts?${params.toString()}`);
-      setPosts(response.data?.posts || []);
+      setPosts(response.data?.data || []);
       setTotalPosts(response.data?.total || 0);
 
       // Actualizar URL con parámetros de búsqueda
@@ -183,7 +184,7 @@ const BlogListPage: React.FC = () => {
             <div
               style={{
                 height: '200px',
-                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                background: '#6D9F83',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -203,14 +204,14 @@ const BlogListPage: React.FC = () => {
             Leer más
           </Button>,
           <Space key="stats" size="small">
-            {post.viewCount && (
+            {!!post.views && (
               <Text type="secondary">
-                <EyeOutlined /> {post.viewCount}
+                <EyeOutlined /> {post.views}
               </Text>
             )}
-            {post.commentCount && (
+            {!!post.comments?.length && (
               <Text type="secondary">
-                <MessageOutlined /> {post.commentCount}
+                <MessageOutlined /> {post.comments.length}
               </Text>
             )}
           </Space>,
@@ -253,7 +254,7 @@ const BlogListPage: React.FC = () => {
                 <Text type="secondary">{getAuthorName(post.author)}</Text>
                 <CalendarOutlined />
                 <Text type="secondary">
-                  {formatDistanceToNow(new Date(post.publishedAt || post.createdAt), {
+                  {formatDistanceToNow(new Date(post.publishDate || post.createdAt), {
                     addSuffix: true,
                     locale: es,
                   })}
@@ -267,6 +268,7 @@ const BlogListPage: React.FC = () => {
   );
 
   return (
+    <BlogPageLayout>
     <div style={{ padding: '24px', maxWidth: '1200px', margin: '0 auto' }}>
       {/* Breadcrumb */}
       <Breadcrumb style={{ marginBottom: '24px' }}>
@@ -339,8 +341,7 @@ const BlogListPage: React.FC = () => {
               onChange={handleSortChange}
             >
               <Option value="publishedAt">Más recientes</Option>
-              <Option value="viewCount">Más leídos</Option>
-              <Option value="commentCount">Más comentados</Option>
+              <Option value="views">Más leídos</Option>
               <Option value="title">Alfabético</Option>
             </Select>
           </Col>
@@ -399,6 +400,7 @@ const BlogListPage: React.FC = () => {
         )}
       </Spin>
     </div>
+    </BlogPageLayout>
   );
 };
 

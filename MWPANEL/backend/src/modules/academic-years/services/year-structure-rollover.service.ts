@@ -11,6 +11,7 @@ import { AcademicYear } from '../../students/entities/academic-year.entity';
 import { ClassGroup } from '../../students/entities/class-group.entity';
 import { SubjectAssignment } from '../../students/entities/subject-assignment.entity';
 import { TutoringGroup } from '../../tutoring/entities/tutoring-group.entity';
+import { EvaluationPeriod } from '../../evaluations/entities/evaluation-period.entity';
 
 /** Remapea las ids de grupo de una asignación del año origen a las del destino. Puro y testeable. */
 export function resolveClonedAssignmentGroups(
@@ -26,6 +27,9 @@ export function resolveClonedAssignmentGroups(
     else unmapped.push(gid);
   }
   const legacyClassGroupId = legacyGroupId ? map.get(legacyGroupId) ?? null : null;
+  if (legacyClassGroupId && !classGroupIds.includes(legacyClassGroupId)) {
+    classGroupIds.push(legacyClassGroupId);
+  }
   const warning =
     unmapped.length > 0
       ? `Asignación con ${unmapped.length} grupo(s) sin mapear (omitidos)`
@@ -33,6 +37,13 @@ export function resolveClonedAssignmentGroups(
       ? 'Asignación sin grupos mapeables'
       : null;
   return { classGroupIds, legacyClassGroupId, warning };
+}
+
+/** Conserva mes, día y hora desplazando una fecha entre cursos consecutivos. */
+export function shiftAcademicYearDate(date: Date | string, yearDelta: number): Date {
+  const shifted = new Date(date);
+  shifted.setFullYear(shifted.getFullYear() + yearDelta);
+  return shifted;
 }
 
 @Injectable()
@@ -43,6 +54,25 @@ export class YearStructureRolloverService {
     @InjectRepository(AcademicYear)
     private readonly yearRepo: Repository<AcademicYear>,
   ) {}
+
+  async getReadiness(yearId: string) {
+    const year = await this.yearRepo.findOne({ where: { id: yearId } });
+    if (!year) throw new NotFoundException('Año académico no encontrado');
+    const manager = this.yearRepo.manager;
+    const [classGroups, subjectAssignments, evaluationPeriods, tutoringGroups] = await Promise.all([
+      manager.getRepository(ClassGroup).count({ where: { academicYear: { id: yearId } } }),
+      manager.getRepository(SubjectAssignment).count({ where: { academicYearId: yearId } }),
+      manager.getRepository(EvaluationPeriod).count({ where: { academicYear: { id: yearId } } }),
+      manager.getRepository(TutoringGroup).count({ where: { academicYearId: yearId } }),
+    ]);
+    return {
+      ready: classGroups > 0 && subjectAssignments > 0 && evaluationPeriods > 0,
+      classGroups,
+      subjectAssignments,
+      evaluationPeriods,
+      tutoringGroups,
+    };
+  }
 
   async cloneStructure(sourceYearId: string, targetYearId: string) {
     if (sourceYearId === targetYearId) {
@@ -63,6 +93,7 @@ export class YearStructureRolloverService {
       const groupRepo = mgr.getRepository(ClassGroup);
       const assignRepo = mgr.getRepository(SubjectAssignment);
       const tutRepo = mgr.getRepository(TutoringGroup);
+      const periodRepo = mgr.getRepository(EvaluationPeriod);
 
       const targetGroupCount = await groupRepo
         .createQueryBuilder('g')
@@ -131,11 +162,45 @@ export class YearStructureRolloverService {
         tutCount++;
       }
 
+      // 4) Periodos de evaluación que aún no existan en el destino. Se conserva
+      // la estructura del centro (incluidas fechas personalizadas), desplazada
+      // por la diferencia de año entre ambos cursos. Nunca se duplican tipos.
+      const [sourcePeriods, targetPeriods] = await Promise.all([
+        periodRepo.find({
+          where: { academicYear: { id: sourceYearId } },
+          relations: ['academicYear'],
+          order: { startDate: 'ASC' },
+        }),
+        periodRepo.find({
+          where: { academicYear: { id: targetYearId } },
+          relations: ['academicYear'],
+        }),
+      ]);
+      const existingPeriodTypes = new Set(targetPeriods.map((period) => period.type));
+      const yearDelta =
+        new Date(target.startDate).getFullYear() - new Date(source.startDate).getFullYear();
+      let periodCount = 0;
+      for (const period of sourcePeriods) {
+        if (existingPeriodTypes.has(period.type)) continue;
+        const clonedPeriod = periodRepo.create({
+          name: period.name,
+          type: period.type,
+          startDate: shiftAcademicYearDate(period.startDate, yearDelta),
+          endDate: shiftAcademicYearDate(period.endDate, yearDelta),
+          academicYear: { id: targetYearId } as AcademicYear,
+          isActive: false,
+        });
+        await periodRepo.save(clonedPeriod);
+        existingPeriodTypes.add(period.type);
+        periodCount++;
+      }
+
       if (sourceGroups.length === 0) warnings.push('El año origen no tenía grupos');
       return {
         classGroups: sourceGroups.length,
         subjectAssignments: assignCount,
         tutoringGroups: tutCount,
+        evaluationPeriods: periodCount,
         warnings,
       };
     });

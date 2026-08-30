@@ -44,7 +44,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
     
     if (mimeType.startsWith('image/')) return <FileImageOutlined {...iconProps} className="text-green-500" />;
     if (mimeType.startsWith('video/')) return <PlayCircleOutlined {...iconProps} className="text-red-500" />;
-    if (mimeType.startsWith('audio/')) return <CustomerServiceOutlined {...iconProps} className="text-purple-500" />;
+    if (mimeType.startsWith('audio/')) return <CustomerServiceOutlined {...iconProps} className="text-emerald-600" />;
     if (mimeType === 'application/pdf') return <FilePdfOutlined {...iconProps} className="text-red-600" />;
     if (mimeType.includes('word') || mimeType.includes('document')) return <FileWordOutlined {...iconProps} className="text-blue-600" />;
     if (mimeType.includes('excel') || mimeType.includes('spreadsheet')) return <FileExcelOutlined {...iconProps} className="text-green-600" />;

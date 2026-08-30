@@ -116,7 +116,7 @@ const GroupMembersPanel: React.FC<GroupMembersPanelProps> = ({
   const getRoleIcon = (role: string) => {
     switch (role) {
       case 'admin':
-        return <CrownOutlined className="text-purple-500" />;
+        return <CrownOutlined className="text-emerald-600" />;
       case 'teacher':
         return <BookOutlined className="text-blue-500" />;
       case 'family':
@@ -296,7 +296,7 @@ const GroupMembersPanel: React.FC<GroupMembersPanelProps> = ({
       <Drawer
         title={
           <Space>
-            <TeamOutlined className="text-purple-600" />
+            <TeamOutlined className="text-emerald-700" />
             <span>Miembros del grupo</span>
           </Space>
         }
@@ -378,7 +378,7 @@ const GroupMembersPanel: React.FC<GroupMembersPanelProps> = ({
                           )}
                           {member.isAdmin && !isCreator && (
                              <Tooltip title="Administrador del grupo">
-                                <Tag color="purple"><SafetyCertificateOutlined /> Admin</Tag>
+                                <Tag color="green"><SafetyCertificateOutlined /> Admin</Tag>
                              </Tooltip>
                           )}
                           {isCurrentUser && (

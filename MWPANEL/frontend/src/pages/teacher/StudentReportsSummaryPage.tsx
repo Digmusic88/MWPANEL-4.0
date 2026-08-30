@@ -18,7 +18,6 @@ import {
   Button,
   Timeline,
   Collapse,
-  Statistic,
   Tooltip,
   Divider,
   Space,
@@ -41,6 +40,7 @@ import qualitativeReportService, {
   QualitativeReport,
   StudentReportStats,
 } from '../../services/qualitativeReportService';
+import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
 
 const { Title, Text, Paragraph } = Typography;
 const { Panel } = Collapse;
@@ -264,21 +264,16 @@ const StudentReportsSummaryPage: React.FC = () => {
   }
 
   return (
-    <div className="p-6">
-      {/* Header con navegación */}
-      <div className="flex items-center mb-6">
-        <Button
-          icon={<ArrowLeftOutlined />}
-          onClick={() => navigate(-1)}
-          className="mr-4"
-        >
-          Volver
-        </Button>
-        <Title level={2} className="mb-0">
-          <FileTextOutlined className="mr-2" />
-          Informes del Estudiante
-        </Title>
-      </div>
+    <Page>
+      <PageHeader
+        title="Informes del Estudiante"
+        icon={<FileTextOutlined />}
+        actions={
+          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(-1)}>
+            Volver
+          </Button>
+        }
+      />
 
       {/* Información del estudiante */}
       {student && (
@@ -310,56 +305,49 @@ const StudentReportsSummaryPage: React.FC = () => {
       {stats && (
         <Row gutter={16} className="mb-6">
           <Col xs={12} sm={6}>
-            <Card>
-              <Statistic
-                title="Total Informes"
-                value={stats.totalReports}
-                prefix={<FileTextOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Total Informes"
+              value={stats.totalReports}
+              icon={<FileTextOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={12} sm={6}>
-            <Card>
-              <Statistic
-                title="Contextos"
-                value={stats.byContext?.length || 0}
-                prefix={<TagOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Contextos"
+              value={stats.byContext?.length || 0}
+              icon={<TagOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={12} sm={6}>
-            <Card>
-              <Statistic
-                title="Alta Prioridad"
-                value={
-                  stats.byPriority?.find((p) => p.priority >= 3)?.count || 0
-                }
-                valueStyle={{ color: '#fa8c16' }}
-                prefix={<FlagOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Alta Prioridad"
+              value={stats.byPriority?.find((p) => p.priority >= 3)?.count || 0}
+              icon={<FlagOutlined />}
+              tone="amber"
+            />
           </Col>
           <Col xs={12} sm={6}>
-            <Card>
-              <Statistic
-                title="Último Informe"
-                value={
-                  stats.lastReportDate
-                    ? new Date(stats.lastReportDate).toLocaleDateString('es-ES', {
-                        day: '2-digit',
-                        month: 'short',
-                      })
-                    : '-'
-                }
-                prefix={<ClockCircleOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Último Informe"
+              value={
+                stats.lastReportDate
+                  ? new Date(stats.lastReportDate).toLocaleDateString('es-ES', {
+                      day: '2-digit',
+                      month: 'short',
+                    })
+                  : '-'
+              }
+              icon={<ClockCircleOutlined />}
+              tone="blue"
+            />
           </Col>
         </Row>
       )}
 
       {/* Selector de vista */}
-      <Card
+      <SectionCard
         title="Informes"
         extra={
           <Space>
@@ -381,8 +369,8 @@ const StudentReportsSummaryPage: React.FC = () => {
         }
       >
         {viewMode === 'timeline' ? renderTimeline() : renderByContext()}
-      </Card>
-    </div>
+      </SectionCard>
+    </Page>
   );
 };
 

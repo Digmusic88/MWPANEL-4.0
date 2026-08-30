@@ -8,6 +8,7 @@ import {
   Param,
   Query,
   UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { SettingsService } from './settings.service';
@@ -22,6 +23,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ClosureService } from './closure/closure.service';
 import { CLOSURE_SECTIONS } from './closure/closure-sections';
 import { EnableClosureDto, UpdateClosureDto } from './dto/closure.dto';
+import axios from 'axios';
 
 @ApiTags('Settings')
 @Controller('settings')
@@ -49,7 +51,7 @@ export class SettingsController {
   @ApiOperation({ summary: 'Crear nueva configuración' })
   @ApiResponse({ status: 201, description: 'Configuración creada', type: SystemSettingResponseDto })
   async create(@Body() createDto: CreateSystemSettingDto): Promise<SystemSetting> {
-    return this.settingsService.create(createDto);
+    return this.settingsService.toSafeSetting(await this.settingsService.create(createDto));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -61,7 +63,7 @@ export class SettingsController {
   async findAll(
     @Query('category') category?: SettingCategory
   ): Promise<SystemSetting[]> {
-    return this.settingsService.findAll(category);
+    return this.settingsService.toSafeSettings(await this.settingsService.findAll(category));
   }
 
   @UseGuards(JwtAuthGuard)
@@ -70,12 +72,8 @@ export class SettingsController {
   @ApiOperation({ summary: 'Obtener configuraciones de módulos' })
   @ApiResponse({ status: 200, description: 'Configuraciones de módulos', type: [SystemSettingResponseDto] })
   async getModuleSettings(): Promise<SystemSetting[]> {
-    console.log('🔥🔥🔥 [SETTINGS] getModuleSettings called');
     const result = await this.settingsService.findAll(SettingCategory.MODULES);
-    console.log('🔥🔥🔥 [SETTINGS] Total modules found:', result.length);
-    console.log('🔥🔥🔥 [SETTINGS] First 3 modules:', result.slice(0, 3).map(r => ({ key: r.key, value: r.value })));
-    console.log('🔥🔥🔥 [SETTINGS] Student notes modules:', result.filter(r => r.key.includes('student_notes')).map(r => ({ key: r.key, value: r.value })));
-    return result;
+    return this.settingsService.toSafeSettings(result);
   }
 
   // ==================== ENDPOINTS PARA CONFIGURACIÓN DE IA ====================
@@ -87,7 +85,7 @@ export class SettingsController {
   @ApiOperation({ summary: 'Obtener todas las configuraciones de IA' })
   @ApiResponse({ status: 200, description: 'Configuraciones de IA', type: [SystemSettingResponseDto] })
   async getAIAssistantSettings(): Promise<SystemSetting[]> {
-    return this.settingsService.findAll(SettingCategory.AI_ASSISTANT);
+    return this.settingsService.toSafeSettings(await this.settingsService.findAll(SettingCategory.AI_ASSISTANT));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -112,7 +110,9 @@ export class SettingsController {
   }> {
     const settings = await this.settingsService.findAll(SettingCategory.AI_ASSISTANT);
     const settingsMap = settings.reduce((acc, setting) => {
-      acc[setting.key] = setting.parsedValue;
+      acc[setting.key] = setting.key.endsWith('_api_key')
+        ? this.settingsService.getSecretValue(setting)
+        : setting.parsedValue;
       return acc;
     }, {} as Record<string, any>);
 
@@ -125,10 +125,10 @@ export class SettingsController {
       hasOpenRouterKey: !!(settingsMap['openrouter_api_key'] || '').trim(),
       dailyLimitTeacher: settingsMap['ai_daily_limit_teacher'] || 20,
       dailyLimitAdmin: settingsMap['ai_daily_limit_admin'] || 50,
-      modelAnthropic: settingsMap['ai_model_anthropic'] || 'claude-opus-4-7',
-      modelOpenAI: settingsMap['ai_model_openai'] || 'gpt-3.5-turbo',
-      modelGemini: settingsMap['ai_model_gemini'] || 'gemini-1.5-flash',
-      modelOpenRouter: settingsMap['ai_model_openrouter'] || 'openai/gpt-3.5-turbo',
+      modelAnthropic: settingsMap['ai_model_anthropic'] || '',
+      modelOpenAI: settingsMap['ai_model_openai'] || '',
+      modelGemini: settingsMap['ai_model_gemini'] || '',
+      modelOpenRouter: settingsMap['ai_model_openrouter'] || '',
     };
   }
 
@@ -139,6 +139,25 @@ export class SettingsController {
   @ApiOperation({ summary: 'Habilitar/deshabilitar asistente de IA' })
   @ApiResponse({ status: 200, description: 'Estado actualizado' })
   async toggleAIAssistant(@Body() body: { enabled: boolean }): Promise<{ message: string; enabled: boolean }> {
+    if (typeof body.enabled !== 'boolean') throw new BadRequestException('El estado del asistente debe ser booleano');
+    if (body.enabled) {
+      const status = await this.getAIAssistantStatus();
+      const keyAvailable = {
+        anthropic: status.hasAnthropicKey,
+        openai: status.hasOpenAIKey,
+        gemini: status.hasGeminiKey,
+        openrouter: status.hasOpenRouterKey,
+      }[status.provider];
+      const model = {
+        anthropic: status.modelAnthropic,
+        openai: status.modelOpenAI,
+        gemini: status.modelGemini,
+        openrouter: status.modelOpenRouter,
+      }[status.provider];
+      if (!keyAvailable || !model?.trim()) {
+        throw new BadRequestException('Configura una clave y un modelo para el proveedor activo antes de habilitar la IA');
+      }
+    }
     await this.settingsService.update('ai_assistant_enabled', { value: body.enabled.toString() });
     return {
       message: `Asistente de IA ${body.enabled ? 'habilitado' : 'deshabilitado'}`,
@@ -153,6 +172,9 @@ export class SettingsController {
   @ApiOperation({ summary: 'Cambiar proveedor de IA' })
   @ApiResponse({ status: 200, description: 'Proveedor actualizado' })
   async updateAIProvider(@Body() body: { provider: 'anthropic' | 'openai' | 'gemini' | 'openrouter' }): Promise<{ message: string; provider: string }> {
+    if (!['anthropic', 'openai', 'gemini', 'openrouter'].includes(body.provider)) {
+      throw new BadRequestException('Proveedor de IA no válido');
+    }
     await this.settingsService.update('ai_provider', { value: body.provider });
     return {
       message: `Proveedor actualizado a ${body.provider}`,
@@ -239,29 +261,36 @@ export class SettingsController {
     anthropicModel?: string; 
     openaiModel?: string; 
     geminiModel?: string;
-  }): Promise<{ message: string; models: { anthropic: string; openai: string; gemini: string } }> {
-    let anthropicModel = 'claude-opus-4-7';
-    let openaiModel = 'gpt-3.5-turbo';
-    let geminiModel = 'gemini-1.5-flash';
+    openrouterModel?: string;
+  }): Promise<{ message: string; models: { anthropic: string; openai: string; gemini: string; openrouter: string } }> {
+    const current = await this.getAIAssistantStatus();
+    let anthropicModel = current.modelAnthropic;
+    let openaiModel = current.modelOpenAI;
+    let geminiModel = current.modelGemini;
+    let openrouterModel = current.modelOpenRouter;
     
     if (body.anthropicModel !== undefined) {
-      await this.settingsService.update('ai_model_anthropic', { value: body.anthropicModel });
-      anthropicModel = body.anthropicModel;
+      anthropicModel = body.anthropicModel.trim();
+      await this.settingsService.update('ai_model_anthropic', { value: anthropicModel });
     }
     
     if (body.openaiModel !== undefined) {
-      await this.settingsService.update('ai_model_openai', { value: body.openaiModel });
-      openaiModel = body.openaiModel;
+      openaiModel = body.openaiModel.trim();
+      await this.settingsService.update('ai_model_openai', { value: openaiModel });
     }
     
     if (body.geminiModel !== undefined) {
-      await this.settingsService.update('ai_model_gemini', { value: body.geminiModel });
-      geminiModel = body.geminiModel;
+      geminiModel = body.geminiModel.trim();
+      await this.settingsService.update('ai_model_gemini', { value: geminiModel });
+    }
+    if (body.openrouterModel !== undefined) {
+      await this.settingsService.update('ai_model_openrouter', { value: body.openrouterModel.trim() });
+      openrouterModel = body.openrouterModel.trim();
     }
     
     return {
       message: 'Modelos actualizados',
-      models: { anthropic: anthropicModel, openai: openaiModel, gemini: geminiModel }
+      models: { anthropic: anthropicModel, openai: openaiModel, gemini: geminiModel, openrouter: openrouterModel }
     };
   }
 
@@ -271,7 +300,7 @@ export class SettingsController {
   @Post('ai-assistant/test-connection')
   @ApiOperation({ summary: 'Probar conexión con el proveedor de IA' })
   @ApiResponse({ status: 200, description: 'Resultado de la prueba de conexión' })
-  async testAIConnection(@Body() body?: { provider?: 'anthropic' | 'openai' | 'gemini' }): Promise<{
+  async testAIConnection(@Body() body?: { provider?: 'anthropic' | 'openai' | 'gemini' | 'openrouter' }): Promise<{
     success: boolean;
     provider: string;
     message: string;
@@ -280,7 +309,9 @@ export class SettingsController {
     try {
       const settings = await this.settingsService.findAll(SettingCategory.AI_ASSISTANT);
       const settingsMap = settings.reduce((acc, setting) => {
-        acc[setting.key] = setting.parsedValue;
+        acc[setting.key] = setting.key.endsWith('_api_key')
+          ? this.settingsService.getSecretValue(setting)
+          : setting.parsedValue;
         return acc;
       }, {} as Record<string, any>);
 
@@ -313,11 +344,11 @@ export class SettingsController {
         };
       }
 
-      // Test simple connection (podríamos implementar un test real aquí)
+      await this.verifyAIProviderConnection(provider, apiKey);
       return {
         success: true,
         provider,
-        message: `Configuración válida para ${provider}`,
+        message: `Conexión verificada con ${provider}`,
       };
     } catch (error) {
       return {
@@ -326,6 +357,40 @@ export class SettingsController {
         message: 'Error al probar la conexión',
         error: error.message
       };
+    }
+  }
+
+  private async verifyAIProviderConnection(provider: string, apiKey: string): Promise<void> {
+    const common = { timeout: 8000, validateStatus: (status: number) => status >= 200 && status < 300 };
+    switch (provider) {
+      case 'anthropic':
+        await axios.get('https://api.anthropic.com/v1/models', {
+          ...common,
+          params: { limit: 1 },
+          headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+        });
+        return;
+      case 'openai':
+        await axios.get('https://api.openai.com/v1/models', {
+          ...common,
+          headers: { Authorization: `Bearer ${apiKey}` },
+        });
+        return;
+      case 'gemini':
+        await axios.get('https://generativelanguage.googleapis.com/v1beta/models', {
+          ...common,
+          params: { pageSize: 1 },
+          headers: { 'x-goog-api-key': apiKey },
+        });
+        return;
+      case 'openrouter':
+        await axios.get('https://openrouter.ai/api/v1/models', {
+          ...common,
+          headers: { Authorization: `Bearer ${apiKey}` },
+        });
+        return;
+      default:
+        throw new Error('Proveedor no compatible');
     }
   }
 
@@ -345,10 +410,10 @@ export class SettingsController {
       { key: 'openrouter_api_key', value: '' },
       { key: 'ai_daily_limit_teacher', value: '20' },
       { key: 'ai_daily_limit_admin', value: '50' },
-      { key: 'ai_model_anthropic', value: 'claude-opus-4-7' },
-      { key: 'ai_model_openai', value: 'gpt-3.5-turbo' },
-      { key: 'ai_model_gemini', value: 'gemini-1.5-flash' },
-      { key: 'ai_model_openrouter', value: 'openai/gpt-3.5-turbo' },
+      { key: 'ai_model_anthropic', value: '' },
+      { key: 'ai_model_openai', value: '' },
+      { key: 'ai_model_gemini', value: '' },
+      { key: 'ai_model_openrouter', value: '' },
     ];
 
     const reset: string[] = [];
@@ -370,7 +435,7 @@ export class SettingsController {
   @ApiOperation({ summary: 'Obtener configuración por clave' })
   @ApiResponse({ status: 200, description: 'Configuración encontrada', type: SystemSettingResponseDto })
   async findByKey(@Param('key') key: string): Promise<SystemSetting> {
-    return this.settingsService.findByKey(key);
+    return this.settingsService.toSafeSetting(await this.settingsService.findByKey(key));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -383,7 +448,7 @@ export class SettingsController {
     @Param('key') key: string,
     @Body() updateDto: UpdateSystemSettingDto
   ): Promise<SystemSetting> {
-    return this.settingsService.update(key, updateDto);
+    return this.settingsService.toSafeSetting(await this.settingsService.update(key, updateDto));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -501,11 +566,6 @@ export class SettingsController {
     @Param('moduleName') moduleName: string,
     @Body() config: { roles: Record<string, boolean> }
   ): Promise<{ message: string; updated: string[] }> {
-    console.log('🐛 [SettingsController] configureModuleForRoles called:', {
-      moduleName,
-      config,
-      timestamp: new Date().toISOString()
-    });
     
     const updated = await this.settingsService.configureModuleForRoles(moduleName, config.roles);
     return { 
@@ -544,8 +604,8 @@ export class SettingsController {
     };
   }
 
-  // Endpoint público para inicializar configuraciones (solo para setup inicial)
-  @Public()
+  // Se conserva la ruta por compatibilidad, restringida a administración.
+  @Roles(UserRole.ADMIN)
   @Post('modules/roles/initialize-public')
   @ApiOperation({ summary: 'Inicializar configuraciones por roles (endpoint público para setup)' })
   @ApiResponse({ status: 200, description: 'Configuraciones por roles inicializadas' })
@@ -557,8 +617,8 @@ export class SettingsController {
     };
   }
 
-  // Endpoint público temporal para testing de configuración por roles
-  @Public()
+  // Se conserva la ruta por compatibilidad, restringida a administración.
+  @Roles(UserRole.ADMIN)
   @Post('modules/:moduleName/roles/configure-public')
   @ApiOperation({ summary: 'Configurar módulo para múltiples roles (endpoint público para testing)' })
   @ApiResponse({ status: 200, description: 'Configuración aplicada' })
@@ -573,8 +633,7 @@ export class SettingsController {
     };
   }
 
-  // Endpoint público temporal para obtener configuración por roles
-  @Public()
+  @Roles(UserRole.ADMIN)
   @Get('modules/:moduleName/roles-public')
   @ApiOperation({ summary: 'Obtener configuración de módulo por roles (endpoint público para testing)' })
   @ApiResponse({ status: 200, description: 'Configuración de módulo por roles' })
@@ -664,47 +723,6 @@ export class SettingsController {
   @ApiResponse({ status: 200, description: 'Configuración actualizada', type: SystemSettingResponseDto })
   async updateRetentionDays(@Body() updateDto: UpdateSystemSettingDto): Promise<SystemSetting> {
     return this.settingsService.update('backup_retentionDays', updateDto);
-  }
-
-  // Endpoint de debug completamente público
-  @Public()
-  @Get('debug-test')
-  @ApiOperation({ summary: 'Endpoint de debug GET simple' })
-  @ApiResponse({ status: 200, description: 'Respuesta de debug' })
-  async debugTest(): Promise<{ message: string; timestamp: string }> {
-    console.log('🐛 [SettingsController] debugTest called');
-    return {
-      message: 'Debug GET endpoint funcionando correctamente',
-      timestamp: new Date().toISOString()
-    };
-  }
-
-  // Endpoint de debug POST público
-  @Public()
-  @Post('debug-post')
-  @ApiOperation({ summary: 'Endpoint de debug POST' })
-  @ApiResponse({ status: 200, description: 'Respuesta de debug POST' })
-  async debugPostTest(@Body() body: any): Promise<{ message: string; received: any; timestamp: string }> {
-    console.log('🐛 [SettingsController] debugPostTest called:', body);
-    return {
-      message: 'Debug POST endpoint funcionando correctamente',
-      received: body,
-      timestamp: new Date().toISOString()
-    };
-  }
-
-  // Endpoint de debug para roles específico
-  @Public()
-  @Post('modules/test-calendario/roles/configure')
-  @ApiOperation({ summary: 'Endpoint de debug para roles específico' })
-  @ApiResponse({ status: 200, description: 'Respuesta de debug roles' })
-  async debugRolesTest(@Body() body: any): Promise<{ message: string; received: any; timestamp: string }> {
-    console.log('🐛 [SettingsController] debugRolesTest called:', body);
-    return {
-      message: 'Debug roles endpoint funcionando correctamente',
-      received: body,
-      timestamp: new Date().toISOString()
-    };
   }
 
   // ==================== CIERRE DE CURSO ====================

@@ -141,37 +141,9 @@ export class GradeConfigurationController {
     @Param('id') id: string,
     @Body() updateDto: UpdateGradeConfigurationDto
   ): Promise<GradeConfiguration> {
-    console.log('🚨🚨🚨 CONTROLLER REACHED SUCCESSFULLY!');
-    console.log('🎯 [DEBUG] Update method called with:');
-    console.log('🎯 [DEBUG] Param ID:', id);
-    console.log('🎯 [DEBUG] DTO type:', typeof updateDto);
-    console.log('🎯 [DEBUG] DTO constructor:', updateDto.constructor.name);
-    console.log('🎯 [DEBUG] DTO keys:', Object.keys(updateDto || {}));
-    console.log('🚨🚨🚨 CONTROLLER REACHED! Method update called');
-    console.log('🎯 [GradeConfigController] PATCH Request received:');
-    console.log('🎯 [GradeConfigController] ID:', id);
-    console.log('🎯 [GradeConfigController] Body:', JSON.stringify(updateDto, null, 2));
-    
-    // 🔍 DEBUG: Specific logging for weightConfiguration
-    if (updateDto.weightConfiguration) {
-      console.log('🔍 [DEBUG] Weight Configuration Details:');
-      Object.entries(updateDto.weightConfiguration).forEach(([key, config]) => {
-        console.log(`  ${key}:`, {
-          weight: config.weight,
-          enabled: config.enabled,
-          minimumItems: config.minimumItems,
-          scale: config.scale || 'MISSING!',
-          hasScale: !!config.scale
-        });
-      });
-    }
-    
     try {
-      const result = await this.gradeConfigService.update(id, updateDto);
-      console.log('🎯 [GradeConfigController] Update successful');
-      return result;
+      return await this.gradeConfigService.update(id, updateDto);
     } catch (error) {
-      console.error('🎯 [GradeConfigController] Update failed:', error.message);
       if (error instanceof HttpException) {
         throw error;
       }

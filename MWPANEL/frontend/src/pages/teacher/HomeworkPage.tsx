@@ -18,8 +18,9 @@ import {
 import dayjs, { Dayjs } from 'dayjs'
 import apiClient from '@services/apiClient'
 import SectionInfoBanner from '../../components/common/SectionInfoBanner'
+import { Page, PageHeader, FilterBar, SectionCard } from '@/components/ui'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 const { Option } = Select
 const { RangePicker } = DatePicker
 
@@ -31,7 +32,7 @@ const COLORS = [
   { value: '#52c41a', label: 'Verde' },
   { value: '#faad14', label: 'Naranja' },
   { value: '#ff4d4f', label: 'Rojo' },
-  { value: '#722ed1', label: 'Morado' },
+  { value: '#6D9F83', label: 'Morado' },
   { value: '#13c2c2', label: 'Turquesa' },
   { value: '#eb2f96', label: 'Rosa' },
   { value: '#fa8c16', label: 'Ámbar' },
@@ -308,18 +309,17 @@ export default function HomeworkPage() {
   // ==================== RENDER: SUBJECT LIST ====================
   if (view === 'subjects') {
     return (
-      <div style={{ padding: '20px', maxWidth: 1000, margin: '0 auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-          <div>
-            <Title level={3} style={{ margin: 0 }}>
-              <BookOutlined style={{ marginRight: 8, color: '#1890ff' }} />Actividades Diarias
-            </Title>
-            <Text type="secondary">Crea asignaturas, asigna alumnos y registra actividades</Text>
-          </div>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => { subjectForm.resetFields(); setSubjectModal({ open: true }) }}>
-            Nueva asignatura
-          </Button>
-        </div>
+      <Page maxWidth={1000}>
+        <PageHeader
+          title="Actividades Diarias"
+          subtitle="Crea asignaturas, asigna alumnos y registra actividades"
+          icon={<BookOutlined />}
+          actions={
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => { subjectForm.resetFields(); setSubjectModal({ open: true }) }}>
+              Nueva asignatura
+            </Button>
+          }
+        />
 
         {loadingSubjects ? (
           <div style={{ textAlign: 'center', padding: 60 }}><Spin size="large" /></div>
@@ -398,7 +398,7 @@ export default function HomeworkPage() {
             </Form.Item>
           </Form>
         </Modal>
-      </div>
+      </Page>
     )
   }
 
@@ -406,10 +406,10 @@ export default function HomeworkPage() {
   const totalCols = grid?.dates.reduce((sum, dg) => sum + dg.activities.length, 0) ?? 0
 
   return (
-    <div style={{ padding: '16px 20px', maxWidth: '100%' }}>
+    <Page maxWidth="100%">
       <SectionInfoBanner text="Deberes del día; el alumno los marca como hechos." />
       {/* HEADER */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <Button icon={<ArrowLeftOutlined />} onClick={goBack}>Mis asignaturas</Button>
         {activeSubject && (
           <Tag color={activeSubject.color} style={{ fontSize: 15, padding: '4px 14px', fontWeight: 700 }}>
@@ -422,49 +422,40 @@ export default function HomeworkPage() {
       </div>
 
       {/* FILTROS */}
-      <Card bodyStyle={{ padding: '10px 16px' }} style={{ marginBottom: 12, borderRadius: 8 }}>
-        <Row gutter={[12, 8]} align="middle">
-          <Col xs={24} sm={14} md={10}>
-            <Space direction="vertical" style={{ width: '100%' }} size={2}>
-              <Text style={{ fontSize: 12, color: '#8c8c8c' }}>Rango de fechas</Text>
-              <RangePicker
-                style={{ width: '100%' }}
-                value={dateRange}
-                onChange={(dates) => {
-                  if (dates && dates[0] && dates[1]) {
-                    const r: [Dayjs, Dayjs] = [dates[0], dates[1]]
-                    setDateRange(r)
-                    if (activeSubject) loadGrid(activeSubject, r)
-                  }
-                }}
-                format="DD/MM/YYYY"
-                allowClear={false}
-                presets={[
-                  { label: 'Esta semana', value: [dayjs().startOf('isoWeek'), dayjs().endOf('isoWeek')] },
-                  { label: 'Semana pasada', value: [dayjs().subtract(1,'week').startOf('isoWeek'), dayjs().subtract(1,'week').endOf('isoWeek')] },
-                  { label: 'Este mes', value: [dayjs().startOf('month'), dayjs().endOf('month')] },
-                ]}
-              />
-            </Space>
-          </Col>
-          <Col>
-            <Button
-              icon={<PlusOutlined />} type="primary"
-              style={{ marginTop: 18 }}
-              onClick={() => { activityForm.resetFields(); setActivityModal({ open: true }) }}
-            >
-              Añadir actividad
-            </Button>
-          </Col>
-          <Col>
-            <Button icon={<ReloadOutlined />} style={{ marginTop: 18 }} loading={loadingGrid}
-              onClick={() => activeSubject && loadGrid(activeSubject, dateRange)} />
-          </Col>
-        </Row>
-      </Card>
+      <FilterBar>
+        <Space direction="vertical" size={2}>
+          <Text style={{ fontSize: 12, color: '#8c8c8c' }}>Rango de fechas</Text>
+          <RangePicker
+            style={{ width: 260 }}
+            value={dateRange}
+            onChange={(dates) => {
+              if (dates && dates[0] && dates[1]) {
+                const r: [Dayjs, Dayjs] = [dates[0], dates[1]]
+                setDateRange(r)
+                if (activeSubject) loadGrid(activeSubject, r)
+              }
+            }}
+            format="DD/MM/YYYY"
+            allowClear={false}
+            presets={[
+              { label: 'Esta semana', value: [dayjs().startOf('isoWeek'), dayjs().endOf('isoWeek')] },
+              { label: 'Semana pasada', value: [dayjs().subtract(1,'week').startOf('isoWeek'), dayjs().subtract(1,'week').endOf('isoWeek')] },
+              { label: 'Este mes', value: [dayjs().startOf('month'), dayjs().endOf('month')] },
+            ]}
+          />
+        </Space>
+        <Button
+          icon={<PlusOutlined />} type="primary"
+          onClick={() => { activityForm.resetFields(); setActivityModal({ open: true }) }}
+        >
+          Añadir actividad
+        </Button>
+        <Button icon={<ReloadOutlined />} loading={loadingGrid}
+          onClick={() => activeSubject && loadGrid(activeSubject, dateRange)} />
+      </FilterBar>
 
       {/* LEYENDA */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {Object.entries(STATUS_CFG).map(([k, c]) => (
           <Tag key={k} icon={c.icon} color={k === 'completed' ? 'success' : k === 'partial' ? 'warning' : 'error'}
             style={{ fontSize: 12 }}>{c.label}</Tag>
@@ -473,7 +464,7 @@ export default function HomeworkPage() {
       </div>
 
       {/* GRID */}
-      <Card bodyStyle={{ padding: 0 }} style={{ borderRadius: 8, overflow: 'hidden' }}>
+      <SectionCard bodyStyle={{ padding: 0 }} style={{ borderRadius: 8, overflow: 'hidden' }}>
         {loadingGrid ? (
           <div style={{ textAlign: 'center', padding: 60 }}><Spin size="large" /></div>
         ) : !grid || grid.students.length === 0 ? (
@@ -605,7 +596,7 @@ export default function HomeworkPage() {
             </table>
           </div>
         )}
-      </Card>
+      </SectionCard>
 
       {/* MODAL: GESTIONAR ALUMNOS */}
       <Modal
@@ -689,6 +680,6 @@ export default function HomeworkPage() {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </Page>
   )
 }

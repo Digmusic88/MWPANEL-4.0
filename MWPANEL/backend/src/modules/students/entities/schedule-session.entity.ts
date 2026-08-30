@@ -22,7 +22,6 @@ export enum DayOfWeek {
 
 @Entity('schedule_sessions')
 @Index(['subjectAssignment', 'dayOfWeek', 'timeSlot', 'academicYear'], { unique: true })
-@Index(['classroom', 'dayOfWeek', 'timeSlot', 'academicYear'], { unique: true })
 export class ScheduleSession {
   @PrimaryGeneratedColumn('uuid')
   id: string;

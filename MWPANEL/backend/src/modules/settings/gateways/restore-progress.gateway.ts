@@ -9,6 +9,16 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { Logger } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
+import { User, UserRole } from '../../users/entities/user.entity';
+
+const restoreAllowedOrigins = process.env.NODE_ENV === 'production'
+  ? [PUBLIC_PLATFORM_URL]
+  : [PUBLIC_PLATFORM_URL, 'http://localhost:5173', 'https://localhost:5173'];
 
 export interface RestoreProgressEvent {
   sessionId: string;
@@ -32,7 +42,7 @@ export interface RestoreStatusEvent {
 
 @WebSocketGateway({
   cors: {
-    origin: ['https://plataforma.mundoworld.school', 'http://localhost:5173', 'https://localhost:5173'],
+    origin: restoreAllowedOrigins,
     credentials: true,
   },
   namespace: '/restore-progress',
@@ -45,27 +55,48 @@ export class RestoreProgressGateway implements OnGatewayConnection, OnGatewayDis
   private activeRestoreSessions = new Map<string, string>(); // sessionId -> socketId
   private userSockets = new Map<string, string>(); // userId -> socketId
 
-  handleConnection(client: Socket) {
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly configService: ConfigService,
+    @InjectRepository(User)
+    private readonly usersRepository: Repository<User>,
+  ) {}
+
+  async handleConnection(client: Socket) {
     try {
-      const token = client.handshake.auth?.token;
-      const userId = client.handshake.auth?.userId;
-      
-      // Basic validation - just check if token exists
+      const rawToken = client.handshake.auth?.token
+        || client.handshake.headers?.authorization
+        || client.handshake.query?.token;
+      const token = typeof rawToken === 'string' ? rawToken.replace(/^Bearer\s+/i, '') : '';
       if (!token) {
         this.logger.warn('WebSocket connection attempted without token');
-        client.disconnect();
+        client.disconnect(true);
         return;
       }
-      
-      if (userId) {
-        this.userSockets.set(userId, client.id);
-        this.logger.log(`User ${userId} connected for restore progress tracking`);
-      } else {
-        this.logger.log(`Anonymous user connected for restore progress tracking: ${client.id}`);
+
+      const payload = this.jwtService.verify(token, {
+        secret: this.configService.get<string>('app.jwt.secret'),
+      });
+      const userId = payload?.sub;
+      if (!userId) throw new Error('Token sin identidad');
+
+      const user = await this.usersRepository.findOne({
+        where: { id: userId, isActive: true, role: UserRole.ADMIN },
+        select: ['id', 'role', 'isActive'],
+      });
+      if (!user) {
+        this.logger.warn('Restore WebSocket rejected for inactive or non-admin user');
+        client.disconnect(true);
+        return;
       }
+
+      client.data.userId = user.id;
+      client.data.role = user.role;
+      this.userSockets.set(user.id, client.id);
+      this.logger.log(`Admin ${user.id} connected for restore progress tracking`);
     } catch (error) {
-      this.logger.error('Error handling connection:', error);
-      client.disconnect();
+      this.logger.warn(`Restore WebSocket authentication failed: ${error instanceof Error ? error.message : String(error)}`);
+      client.disconnect(true);
     }
   }
 
@@ -100,6 +131,10 @@ export class RestoreProgressGateway implements OnGatewayConnection, OnGatewayDis
   ) {
     try {
       const { sessionId } = data;
+      if (client.data.role !== UserRole.ADMIN || !this.isValidSessionId(sessionId)) {
+        client.emit('session-error', { error: 'Sesión no válida o no autorizada' });
+        return;
+      }
       client.join(sessionId);
       this.activeRestoreSessions.set(sessionId, client.id);
       this.logger.log(`Client joined restore session: ${sessionId}`);
@@ -118,6 +153,7 @@ export class RestoreProgressGateway implements OnGatewayConnection, OnGatewayDis
   ) {
     try {
       const { sessionId } = data;
+      if (client.data.role !== UserRole.ADMIN || !this.isValidSessionId(sessionId)) return;
       client.leave(sessionId);
       this.activeRestoreSessions.delete(sessionId);
       this.logger.log(`Client left restore session: ${sessionId}`);
@@ -214,5 +250,12 @@ export class RestoreProgressGateway implements OnGatewayConnection, OnGatewayDis
     } catch (error) {
       this.logger.error('Error notifying user:', error);
     }
+  }
+
+  private isValidSessionId(sessionId: unknown): sessionId is string {
+    return typeof sessionId === 'string'
+      && sessionId.length >= 8
+      && sessionId.length <= 100
+      && /^[a-zA-Z0-9_-]+$/.test(sessionId);
   }
 }

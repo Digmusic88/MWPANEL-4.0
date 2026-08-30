@@ -37,10 +37,11 @@ export class ClosureMiddleware implements NestMiddleware {
 
       let role: string | undefined;
       try {
-        const decoded = jwt.verify(
-          authHeader.substring(7),
-          process.env.JWT_SECRET || 'your-secret-key',
-        ) as any;
+        const jwtSecret = process.env.JWT_SECRET;
+        if (!jwtSecret) {
+          return next();
+        }
+        const decoded = jwt.verify(authHeader.substring(7), jwtSecret) as any;
         role = decoded?.role;
       } catch {
         return next(); // token inválido: lo gestiona la auth normal

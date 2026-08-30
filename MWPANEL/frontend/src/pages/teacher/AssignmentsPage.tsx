@@ -44,6 +44,7 @@ import { motion } from 'framer-motion';
 import { SimpleAssignmentsList } from '@components/recursos/SimpleAssignmentsList';
 import { useAuth } from '../../hooks/useAuth';
 import SectionInfoBanner from '../../components/common/SectionInfoBanner';
+import { Page, PageHeader } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { TabPane } = Tabs;
@@ -52,41 +53,30 @@ const AssignmentsPage: React.FC = () => {
   const { user } = useAuth();
 
   return (
+    <Page>
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
     >
+      <PageHeader
+        title="Gestión de Asignaciones"
+        subtitle="Administra las asignaciones de recursos educativos para tus estudiantes"
+        icon={<FileTextOutlined />}
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => {
+              // Redirigir a la página de recursos para asignar nuevos recursos
+              window.location.href = '/teacher/resources';
+            }}
+          >
+            Nueva Asignación
+          </Button>
+        }
+      />
       <SectionInfoBanner text="Repartes un material (PDF/enlace) con fecha; el alumno marca completado. Sin nota." />
-      <div className="mb-6">
-        <Row justify="space-between" align="middle">
-          <Col>
-            <Title level={2}>
-              <Space>
-                <FileTextOutlined />
-                Gestión de Asignaciones
-              </Space>
-            </Title>
-            <Text type="secondary">
-              Administra las asignaciones de recursos educativos para tus estudiantes
-            </Text>
-          </Col>
-          <Col>
-            <Space>
-              <Button 
-                type="primary" 
-                icon={<PlusOutlined />}
-                onClick={() => {
-                  // Redirigir a la página de recursos para asignar nuevos recursos
-                  window.location.href = '/teacher/resources';
-                }}
-              >
-                Nueva Asignación
-              </Button>
-            </Space>
-          </Col>
-        </Row>
-      </div>
 
       <Tabs defaultActiveKey="active" className="assignments-tabs">
         <TabPane
@@ -135,6 +125,7 @@ const AssignmentsPage: React.FC = () => {
         </TabPane>
       </Tabs>
     </motion.div>
+    </Page>
   );
 };
 

@@ -60,6 +60,12 @@ describe('closureSections', () => {
     expect(isPathClosed('/teacher/communications', allowed)).toBe(false);
   });
 
+  it('permite el Cuaderno del profesor cuando la sección de notas está abierta', () => {
+    expect(getAllowedMenuKeys(['notas']).has('gradebook')).toBe(true);
+    expect(isPathClosed('/teacher/cuaderno', ['notas'])).toBe(false);
+    expect(isPathClosed('/teacher/cuaderno', ['blog'])).toBe(true);
+  });
+
   it('uncatalogued route is treated as closed (default-deny parity)', () => {
     expect(isPathClosed('/teacher/some-random-page', ['blog'])).toBe(true);
   });

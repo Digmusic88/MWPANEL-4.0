@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Button,
   Space,
   Tag,
@@ -12,7 +11,6 @@ import {
   Alert,
   Row,
   Col,
-  Statistic,
   Popconfirm,
   Typography,
   Descriptions,
@@ -20,7 +18,6 @@ import {
 import {
   CloudDownloadOutlined,
   DeleteOutlined,
-  ExclamationCircleOutlined,
   ReloadOutlined,
   SettingOutlined,
   PlayCircleOutlined,
@@ -29,6 +26,7 @@ import {
 } from '@ant-design/icons';
 import { motion } from 'framer-motion';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
 const { Title, Text } = Typography;
 
@@ -59,7 +57,6 @@ interface TestResults {
 const BackupManagementPage: React.FC = () => {
   const [backupStatus, setBackupStatus] = useState<BackupStatus | null>(null);
   const [loading, setLoading] = useState(false);
-  const [restoreLoading, setRestoreLoading] = useState<string | null>(null);
   const [testLoading, setTestLoading] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<TestResults | null>(null);
   const [testModalVisible, setTestModalVisible] = useState(false);
@@ -114,50 +111,19 @@ const BackupManagementPage: React.FC = () => {
     }
   };
 
-  const restoreBackup = async (filename: string) => {
-    setRestoreLoading(filename);
-    try {
-      const response = await apiClient.post(`/settings/backup/restore/${filename}`);
-      message.success(response.data.message);
-      Modal.info({
-        title: 'Restauración Completada',
-        content: (
-          <div>
-            <p>{response.data.message}</p>
-            <Alert
-              message="Reinicio Requerido"
-              description="Para que los cambios tomen efecto, se recomienda reiniciar el sistema."
-              type="warning"
-              showIcon
-            />
-          </div>
-        ),
-      });
-    } catch (error: any) {
-      console.error('Error restoring backup:', error);
-      if (error?.response?.status === 401) {
-        message.error('Sesión expirada. Por favor, cierre sesión y vuelva a iniciar sesión.');
-      } else {
-        message.error(`Error: ${error?.response?.data?.message || 'Error de conexión al restaurar backup'}`);
-      }
-    } finally {
-      setRestoreLoading(null);
-    }
-  };
-
   const testRestoreBackup = async (filename: string) => {
     setTestLoading(filename);
     try {
       const response = await apiClient.post(`/settings/backup/test-restore/${filename}`);
       setTestResults(response.data.testResults);
       setTestModalVisible(true);
-      message.success('Test de restauración completado');
+      message.success('Comprobación del contenido completada');
     } catch (error: any) {
-      console.error('Error testing backup restore:', error);
+      console.error('Error validating backup:', error);
       if (error?.response?.status === 401) {
         message.error('Sesión expirada. Por favor, cierre sesión y vuelva a iniciar sesión.');
       } else {
-        message.error(`Error: ${error?.response?.data?.message || 'Error de conexión al probar restauración'}`);
+        message.error(`Error: ${error?.response?.data?.message || 'Error de conexión al validar el backup'}`);
       }
     } finally {
       setTestLoading(null);
@@ -224,29 +190,13 @@ const BackupManagementPage: React.FC = () => {
       key: 'actions',
       render: (_: any, record: BackupInfo) => (
         <Space>
-          <Tooltip title="Probar en Sandbox">
+          <Tooltip title="Comprobar contenido del backup">
             <Button
               size="small"
               icon={<PlayCircleOutlined />}
               loading={testLoading === record.filename}
               onClick={() => testRestoreBackup(record.filename)}
             />
-          </Tooltip>
-          <Tooltip title="Restaurar Backup">
-            <Popconfirm
-              title="¿Restaurar este backup?"
-              description="Esta acción sobrescribirá los datos actuales."
-              onConfirm={() => restoreBackup(record.filename)}
-              okText="Restaurar"
-              cancelText="Cancelar"
-            >
-              <Button
-                size="small"
-                type="primary"
-                icon={<CloudDownloadOutlined />}
-                loading={restoreLoading === record.filename}
-              />
-            </Popconfirm>
           </Tooltip>
           <Tooltip title="Eliminar Backup">
             <Popconfirm
@@ -277,56 +227,47 @@ const BackupManagementPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6">
+    <Page>
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
       >
-        <Title level={2}>
-          <SettingOutlined className="mr-2" />
-          Gestión de Backups Locales
-        </Title>
+        <PageHeader title="Gestión de Backups Locales" icon={<SettingOutlined />} />
 
         {backupStatus && (
           <Row gutter={[16, 16]} className="mb-6">
             <Col xs={24} sm={12} md={6}>
-              <Card>
-                <Statistic
-                  title="Total de Backups"
-                  value={backupStatus.totalBackups}
-                  prefix={<CloudDownloadOutlined />}
-                />
-              </Card>
+              <StatCard
+                title="Total de Backups"
+                value={backupStatus.totalBackups}
+                icon={<CloudDownloadOutlined />}
+                tone="green"
+              />
             </Col>
             <Col xs={24} sm={12} md={6}>
-              <Card>
-                <Statistic
-                  title="Tamaño Total"
-                  value={backupStatus.totalSize}
-                  prefix={<SettingOutlined />}
-                />
-              </Card>
+              <StatCard
+                title="Tamaño Total"
+                value={backupStatus.totalSize}
+                icon={<SettingOutlined />}
+                tone="green"
+              />
             </Col>
             <Col xs={24} sm={12} md={6}>
-              <Card>
-                <Statistic
-                  title="Último Backup"
-                  value={backupStatus.lastBackup ? 
-                    new Date(backupStatus.lastBackup).toLocaleDateString('es-ES') : 
-                    'Ninguno'
-                  }
-                />
-              </Card>
+              <StatCard
+                title="Último Backup"
+                value={backupStatus.lastBackup ?
+                  new Date(backupStatus.lastBackup).toLocaleDateString('es-ES') :
+                  'Ninguno'
+                }
+              />
             </Col>
             <Col xs={24} sm={12} md={6}>
-              <Card>
-                <Statistic
-                  title="Estado"
-                  value={backupStatus.isRunning ? 'Ejecutando' : 'Inactivo'}
-                  valueStyle={{ color: backupStatus.isRunning ? '#f5222d' : '#52c41a' }}
-                />
-              </Card>
+              <StatCard
+                title="Estado"
+                value={backupStatus.isRunning ? 'Ejecutando' : 'Inactivo'}
+                tone={backupStatus.isRunning ? 'red' : 'green'}
+              />
             </Col>
           </Row>
         )}
@@ -353,7 +294,7 @@ const BackupManagementPage: React.FC = () => {
               </Button>
               <Popconfirm
                 title="¿Limpiar backups antiguos?"
-                description="Se mantendrán solo los últimos 10 backups."
+                description="Se aplicará la retención configurada para los backups locales."
                 onConfirm={cleanupBackups}
                 okText="Limpiar"
                 cancelText="Cancelar"
@@ -379,14 +320,14 @@ const BackupManagementPage: React.FC = () => {
           )}
 
           <Alert
-            message="Información Importante"
-            description="Los backups se almacenan localmente y se mantienen automáticamente solo los últimos 10. Asegúrese de tener respaldos externos para mayor seguridad."
+            message="Copia local completa"
+            description="Este sistema es complementario a Time Machine. La restauración directa permanece deshabilitada hasta disponer de un flujo transaccional verificado; la comprobación solo valida el contenido del archivo."
             type="warning"
             showIcon
             className="mb-4"
           />
 
-          <Table
+          <DataTable
             columns={columns}
             dataSource={backupStatus?.recentBackups || []}
             rowKey="filename"
@@ -400,7 +341,7 @@ const BackupManagementPage: React.FC = () => {
         </Card>
 
         <Modal
-          title="Resultados del Test de Restauración"
+          title="Resultados de la Comprobación"
           open={testModalVisible}
           onCancel={() => setTestModalVisible(false)}
           footer={[
@@ -467,8 +408,8 @@ const BackupManagementPage: React.FC = () => {
               <Alert
                 message={
                   testResults.integrity && testResults.database
-                    ? "✅ Backup válido para restauración"
-                    : "⚠️ Backup con problemas - revisar antes de restaurar"
+                    ? "Contenido básico del backup válido"
+                    : "El backup presenta problemas de contenido"
                 }
                 type={testResults.integrity && testResults.database ? "success" : "warning"}
                 className="mt-4"
@@ -477,7 +418,7 @@ const BackupManagementPage: React.FC = () => {
           )}
         </Modal>
       </motion.div>
-    </div>
+    </Page>
   );
 };
 

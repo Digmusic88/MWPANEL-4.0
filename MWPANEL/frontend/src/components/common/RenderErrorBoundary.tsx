@@ -74,7 +74,6 @@ class RenderErrorBoundary extends Component<Props, State> {
     };
     
     // For now, just log to console
-    console.log('🚨 Error logged:', errorData);
     
     // Check if this is the {type, count} error
     if (error.message && error.message.includes('Objects are not valid as a React child')) {
@@ -140,7 +139,7 @@ class RenderErrorBoundary extends Component<Props, State> {
             </Button>
           </div>
 
-          {process.env.NODE_ENV === 'development' && errorInfo && (
+          {import.meta.env.DEV && errorInfo && (
             <Collapse>
               <Panel header="Detalles técnicos (Solo desarrollo)" key="1">
                 <div style={{ whiteSpace: 'pre-wrap', fontSize: '12px' }}>

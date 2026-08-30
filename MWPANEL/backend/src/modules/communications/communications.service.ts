@@ -31,19 +31,13 @@ import { CommunicationConfigService } from './services/communication-config.serv
 import { UnreadCounterService } from './services/unread-counter.service';
 import { NotificationsGateway } from './gateways/notifications.gateway';
 import { TeacherAccessService } from '../../common/teacher-access/teacher-access.service';
-import { Resend } from 'resend';
-import { ConfigService } from '@nestjs/config';
 import * as fs from 'fs';
 import { GoogleDriveService } from '../educational-resources/services/google-drive.service';
+import { PUBLIC_PLATFORM_URL } from '../../common/utils/platform-url';
 
 @Injectable()
 export class CommunicationsService {
   private readonly logger = new Logger(CommunicationsService.name);
-
-  // Direct Resend integration (following working pattern from grade-notifications.service.ts)
-  private resend: Resend;
-  private readonly fromEmail = 'no-reply@mundoworld.school';
-  private readonly fromName = 'Mundo World School';
 
   constructor(
     @InjectRepository(Message)
@@ -75,30 +69,16 @@ export class CommunicationsService {
     @InjectRepository(MessageGroupMember)
     private readonly messageGroupMemberRepository: Repository<MessageGroupMember>,
     private readonly emailService: EmailService,
-    private configService: ConfigService,
     private readonly communicationConfigService: CommunicationConfigService,
     private readonly unreadCounterService: UnreadCounterService,
     private readonly notificationsGateway: NotificationsGateway,
     private readonly teacherAccess: TeacherAccessService,
     @Optional() private readonly googleDriveService?: GoogleDriveService,
-  ) {
-    // Initialize Resend directly (following working pattern from grade-notifications.service.ts)
-    const resendApiKey = this.configService.get<string>('RESEND_API_KEY');
-    if (resendApiKey) {
-      this.resend = new Resend(resendApiKey);
-      this.logger.log('✅ Resend initialized for CommunicationsService');
-    } else {
-      this.logger.warn('⚠️ RESEND_API_KEY not found');
-    }
-  }
+  ) {}
 
   // ==================== MESSAGES ====================
 
   async createMessage(senderId: string, createMessageDto: CreateMessageDto): Promise<Message> {
-    // DEBUG: Log incoming DTO to check isDraft value
-    this.logger.log(`🔍 DEBUG createMessage - isDraft value: ${createMessageDto.isDraft}, type: ${typeof createMessageDto.isDraft}`);
-    this.logger.log(`🔍 DEBUG createMessage - Full DTO: ${JSON.stringify(createMessageDto)}`);
-
     const { recipientId, recipientIds, targetGroupId, messageGroupId, relatedStudentId, parentMessageId, ...messageData } = createMessageDto;
 
     // RGPD: estudiantes y familias solo pueden escribir a su lista de contactos
@@ -496,6 +476,7 @@ export class CommunicationsService {
     }
 
     // Filtros por rol del usuario
+    let accessibleGroupIds: string[] = [];
     if (user.role === UserRole.TEACHER) {
       // Para profesores: obtener primero los grupos donde es tutor
       const teacherGroups = await this.classGroupRepository.find({
@@ -504,6 +485,7 @@ export class CommunicationsService {
         relations: ['tutor', 'tutor.user']
       });
       const groupIds = teacherGroups.map(g => g.id);
+      accessibleGroupIds = groupIds;
       
       if (groupIds.length > 0) {
         queryBuilder.andWhere(
@@ -529,6 +511,19 @@ export class CommunicationsService {
       );
     } else if (user.role === UserRole.ADMIN) {
       // Admin puede ver todos los mensajes
+    }
+
+    // Vista de actividad/bandeja de entrada: nunca incluir mensajes enviados por
+    // el propio usuario. Para profesores también incluye mensajes de sus grupos.
+    if (filters?.inboxOnly === true || filters?.inboxOnly === 'true') {
+      if (accessibleGroupIds.length > 0) {
+        queryBuilder.andWhere(
+          '(message.recipientId = :inboxUserId OR (message.targetGroupId IN (:...inboxGroupIds) AND message.senderId != :inboxUserId))',
+          { inboxUserId: userId, inboxGroupIds: accessibleGroupIds },
+        );
+      } else {
+        queryBuilder.andWhere('message.recipientId = :inboxUserId', { inboxUserId: userId });
+      }
     }
 
     // Aplicar filtros adicionales si se proporcionan
@@ -1545,6 +1540,12 @@ export class CommunicationsService {
         return;
       }
 
+      // 🚫 Los ALUMNOS nunca reciben email: su dirección es inventada y gasta cuota.
+      if (recipient.role === UserRole.STUDENT) {
+        this.logger.log(`🚫 Email de mensaje OMITIDO: ${recipient.email} es alumno (email inventado).`);
+        return;
+      }
+
       // Preparar datos para la plantilla
       const senderName = message.sender.profile
         ? `${message.sender.profile.firstName} ${message.sender.profile.lastName}`.trim()
@@ -1587,20 +1588,24 @@ export class CommunicationsService {
         }),
         messageSubject: message.subject || 'Sin asunto',
         messagePreview: messagePreview,
-        platformUrl: 'https://plataforma.mundoworld.school',
+        platformUrl: PUBLIC_PLATFORM_URL,
         schoolName: 'Mundo World School',
       };
 
-      // Enviar email directamente usando Resend (método que funciona 100%)
       const htmlContent = this.generateMessageNotificationHTML(templateData, message);
       const textContent = this.generateMessageNotificationText(templateData, message);
 
-      await this.sendEmailDirectly(
-        recipient.email,
-        `💬 Tienes un nuevo mensaje de ${senderName}`,
+      await this.emailService.sendEmail({
+        to: recipient.email,
+        subject: `💬 Tienes un nuevo mensaje de ${senderName}`,
         htmlContent,
-        textContent
-      );
+        textContent,
+        userId: recipient.id,
+        triggeredBy: message.senderId,
+        triggerEvent: 'message_received',
+        triggerResourceId: message.id,
+        triggerResourceType: 'message',
+      });
 
       this.logger.log(`📧 Email notification sent successfully to ${recipient.email} for message ${message.id}`);
     } catch (error) {
@@ -1609,27 +1614,40 @@ export class CommunicationsService {
   }
 
   private async getGroupUsers(group: ClassGroup): Promise<User[]> {
-    const users: User[] = [];
+    const usersById = new Map<string, User>();
 
     // Agregar tutor
     if (group.tutor && group.tutor.user && group.tutor.user.id) {
       const tutor = await this.userRepository.findOne({
         where: { id: group.tutor.user.id },
       });
-      if (tutor) users.push(tutor);
+      if (tutor) usersById.set(tutor.id, tutor);
     }
 
-    // Agregar familias de los estudiantes
-    for (const student of group.students) {
-      if (student.user) {
-        users.push(student.user);
-        
-        // TODO: Agregar usuarios de la familia del estudiante
-        // Esto requeriría acceso al repositorio de familias
+    const students = group.students || [];
+    for (const student of students) {
+      if (student.user) usersById.set(student.user.id, student.user);
+    }
+
+    const studentIds = students.map((student) => student.id).filter(Boolean);
+    if (studentIds.length > 0) {
+      const familyLinks = await this.familyStudentRepository.find({
+        where: { studentId: In(studentIds) },
+        relations: [
+          'family',
+          'family.primaryContact',
+          'family.secondaryContact',
+        ],
+      });
+      for (const link of familyLinks) {
+        const primary = link.family?.primaryContact;
+        const secondary = link.family?.secondaryContact;
+        if (primary?.isActive) usersById.set(primary.id, primary);
+        if (secondary?.isActive) usersById.set(secondary.id, secondary);
       }
     }
 
-    return users;
+    return [...usersById.values()];
   }
 
   // ==================== STATISTICS ====================
@@ -1673,76 +1691,39 @@ export class CommunicationsService {
   // ==================== AVAILABLE RECIPIENTS ====================
 
   async getAvailableRecipients(userId: string): Promise<any[]> {
-    console.log('🚨🚨🚨 METHOD getAvailableRecipients CALLED!!! 🚨🚨🚨');
-    console.log('🚨🚨🚨 USER ID:', userId, '🚨🚨🚨');
-
     try {
-      console.log(`🔍 MAIN METHOD CALLED: getAvailableRecipients for ${userId}`);
-      console.log(`🔍 MAIN METHOD: Starting execution...`);
       this.logger.debug(`Getting available recipients for user ${userId}`);
-
-      // TEMPORARY TEST: Force family testing with specific family user ID
-      const FAMILY_TEST_USER_ID = '7a741cf7-f0e9-4e48-88fb-2f9c6802fda4'; // adrimatus@gmail.com
-      if (userId === FAMILY_TEST_USER_ID) {
-        console.log('🧪 FORCING FAMILY TEST for adrimatus@gmail.com');
-        return this.getAvailableRecipientsForFamily(userId);
-      }
-
-      // Get current user to determine role - SIMPLIFIED FOR TESTING
-      console.log(`🔍 MAIN: About to query currentUser for ${userId}...`);
       const currentUser = await this.userRepository.findOne({
         where: { id: userId }
-        // Temporarily removed relations to isolate the error
       });
-      console.log(`🔍 MAIN: CurrentUser query successful for ${userId} - role: ${currentUser?.role}`);
 
       if (!currentUser) {
-        this.logger.error(`User ${userId} not found`);
-        return [];
+        throw new NotFoundException('Usuario no encontrado');
       }
 
       this.logger.debug(`User role: ${currentUser.role}`);
-      console.log(`🔍 SWITCH STATEMENT: currentUser.role = "${currentUser.role}"`);
-      console.log(`🔍 SWITCH STATEMENT: UserRole.STUDENT = "${UserRole.STUDENT}"`);
-      console.log(`🔍 SWITCH STATEMENT: Are they equal? ${currentUser.role === UserRole.STUDENT}`);
-      console.log(`🔍 SWITCH STATEMENT: UserRole.FAMILY = "${UserRole.FAMILY}"`);
-      console.log(`🔍 SWITCH STATEMENT: Are they equal? ${currentUser.role === UserRole.FAMILY}`);
 
       switch (currentUser.role) {
         case UserRole.ADMIN:
-          console.log('🔍 SWITCH: Entering ADMIN case');
           return this.getAvailableRecipientsForAdmin();
 
         case UserRole.TEACHER:
-          console.log('🔍 SWITCH: Entering TEACHER case');
-          console.log('🚨🚨🚨 DEBUG: About to call getAvailableRecipientsForTeacher method 🚨🚨🚨');
-          const teacherResult = this.getAvailableRecipientsForTeacher(userId);
-          console.log('🚨🚨🚨 DEBUG: Method call completed, result type:', typeof teacherResult, '🚨🚨🚨');
-          return teacherResult;
+          return this.getAvailableRecipientsForTeacher(userId);
 
         case UserRole.STUDENT:
           return this.getAvailableRecipientsForStudent(userId);
 
         case UserRole.FAMILY:
-          console.log('🔍 SWITCH: Entering FAMILY case');
-          console.log('🔍 SWITCH: About to call getAvailableRecipientsForFamily');
           return this.getAvailableRecipientsForFamily(userId);
 
         default:
-          console.log(`🔍 SWITCH: Entering DEFAULT case with role: ${currentUser.role}`);
           this.logger.warn(`Unknown role ${currentUser.role} for user ${userId}`);
           return [];
       }
     } catch (error) {
       this.logger.error(`Error getting available recipients for user ${userId}:`, error);
-      return [];
+      throw error;
     }
-  }
-
-  // TEMPORARY TESTING METHOD - REMOVE AFTER FIXING FAMILY FILTERING
-  async testFamilyFiltering(familyUserId: string): Promise<any[]> {
-    console.log('🧪 TESTING SERVICE: testFamilyFiltering called for:', familyUserId);
-    return await this.getAvailableRecipientsForFamily(familyUserId);
   }
 
   async getAvailableGroups(userId: string): Promise<any[]> {
@@ -2109,7 +2090,7 @@ export class CommunicationsService {
       return teachers;
     } catch (error) {
       this.logger.error(`Error getting teachers for family ${familyUserId}:`, error);
-      return [];
+      throw error;
     }
   }
 
@@ -2117,11 +2098,9 @@ export class CommunicationsService {
 
 
   private async getAvailableRecipientsForAdmin(): Promise<any[]> {
-    console.log('🔍 ADMIN METHOD CALLED: getAvailableRecipientsForAdmin');
     
     try {
       // Query SQL directa para obtener usuarios y familias con sus hijos
-      console.log('🔍 ADMIN: Ejecutando query SQL directa para familias...');
       
       const usersWithFamilyInfo = await this.userRepository.query(`
         SELECT DISTINCT
@@ -2146,7 +2125,6 @@ export class CommunicationsService {
         ORDER BY u.role, up."firstName"
       `);
 
-      console.log(`🔍 ADMIN: Query exitosa, encontrados ${usersWithFamilyInfo.length} usuarios`);
       
       const recipients = usersWithFamilyInfo.map(user => ({
         id: user.id,
@@ -2167,21 +2145,15 @@ export class CommunicationsService {
       }));
 
       const familiesWithChildren = recipients.filter(r => r.familyInfo);
-      console.log(`🔍 ADMIN: Encontradas ${familiesWithChildren.length} familias con hijos`);
-      console.log(`🔍 ADMIN: Ejemplo:`, familiesWithChildren.slice(0, 2));
       
       return recipients;
       
     } catch (error) {
-      console.log(`❌ ERROR in getAvailableRecipientsForAdmin:`, error.message);
-      console.log(`❌ ERROR STACK:`, error.stack);
-      return [];
+      throw error;
     }
   }
 
   private async getAvailableRecipientsForTeacher(teacherUserId: string): Promise<any[]> {
-    console.log(`🚨🚨🚨 TEACHER METHOD START SIMPLE: getAvailableRecipientsForTeacher for userId ${teacherUserId} 🚨🚨🚨`);
-    console.log(`🚨🚨🚨 TEACHER METHOD: INSIDE METHOD EXECUTING! 🚨🚨🚨`);
     try {
       const recipients = [];
 
@@ -2278,12 +2250,10 @@ export class CommunicationsService {
         }
       });
 
-      console.log(`🚨🚨🚨 TEACHER SIMPLE METHOD: Returning ${recipients.length} total recipients 🚨🚨🚨`);
       return recipients;
     } catch (error) {
-      console.error(`🚨🚨🚨 ERROR in getAvailableRecipientsForTeacher:`, error);
       this.logger.error(`Error getting available recipients for teacher ${teacherUserId}:`, error);
-      return [];
+      throw error;
     }
   }
 
@@ -2376,7 +2346,6 @@ export class CommunicationsService {
       });
 
       // 4. Add tutors from tutoring groups (NEW: BIDIRECTIONAL TUTORING SYSTEM)
-      console.log(`🚨🚨🚨 STUDENT TUTORING GROUPS: Looking for tutoring groups for student ${student.id} 🚨🚨🚨`);
 
       const tutoringGroupTutors = await this.userRepository.query(`
         SELECT DISTINCT
@@ -2396,7 +2365,6 @@ export class CommunicationsService {
           AND u."isActive" = true
       `, [student.id]);
 
-      console.log(`🔍 STUDENT TUTORING GROUPS: Found ${tutoringGroupTutors.length} tutoring group tutors`);
 
       tutoringGroupTutors.forEach(tutor => {
         // Check if tutor doesn't already exist
@@ -2411,9 +2379,7 @@ export class CommunicationsService {
             },
             context: `Tutor/a de tutoría (${tutor.tutoring_group_name})`
           });
-          console.log(`🔍 STUDENT TUTORING GROUPS: Added tutor ${tutor.teacher_firstname} ${tutor.teacher_lastname} from ${tutor.tutoring_group_name}`);
         } else {
-          console.log(`🔍 STUDENT TUTORING GROUPS: Skipped duplicate tutor ${tutor.teacher_firstname} ${tutor.teacher_lastname}`);
         }
       });
 
@@ -2427,13 +2393,11 @@ export class CommunicationsService {
 
     } catch (error) {
       this.logger.error(`Error getting recipients for student ${studentUserId}:`, error);
-      return [];
+      throw error;
     }
   }
 
   private async getAvailableRecipientsForFamily(familyUserId: string): Promise<any[]> {
-    console.log('🚨🚨🚨 FAMILY METHOD CALLED: getAvailableRecipientsForFamily for userId:', familyUserId, '🚨🚨🚨');
-    console.log('🔍 FAMILY METHOD CALLED: getAvailableRecipientsForFamily for userId:', familyUserId);
 
     try {
       const recipients = [];
@@ -2454,10 +2418,8 @@ export class CommunicationsService {
           AND su."isActive" = true
       `, [familyUserId]);
 
-      console.log(`🔍 FAMILY: Encontrados ${familyStudents.length} hijos para la familia`);
 
       if (familyStudents.length === 0) {
-        console.log('🔍 FAMILY: Esta familia no tiene hijos asignados');
         // Solo administradores si no tiene hijos
         const admins = await this.userRepository.query(`
           SELECT u.id, u.email, u.role, up."firstName", up."lastName"
@@ -2500,7 +2462,6 @@ export class CommunicationsService {
           AND tu."isActive" = true
       `, [studentIds]);
 
-      console.log(`🔍 FAMILY: Encontrados ${tutors.length} tutores`);
 
       // 3. Obtener PROFESORES que dan clases a los hijos (asignaciones de materias)
       const subjectTeachers = await this.userRepository.query(`
@@ -2523,7 +2484,6 @@ export class CommunicationsService {
           AND tu."isActive" = true
       `, [studentIds]);
 
-      console.log(`🔍 FAMILY: Encontrados ${subjectTeachers.length} profesores de asignaturas`);
 
       // 4. Obtener ADMINISTRADORES (siempre permitidos)
       const admins = await this.userRepository.query(`
@@ -2534,7 +2494,6 @@ export class CommunicationsService {
         ORDER BY up."firstName"
       `);
 
-      console.log(`🔍 FAMILY: Encontrados ${admins.length} administradores`);
 
       // 5. Agregar tutores con información específica
       tutors.forEach(tutor => {
@@ -2586,15 +2545,13 @@ export class CommunicationsService {
         });
       });
 
-      console.log(`🔍 FAMILY: Total de contactos permitidos: ${recipients.length}`);
-      console.log(`🔍 FAMILY: Tipos: ${recipients.map(r => r.role).join(', ')}`);
 
       return recipients;
 
     } catch (error) {
       console.error('🔍 FAMILY ERROR:', error);
       this.logger.error('Error in getAvailableRecipientsForFamily:', error);
-      return [];
+      throw error;
     }
   }
 
@@ -2649,39 +2606,6 @@ export class CommunicationsService {
     }
   }
   */ // FIN COMENTARIO - Función duplicada
-
-  /**
-   * Envío directo de email usando Resend (método que funciona 100%)
-   * Patrón copiado de grade-notifications.service.ts
-   */
-  private async sendEmailDirectly(
-    recipientEmail: string,
-    subject: string,
-    htmlContent: string,
-    textContent: string,
-  ): Promise<void> {
-    try {
-      this.logger.log(`📧 [DIRECT] Sending email to: ${recipientEmail}`);
-
-      if (!this.resend) {
-        throw new Error('Resend provider not initialized');
-      }
-
-      const result = await this.resend.emails.send({
-        from: `${this.fromName} <${this.fromEmail}>`,
-        to: recipientEmail,
-        subject: subject,
-        html: htmlContent,
-        text: textContent,
-      });
-
-      this.logger.log(`✅ [DIRECT] Email sent successfully to: ${recipientEmail} (ID: ${result.data?.id || 'unknown'})`);
-
-    } catch (error) {
-      this.logger.error(`❌ [DIRECT] Failed to send email to: ${recipientEmail}`, error);
-      throw error;
-    }
-  }
 
   /**
    * Generar contenido HTML para notificación de nuevo mensaje
@@ -3017,25 +2941,25 @@ Para cambiar las notificaciones de correo, accede a tu perfil en la plataforma.
     // Nota: students y class_groups tienen relación ManyToMany a través de class_students
     const query = this.userRepository
       .createQueryBuilder('user')
-      .leftJoin('families', 'family', 'family.primaryContactId = user.id OR family.secondaryContactId = user.id')
-      .leftJoin('family_students', 'fs', 'fs.familyId = family.id')
-      .leftJoin('students', 'student', 'student.id = fs.studentId')
-      .leftJoin('class_students', 'cs', 'cs.studentId = student.id')
-      .leftJoin('class_groups', 'cg', 'cg.id = cs.classId')
-      .leftJoin('user_profiles', 'profile', 'profile.userId = user.id')
+      .leftJoin('families', 'family', 'family."primaryContactId" = user.id OR family."secondaryContactId" = user.id')
+      .leftJoin('family_students', 'fs', 'fs."familyId" = family.id')
+      .leftJoin('students', 'student', 'student.id = fs."studentId"')
+      .leftJoin('class_students', 'cs', 'cs."studentId" = student.id')
+      .leftJoin('class_groups', 'cg', 'cg.id = cs."classId"')
+      .leftJoin('user_profiles', 'profile', 'profile."userId" = user.id')
       .where('cg.id IN (:...classGroupIds)', { classGroupIds })
       .andWhere('user.isActive = :isActive', { isActive: true })
       .select([
         'DISTINCT user.id as id',
         'user.email as email',
         'user.role as role',
-        'profile.firstName as "firstName"',
-        'profile.lastName as "lastName"',
+        'profile."firstName" as "firstName"',
+        'profile."lastName" as "lastName"',
         'profile.phone as phone',
         // Agregamos los nombres de los hijos para contexto adicional
         'string_agg(DISTINCT cg.name, \', \') as "classGroups"'
       ])
-      .groupBy('user.id, user.email, user.role, profile.firstName, profile.lastName, profile.phone');
+      .groupBy('user.id, user.email, user.role, profile."firstName", profile."lastName", profile.phone');
 
     const parents = await query.getRawMany();
 
@@ -3055,127 +2979,24 @@ Para cambiar las notificaciones de correo, accede a tu perfil en la plataforma.
     }));
   }
 
-  // ==================== NOTIFICACIONES EMAIL ====================
-
-  private async sendEmailNotification(message: Message, recipient: User): Promise<void> {
-    if (!this.resend) {
-      this.logger.warn('Resend no está configurado, saltando notificación por email');
-      return;
-    }
-
-    if (!recipient.email) {
-      this.logger.warn(`Usuario ${recipient.id} no tiene email configurado`);
-      return;
-    }
-
-    try {
-      const emailData = {
-        from: `${this.fromName} <${this.fromEmail}>`,
-        to: [recipient.email],
-        subject: `Nuevo mensaje: ${message.subject}`,
-        html: `
-          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-            <div style="background-color: #f8f9fa; padding: 20px; border-radius: 8px;">
-              <h2 style="color: #343a40; margin-bottom: 20px;">
-                📨 Nuevo Mensaje Recibido
-              </h2>
-
-              <div style="background-color: white; padding: 20px; border-radius: 6px; margin-bottom: 20px;">
-                <h3 style="color: #495057; margin-bottom: 10px;">Asunto:</h3>
-                <p style="font-size: 16px; font-weight: bold; color: #212529;">${message.subject}</p>
-
-                <h3 style="color: #495057; margin-bottom: 10px;">De:</h3>
-                <p style="color: #6c757d;">
-                  ${message.sender.profile?.firstName || ''} ${message.sender.profile?.lastName || ''}
-                </p>
-
-                <h3 style="color: #495057; margin-bottom: 10px;">Tipo:</h3>
-                <p style="color: #6c757d;">${this.getMessageTypeLabel(message.type)}</p>
-
-                <h3 style="color: #495057; margin-bottom: 10px;">Prioridad:</h3>
-                <p style="color: ${this.getPriorityColor(message.priority)}; font-weight: bold;">
-                  ${this.getPriorityLabel(message.priority)}
-                </p>
-              </div>
-
-              <div style="background-color: white; padding: 20px; border-radius: 6px; margin-bottom: 20px;">
-                <h3 style="color: #495057; margin-bottom: 15px;">Vista previa del contenido:</h3>
-                <div style="color: #6c757d; line-height: 1.6;">
-                  ${this.truncateContent(message.content, 200)}
-                </div>
-              </div>
-
-              <div style="text-align: center; margin-top: 30px;">
-                <a href="https://plataforma.mundoworld.school/communications"
-                   style="background-color: #007bff; color: white; padding: 12px 30px;
-                          text-decoration: none; border-radius: 6px; font-weight: bold;
-                          display: inline-block;">
-                  Ver Mensaje Completo
-                </a>
-              </div>
-
-              <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #dee2e6;
-                          text-align: center; color: #6c757d; font-size: 14px;">
-                <p>Este es un mensaje automático de MW Panel - Sistema de Gestión Educativa</p>
-                <p>No responda a este correo. Para responder al mensaje, acceda a la plataforma.</p>
-              </div>
-            </div>
-          </div>
-        `,
-      };
-
-      const result = await this.resend.emails.send(emailData);
-      this.logger.log(`Email enviado exitosamente a ${recipient.email}: ${result.data?.id}`);
-
-    } catch (error) {
-      this.logger.error(`Error enviando email a ${recipient.email}: ${error.message}`);
-      // No relanzar el error para no interrumpir el flujo de mensajes
-    }
-  }
-
-  private getMessageTypeLabel(type: string): string {
-    const labels = {
-      'direct': 'Mensaje Directo',
-      'group': 'Mensaje Grupal',
-      'announcement': 'Comunicado Oficial',
-      'notification': 'Notificación',
-      'alert': 'Alerta',
-      'reminder': 'Recordatorio'
-    };
-    return labels[type] || type;
-  }
-
-  private getPriorityLabel(priority: string): string {
-    const labels = {
-      'low': 'Baja',
-      'normal': 'Normal',
-      'high': 'Alta',
-      'urgent': 'Urgente'
-    };
-    return labels[priority] || priority;
-  }
-
-  private getPriorityColor(priority: string): string {
-    const colors = {
-      'low': '#28a745',
-      'normal': '#6c757d',
-      'high': '#fd7e14',
-      'urgent': '#dc3545'
-    };
-    return colors[priority] || '#6c757d';
-  }
-
-  private truncateContent(content: string, maxLength: number): string {
-    if (!content) return '';
-
-    // Remover HTML tags para la vista previa
-    const textContent = content.replace(/<[^>]*>/g, '');
-
-    if (textContent.length <= maxLength) {
-      return textContent;
-    }
-
-    return textContent.substring(0, maxLength) + '...';
+  async getParentsByStudents(studentIds: string[]): Promise<any[]> {
+    if (!studentIds?.length) return [];
+    const parents = await this.userRepository
+      .createQueryBuilder('user')
+      .leftJoin('families', 'family', 'family."primaryContactId" = user.id OR family."secondaryContactId" = user.id')
+      .leftJoin('family_students', 'fs', 'fs."familyId" = family.id')
+      .leftJoin('user_profiles', 'profile', 'profile."userId" = user.id')
+      .where('fs."studentId" IN (:...studentIds)', { studentIds })
+      .andWhere('user.isActive = true')
+      .select([
+        'DISTINCT user.id as id', 'user.email as email', 'user.role as role',
+        'profile."firstName" as "firstName"', 'profile."lastName" as "lastName"',
+      ])
+      .getRawMany();
+    return parents.map(parent => ({
+      ...parent,
+      displayName: [parent.firstName, parent.lastName].filter(Boolean).join(' ') || parent.email,
+    }));
   }
 
   // ==================== ARCHIVOS ADJUNTOS ====================

@@ -13,7 +13,7 @@ import { CurricularAdaptationService } from '../../dua/services/curricular-adapt
 
 export type ThreeState = 'NOT_ACHIEVED' | 'IN_PROGRESS' | 'ACHIEVED';
 export interface TrimStates { T1: ThreeState | null; T2: ThreeState | null; T3: ThreeState | null }
-export interface LomloeSaber { basicKnowledgeId: string; code: string; name: string; states: TrimStates }
+export interface LomloeSaber { basicKnowledgeId: string; code: string; name: string; description?: string; states: TrimStates }
 export interface LomloeCriterion { criterionId: string; code: string; name: string; specificCompetencyCode?: string; states: TrimStates; saberes: LomloeSaber[] }
 export interface LomloeSubject { subjectName: string; subjectAssignmentId: string; adaptation?: { type: string }; criteria: LomloeCriterion[] }
 export interface LomloeProgress { subjects: LomloeSubject[] }
@@ -144,7 +144,7 @@ export class LomloeProgressService {
       const saberes: LomloeSaber[] = (saberIdsByCrit.get(cid) || [])
         .map((kid) => {
           const km: any = bkMeta.get(kid);
-          return { basicKnowledgeId: kid, code: km?.code || '', name: km?.title || km?.description || '', states: saberStates.get(kid) || emptyTrim() };
+          return { basicKnowledgeId: kid, code: km?.code || '', name: km?.title || '', description: km?.description || '', states: saberStates.get(kid) || emptyTrim() };
         })
         .sort((a, b) => (a.code || '').localeCompare(b.code || '', 'es'));
       const crit: LomloeCriterion = {

@@ -1,18 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { Spin } from 'antd';
+import { PictureOutlined } from '@ant-design/icons';
 import apiClient from '../../services/apiClient';
+import {
+  isCancelledMediaRequest,
+  useDeferredMediaLoad,
+  visuallyHiddenStyle,
+} from './useDeferredMediaLoad';
 
 interface ImageWithAuthProps {
   attachmentId: string;
   alt: string;
   className?: string;
   style?: React.CSSProperties;
-  onClick?: (e: React.MouseEvent) => void;
+  onClick?: () => void;
 }
 
+type PreviewStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 /**
- * Componente para cargar imágenes que requieren autenticación JWT.
- * Usa fetch con el token para obtener la imagen y la convierte a blob URL.
+ * Loads an authenticated image only once its preview enters the viewport.
+ * Pending requests are aborted and generated object URLs are always released.
  */
 const ImageWithAuth: React.FC<ImageWithAuthProps> = ({
   attachmentId,
@@ -21,88 +29,121 @@ const ImageWithAuth: React.FC<ImageWithAuthProps> = ({
   style,
   onClick,
 }) => {
+  const { targetRef, shouldLoad } = useDeferredMediaLoad<HTMLElement>();
   const [imageSrc, setImageSrc] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [status, setStatus] = useState<PreviewStatus>('idle');
 
   useEffect(() => {
+    if (!shouldLoad) return;
+
+    const controller = new AbortController();
     let objectUrl: string | null = null;
+    let disposed = false;
 
     const loadImage = async () => {
+      setImageSrc(null);
+      setStatus('loading');
       try {
-        setLoading(true);
-        setError(false);
-
-        // Usar apiClient que ya incluye el token JWT en los headers
         const response = await apiClient.get(
           `/communications/attachments/${attachmentId}/view`,
-          {
-            responseType: 'blob',
-          }
+          { responseType: 'blob', signal: controller.signal }
         );
+        if (disposed) return;
 
-        // Crear un blob URL para la imagen
-        objectUrl = URL.createObjectURL(response.data);
+        objectUrl = URL.createObjectURL(response.data as Blob);
         setImageSrc(objectUrl);
-      } catch (err) {
-        console.error('Error loading image:', err);
-        setError(true);
-      } finally {
-        setLoading(false);
+        setStatus('ready');
+      } catch (error) {
+        if (!disposed && !isCancelledMediaRequest(error, controller.signal)) {
+          console.error('Error loading image preview:', error);
+          setStatus('error');
+        }
       }
     };
 
-    loadImage();
-
-    // Cleanup: liberar el blob URL cuando el componente se desmonte
+    void loadImage();
     return () => {
+      disposed = true;
+      controller.abort();
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
       }
     };
-  }, [attachmentId]);
+  }, [attachmentId, shouldLoad]);
 
-  if (loading) {
-    return (
+  const content =
+    status === 'ready' && imageSrc ? (
+      <img src={imageSrc} alt={alt} className={className} style={style} />
+    ) : (
       <div
-        className="flex items-center justify-center"
+        className='flex items-center justify-center'
+        aria-hidden='true'
         style={{
           minHeight: '100px',
-          backgroundColor: '#f0f0f0',
+          backgroundColor: '#f3f4f6',
           borderRadius: '8px',
+          color: '#4b5563',
           ...style,
         }}
       >
-        <Spin />
+        {status === 'loading' ? (
+          <Spin />
+        ) : status === 'error' ? (
+          <div className='flex flex-col items-center justify-center gap-1'>
+            <PictureOutlined style={{ fontSize: 28 }} />
+            <span
+              style={{ fontSize: 12, padding: '0 12px', textAlign: 'center' }}
+            >
+              Vista previa no disponible
+            </span>
+          </div>
+        ) : (
+          <PictureOutlined style={{ fontSize: 28 }} />
+        )}
       </div>
     );
-  }
 
-  if (error || !imageSrc) {
+  const commonStyle: React.CSSProperties = {
+    display: 'block',
+    minHeight: status === 'ready' ? undefined : '100px',
+    maxWidth: '100%',
+  };
+  const statusMessage =
+    status === 'error' ? (
+      <span role='status' style={visuallyHiddenStyle}>
+        No se pudo cargar la vista previa de {alt}. El archivo se puede abrir
+        igualmente.
+      </span>
+    ) : null;
+
+  if (onClick) {
     return (
-      <div
-        className="flex items-center justify-center"
+      <button
+        ref={targetRef as React.RefObject<HTMLButtonElement>}
+        type='button'
+        onClick={onClick}
+        aria-label={`Abrir imagen ${alt}`}
         style={{
-          minHeight: '100px',
-          backgroundColor: '#f5f5f5',
-          borderRadius: '8px',
-          color: '#999',
-          ...style,
+          ...commonStyle,
+          padding: 0,
+          border: 0,
+          background: 'transparent',
+          cursor: 'pointer',
+          textAlign: 'left',
         }}
       >
-        Error al cargar la imagen
-      </div>
+        {content}
+        {statusMessage}
+      </button>
     );
   }
 
   return (
-    <img
-      src={imageSrc}
-      alt={alt}
-      className={className}
-      style={style}
-      onClick={onClick}
-    />
+    <div ref={targetRef as React.RefObject<HTMLDivElement>} style={commonStyle}>
+      {content}
+      {statusMessage}
+    </div>
   );
 };
 

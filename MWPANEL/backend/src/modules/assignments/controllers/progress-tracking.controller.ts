@@ -36,7 +36,12 @@ import {
   UsePipes,
   Logger,
   HttpCode,
+  ForbiddenException,
+  NotFoundException,
+  NotImplementedException,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import {
   ApiTags,
   ApiOperation,
@@ -57,6 +62,12 @@ import {
   RecordActivityDto, 
   MarkCompletionDto 
 } from '../services/progress-tracking.service';
+import { TeacherAccessService } from '../../../common/teacher-access/teacher-access.service';
+import { FamilyAccessService } from '../../../common/family-access/family-access.service';
+import { Student } from '../../students/entities/student.entity';
+import { ClassGroup } from '../../students/entities/class-group.entity';
+import { IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import { Type } from 'class-transformer';
 
 /**
  * Interface para request autenticado
@@ -78,12 +89,54 @@ export class BatchActivityDto {
 }
 
 export class ProgressMetricsQueryDto {
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
   userIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
   campaignIds?: string[];
+
+  @IsOptional()
+  @IsDateString()
   startDate?: string;
+
+  @IsOptional()
+  @IsDateString()
   endDate?: string;
+
+  @IsOptional()
+  @IsBoolean()
   includeDetailedMetrics?: boolean;
+
+  @IsOptional()
+  @IsIn(['day', 'week', 'month'])
   groupBy?: 'day' | 'week' | 'month';
+}
+
+export class RecentActivitiesQueryDto {
+  @IsOptional()
+  @IsUUID('4')
+  userId?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  campaignId?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit = 10;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset = 0;
 }
 
 export class AlertConfigDto {
@@ -110,6 +163,12 @@ export class ProgressTrackingController {
 
   constructor(
     private readonly progressService: ProgressTrackingService,
+    private readonly teacherAccess: TeacherAccessService,
+    private readonly familyAccess: FamilyAccessService,
+    @InjectRepository(Student)
+    private readonly studentRepository: Repository<Student>,
+    @InjectRepository(ClassGroup)
+    private readonly classGroupRepository: Repository<ClassGroup>,
   ) {}
 
   // === ENDPOINTS DE TRACKING DE ACTIVIDAD ===
@@ -308,9 +367,7 @@ export class ProgressTrackingController {
           type: 'object',
           properties: {
             progressId: { type: 'string' },
-            campaignCompleted: { type: 'boolean', description: 'Si la campaña completa fue terminada' },
-            achievements: { type: 'array', description: 'Logros desbloqueados' },
-            nextRecommendations: { type: 'array', description: 'Próximas recomendaciones' }
+            campaignCompleted: { type: 'boolean', description: 'Si la campaña completa fue terminada' }
           }
         }
       }
@@ -333,8 +390,6 @@ export class ProgressTrackingController {
       data: {
         progressId: result.id,
         campaignCompleted: result.isCompleted,
-        achievements: [], // TODO: Implementar sistema de logros
-        nextRecommendations: [], // TODO: Implementar recomendaciones
       },
     };
   }
@@ -393,13 +448,33 @@ export class ProgressTrackingController {
     
     this.logger.log(`Getting progress dashboard for user: ${targetUserId}`);
 
-    // TODO: Validar permisos de acceso a datos de otro usuario
+    await this.assertDashboardAccess(req, targetUserId);
     const result = await this.progressService.getStudentProgressDashboard(targetUserId);
 
     return {
       success: true,
       data: result,
     };
+  }
+
+  private async assertDashboardAccess(req: AuthenticatedRequest, targetUserId: string): Promise<void> {
+    if (req.user.role === UserRole.ADMIN || targetUserId === req.user.userId) return;
+    if (req.user.role === UserRole.STUDENT) {
+      throw new ForbiddenException('Solo puedes consultar tu propio progreso');
+    }
+
+    const student = await this.studentRepository.findOne({
+      where: { user: { id: targetUserId } },
+      relations: ['user'],
+    });
+    if (!student) throw new NotFoundException('Alumno no encontrado');
+
+    const allowed = req.user.role === UserRole.TEACHER
+      ? await this.teacherAccess.canTeacherAccessStudent(req.user.userId, student.id)
+      : req.user.role === UserRole.FAMILY
+        ? await this.familyAccess.canFamilyAccessStudent(req.user.userId, student.id)
+        : false;
+    if (!allowed) throw new ForbiddenException('No tienes acceso al progreso de este alumno');
   }
 
   /**
@@ -433,23 +508,81 @@ export class ProgressTrackingController {
   ) {
     this.logger.log(`Getting class progress dashboard: ${classId} for user: ${req.user.userId}`);
 
-    // TODO: Implementar dashboard de clase
+    if (req.user.role !== UserRole.ADMIN
+      && !(await this.teacherAccess.canTeacherAccessClassGroup(req.user.userId, classId))) {
+      throw new ForbiddenException('No tienes acceso al progreso de esta clase');
+    }
+    const classGroup = await this.classGroupRepository.findOne({
+      where: { id: classId },
+      relations: ['students', 'students.user', 'students.user.profile'],
+    });
+    if (!classGroup) throw new NotFoundException('Clase no encontrada');
+
+    const studentDashboards = await Promise.all((classGroup.students || [])
+      .filter((student) => student.user?.id)
+      .map(async (student) => ({
+        student,
+        dashboard: await this.progressService.getStudentProgressDashboard(student.user.id),
+      })));
+    const students = studentDashboards.map(({ student, dashboard }) => {
+      const campaigns = campaignId
+        ? dashboard.activeCampaigns.filter((campaign) => campaign.campaignId === campaignId)
+        : dashboard.activeCampaigns;
+      const averageCompletion = campaigns.length
+        ? campaigns.reduce((sum, campaign) => sum + campaign.progressPercentage, 0) / campaigns.length
+        : 0;
+      return {
+        id: student.id,
+        userId: student.user.id,
+        name: [student.user.profile?.firstName, student.user.profile?.lastName].filter(Boolean).join(' ') || student.user.email,
+        averageCompletion: Number(averageCompletion.toFixed(2)),
+        activeCampaigns: campaigns.length,
+        completedCampaigns: dashboard.overallStats.totalCampaignsCompleted,
+        totalTimeSpent: dashboard.overallStats.totalTimeSpent,
+      };
+    });
+    const averageCompletion = students.length
+      ? Number((students.reduce((sum, student) => sum + student.averageCompletion, 0) / students.length).toFixed(2))
+      : 0;
     const result = {
-      classInfo: { id: classId, name: 'Clase Ejemplo' },
-      students: [],
+      classInfo: { id: classId, name: classGroup.name },
+      students,
       aggregatedMetrics: {
-        totalStudents: 0,
-        averageCompletion: 0,
-        averageEngagement: 0,
-        strugglingStudents: [],
-        topPerformers: [],
+        totalStudents: students.length,
+        averageCompletion,
+        averageEngagement: null,
+        strugglingStudents: students.filter((student) => student.activeCampaigns > 0 && student.averageCompletion < 50),
+        topPerformers: [...students].sort((a, b) => b.averageCompletion - a.averageCompletion).slice(0, 5),
       },
-      campaignProgress: [],
+      campaignProgress: studentDashboards.flatMap(({ dashboard }) => dashboard.activeCampaigns)
+        .filter((campaign) => !campaignId || campaign.campaignId === campaignId),
     };
 
     return {
       success: true,
       data: result,
+    };
+  }
+
+  @Get('activities/recent')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Obtener actualizaciones recientes de progreso accesibles' })
+  async getRecentActivities(
+    @Query() query: RecentActivitiesQueryDto,
+    @Request() req: AuthenticatedRequest,
+  ) {
+    return {
+      success: true,
+      data: await this.progressService.getRecentActivities(
+        req.user.userId,
+        req.user.role === UserRole.ADMIN,
+        {
+          userId: query.userId,
+          campaignId: query.campaignId,
+          limit: query.limit,
+          offset: query.offset,
+        },
+      ),
     };
   }
 
@@ -474,24 +607,17 @@ export class ProgressTrackingController {
   ) {
     this.logger.log(`Getting progress metrics for user: ${req.user.userId}`);
 
-    // TODO: Implementar métricas agregadas
-    const result = {
-      timeRange: {
-        start: query.startDate || new Date().toISOString(),
-        end: query.endDate || new Date().toISOString(),
-        groupBy: query.groupBy || 'day',
+    const result = await this.progressService.getAggregateProgressMetrics(
+      req.user.userId,
+      req.user.role === UserRole.ADMIN,
+      {
+        userIds: query.userIds,
+        campaignIds: query.campaignIds,
+        startDate: query.startDate ? new Date(query.startDate) : undefined,
+        endDate: query.endDate ? new Date(query.endDate) : undefined,
+        groupBy: query.groupBy,
       },
-      aggregatedMetrics: {
-        totalActivities: 0,
-        averageCompletionRate: 0,
-        averageEngagementScore: 0,
-        totalTimeSpent: 0,
-        uniqueParticipants: 0,
-      },
-      timeSeriesData: [],
-      campaignBreakdown: [],
-      resourceEffectiveness: [],
-    };
+    );
 
     return {
       success: true,
@@ -525,30 +651,48 @@ export class ProgressTrackingController {
   ) {
     this.logger.log(`Getting engagement analytics for user: ${req.user.userId}, timeframe: ${timeframe}`);
 
-    // TODO: Implementar análisis de engagement
+    const durationDays = { day: 1, week: 7, month: 30, quarter: 90 }[timeframe];
+    const endDate = new Date();
+    const startDate = new Date(endDate.getTime() - durationDays * 86_400_000);
+    const metrics = await this.progressService.getAggregateProgressMetrics(
+      req.user.userId,
+      req.user.role === UserRole.ADMIN,
+      { startDate, endDate, groupBy: timeframe === 'quarter' || timeframe === 'month' ? 'month' : timeframe },
+    );
+    const aggregate = metrics.aggregatedMetrics;
+    const periods = metrics.timeSeriesData;
+    let engagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA' = 'INSUFFICIENT_DATA';
+    if (periods.length >= 2) {
+      const delta = periods[periods.length - 1].averageEngagement - periods[0].averageEngagement;
+      engagementTrend = delta > 2 ? 'IMPROVING' : delta < -2 ? 'DECLINING' : 'STABLE';
+    }
     const result = {
       overview: {
-        averageEngagement: 0,
-        engagementTrend: 'STABLE' as const,
-        activeUsers: 0,
-        sessionsPerUser: 0,
+        averageEngagement: aggregate.averageEngagementScore,
+        engagementTrend,
+        activeUsers: aggregate.uniqueParticipants,
+        sessionsPerUser: aggregate.uniqueParticipants > 0
+          ? Number((aggregate.totalActivities / aggregate.uniqueParticipants).toFixed(2))
+          : 0,
       },
       engagementPatterns: {
-        peakHours: [],
-        peakDays: [],
-        averageSessionDuration: 0,
-        bounceRate: 0,
+        peakHours: metrics.activityPatterns.peakHours,
+        peakDays: metrics.activityPatterns.peakDays,
+        averageSessionDuration: aggregate.uniqueParticipants > 0
+          ? Number((aggregate.totalTimeSpent / aggregate.uniqueParticipants).toFixed(2))
+          : 0,
+        bounceRate: null,
       },
       contentAnalysis: {
-        mostEngagingResources: [],
-        leastEngagingResources: [],
-        resourceTypeEngagement: [],
+        mostEngagingResources: [...metrics.resourceEffectiveness]
+          .sort((a, b) => b.engagementScore - a.engagementScore)
+          .slice(0, 5),
+        leastEngagingResources: [...metrics.resourceEffectiveness]
+          .sort((a, b) => a.engagementScore - b.engagementScore)
+          .slice(0, 5),
+        resourceTypeEngagement: metrics.resourceTypeEngagement,
       },
-      userSegmentation: {
-        highEngagement: { count: 0, percentage: 0 },
-        mediumEngagement: { count: 0, percentage: 0 },
-        lowEngagement: { count: 0, percentage: 0 },
-      },
+      userSegmentation: metrics.userSegmentation,
     };
 
     return {
@@ -650,18 +794,9 @@ export class ProgressTrackingController {
   ) {
     this.logger.log(`Configuring alert: ${alertConfig.alertType} for user ${alertConfig.userId} by ${req.user.userId}`);
 
-    // TODO: Implementar sistema de alertas
-    const result = {
-      alertId: 'generated-alert-id',
-      status: 'active',
-      nextCheck: new Date(Date.now() + 3600000), // 1 hora
-    };
-
-    return {
-      success: true,
-      message: 'Alerta configurada exitosamente',
-      data: result,
-    };
+    throw new NotImplementedException(
+      'Las alertas de progreso todavía no disponen de almacenamiento persistente',
+    );
   }
 
   /**
@@ -689,16 +824,8 @@ export class ProgressTrackingController {
   ) {
     this.logger.log(`Getting active alerts for user: ${req.user.userId}`);
 
-    // TODO: Implementar listado de alertas
-    const result = {
-      alerts: [],
-      totalActive: 0,
-      triggeredToday: 0,
-    };
-
-    return {
-      success: true,
-      data: result,
-    };
+    throw new NotImplementedException(
+      'Las alertas de progreso todavía no disponen de almacenamiento persistente',
+    );
   }
 }

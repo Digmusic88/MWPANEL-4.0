@@ -19,11 +19,14 @@ import { FamiliesService } from './families.service';
 import { CreateFamilyDto } from './dto/create-family.dto';
 import { UpdateFamilyDto } from './dto/update-family.dto';
 import { BulkResendCredentialsDto } from './dto/bulk-resend-credentials.dto';
+import { UpdateFamilySettingsDto } from './dto/update-family-settings.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
 import { CredentialsPDFService } from '../users/services/credentials-pdf.service';
+import { FamilySettingsService } from './services/family-settings.service';
+import { FamilyNotificationPreferencesService } from './services/family-notification-preferences.service';
 
 @ApiTags('Familias')
 @Controller('families')
@@ -32,6 +35,11 @@ export class FamiliesController {
   constructor(
     private readonly familiesService: FamiliesService,
     private readonly credentialsPDFService: CredentialsPDFService,
+    private readonly familySettingsService: FamilySettingsService,
+    // Reused only for its existing getFamilyIdFromUserId() resolution, so
+    // family_settings resolves familyId the exact same way as
+    // family_notification_preferences (families.primaryContact/secondaryContact).
+    private readonly familyNotificationPreferencesService: FamilyNotificationPreferencesService,
   ) {}
 
   @Post()
@@ -79,7 +87,23 @@ export class FamiliesController {
     return this.familiesService.getMyChildren(userId);
   }
 
+  @Get('me/settings')
+  @Roles(UserRole.FAMILY)
+  @ApiOperation({ summary: 'Obtener las preferencias/configuración de la familia logueada' })
+  @ApiResponse({ status: 200, description: 'Preferencias de la familia (con valores por defecto si no ha guardado ninguna)' })
+  async getMySettings(@Request() req: any) {
+    const familyId = await this.familyNotificationPreferencesService.getFamilyIdFromUserId(req.user.userId);
+    return this.familySettingsService.getSettings(familyId);
+  }
 
+  @Patch('me/settings')
+  @Roles(UserRole.FAMILY)
+  @ApiOperation({ summary: 'Actualizar (merge parcial) las preferencias/configuración de la familia logueada' })
+  @ApiResponse({ status: 200, description: 'Preferencias de la familia actualizadas' })
+  async updateMySettings(@Request() req: any, @Body() updateFamilySettingsDto: UpdateFamilySettingsDto) {
+    const familyId = await this.familyNotificationPreferencesService.getFamilyIdFromUserId(req.user.userId);
+    return this.familySettingsService.updateSettings(familyId, updateFamilySettingsDto);
+  }
 
   @Post(':id/resend-credentials/:contactType')
   @Roles(UserRole.ADMIN)

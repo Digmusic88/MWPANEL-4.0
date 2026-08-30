@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { CriterionAssessment, CriterionScaleType } from '../entities/criterion-assessment.entity';
 import { CriterionBasicKnowledge, CriterionKnowledgeStatus } from '../../criterion-knowledge/entities/criterion-basic-knowledge.entity';
-import { combineCriterionStateValue, decideCriterionWrite, STATE_TO_VALUE } from './saber-rollup.util';
+import { decideCriterionWrite, numericToStateValue, proportionalMean } from './saber-rollup.util';
 import { WorkBasicKnowledgeAssessmentService } from './work-basic-knowledge-assessment.service';
 import { CriterionDerivationService } from './criterion-derivation.service';
 import { ApplicableCriteriaService } from './applicable-criteria.service';
@@ -35,14 +35,20 @@ export class CriterionRollupService {
     return out;
   }
 
-  /** Recalcula el criterio combinando saberes (BKA) + notas de trabajos (gatherScores). */
+  /**
+   * Recalcula el criterio combinando saberes (BKA) + notas de trabajos (gatherScores).
+   * Q7 (proporcional): en vez de colapsar todo a estado 0/1/2 y volver a expandir a 0/50/100,
+   * se promedian directamente los valores YA en escala 0–100: el numericScore real de banda de
+   * los saberes (o su equivalente 0/50/100 si no tienen numericScore) junto con las notas % de
+   * trabajos ligados directo al criterio (gatherScores, que ya vienen en 0–100).
+   */
   async rollupForStudentCriteria(
     studentId: string, subjectAssignmentId: string, criterionIds: string[],
     evaluationPeriodId: string, teacherId: string,
   ): Promise<number> {
     if (!criterionIds || criterionIds.length === 0) return 0;
     const saberIdsByCriterion = await this.confirmedSaberIdsByCriterion(criterionIds);
-    const saberStates = await this.wbkaSvc.saberStateValuesForCriteria(studentId, saberIdsByCriterion, evaluationPeriodId);
+    const saberScores = await this.wbkaSvc.saberNumericScoresForCriteria(studentId, saberIdsByCriterion, evaluationPeriodId);
 
     const existing = await this.caRepo.find({
       where: { studentId, evaluationCriterionId: In(criterionIds), evaluationPeriodId },
@@ -53,15 +59,18 @@ export class CriterionRollupService {
     let deletes = 0;
     for (const criterionId of criterionIds) {
       const numericScores = await this.derivation.gatherScores(studentId, subjectAssignmentId, criterionId);
-      const saberVals = saberStates.get(criterionId) || [];
-      const state = combineCriterionStateValue(saberVals, numericScores);
+      const saberVals = saberScores.get(criterionId) || [];
+      const normalized = proportionalMean([...saberVals, ...numericScores]);
       const ex = existingByCrit.get(criterionId);
 
-      // Reusa la matriz de precedencia: si hay estado combinado lo tratamos como "states" no vacío.
+      // Reusa la matriz de precedencia: si hay score combinado lo tratamos como "states" no vacío
+      // (un único valor de estado derivado del score, para decidir skip/delete/upsert); el score
+      // proporcional real se pasa aparte en `numericScore` para no perder precisión.
       const decision = decideCriterionWrite({
         existingExists: !!ex,
         existingSource: ex ? ex.source : null,
-        states: state === null ? [] : [STATE_TO_VALUE[state]],
+        states: normalized === null ? [] : [numericToStateValue(normalized)],
+        numericScore: normalized,
       });
       if (decision.action === 'skip') continue;
       // Un delete significa que el criterio YA NO tiene valor derivado: no cuenta como "derivado"

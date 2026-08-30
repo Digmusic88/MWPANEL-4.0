@@ -8,7 +8,7 @@ import * as jwt from 'jsonwebtoken';
 function makeReq(path: string, role?: string, method = 'GET') {
   const headers: any = {};
   if (role) {
-    const token = jwt.sign({ role }, process.env.JWT_SECRET || 'your-secret-key');
+    const token = jwt.sign({ role }, process.env.JWT_SECRET!);
     headers.authorization = `Bearer ${token}`;
   }
   // originalUrl mirrors path so tests exercise the canonical field the middleware reads.
@@ -21,6 +21,7 @@ describe('ClosureMiddleware (read-open / write-freeze)', () => {
   let next: jest.Mock;
 
   beforeEach(() => {
+    process.env.JWT_SECRET = 'closure-test-secret';
     next = jest.fn();
     closure = {
       isEnabled: jest.fn(async () => true),
@@ -28,6 +29,10 @@ describe('ClosureMiddleware (read-open / write-freeze)', () => {
       getMessage: jest.fn(async () => 'Cierre'),
     };
     mw = new ClosureMiddleware(closure as unknown as ClosureService);
+  });
+
+  afterEach(() => {
+    delete process.env.JWT_SECRET;
   });
 
   it('passes everything when closure is disabled', async () => {
@@ -76,5 +81,16 @@ describe('ClosureMiddleware (read-open / write-freeze)', () => {
   it('does not interfere when there is no/invalid token', async () => {
     await mw.use(makeReq('/api/tasks', undefined, 'POST'), {} as any, next);
     expect(next).toHaveBeenCalled();
+  });
+
+  it('never trusts the former public fallback when JWT_SECRET is absent', async () => {
+    delete process.env.JWT_SECRET;
+    const token = jwt.sign({ role: 'student' }, 'your-secret-key');
+    const req = makeReq('/api/tasks', undefined, 'POST');
+    req.headers.authorization = `Bearer ${token}`;
+
+    await mw.use(req, {} as any, next);
+    expect(next).toHaveBeenCalled();
+    expect(closure.getAllowedSections).not.toHaveBeenCalled();
   });
 });

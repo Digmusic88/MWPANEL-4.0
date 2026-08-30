@@ -14,7 +14,6 @@ import {
   Progress,
   Row,
   Col,
-  Statistic,
   Drawer,
   Avatar,
   Divider,
@@ -67,6 +66,7 @@ import AcademicYearSelector from '../../components/common/AcademicYearSelector';
 import AttachNotesModal from '../../components/tasks/AttachNotesModal';
 import tasksApi from '../../services/tasksApi';
 import { useResponsive } from '../../hooks/useResponsive';
+import { Page, PageHeader, StatCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -196,38 +196,25 @@ const StudentTasksPage: React.FC = () => {
       // Calcular el promedio real de TODAS las tareas regulares calificadas (todas las asignaturas)
       let averageGrade = 0;
       
-      console.log('🔍 DEBUG PROMEDIO TasksPage:');
-      console.log('Total regular tasks:', regularTasks.length);
-      console.log('Graded tasks:', gradedTasks.length);
-      
       if (gradedTasks.length > 0) {
         let totalGradeSum = 0;
         let validGradesCount = 0;
         
-        gradedTasks.forEach((task: any, index: number) => {
+        gradedTasks.forEach((task: any) => {
           const submission = task.submissions?.[0];
           const finalGrade = submission?.finalGrade;
           const maxPoints = task.maxPoints || 100;
-          const subjectName = task.subjectAssignment?.subject?.name || 'Unknown';
-          
           if (finalGrade !== null && finalGrade !== undefined && !isNaN(finalGrade)) {
             // Convertir a porcentaje para normalizar diferentes escalas
             const percentage = maxPoints > 0 ? (finalGrade / maxPoints) * 100 : 0;
             totalGradeSum += percentage;
             validGradesCount++;
-            
-            console.log(`Task ${index + 1} (${subjectName}): ${finalGrade}/${maxPoints} = ${percentage.toFixed(1)}%`);
-          } else {
-            console.log(`Task ${index + 1} (${subjectName}): Sin calificación válida`);
           }
         });
         
         if (validGradesCount > 0) {
           averageGrade = totalGradeSum / validGradesCount;
-          console.log(`Promedio final: ${totalGradeSum.toFixed(1)} / ${validGradesCount} = ${averageGrade.toFixed(1)}%`);
         }
-      } else {
-        console.log('No hay tareas calificadas');
       }
       
       const regularTaskStats = {
@@ -427,27 +414,12 @@ const StudentTasksPage: React.FC = () => {
 
   const fetchRubricDetails = async (submissionId: string) => {
     try {
-      console.log('🔍 [DEBUG] Fetching rubric details for submission:', submissionId);
       setLoadingRubricDetails(true);
       const response = await apiClient.get(`/tasks/submissions/${submissionId}/rubric-details`);
-      console.log('✅ [DEBUG] Rubric details response:', response.data);
-      
-      // Check specifically for cell content
-      if (response.data.evaluationDetails) {
-        response.data.evaluationDetails.forEach((detail: any, index: number) => {
-          console.log(`[DEBUG] Criterion ${index + 1}: ${detail.criterion.name}`);
-          console.log(`[DEBUG] Level: ${detail.selectedLevel?.name}`);
-          console.log(`[DEBUG] Cell Content: "${detail.selectedLevel?.cellContent}"`);
-          if (detail.selectedLevel?.cellContent === 'No se entiende lo que comunica o no participa') {
-            console.log('🎯 [DEBUG] ✅ FOUND TARGET CONTENT in frontend!');
-          }
-        });
-      }
-      
       setRubricDetails(response.data);
       setRubricDetailsVisible(true);
     } catch (error: any) {
-      console.error('❌ [DEBUG] Error fetching rubric details:', error);
+      console.error('Error fetching rubric details:', error);
       console.error('❌ [DEBUG] Error response:', error.response?.data);
       message.error('Error al cargar los detalles de la evaluación');
     } finally {
@@ -505,7 +477,7 @@ const StudentTasksPage: React.FC = () => {
     }
     
     if (mySubmission.needsRevision) {
-      return { status: 'needs_revision', color: '#722ed1', text: 'Necesita revisión' };
+      return { status: 'needs_revision', color: '#6D9F83', text: 'Necesita revisión' };
     }
     
     if (mySubmission.status === 'submitted' || mySubmission.status === 'late') {
@@ -894,82 +866,58 @@ const StudentTasksPage: React.FC = () => {
   };
 
   return (
-    <div className="student-tasks-page">
-      {/* Header con estadísticas */}
-      <Row gutter={[16, 16]} className="mb-6">
-        <Col span={24}>
-          <Card>
-            <Row gutter={16} align="middle">
-              <Col xs={24} md={12}>
-                <Space>
-                  <BookOutlined style={{ fontSize: '24px', color: '#1890ff' }} />
-                  <div>
-                    <Title level={4} style={{ margin: 0 }}>Mis Tareas</Title>
-                    <Text type="secondary">Gestiona tus tareas y entregas académicas</Text>
-                  </div>
-                </Space>
-              </Col>
-            </Row>
-          </Card>
-        </Col>
+    <Page>
+      <PageHeader
+        title="Mis Tareas"
+        subtitle="Gestiona tus tareas y entregas académicas"
+        icon={<BookOutlined />}
+      />
 
-        {/* Estadísticas */}
-        {statistics && (
-          <>
-            <Col xs={24} sm={12} md={8} lg={4} xl={4}>
-              <Card>
-                <Statistic
-                  title="Tareas Asignadas"
-                  value={statistics.totalAssigned}
-                  prefix={<BookOutlined />}
-                  valueStyle={{ color: '#1890ff' }}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} md={8} lg={4} xl={4}>
-              <Card>
-                <Statistic
-                  title="Pendientes"
-                  value={statistics.pending}
-                  prefix={<ClockCircleOutlined />}
-                  valueStyle={{ color: '#faad14' }}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} md={8} lg={4} xl={4}>
-              <Card>
-                <Statistic
-                  title="Entregadas"
-                  value={statistics.submitted}
-                  prefix={<CheckCircleOutlined />}
-                  valueStyle={{ color: '#52c41a' }}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} md={8} lg={4} xl={4}>
-              <Card>
-                <Statistic
-                  title="Test Yourself"
-                  value={examStatistics?.upcoming || 0}
-                  prefix={<AuditOutlined />}
-                  valueStyle={{ color: '#722ed1' }}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} md={8} lg={4} xl={4}>
-              <Card>
-                <Statistic
-                  title="Promedio"
-                  value={statistics.averageGrade}
-                  precision={1}
-                  prefix={<TrophyOutlined />}
-                  valueStyle={{ color: '#f56a00' }}
-                />
-              </Card>
-            </Col>
-          </>
-        )}
-      </Row>
+      {/* Estadísticas */}
+      {statistics && (
+        <Row gutter={[16, 16]} className="mb-6">
+          <Col xs={24} sm={12} md={8} lg={4} xl={4}>
+            <StatCard
+              title="Tareas Asignadas"
+              value={statistics.totalAssigned}
+              icon={<BookOutlined />}
+              tone="blue"
+            />
+          </Col>
+          <Col xs={24} sm={12} md={8} lg={4} xl={4}>
+            <StatCard
+              title="Pendientes"
+              value={statistics.pending}
+              icon={<ClockCircleOutlined />}
+              tone="amber"
+            />
+          </Col>
+          <Col xs={24} sm={12} md={8} lg={4} xl={4}>
+            <StatCard
+              title="Entregadas"
+              value={statistics.submitted}
+              icon={<CheckCircleOutlined />}
+              tone="green"
+            />
+          </Col>
+          <Col xs={24} sm={12} md={8} lg={4} xl={4}>
+            <StatCard
+              title="Test Yourself"
+              value={examStatistics?.upcoming || 0}
+              icon={<AuditOutlined />}
+              tone="green"
+            />
+          </Col>
+          <Col xs={24} sm={12} md={8} lg={4} xl={4}>
+            <StatCard
+              title="Promedio"
+              value={statistics.averageGrade.toFixed(1)}
+              icon={<TrophyOutlined />}
+              tone="amber"
+            />
+          </Col>
+        </Row>
+      )}
 
       {/* Filtros */}
       <Row gutter={16} className="mb-4">
@@ -1459,7 +1407,7 @@ const StudentTasksPage: React.FC = () => {
       <Modal
         title={
           <div className="flex items-center gap-2">
-            <TableOutlined className="text-purple-600" />
+            <TableOutlined className="text-[#579172]" />
             <span>Detalles de Evaluación con Rúbrica</span>
             {rubricDetails?.rubric?.name && (
               <Text type="secondary" className="font-normal">
@@ -1481,7 +1429,7 @@ const StudentTasksPage: React.FC = () => {
         {rubricDetails && (
           <div className="space-y-6">
             {/* Resumen de calificación */}
-            <Card className="bg-gradient-to-r from-green-50 to-blue-50">
+            <Card className="bg-[#f3f8f5] border-[#cfe0d6]">
               <div className="flex justify-between items-center">
                 <div>
                   <Title level={4} className="!mb-2 text-green-700">
@@ -1532,8 +1480,10 @@ const StudentTasksPage: React.FC = () => {
                         {detail.selectedLevel && (() => {
                           // Calculate level proportion and styling
                           const allLevels = rubricDetails?.rubric?.levels || [];
-                          const maxLevelScore = Math.max(...allLevels.map(l => Number(l.scoreValue)));
                           const currentLevelScore = Number(detail.selectedLevel.scoreValue);
+                          const maxLevelScore = allLevels.length > 0
+                            ? Math.max(...allLevels.map(l => Number(l.scoreValue)))
+                            : currentLevelScore;
                           const levelProportion = currentLevelScore / maxLevelScore;
                           
                           // Dynamic colors and icons based on level proportion
@@ -1610,8 +1560,6 @@ const StudentTasksPage: React.FC = () => {
                                       </div>
                                     </div>
                                   )}
-                                  {/* DEBUG: Log cell content rendering */}
-                                  {console.log('[DEBUG RENDER] Cell content for', detail.criterion.name, ':', detail.selectedLevel?.cellContent)}
                                 </div>
                                 <div className="text-right">
                                   <div className={`${styling.textColor} font-bold`}>
@@ -1676,7 +1624,7 @@ const StudentTasksPage: React.FC = () => {
         taskTitle={selectedTask?.title}
         loading={attachingNotes}
       />
-    </div>
+    </Page>
   );
 };
 

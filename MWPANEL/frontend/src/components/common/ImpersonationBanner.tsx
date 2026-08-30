@@ -59,12 +59,12 @@ const ImpersonationBanner: React.FC = () => {
         left: 0,
         right: 0,
         zIndex: 1100,
-        background: 'linear-gradient(90deg, #722ed1 0%, #9254de 50%, #b37feb 100%)',
+        background: '#47735C',
         padding: '8px 16px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        boxShadow: '0 2px 8px rgba(114, 46, 209, 0.3)',
+        boxShadow: '0 2px 8px rgba(71, 115, 92, 0.24)',
       }}
     >
       <Space size="middle">
@@ -81,7 +81,7 @@ const ImpersonationBanner: React.FC = () => {
           onClick={handleReturnToAdmin}
           style={{
             background: 'white',
-            color: '#722ed1',
+            color: '#47735C',
             border: 'none',
             fontWeight: 600,
           }}

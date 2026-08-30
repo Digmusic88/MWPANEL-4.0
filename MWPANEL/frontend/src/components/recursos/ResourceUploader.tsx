@@ -107,6 +107,7 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [selectedEducationLevel, setSelectedEducationLevel] = useState<string>('');
+  const [selectedGradeLevel, setSelectedGradeLevel] = useState<string>('');
   const [selectedSubject, setSelectedSubject] = useState<string>('');
   const [availableFolders, setAvailableFolders] = useState<any[]>([]);
   const [loadingFolders, setLoadingFolders] = useState(false);
@@ -119,6 +120,7 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [linkUploading, setLinkUploading] = useState(false);
   const [linkSelectedEducationLevel, setLinkSelectedEducationLevel] = useState<string>('');
+  const [linkSelectedGradeLevel, setLinkSelectedGradeLevel] = useState<string>('');
   const [linkSelectedSubject, setLinkSelectedSubject] = useState<string>('');
   const [linkAvailableFolders, setLinkAvailableFolders] = useState<any[]>([]);
   const [linkLoadingFolders, setLinkLoadingFolders] = useState(false);
@@ -126,16 +128,7 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
   // Fetch metadata
   const { data: metadata, isLoading: metadataLoading, error: metadataError } = useQuery({
     queryKey: ['resource-metadata-uploader'],
-    queryFn: async () => {
-      console.log('🔍 UPLOADER: Fetching resource metadata...');
-      const result = await educationalResourcesService.getResourceMetadata();
-      console.log('📊 UPLOADER: Metadata received:', {
-        subjects: result?.subjects?.length || 0,
-        levels: result?.levels?.length || 0,
-        types: result?.types?.length || 0
-      });
-      return result;
-    },
+    queryFn: () => educationalResourcesService.getResourceMetadata(),
     staleTime: 5 * 60 * 1000, // 5 minutes
     retry: 2,
     onError: (error) => {
@@ -243,6 +236,9 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
 
     return level.grades || [];
   };
+
+  const getSubjectsForGrade = (gradeLevel: string) =>
+    (metadata?.subjects || []).filter((subject: any) => subject.courseName === gradeLevel);
 
   const loadFoldersForSubject = async (subjectId: string) => {
     if (!subjectId) {
@@ -500,8 +496,13 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
             >
               <Select
                 placeholder="Selecciona el nivel educativo"
+                showSearch
+                optionFilterProp="children"
                 onChange={(value) => {
                   setSelectedEducationLevel(value);
+                  setSelectedGradeLevel('');
+                  setSelectedSubject('');
+                  setAvailableFolders([]);
                   form.setFieldsValue({ gradeLevel: undefined, subjectId: undefined });
                 }}
               >
@@ -521,6 +522,14 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
               <Select
                 placeholder="Selecciona el curso"
                 disabled={!selectedEducationLevel}
+                showSearch
+                optionFilterProp="children"
+                onChange={(value) => {
+                  setSelectedGradeLevel(value);
+                  setSelectedSubject('');
+                  setAvailableFolders([]);
+                  form.setFieldsValue({ subjectId: undefined, folderId: undefined });
+                }}
               >
                 {getGradeLevels().map((grade) => (
                   <Select.Option key={grade} value={grade}>
@@ -537,15 +546,18 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
             >
               <Select
                 placeholder="Selecciona la asignatura"
+                disabled={!selectedGradeLevel}
+                showSearch
+                optionFilterProp="children"
                 onChange={(value) => {
                   setSelectedSubject(value);
                   form.setFieldsValue({ folderId: undefined });
                   loadFoldersForSubject(value);
                 }}
               >
-                {metadata?.subjects?.map((subject: any) => (
+                {getSubjectsForGrade(selectedGradeLevel).map((subject: any) => (
                   <Select.Option key={subject.id} value={subject.id}>
-                    {subject.name}
+                    {subject.displayName || subject.name}
                   </Select.Option>
                 ))}
               </Select>
@@ -559,6 +571,8 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
               <Select
                 placeholder="Sin carpeta (raíz de asignatura)"
                 allowClear
+                showSearch
+                optionFilterProp="children"
                 disabled={!selectedSubject || loadingFolders}
                 loading={loadingFolders}
               >
@@ -623,7 +637,11 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
               label="Año Académico"
               rules={[{ required: true, message: 'Selecciona un año académico' }]}
             >
-              <Select placeholder="Selecciona el año académico">
+              <Select
+                placeholder="Selecciona el año académico"
+                showSearch
+                optionFilterProp="children"
+              >
                 {metadata?.academicYears?.map((year: any) => (
                   <Select.Option key={year.id} value={year.name}>
                     {year.name}
@@ -720,8 +738,11 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
         >
           <Select
             placeholder="Selecciona el nivel educativo"
+            showSearch
+            optionFilterProp="children"
             onChange={(value) => {
               setLinkSelectedEducationLevel(value);
+              setLinkSelectedGradeLevel('');
               linkForm.setFieldsValue({ gradeLevel: undefined, subjectId: undefined, folderId: undefined });
               setLinkAvailableFolders([]);
               setLinkSelectedSubject('');
@@ -743,6 +764,14 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
           <Select
             placeholder="Selecciona el curso"
             disabled={!linkSelectedEducationLevel}
+            showSearch
+            optionFilterProp="children"
+            onChange={(value) => {
+              setLinkSelectedGradeLevel(value);
+              setLinkSelectedSubject('');
+              setLinkAvailableFolders([]);
+              linkForm.setFieldsValue({ subjectId: undefined, folderId: undefined });
+            }}
           >
             {getLinkGradeLevels().map((grade) => (
               <Select.Option key={grade} value={grade}>
@@ -759,15 +788,18 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
         >
           <Select
             placeholder="Selecciona la asignatura"
+            disabled={!linkSelectedGradeLevel}
+            showSearch
+            optionFilterProp="children"
             onChange={(value) => {
               setLinkSelectedSubject(value);
               linkForm.setFieldsValue({ folderId: undefined });
               loadLinkFoldersForSubject(value);
             }}
           >
-            {metadata?.subjects?.map((subject: any) => (
+            {getSubjectsForGrade(linkSelectedGradeLevel).map((subject: any) => (
               <Select.Option key={subject.id} value={subject.id}>
-                {subject.name}
+                {subject.displayName || subject.name}
               </Select.Option>
             ))}
           </Select>
@@ -781,6 +813,8 @@ const ResourceUploader: React.FC<ResourceUploaderProps> = ({
           <Select
             placeholder="Sin carpeta (raíz de asignatura)"
             allowClear
+            showSearch
+            optionFilterProp="children"
             disabled={!linkSelectedSubject || linkLoadingFolders}
             loading={linkLoadingFolders}
           >

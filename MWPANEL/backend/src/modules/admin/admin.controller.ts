@@ -21,11 +21,6 @@ export class AdminController {
   @ApiResponse({ status: 400, description: 'Invalid user ID or password' })
   @ApiResponse({ status: 404, description: 'User not found' })
   async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
-    console.log('🔧 ADMIN RESET PASSWORD - Request received:', {
-      userId: resetPasswordDto.userId,
-      hasPassword: !!resetPasswordDto.newPassword
-    });
-
     if (!resetPasswordDto.newPassword || resetPasswordDto.newPassword.trim() === '') {
       throw new BadRequestException('New password is required');
     }
@@ -35,12 +30,6 @@ export class AdminController {
         resetPasswordDto.userId,
         resetPasswordDto.newPassword
       );
-
-      console.log('✅ ADMIN RESET PASSWORD - Success:', {
-        userId: resetPasswordDto.userId,
-        userEmail: result.email,
-        role: result.role
-      });
 
       return {
         message: 'Password reset successfully',

@@ -16,6 +16,8 @@ import { UserNotificationPreferences } from '../entities/user-notification-prefe
 import { EmailTemplateType } from '../entities/email-template.entity';
 import { EmailPriority } from '../entities/email-notification.entity';
 import { EmailService } from './email.service';
+import { FamilyStudent } from '../../users/entities/family.entity';
+import { Student } from '../../students/entities/student.entity';
 
 export interface NotificationEvent {
   type: 'grade_created' | 'assignment_created' | 'message_sent' | 'event_created' |
@@ -43,6 +45,10 @@ export class NotificationService {
     private userRepository: Repository<User>,
     @InjectRepository(UserNotificationPreferences)
     private preferencesRepository: Repository<UserNotificationPreferences>,
+    @InjectRepository(FamilyStudent)
+    private familyStudentRepository: Repository<FamilyStudent>,
+    @InjectRepository(Student)
+    private studentRepository: Repository<Student>,
     private emailService: EmailService,
   ) {}
 
@@ -70,6 +76,7 @@ export class NotificationService {
 
     } catch (error) {
       this.logger.error(`❌ Error processing event ${event.type}:`, error);
+      throw error;
     }
   }
 
@@ -154,7 +161,12 @@ export class NotificationService {
       recipients = await this.getRecipientsForEventType(event);
     }
 
-    return recipients.filter(user => user.email && user.email.includes('@'));
+    // Las cuentas de alumno usan direcciones internas no entregables. Las
+    // notificaciones de este servicio son por email y nunca deben intentarse
+    // contra esas cuentas.
+    return recipients.filter(user =>
+      user.role !== UserRole.STUDENT && user.email && user.email.includes('@'),
+    );
   }
 
   /**
@@ -219,11 +231,11 @@ export class NotificationService {
 
     // Notificar al estudiante
     if (data.studentId) {
-      const student = await this.userRepository.findOne({
-        where: { id: data.studentId, isActive: true },
-        relations: ['profile'],
+      const studentRecord = await this.studentRepository.findOne({
+        where: { id: data.studentId },
+        relations: ['user', 'user.profile'],
       });
-      if (student) recipients.push(student);
+      if (studentRecord?.user?.isActive) recipients.push(studentRecord.user);
 
       // Notificar a las familias del estudiante
       const families = await this.userRepository.find({
@@ -416,10 +428,25 @@ export class NotificationService {
         break;
         
       case 'class_specific':
-        // Usuarios específicos según configuración de visibilidad
         if (data.visibilitySettings?.classGroups?.length > 0) {
-          // Aquí implementarías la lógica para obtener usuarios de clases específicas
-          // Por ahora, devolver lista vacía hasta que se implemente la relación
+          const classGroupIds = data.visibilitySettings.classGroups;
+          const classStudents = await this.studentRepository
+            .createQueryBuilder('student')
+            .innerJoin('student.classGroups', 'classGroup', 'classGroup.id IN (:...classGroupIds)', { classGroupIds })
+            .leftJoinAndSelect('student.user', 'studentUser')
+            .where('studentUser.isActive = true')
+            .getMany();
+
+          const links = classStudents.length
+            ? await this.familyStudentRepository.find({
+                where: { studentId: In(classStudents.map((student) => student.id)) },
+                relations: ['family', 'family.primaryContact', 'family.secondaryContact'],
+              })
+            : [];
+          for (const link of links) {
+            if (link.family?.primaryContact?.isActive) recipients.push(link.family.primaryContact);
+            if (link.family?.secondaryContact?.isActive) recipients.push(link.family.secondaryContact);
+          }
         }
         break;
         
@@ -435,7 +462,8 @@ export class NotificationService {
         break;
     }
     
-    return recipients.filter(user => user.email && user.email.includes('@'));
+    return [...new Map(recipients.map((user) => [user.id, user])).values()]
+      .filter(user => user.role !== UserRole.STUDENT && user.email && user.email.includes('@'));
   }
 
   /**
@@ -845,14 +873,14 @@ export class NotificationService {
     return user.email.split('@')[0];
   }
 
-  /**
-   * Verifica si una familia está relacionada con un estudiante
-   * Esta lógica dependerá de tu estructura de entidades
-   */
-  private async isFamilyRelatedToStudent(familyId: string, studentId: string): Promise<boolean> {
-    // Implementar lógica específica según tus entidades
-    // Por ejemplo, podría ser a través de una relación en la entidad Family o Student
-    return true; // Placeholder
+  private async isFamilyRelatedToStudent(familyUserId: string, studentId: string): Promise<boolean> {
+    return this.familyStudentRepository.exists({
+      where: [
+        { studentId, family: { primaryContactId: familyUserId } },
+        { studentId, family: { secondaryContactId: familyUserId } },
+      ],
+      relations: ['family'],
+    });
   }
 
   /**

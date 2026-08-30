@@ -11,10 +11,8 @@ import {
   Col,
   Statistic,
   Button,
-  Input,
   Select,
   DatePicker,
-  Space,
   Typography,
   message,
   Spin,
@@ -30,12 +28,10 @@ import {
 } from 'antd';
 import {
   PlusOutlined,
-  SearchOutlined,
   CalendarOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
   TeamOutlined,
-  FilterOutlined,
   ReloadOutlined,
   UnorderedListOutlined,
   AppstoreOutlined,
@@ -56,8 +52,9 @@ import { useStaffDashboardStats, useStaffUsers } from '@/hooks/useStaffDashboard
 import { StaffMeetingCard, StaffMeetingForm, StaffMeetingDetail } from '@/components/staff';
 import type { StaffMeeting, StaffMeetingStatus, CreateStaffMeetingDto, UpdateStaffMeetingDto } from '@/types/staff';
 import { useAuth } from '@/hooks/useAuth';
+import { Page, PageHeader, StatCard, FilterBar } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { RangePicker } = DatePicker;
 
 const StaffMeetingsPage: React.FC = () => {
@@ -232,7 +229,7 @@ const StaffMeetingsPage: React.FC = () => {
 
   if (meetingsError) {
     return (
-      <div className="p-6">
+      <Page>
         <Alert
           message="Error al cargar las reuniones"
           description="Ocurrio un error al cargar las reuniones. Por favor, intente de nuevo."
@@ -244,60 +241,72 @@ const StaffMeetingsPage: React.FC = () => {
             </Button>
           }
         />
-      </div>
+      </Page>
     );
   }
 
   return (
-    <div className="p-6">
+    <Page>
       {/* Header */}
-      <div className="mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <Title level={2} className="mb-2">
-            <CalendarOutlined className="mr-2" />
-            Reuniones del Claustro
-          </Title>
-          <Text type="secondary">
-            Gestiona las reuniones del equipo docente y sus agendas
-          </Text>
-        </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={handleCreateMeeting}
-          size="large"
-        >
-          Nueva Reunion
-        </Button>
-      </div>
+      <PageHeader
+        title="Reuniones del Claustro"
+        subtitle="Gestiona las reuniones del equipo docente y sus agendas"
+        icon={<CalendarOutlined />}
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={handleCreateMeeting}
+            size="large"
+          >
+            Nueva Reunion
+          </Button>
+        }
+      />
 
       {/* Statistics Cards (clicables) */}
-      <Row gutter={[16, 16]} className="mb-6">
+      <Row gutter={[16, 16]}>
         <Col xs={24} sm={12} lg={6}>
-          <Card hoverable onClick={() => { setPendingCloseOnly(false); setStatusFilter(undefined); setArchivedTab('active'); setPage(1); }} style={{ cursor: 'pointer' }}>
-            <Statistic title="Activas" value={meetingStats?.scheduled ?? 0} prefix={<CalendarOutlined />} valueStyle={{ color: '#1890ff' }} />
-          </Card>
+          <StatCard
+            title="Activas"
+            value={meetingStats?.scheduled ?? 0}
+            icon={<CalendarOutlined />}
+            tone="blue"
+            onClick={() => { setPendingCloseOnly(false); setStatusFilter(undefined); setArchivedTab('active'); setPage(1); }}
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card hoverable onClick={() => { setPendingCloseOnly(false); setStatusFilter(undefined); setArchivedTab('active'); setPage(1); }} style={{ cursor: 'pointer' }}>
-            <Statistic title="En curso" value={meetingStats?.inProgress ?? 0} prefix={<SyncOutlined />} valueStyle={{ color: '#52c41a' }} />
-          </Card>
+          <StatCard
+            title="En curso"
+            value={meetingStats?.inProgress ?? 0}
+            icon={<SyncOutlined />}
+            tone="green"
+            onClick={() => { setPendingCloseOnly(false); setStatusFilter(undefined); setArchivedTab('active'); setPage(1); }}
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card hoverable onClick={() => { setArchivedTab('active'); setStatusFilter(undefined); setPendingCloseOnly(true); setPage(1); }} style={{ cursor: 'pointer' }}>
-            <Statistic title="Pendientes de cierre" value={meetingStats?.pendingClose ?? 0} prefix={<ClockCircleOutlined />} valueStyle={{ color: '#fa8c16' }} />
-          </Card>
+          <StatCard
+            title="Pendientes de cierre"
+            value={meetingStats?.pendingClose ?? 0}
+            icon={<ClockCircleOutlined />}
+            tone="amber"
+            onClick={() => { setArchivedTab('active'); setStatusFilter(undefined); setPendingCloseOnly(true); setPage(1); }}
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card hoverable onClick={() => { setPendingCloseOnly(false); setStatusFilter(undefined); setArchivedTab('archived'); setPage(1); }} style={{ cursor: 'pointer' }}>
-            <Statistic title="Archivadas" value={(meetingStats?.completed ?? 0) + (meetingStats?.cancelled ?? 0)} prefix={<CheckCircleOutlined />} valueStyle={{ color: '#8c8c8c' }} />
-          </Card>
+          <StatCard
+            title="Archivadas"
+            value={(meetingStats?.completed ?? 0) + (meetingStats?.cancelled ?? 0)}
+            icon={<CheckCircleOutlined />}
+            tone="green"
+            onClick={() => { setPendingCloseOnly(false); setStatusFilter(undefined); setArchivedTab('archived'); setPage(1); }}
+          />
         </Col>
       </Row>
 
       {/* Upcoming Meetings */}
       {!upcomingLoading && futureMeetings.length > 0 && (
-        <Card title="Proximas Reuniones" className="mb-6" size="small">
+        <Card title="Proximas Reuniones" size="small">
           <List
             grid={{ gutter: 16, xs: 1, sm: 2, md: 3, lg: 4 }}
             dataSource={futureMeetings.slice(0, 4)}
@@ -317,7 +326,6 @@ const StaffMeetingsPage: React.FC = () => {
       <Tabs
         activeKey={archivedTab}
         onChange={handleTabChange}
-        className="mb-4"
         items={[
           { key: 'active', label: 'Activas' },
           { key: 'archived', label: 'Archivadas' },
@@ -329,7 +337,6 @@ const StaffMeetingsPage: React.FC = () => {
         <Alert
           type="warning"
           showIcon
-          className="mb-4"
           message="Mostrando solo reuniones pendientes de cierre"
           description="Las reuniones que aún no han terminado no aparecen aquí. Quita el filtro para ver todas las activas."
           action={
@@ -341,68 +348,54 @@ const StaffMeetingsPage: React.FC = () => {
       )}
 
       {/* Filters */}
-      <Card className="mb-6">
-        <Row gutter={[16, 16]} align="middle">
-          <Col xs={24} sm={12} md={6}>
-            <Input
-              placeholder="Buscar reuniones..."
-              prefix={<SearchOutlined />}
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              allowClear
-            />
-          </Col>
-          <Col xs={12} sm={6} md={4}>
-            <Select
-              placeholder="Estado"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              allowClear
-              style={{ width: '100%' }}
-            >
-              <Select.Option value="scheduled">
-                <Tag color="blue">Programada</Tag>
-              </Select.Option>
-              <Select.Option value="in_progress">
-                <Tag color="processing">En curso</Tag>
-              </Select.Option>
-              <Select.Option value="completed">
-                <Tag color="green">Completada</Tag>
-              </Select.Option>
-              <Select.Option value="cancelled">
-                <Tag color="red">Cancelada</Tag>
-              </Select.Option>
-            </Select>
-          </Col>
-          <Col xs={24} sm={12} md={6}>
-            <RangePicker
-              placeholder={['Desde', 'Hasta']}
-              value={dateRange}
-              onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
-              style={{ width: '100%' }}
-            />
-          </Col>
-          <Col xs={24} sm={12} md={8}>
-            <Space>
-              <Button onClick={clearFilters} icon={<FilterOutlined />}>
-                Limpiar
-              </Button>
-              <Button onClick={() => refetchMeetings()} icon={<ReloadOutlined />}>
-                Actualizar
-              </Button>
-              <Button
-                icon={<AppstoreOutlined />}
-                type={viewMode === 'grid' ? 'primary' : 'default'}
-                onClick={() => setViewMode('grid')}
-              />
-              <Button
-                icon={<CalendarOutlined />}
-                type={viewMode === 'calendar' ? 'primary' : 'default'}
-                onClick={() => setViewMode('calendar')}
-              />
-            </Space>
-          </Col>
-        </Row>
+      <Card>
+        <FilterBar
+          search={{
+            value: searchTerm,
+            onChange: setSearchTerm,
+            placeholder: 'Buscar reuniones...',
+          }}
+          onClear={clearFilters}
+        >
+          <Select
+            placeholder="Estado"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            allowClear
+            style={{ width: 160 }}
+          >
+            <Select.Option value="scheduled">
+              <Tag color="blue">Programada</Tag>
+            </Select.Option>
+            <Select.Option value="in_progress">
+              <Tag color="processing">En curso</Tag>
+            </Select.Option>
+            <Select.Option value="completed">
+              <Tag color="green">Completada</Tag>
+            </Select.Option>
+            <Select.Option value="cancelled">
+              <Tag color="red">Cancelada</Tag>
+            </Select.Option>
+          </Select>
+          <RangePicker
+            placeholder={['Desde', 'Hasta']}
+            value={dateRange}
+            onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
+          />
+          <Button onClick={() => refetchMeetings()} icon={<ReloadOutlined />}>
+            Actualizar
+          </Button>
+          <Button
+            icon={<AppstoreOutlined />}
+            type={viewMode === 'grid' ? 'primary' : 'default'}
+            onClick={() => setViewMode('grid')}
+          />
+          <Button
+            icon={<CalendarOutlined />}
+            type={viewMode === 'calendar' ? 'primary' : 'default'}
+            onClick={() => setViewMode('calendar')}
+          />
+        </FilterBar>
       </Card>
 
       {/* Meetings Grid/Calendar */}
@@ -452,7 +445,7 @@ const StaffMeetingsPage: React.FC = () => {
 
       {/* Pagination */}
       {viewMode === 'grid' && meetingsData?.meta && meetingsData.meta.total > pageSize && (
-        <div className="mt-6 flex justify-center">
+        <div className="flex justify-center">
           <Pagination
             current={page}
             pageSize={pageSize}
@@ -489,7 +482,7 @@ const StaffMeetingsPage: React.FC = () => {
         onEdit={handleEditMeeting}
         currentUserId={currentUserId}
       />
-    </div>
+    </Page>
   );
 };
 

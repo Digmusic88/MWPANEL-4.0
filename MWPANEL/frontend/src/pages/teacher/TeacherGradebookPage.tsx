@@ -1,31 +1,44 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Card, Select, Button, Table, InputNumber, Tag, Space, Typography, Modal, Form,
-  Input, message, Tooltip, Switch, Empty, Spin, Alert, Popconfirm, Tabs, Popover,
+  Input, message, Tooltip, Switch, Empty, Spin, Popconfirm, Tabs, Popover, Alert,
 } from 'antd';
 import {
   PlusOutlined, BookOutlined, EyeOutlined, EyeInvisibleOutlined, TeamOutlined,
-  ReloadOutlined, QuestionCircleOutlined, FormOutlined, FileTextOutlined, ExperimentOutlined,
-  BarsOutlined, RadarChartOutlined, SyncOutlined, FileAddOutlined, ControlOutlined,
+  ReloadOutlined, FormOutlined, FileTextOutlined, ExperimentOutlined,
+  BarsOutlined, SyncOutlined, ControlOutlined,
+  DeleteOutlined, TableOutlined, ProfileOutlined,
 } from '@ant-design/icons';
 import apiClient from '../../services/apiClient';
+import { unifiedGradingService } from '../../services/unifiedGradingService';
 import { useResponsive } from '../../hooks/useResponsive';
 import { GradingPageHelp } from '../../components/grading/GradingPageHelp';
 import SectionInfoBanner from '../../components/common/SectionInfoBanner';
 import GradebookWeightsModal from '../../components/teacher/GradebookWeightsModal';
 import CreateWorkModal from '../../components/teacher/CreateWorkModal';
 import WorkSaberDrawer from '../../components/teacher/WorkSaberDrawer';
+import RubricGradingDrawer from '../../components/teacher/RubricGradingDrawer';
 import TrabajosTab from '../../components/teacher/TrabajosTab';
+import ColumnConditionalSettingsModal from '../../components/teacher/ColumnConditionalSettingsModal';
+import GradebookTabBar from '../../components/teacher/GradebookTabBar';
+import GradebookCategoryGroup from '../../components/teacher/GradebookCategoryGroup';
+import { gradebookSettingsService, GradebookColumnSettings } from '../../services/gradebookSettingsService';
+import { gradebookStructureService, TabNode } from '../../services/gradebookStructureService';
+import { SettingOutlined, FireOutlined, MinusCircleOutlined } from '@ant-design/icons';
+import SubjectAttendanceReadOnlyTab from '../../components/teacher/SubjectAttendanceReadOnlyTab';
+import SubjectTasksTab from '../../components/teacher/SubjectTasksTab';
+import RecoveryFollowUpsTab from '../../components/teacher/RecoveryFollowUpsTab';
+import { Page, PageHeader } from '@/components/ui';
 
 // Herramientas absorbidas en el Cuaderno como pestañas (se reutilizan tal cual)
 const RubricsPageWithFolders = React.lazy(() => import('./RubricsPageWithFolders'));
-const TeacherEvaluationsPage = React.lazy(() => import('./TeacherEvaluationsPage'));
+const StudentSaberesTab = React.lazy(() => import('../../components/teacher/StudentSaberesTab'));
 
 const TabFallback = () => (
   <div style={{ textAlign: 'center', padding: 48 }}><Spin size="large" /></div>
 );
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 
 /**
@@ -48,7 +61,7 @@ interface Assignment {
   id: string;
   subject: { id: string; name: string; code: string };
   classGroup: { id: string; name: string };
-  academicYear: { id: string; name: string };
+  academicYear: { id: string; name: string; startDate: string | null; endDate: string | null };
 }
 
 interface GradeColumn {
@@ -57,6 +70,8 @@ interface GradeColumn {
   name: string;
   maxScore: number;
   weight?: number | null;
+  categoryId?: string | null;
+  rubricId?: string | null;
   editable: boolean;
   visibleToFamilies: boolean;
   grades: Record<string, number | null>;
@@ -66,60 +81,122 @@ interface GradeColumn {
 interface CentralizedRow {
   studentId: string;
   finalGrade: number | null;
+  lomloeGrade?: number | null;
   isPassing: boolean;
   hasData: boolean;
+}
+
+interface EvaluationPeriodSummary {
+  id: string;
+  name: string;
+  workflowState?: 'draft' | 'review' | 'published' | 'closed';
+  academicYear?: { id: string };
 }
 
 const sourceMeta: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
   activity: { label: 'Actividad', color: 'green', icon: <FormOutlined /> },
   task: { label: 'Tarea', color: 'blue', icon: <FileTextOutlined /> },
-  test: { label: 'Test Yourself', color: 'purple', icon: <ExperimentOutlined /> },
+  test: { label: 'Test Yourself', color: '#3f7f72', icon: <ExperimentOutlined /> },
 };
 
-const GradebookCore: React.FC = () => {
+interface GradebookCoreProps {
+  selectedId: string | undefined;
+  onSelectedIdChange: (id: string | undefined) => void;
+}
+
+const GradebookCore: React.FC<GradebookCoreProps> = ({ selectedId, onSelectedIdChange }) => {
   const { isMobile } = useResponsive();
   const [assignments, setAssignments] = useState<Assignment[]>([]);
-  const [selectedId, setSelectedId] = useState<string | undefined>();
   const [columns, setColumns] = useState<GradeColumn[]>([]);
+  const [columnSettings, setColumnSettings] = useState<Record<string, GradebookColumnSettings>>({});
+  const [settingsModalColumn, setSettingsModalColumn] = useState<GradeColumn | null>(null);
+  const [heatmapEnabled, setHeatmapEnabled] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+  const [magicBoxColumn, setMagicBoxColumn] = useState<GradeColumn | null>(null);
+  const [magicBoxValue, setMagicBoxValue] = useState<number | null>(null);
+  const [magicBoxSaving, setMagicBoxSaving] = useState(false);
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [headerInfo, setHeaderInfo] = useState<Assignment | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingBook, setLoadingBook] = useState(false);
   const [savingCell, setSavingCell] = useState<string | null>(null);
   const [saberCell, setSaberCell] = useState<{ work: { id: string; source: string; name: string }; student: { id: string; name: string } } | null>(null);
+  const [rubricDrawerCell, setRubricDrawerCell] = useState<{ column: GradeColumn; studentId: string } | null>(null);
   const [centralizedGrades, setCentralizedGrades] = useState<Map<string, CentralizedRow>>(new Map());
   const [recalcLoading, setRecalcLoading] = useState(false);
-  // Periodo de cálculo de la nota ponderada. 'continuous' = comportamiento histórico
-  // (nota global de curso). Un trimestre aplica el modo LOMLOE (derivar/sustituir) de ese trimestre.
-  const [gradePeriod, setGradePeriod] = useState<string>('continuous');
+  // El centro no entrega boletines trimestrales: la nota ponderada del
+  // Cuaderno siempre se calcula sobre curso completo. El selector de
+  // trimestre de "Evaluación por Criterios" (modo LOMLOE) es independiente
+  // y no se ve afectado por esto.
+  const gradePeriod = 'continuous';
   const [weightsOpen, setWeightsOpen] = useState(false);
   const [createWorkOpen, setCreateWorkOpen] = useState(false);
+  const [evaluationPeriods, setEvaluationPeriods] = useState<EvaluationPeriodSummary[]>([]);
+
+  // Estructura del cuaderno: pestañas (evaluación/asistencia/tareas-tarde) y columnas (categorías)
+  const [structureTabs, setStructureTabs] = useState<TabNode[]>([]);
+  const [activeStructureTabId, setActiveStructureTabId] = useState<string | undefined>();
+  const [addItemCategoryId, setAddItemCategoryId] = useState<string | null>(null);
+  const [activeCategoryId, setActiveCategoryId] = useState<string | undefined>();
+  const [draggingCategoryId, setDraggingCategoryId] = useState<string | null>(null);
+  // `${itemType}:${itemId}` del ítem (columna de tabla) que se está arrastrando, o null.
+  const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
+  const [overColumnKey, setOverColumnKey] = useState<string | null>(null);
+  // Columnas ocultas EN ESTE NAVEGADOR (preferencia personal, igual que el mapa
+  // de calor): no toca la BD, no afecta a la nota ni a lo que ven otros perfiles.
+  const [hiddenItemIds, setHiddenItemIds] = useState<Set<string>>(new Set());
 
   const [newSubjectOpen, setNewSubjectOpen] = useState(false);
-  const [newColumnOpen, setNewColumnOpen] = useState(false);
   const [subjects, setSubjects] = useState<any[]>([]);
   const [courses, setCourses] = useState<any[]>([]);
   const [classGroups, setClassGroups] = useState<any[]>([]);
   const [subjectForm] = Form.useForm();
-  const [columnForm] = Form.useForm();
   const [subjectMode, setSubjectMode] = useState<'existing' | 'new'>('existing');
 
   const selected = assignments.find((a) => a.id === selectedId) || headerInfo;
+  const selectedYearPeriods = evaluationPeriods.filter((period) => period.academicYear?.id === selected?.academicYear?.id);
+  const closedPeriods = selectedYearPeriods.filter((period) => period.workflowState === 'closed');
 
   useEffect(() => { fetchAssignments(); }, []);
+  useEffect(() => {
+    apiClient.get('/evaluations/periods').then((response) => setEvaluationPeriods(response.data || [])).catch(() => setEvaluationPeriods([]));
+  }, []);
   useEffect(() => {
     if (selectedId) {
       fetchGradebook(selectedId);
       fetchCentralizedGrades(selectedId);
+      fetchStructure(selectedId);
     }
   }, [selectedId]);
+  useEffect(() => {
+    if (selectedId) setHeatmapEnabled(localStorage.getItem(`gradebook-heatmap-${selectedId}`) === '1');
+  }, [selectedId]);
+  useEffect(() => {
+    if (!selectedId) { setHiddenItemIds(new Set()); return; }
+    try {
+      const raw = localStorage.getItem(`gradebook-hidden-items-${selectedId}`);
+      setHiddenItemIds(new Set(raw ? JSON.parse(raw) : []));
+    } catch {
+      setHiddenItemIds(new Set());
+    }
+  }, [selectedId]);
+  useEffect(() => {
+    const tab = structureTabs.find((t) => t.id === activeStructureTabId);
+    if (!tab) { setActiveCategoryId(undefined); return; }
+    setActiveCategoryId((prev) => (prev && tab.categories.some((c) => c.id === prev) ? prev : tab.categories[0]?.id));
+  }, [structureTabs, activeStructureTabId]);
 
   const fetchAssignments = async () => {
     setLoading(true);
     try {
       const res = await apiClient.get('/activities/teacher/subject-assignments');
-      setAssignments(res.data || []);
-      if (res.data?.length && !selectedId) setSelectedId(res.data[0].id);
+      const nextAssignments = res.data || [];
+      setAssignments(nextAssignments);
+      // Evita una pantalla vacía y un clic innecesario al entrar al cuaderno.
+      if (!selectedId && nextAssignments.length > 0) {
+        onSelectedIdChange(nextAssignments[0].id);
+      }
     } catch (e) {
       message.error('No se pudieron cargar tus asignaturas');
     } finally {
@@ -134,10 +211,39 @@ const GradebookCore: React.FC = () => {
       setStudents(res.data?.students || []);
       setColumns(res.data?.columns || []);
       if (res.data?.assignment) setHeaderInfo(res.data.assignment);
+      const loadedColumns: GradeColumn[] = res.data?.columns || [];
+      if (loadedColumns.length) {
+        const map = await gradebookSettingsService.getForColumns(
+          loadedColumns.map((c) => ({ columnType: c.source === 'activity' ? 'activity' : 'task', columnId: c.id }))
+        );
+        setColumnSettings(map);
+      } else {
+        setColumnSettings({});
+      }
     } catch (e) {
       message.error('No se pudieron cargar las notas de esta asignatura');
     } finally {
       setLoadingBook(false);
+    }
+  };
+
+  const fetchStructure = async (subjectAssignmentId: string) => {
+    try {
+      const tree = await gradebookStructureService.getTree(subjectAssignmentId);
+      setStructureTabs(tree);
+      // Preferencia de pestaña activa por defecto: (1) la actual si sigue existiendo,
+      // (2) la marcada isDefault, (3) la PRIMERA de tipo 'evaluation' (nunca una fija
+      // attendance/afternoon_tasks, que no tiene tabla de notas que mostrar),
+      // (4) solo si no hay ninguna de evaluación, cualquier pestaña (tree[0]).
+      setActiveStructureTabId((prev) => {
+        if (prev && tree.some((t) => t.id === prev)) return prev;
+        return tree.find((t) => t.isDefault)?.id
+          ?? tree.find((t) => t.type === 'evaluation')?.id
+          ?? tree[0]?.id;
+      });
+    } catch (e) {
+      // Fallo de lectura -> sin pestañas/columnas; el Cuaderno no rompe, solo no agrupa.
+      setStructureTabs([]);
     }
   };
 
@@ -177,6 +283,18 @@ const GradebookCore: React.FC = () => {
     }
   };
 
+  const pickRandomStudent = () => {
+    if (!selectedId || students.length === 0) return;
+    const storageKey = `gradebook-random-cycle-${selectedId}`;
+    let used: string[] = [];
+    try { used = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch { used = []; }
+    let pool = students.filter((s) => !used.includes(s.id));
+    if (pool.length === 0) { used = []; pool = students; }
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    localStorage.setItem(storageKey, JSON.stringify([...used, picked.id]));
+    Modal.info({ title: '🎲 Alumno seleccionado', content: <Text strong style={{ fontSize: 18 }}>{picked.name}</Text>, okText: 'Vale' });
+  };
+
   const openNewSubject = async () => {
     setNewSubjectOpen(true);
     setSubjectMode('existing');
@@ -210,32 +328,9 @@ const GradebookCore: React.FC = () => {
       message.success('Asignatura lista para calificar');
       setNewSubjectOpen(false);
       await fetchAssignments();
-      if (res.data?.id) setSelectedId(res.data.id);
+      if (res.data?.id) onSelectedIdChange(res.data.id);
     } catch (e: any) {
       message.error(e.response?.data?.message || 'No se pudo crear la asignatura');
-    }
-  };
-
-  const handleCreateColumn = async (values: any) => {
-    if (!selected) return;
-    try {
-      await apiClient.post('/activities', {
-        name: values.name,
-        classGroupId: selected.classGroup.id,
-        subjectAssignmentId: selected.id,
-        valuationType: 'score',
-        maxScore: values.maxScore,
-        assignedDate: new Date().toISOString().split('T')[0],
-        description: values.tipo,
-        notifyFamilies: false,
-        visibleToFamilies: false,
-      });
-      message.success('Columna añadida');
-      setNewColumnOpen(false);
-      columnForm.resetFields();
-      fetchGradebook(selected.id);
-    } catch (e: any) {
-      message.error(e.response?.data?.message || 'No se pudo añadir la columna');
     }
   };
 
@@ -253,13 +348,167 @@ const GradebookCore: React.FC = () => {
     }
   };
 
-  const toggleColumnVisibility = async (column: GradeColumn, visible: boolean) => {
+  // Igual que saveGrade, pero para columnas Test Yourself (source:'test'): usa el
+  // endpoint de calificación de exam_grades, no el de activities. Mismo endpoint
+  // que ya usa TestYourselfPage.tsx para su formulario numérico, sin tocarlo.
+  const saveTestGrade = async (column: GradeColumn, studentId: string, value: number | null) => {
+    if (value === null || value === undefined) return;
+    const cellKey = `${column.id}-${studentId}`;
+    setSavingCell(cellKey);
     try {
-      await apiClient.patch(`/activities/${column.id}`, { visibleToFamilies: visible });
+      await apiClient.post(`/tasks/exam-grades/tasks/${column.id}/students/${studentId}/grade`, { numericGrade: value });
+      setColumns((prev) => prev.map((c) => (c.id === column.id ? { ...c, grades: { ...c.grades, [studentId]: value } } : c)));
+    } catch (e: any) {
+      message.error(e.response?.data?.message || 'No se pudo guardar la nota');
+    } finally {
+      setSavingCell(null);
+    }
+  };
+
+  // "Magic Box": aplica la misma nota a varios alumnos de golpe reutilizando el
+  // endpoint de evaluación masiva por actividad (ya corregido para recalcular
+  // centralized_grades + derivar criterios LOMLOE por alumno).
+  const applyMagicBox = async () => {
+    if (!magicBoxColumn || magicBoxValue === null || selectedStudentIds.length === 0) return;
+    setMagicBoxSaving(true);
+    try {
+      const res = await apiClient.post(`/activities/${magicBoxColumn.id}/bulk-assess`, {
+        value: String(magicBoxValue),
+        studentIds: selectedStudentIds,
+      });
+      const updatedCount = Array.isArray(res.data) ? res.data.length : selectedStudentIds.length;
+      if (updatedCount < selectedStudentIds.length) {
+        message.warning(`Nota aplicada a ${updatedCount} de ${selectedStudentIds.length} alumnos seleccionados (los demás no tenían una fila de evaluación existente)`);
+      } else {
+        message.success(`Nota aplicada a ${updatedCount} alumnos`);
+      }
+      setMagicBoxColumn(null);
+      setMagicBoxValue(null);
+      setSelectedStudentIds([]);
+      setSelectionMode(false);
+      if (selectedId) {
+        await fetchGradebook(selectedId);
+        await fetchCentralizedGrades(selectedId, gradePeriod);
+      }
+    } catch (e: any) {
+      message.error(e.response?.data?.message || 'No se pudo aplicar la evaluación masiva');
+    } finally {
+      setMagicBoxSaving(false);
+    }
+  };
+
+  const handleDeleteActivity = async (column: GradeColumn) => {
+    try {
+      await apiClient.delete(`/activities/${column.id}`);
+      message.success('Columna eliminada');
+    } catch (e: any) {
+      if (e.response?.status === 404) {
+        // Ya estaba eliminada (p. ej. desde la pestaña Trabajos); el cuaderno solo tenía una vista desactualizada.
+        message.info('Esta columna ya se había eliminado');
+      } else {
+        message.error(e.response?.data?.message || 'No se pudo eliminar');
+        return;
+      }
+    }
+    if (selectedId) fetchGradebook(selectedId);
+  };
+
+  // Mismo endpoint que usa la herramienta de Tareas/Test Yourself (borrado real,
+  // no archivado: TasksService.remove() ya recalcula la nota ponderada de los
+  // alumnos afectados tras borrar).
+  const handleDeleteTask = async (column: GradeColumn) => {
+    try {
+      await apiClient.delete(`/tasks/task/${column.id}`);
+      message.success('Tarea eliminada');
+    } catch (e: any) {
+      if (e.response?.status === 404) {
+        message.info('Esta tarea ya se había eliminado');
+      } else {
+        message.error(e.response?.data?.message || 'No se pudo eliminar');
+        return;
+      }
+    }
+    if (selectedId) fetchGradebook(selectedId);
+  };
+
+  // Ocultar/mostrar una columna SOLO en este navegador (localStorage por
+  // subjectAssignment) — no toca la BD, no afecta a la nota ni a lo que ven
+  // las familias u otros profesores. La columna sigue contando igual en el
+  // cálculo; solo se retira de la tabla que ve este profesor en este equipo.
+  const toggleHideItem = (itemId: string, hide: boolean) => {
+    setHiddenItemIds((prev) => {
+      const next = new Set(prev);
+      if (hide) next.add(itemId); else next.delete(itemId);
+      if (selectedId) localStorage.setItem(`gradebook-hidden-items-${selectedId}`, JSON.stringify([...next]));
+      return next;
+    });
+  };
+
+  const toggleVisibility = async (column: GradeColumn, visible: boolean) => {
+    try {
+      if (column.source === 'activity') {
+        await apiClient.patch(`/activities/${column.id}`, { visibleToFamilies: visible });
+      } else if (column.source === 'test') {
+        await apiClient.patch(`/tasks/${column.id}/visibility`, { visibleToFamilies: visible });
+      } else {
+        return; // Tareas normales: sin toggle desde aquí, ver Decisión del spec de este sub-proyecto
+      }
       setColumns((prev) => prev.map((c) => (c.id === column.id ? { ...c, visibleToFamilies: visible } : c)));
       message.success(visible ? `"${column.name}" visible para familias` : `"${column.name}" oculta para familias`);
-    } catch (e) {
-      message.error('No se pudo cambiar la visibilidad');
+    } catch (e: any) {
+      message.error(e.response?.data?.message || 'No se pudo cambiar la visibilidad');
+    }
+  };
+
+  const handleCategoryDropOnTab = async (categoryId: string, targetTabId: string) => {
+    setDraggingCategoryId(null);
+    try {
+      await gradebookStructureService.moveCategoryToTab(categoryId, targetTabId);
+      message.success('Columna movida a otra pestaña');
+      if (selectedId) { await fetchStructure(selectedId); setActiveStructureTabId(targetTabId); }
+    } catch (e: any) {
+      message.error(e.response?.data?.message || 'No se pudo mover la columna');
+    }
+  };
+
+  const handleItemDropOnCategory = async (targetCategoryId: string) => {
+    const current = draggingItemId;
+    setDraggingItemId(null);
+    if (!current) return;
+    const [itemType, itemId] = current.split(':') as ['activity' | 'task', string];
+    try {
+      await gradebookStructureService.moveItem(itemType, itemId, targetCategoryId);
+      message.success('Ítem movido');
+      if (selectedId) { await fetchGradebook(selectedId); await fetchStructure(selectedId); }
+    } catch (e: any) {
+      message.error(e.response?.data?.message || 'No se pudo mover el ítem');
+    }
+  };
+
+  const handleItemReorderDrop = async (targetColumn: GradeColumn) => {
+    const current = draggingItemId;
+    setDraggingItemId(null);
+    setOverColumnKey(null);
+    if (!current || targetColumn.categoryId == null) return;
+    const [, draggedId] = current.split(':');
+    if (draggedId === targetColumn.id) return;
+    const sameCategory = columns.filter((col) => col.categoryId === targetColumn.categoryId);
+    const ids = sameCategory.map((col) => col.id);
+    const from = ids.indexOf(draggedId);
+    const to = ids.indexOf(targetColumn.id);
+    if (from === -1 || to === -1) return;
+    const reorderedIds = [...ids];
+    reorderedIds.splice(from, 1);
+    reorderedIds.splice(to, 0, draggedId);
+    const items = reorderedIds.map((id) => {
+      const col = sameCategory.find((sc) => sc.id === id)!;
+      return { itemType: (col.source === 'activity' ? 'activity' : 'task') as 'activity' | 'task', itemId: id };
+    });
+    try {
+      await gradebookStructureService.reorderItems(targetColumn.categoryId, items);
+      if (selectedId) fetchGradebook(selectedId);
+    } catch (e: any) {
+      message.error(e.response?.data?.message || 'No se pudo reordenar');
     }
   };
 
@@ -278,6 +527,7 @@ const GradebookCore: React.FC = () => {
   const onWeightsChanged = async () => {
     await recalcular();
     if (selectedId) await fetchGradebook(selectedId);
+    if (selectedId) await fetchStructure(selectedId);
   };
 
   // Persiste el peso de UNA columna (activity → /activities, task/test → /tasks) y recalcula.
@@ -335,12 +585,22 @@ const GradebookCore: React.FC = () => {
     return Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 10) / 10;
   };
 
-  const gradeColor = (pct: number | null) => {
-    if (pct === null) return undefined;
-    if (pct >= 90) return '#52c41a';
-    if (pct >= 70) return '#1890ff';
-    if (pct >= 50) return '#faad14';
-    return '#ff4d4f';
+  const gradeColor = (pct: number | null) => (pct === null ? undefined : unifiedGradingService.getGradeColor(pct));
+
+  const resolveCellDisplay = (column: GradeColumn, pct: number | null) => {
+    const key = `${column.source === 'activity' ? 'activity' : 'task'}:${column.id}`;
+    const settings = columnSettings[key];
+    let background: string | undefined;
+    if (pct !== null) {
+      const explicitRange = settings?.colorRanges?.find((r) => pct >= r.min && pct <= r.max);
+      if (explicitRange) background = explicitRange.color;
+      else if (!settings?.colorRanges?.length && heatmapEnabled) background = gradeColor(pct);
+    }
+    const template = settings?.valueTemplate;
+    const qualitativeLabel = pct !== null && template
+      ? template.ranges.find((r) => pct >= r.min && pct <= r.max)?.label
+      : undefined;
+    return { background, qualitativeLabel };
   };
 
   const editableCount = useMemo(() => columns.filter((c) => c.editable).length, [columns]);
@@ -359,16 +619,65 @@ const GradebookCore: React.FC = () => {
     },
     ...columns.map((c) => {
       const meta = sourceMeta[c.source];
+      const itemKey = `${c.source === 'activity' ? 'activity' : 'task'}:${c.id}`;
       return {
         title: (
-          <div style={{ textAlign: 'center', minWidth: 110 }}>
+          <div
+            draggable
+            onDragStart={(e) => { e.stopPropagation(); setDraggingItemId(itemKey); }}
+            onDragEnd={() => { setDraggingItemId(null); setOverColumnKey(null); }}
+            onDragOver={(e) => { if (draggingItemId && draggingItemId !== itemKey) { e.preventDefault(); setOverColumnKey(c.id); } }}
+            onDragLeave={() => setOverColumnKey((prev) => (prev === c.id ? null : prev))}
+            onDrop={(e) => { e.preventDefault(); handleItemReorderDrop(c); }}
+            title="Arrastrar desde cualquier punto de esta cabecera para reordenar o mover a otra columna"
+            style={{
+              textAlign: 'center', minWidth: 110, position: 'relative', cursor: 'grab',
+              opacity: draggingItemId === itemKey ? 0.5 : 1,
+              background: overColumnKey === c.id ? '#e6f4ff' : undefined,
+              border: overColumnKey === c.id ? '2px dashed #1677ff' : '2px solid transparent',
+              borderRadius: 4,
+            }}
+          >
+            <span
+              style={{ position: 'absolute', top: 2, left: 44, fontSize: 15, color: '#999' }}
+            >⠿</span>
             <Tag color={meta.color} icon={meta.icon} style={{ marginBottom: 2 }}>{meta.label}</Tag>
+            <Tooltip title="Configurar colores/valor condicional de esta columna">
+              <Button draggable={false} type="text" size="small" icon={<SettingOutlined style={{ fontSize: 11 }} />}
+                onClick={() => setSettingsModalColumn(c)} style={{ position: 'absolute', top: 2, right: 2 }} />
+            </Tooltip>
+            <Tooltip title="Ocultar esta columna en tu vista (solo en este navegador; no afecta a la nota ni a lo que ven las familias)">
+              <Button draggable={false} type="text" size="small" icon={<MinusCircleOutlined style={{ fontSize: 11 }} />}
+                onClick={() => toggleHideItem(c.id, true)} style={{ position: 'absolute', top: 2, right: 22 }} />
+            </Tooltip>
+            {c.editable ? (
+              <Popconfirm
+                title="¿Eliminar esta columna?"
+                description="Las notas ya puestas se archivan (no se pierden, pero deja de contar)."
+                onConfirm={() => handleDeleteActivity(c)}
+              >
+                <Button draggable={false} type="text" size="small" danger icon={<DeleteOutlined style={{ fontSize: 11 }} />}
+                  style={{ position: 'absolute', top: 2, left: 2 }} />
+              </Popconfirm>
+            ) : (
+              <Popconfirm
+                title="¿Eliminar tarea?"
+                description="Esta acción no se puede deshacer"
+                okText="Eliminar"
+                cancelText="Cancelar"
+                onConfirm={() => handleDeleteTask(c)}
+              >
+                <Button draggable={false} type="text" size="small" danger icon={<DeleteOutlined style={{ fontSize: 11 }} />}
+                  style={{ position: 'absolute', top: 2, left: 2 }} />
+              </Popconfirm>
+            )}
             <div style={{ fontWeight: 600, fontSize: 12 }}>{c.name}</div>
             <Text type="secondary" style={{ fontSize: 11 }}>/ {c.maxScore} pts</Text>
             <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
               <Text type="secondary" style={{ fontSize: 10 }}>peso</Text>
               <Tooltip title="Peso de esta columna dentro de su categoría. Vacío = reparto equitativo. 0 = no cuenta.">
                 <InputNumber
+                  draggable={false}
                   size="small"
                   min={0}
                   step={0.5}
@@ -392,9 +701,9 @@ const GradebookCore: React.FC = () => {
               ) : null; })()}
             </div>
             <div style={{ marginTop: 4 }}>
-              {c.editable ? (
+              {(c.editable || c.source === 'test') ? (
                 <Tooltip title={c.visibleToFamilies ? 'Visible para familias (clic para ocultar)' : 'Oculta para familias (clic para publicar)'}>
-                  <Switch size="small" checked={c.visibleToFamilies} onChange={(v) => toggleColumnVisibility(c, v)}
+                  <Switch draggable={false} size="small" checked={c.visibleToFamilies} onChange={(v) => toggleVisibility(c, v)}
                     checkedChildren={<EyeOutlined />} unCheckedChildren={<EyeInvisibleOutlined />} />
                 </Tooltip>
               ) : (
@@ -410,64 +719,104 @@ const GradebookCore: React.FC = () => {
         key: c.id, width: isMobile ? 96 : 130, align: 'center' as const,
         render: (_: any, row: StudentRow) => {
           const g = c.grades[row.id];
+          const pct = g === null || g === undefined ? null : Math.round((g / c.maxScore) * 1000) / 10;
+          const { background, qualitativeLabel } = resolveCellDisplay(c, pct);
           if (!c.editable) {
-            return g === null || g === undefined
-              ? <Text type="secondary">—</Text>
-              : <Text>{g}<Text type="secondary" style={{ fontSize: 11 }}>/{c.maxScore}</Text></Text>;
+            const content = g === null || g === undefined ? <Text type="secondary">—</Text> : (
+              qualitativeLabel ? (
+                <Tooltip title={`${g}/${c.maxScore}`}><Text>{qualitativeLabel}</Text></Tooltip>
+              ) : (
+                <Text>{g}<Text type="secondary" style={{ fontSize: 11 }}>/{c.maxScore}</Text></Text>
+              )
+            );
+            if (!background && !qualitativeLabel) return content;
+            return (
+              <div style={{ background, borderRadius: 4, padding: '2px 4px' }}>
+                {content}
+              </div>
+            );
           }
           const cellKey = `${c.id}-${row.id}`;
           const indivWeight = c.individualWeights?.[row.id];
           const hasOverride = indivWeight !== null && indivWeight !== undefined;
+          const wrapperStyle: React.CSSProperties = { position: 'relative', display: 'inline-block' };
+          if (background || qualitativeLabel) {
+            wrapperStyle.background = background;
+            wrapperStyle.borderRadius = 4;
+            wrapperStyle.padding = 2;
+          }
           return (
-            <div style={{ position: 'relative', display: 'inline-block' }}>
-              <InputNumber min={0} max={c.maxScore} step={0.1} defaultValue={g ?? undefined} style={{ width: isMobile ? 66 : 78 }}
-                disabled={savingCell === cellKey}
-                onBlur={(e) => {
-                  const raw = (e.target as HTMLInputElement).value;
-                  const v = raw === '' ? null : parseFloat(raw.replace(',', '.'));
-                  if (v !== null && v !== (g ?? null)) saveGrade(c, row.id, v);
-                }}
-                onPressEnter={(e) => (e.target as HTMLInputElement).blur()}
-              />
-              <Popover
-                trigger="click"
-                title="Peso de esta nota"
-                content={
-                  <div style={{ maxWidth: 200 }}>
-                    <Text type="secondary" style={{ fontSize: 11 }}>
-                      Peso de ESTA nota. Vacío = usa el peso de la columna. 0 = esta nota no cuenta.
-                    </Text>
-                    <div style={{ marginTop: 8 }}>
-                      <InputNumber
-                        min={0}
-                        step={0.5}
-                        style={{ width: 90 }}
-                        defaultValue={indivWeight ?? undefined}
-                        onBlur={(e) => {
-                          const raw = (e.target as HTMLInputElement).value;
-                          const cur = indivWeight ?? null;
-                          if (raw === '') {
-                            if (cur !== null) saveIndividualWeight(c, row.id, null);
-                            return;
-                          }
-                          const v = parseFloat(raw.replace(',', '.'));
-                          if (!isNaN(v) && v !== cur) saveIndividualWeight(c, row.id, v);
-                        }}
-                        onPressEnter={(e) => (e.target as HTMLInputElement).blur()}
-                      />
-                    </div>
-                  </div>
-                }
-              >
-                <Tooltip title={hasOverride ? `Peso individual: ${indivWeight}` : 'Peso individual de esta nota'}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<ControlOutlined style={{ fontSize: 11, color: hasOverride ? '#faad14' : '#d9d9d9' }} />}
-                    style={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, minWidth: 18, padding: 0, lineHeight: '18px' }}
-                  />
+            <div style={wrapperStyle}>
+              {qualitativeLabel && (
+                <Tooltip title={`Valor real: ${g}/${c.maxScore}`}>
+                  <Tag style={{ position: 'absolute', top: -10, left: -4, fontSize: 10, padding: '0 4px', lineHeight: '14px' }}>{qualitativeLabel}</Tag>
                 </Tooltip>
-              </Popover>
+              )}
+              {c.source === 'test' && c.rubricId ? (
+                <Button
+                  type="dashed"
+                  size="small"
+                  icon={<TableOutlined />}
+                  disabled={savingCell === cellKey}
+                  onClick={() => setRubricDrawerCell({ column: c, studentId: row.id })}
+                  style={{ width: isMobile ? 66 : 78 }}
+                >
+                  {g !== null && g !== undefined ? `${g}` : 'Rúbrica'}
+                </Button>
+              ) : (
+                <InputNumber min={0} max={c.maxScore} step={0.1} defaultValue={g ?? undefined} style={{ width: isMobile ? 66 : 78 }}
+                  disabled={savingCell === cellKey}
+                  onBlur={(e) => {
+                    const raw = (e.target as HTMLInputElement).value;
+                    const v = raw === '' ? null : parseFloat(raw.replace(',', '.'));
+                    if (v === null || v === (g ?? null)) return;
+                    if (c.source === 'test') saveTestGrade(c, row.id, v);
+                    else saveGrade(c, row.id, v);
+                  }}
+                  onPressEnter={(e) => (e.target as HTMLInputElement).blur()}
+                />
+              )}
+              {c.source === 'activity' && (
+                <Popover
+                  trigger="click"
+                  title="Peso de esta nota"
+                  content={
+                    <div style={{ maxWidth: 200 }}>
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                        Peso de ESTA nota. Vacío = usa el peso de la columna. 0 = esta nota no cuenta.
+                      </Text>
+                      <div style={{ marginTop: 8 }}>
+                        <InputNumber
+                          min={0}
+                          step={0.5}
+                          style={{ width: 90 }}
+                          defaultValue={indivWeight ?? undefined}
+                          onBlur={(e) => {
+                            const raw = (e.target as HTMLInputElement).value;
+                            const cur = indivWeight ?? null;
+                            if (raw === '') {
+                              if (cur !== null) saveIndividualWeight(c, row.id, null);
+                              return;
+                            }
+                            const v = parseFloat(raw.replace(',', '.'));
+                            if (!isNaN(v) && v !== cur) saveIndividualWeight(c, row.id, v);
+                          }}
+                          onPressEnter={(e) => (e.target as HTMLInputElement).blur()}
+                        />
+                      </div>
+                    </div>
+                  }
+                >
+                  <Tooltip title={hasOverride ? `Peso individual: ${indivWeight}` : 'Peso individual de esta nota'}>
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<ControlOutlined style={{ fontSize: 11, color: hasOverride ? '#faad14' : '#d9d9d9' }} />}
+                      style={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, minWidth: 18, padding: 0, lineHeight: '18px' }}
+                    />
+                  </Tooltip>
+                </Popover>
+              )}
               <Tooltip title="Saberes de este trabajo">
                 <Button type="text" size="small" icon={<BookOutlined style={{ fontSize: 11 }} />}
                   onClick={() => setSaberCell({ work: { id: c.id, source: c.source, name: c.name }, student: { id: row.id, name: row.name } })}
@@ -496,7 +845,13 @@ const GradebookCore: React.FC = () => {
         const weighted = cg.finalGrade;
         return (
           <Tooltip title={simpleHint}>
-            <Text style={{ color: gradeColor(weighted), fontWeight: 700, fontSize: 15 }}>{weighted}%</Text>
+            <div style={{ lineHeight: 1.25 }}>
+              <Text style={{ color: gradeColor(weighted), fontWeight: 700, fontSize: 15 }}>{weighted}/100</Text>
+              <br />
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                LOMLOE {(cg.lomloeGrade ?? weighted / 10).toFixed(2)}/10
+              </Text>
+            </div>
           </Tooltip>
         );
       },
@@ -504,12 +859,19 @@ const GradebookCore: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: isMobile ? 8 : 16 }}>
-      <div style={{ marginBottom: 12 }}>
-        <Title level={isMobile ? 4 : 3} style={{ marginBottom: 0 }}><BookOutlined /> Cuaderno del Profesor</Title>
-        <Text type="secondary">
-          Todo en un sitio: tus asignaturas, todas las notas ya existentes (actividades, tareas y Test Yourself), poner calificaciones y decidir qué se publica a las familias. Las notas se calculan en porcentaje (0-100%).
-        </Text>
+    <Page>
+      <PageHeader
+        title="Cuaderno del Profesor"
+        subtitle="Todo en un sitio: tus asignaturas, todas las notas ya existentes (actividades, tareas y Test Yourself), poner calificaciones y decidir qué se publica a las familias. Las notas se calculan en porcentaje (0-100%)."
+        icon={<BookOutlined />}
+      />
+
+      <div style={{ marginBottom: 16 }}>
+        <Tooltip title="Elige un alumno al azar del grupo actual (sin repetir hasta agotar la clase)">
+          <Button icon={<span role="img" aria-label="dado">🎲</span>} onClick={pickRandomStudent} disabled={!selectedId || students.length === 0} style={{ marginLeft: 12 }}>
+            Alumno al azar
+          </Button>
+        </Tooltip>
       </div>
 
       <GradingPageHelp
@@ -524,23 +886,13 @@ const GradebookCore: React.FC = () => {
           'La columna «Nota final» calcula la media de todas las notas en porcentaje automáticamente.',
         ]}
         purpose="Las notas del cuaderno alimentan los boletines y el expediente académico. Junto a la evaluación por competencias y por criterios, dan la visión completa del alumno."
-      />
-
-      <Alert type="info" showIcon icon={<QuestionCircleOutlined />} style={{ marginBottom: 16 }}
-        message="Cómo funciona"
-        description={
-          <span>
-            Aquí aparecen <strong>todas las calificaciones que ya tienes creadas</strong> en cada asignatura: las <Tag color="green">Actividades</Tag> se editan aquí mismo;
-            las <Tag color="blue">Tareas</Tag> y <Tag color="purple">Test Yourself</Tag> se muestran (se crean en su herramienta). Usa <strong>+ Nueva columna</strong> para una prueba/trabajo
-            y el interruptor de cada actividad para publicarla a las familias. La <strong>nota final</strong> es la media en %.
-          </span>
-        }
+        defaultCollapsed
       />
 
       <Card style={{ marginBottom: 16 }} bodyStyle={{ padding: 16 }}>
         <Space wrap>
           <Select style={{ minWidth: 340 }} placeholder="Selecciona una asignatura" value={selectedId}
-            onChange={setSelectedId} loading={loading}
+            onChange={onSelectedIdChange} loading={loading}
             notFoundContent={loading ? <Spin size="small" /> : 'No tienes asignaturas todavía'}>
             {assignments.map((a) => (
               <Option key={a.id} value={a.id}>{a.subject.name} · {a.classGroup.name} · {a.academicYear?.name}</Option>
@@ -550,6 +902,16 @@ const GradebookCore: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={() => selectedId && fetchGradebook(selectedId)}>Actualizar</Button>
         </Space>
       </Card>
+
+      {selected && selectedYearPeriods.length > 0 && <Alert
+        showIcon
+        type={closedPeriods.length ? 'warning' : 'info'}
+        message={closedPeriods.length ? `${closedPeriods.length} evaluación${closedPeriods.length === 1 ? '' : 'es'} cerrada${closedPeriods.length === 1 ? '' : 's'} en este curso` : 'Evaluaciones abiertas para edición'}
+        description={closedPeriods.length
+          ? `En modo consulta: ${closedPeriods.map((period) => period.name).join(', ')}. Las notas vinculadas a sus fechas no podrán modificarse; el resto del cuaderno continúa operativo.`
+          : 'Las modificaciones se guardan con trazabilidad y quedarán bloqueadas cuando administración cierre el período correspondiente.'}
+        style={{ marginBottom: 16 }}
+      />}
 
       {!selected ? (
         <Card><Empty description="Selecciona o crea una asignatura para empezar" /></Card>
@@ -564,56 +926,58 @@ const GradebookCore: React.FC = () => {
               <Tag>{columns.length} columnas</Tag>
             </Space>
           }
-          extra={
-            <Space wrap>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => { columnForm.resetFields(); setNewColumnOpen(true); }}>
-                Nueva columna
-              </Button>
-              <Button icon={<FileAddOutlined />} onClick={() => setCreateWorkOpen(true)}>
-                Crear trabajo
-              </Button>
-              <Tooltip title="Periodo de la nota ponderada. 'Curso completo' es la nota global de siempre. Elige un trimestre para aplicar el modo LOMLOE (derivar/sustituir por criterios) de ese trimestre.">
-                <Select
-                  size="small"
-                  style={{ minWidth: 160 }}
-                  value={gradePeriod}
-                  onChange={(v) => { setGradePeriod(v); if (selectedId) fetchCentralizedGrades(selectedId, v); }}
-                >
-                  <Option value="continuous">Curso completo</Option>
-                  <Option value="first_trimester">1º Trimestre</Option>
-                  <Option value="second_trimester">2º Trimestre</Option>
-                  <Option value="third_trimester">3º Trimestre</Option>
-                </Select>
-              </Tooltip>
-              <Tooltip title="Recalcula la nota ponderada de todos los alumnos (incluye lo calificado en lote). Respeta el periodo seleccionado.">
-                <Button icon={<SyncOutlined />} loading={recalcLoading} onClick={recalcular}>
-                  Recalcular
-                </Button>
-              </Tooltip>
-              <Tooltip title="Ver y editar los pesos (Test Yourself / Tareas / Actividades) de la nota ponderada.">
-                <Button icon={<BarsOutlined />} onClick={() => setWeightsOpen(true)}>
-                  Pesos
-                </Button>
-              </Tooltip>
-              {editableCount > 0 && (
-                <>
-                  <Popconfirm title="¿Publicar todas las actividades a las familias?" onConfirm={() => setAllVisibility(true)} okText="Publicar" cancelText="Cancelar">
-                    <Button icon={<EyeOutlined />}>Publicar actividades</Button>
-                  </Popconfirm>
-                  <Popconfirm title="¿Ocultar todas las actividades a las familias?" onConfirm={() => setAllVisibility(false)} okText="Ocultar" cancelText="Cancelar">
-                    <Button icon={<EyeInvisibleOutlined />}>Ocultar actividades</Button>
-                  </Popconfirm>
-                </>
-              )}
-            </Space>
-          }
         >
+          <Space wrap style={{ marginBottom: 16 }}>
+            <Tooltip title="La nota ponderada se calcula siempre sobre curso completo (no se entregan boletines trimestrales).">
+              <Tag color="blue" style={{ margin: 0, padding: '4px 10px' }}>Curso completo</Tag>
+            </Tooltip>
+            <Tooltip title="Recalcula la nota ponderada de todos los alumnos (incluye lo calificado en lote), sobre curso completo.">
+              <Button icon={<SyncOutlined />} loading={recalcLoading} onClick={recalcular}>
+                Recalcular
+              </Button>
+            </Tooltip>
+            <Tooltip title="Ver y editar los pesos de tu Cuaderno (Criterios, y las pestañas/categorías/columnas que hayas creado).">
+              <Button icon={<BarsOutlined />} onClick={() => setWeightsOpen(true)}>
+                Pesos
+              </Button>
+            </Tooltip>
+            <Tooltip title="Colorear automáticamente por rango (verde/azul/amarillo/rojo) las columnas sin color propio configurado">
+              <Button
+                type={heatmapEnabled ? 'primary' : 'default'}
+                icon={<FireOutlined />}
+                onClick={() => {
+                  const next = !heatmapEnabled;
+                  setHeatmapEnabled(next);
+                  if (selectedId) localStorage.setItem(`gradebook-heatmap-${selectedId}`, next ? '1' : '0');
+                }}
+              >
+                Mapa de calor
+              </Button>
+            </Tooltip>
+            <Tooltip title="Selecciona varios alumnos y ponles la misma nota en una columna de una sola vez (ideal para trabajos en grupo)">
+              <Button
+                type={selectionMode ? 'primary' : 'default'}
+                icon={<TeamOutlined />}
+                onClick={() => { setSelectionMode((v) => !v); setSelectedStudentIds([]); }}
+              >
+                Evaluación masiva
+              </Button>
+            </Tooltip>
+            {editableCount > 0 && (
+              <>
+                <Popconfirm title="¿Publicar todas las actividades a las familias?" onConfirm={() => setAllVisibility(true)} okText="Publicar" cancelText="Cancelar">
+                  <Button icon={<EyeOutlined />}>Publicar actividades</Button>
+                </Popconfirm>
+                <Popconfirm title="¿Ocultar todas las actividades a las familias?" onConfirm={() => setAllVisibility(false)} okText="Ocultar" cancelText="Cancelar">
+                  <Button icon={<EyeInvisibleOutlined />}>Ocultar actividades</Button>
+                </Popconfirm>
+              </>
+            )}
+          </Space>
           {loadingBook ? (
             <div style={{ textAlign: 'center', padding: 40 }}><Spin /></div>
           ) : students.length === 0 ? (
             <Empty description="No hay alumnos en este grupo" />
-          ) : columns.length === 0 ? (
-            <Empty description="Aún no hay notas. Pulsa 'Nueva columna' para añadir tu primera prueba o trabajo." />
           ) : (
             <>
               {isMobile && columns.length > 1 && (
@@ -621,8 +985,117 @@ const GradebookCore: React.FC = () => {
                   👉 Desliza la tabla en horizontal para ver todas las columnas. El nombre del alumno queda fijo a la izquierda.
                 </Text>
               )}
-              <Table rowKey="id" dataSource={students} columns={tableColumns} pagination={false}
-                scroll={{ x: 'max-content' }} size={isMobile ? 'small' : 'middle'} />
+              <GradebookTabBar
+                subjectAssignmentId={selectedId!}
+                tabs={structureTabs}
+                activeTabId={activeStructureTabId}
+                onActiveTabChange={setActiveStructureTabId}
+                onChanged={() => fetchStructure(selectedId!)}
+                draggingCategoryId={draggingCategoryId}
+                onCategoryDrop={handleCategoryDropOnTab}
+              />
+              {structureTabs.filter((t) => t.type === 'evaluation').length === 0 && (
+                <Empty description="Aún no hay pestañas de notas para esta asignatura." style={{ margin: '24px 0' }} />
+              )}
+              {structureTabs.filter((t) => t.type === 'evaluation' && t.id === activeStructureTabId).map((tab) => (
+                <div key={tab.id}>
+                  {tab.categories.length === 0 ? (
+                    <>
+                      <Button
+                        icon={<PlusOutlined />}
+                        style={{ marginBottom: 12 }}
+                        onClick={async () => {
+                          const name = window.prompt('Nombre de la nueva columna');
+                          if (name) { await gradebookStructureService.createCategory(tab.id, name); fetchStructure(selectedId!); }
+                        }}
+                      >
+                        Nueva columna
+                      </Button>
+                      <Empty description="Aún no hay columnas en esta pestaña. Pulsa 'Nueva columna' para crear la primera." style={{ margin: '16px 0' }} />
+                    </>
+                  ) : (
+                    <GradebookCategoryGroup
+                      tabId={tab.id}
+                      categories={tab.categories}
+                      activeCategoryId={activeCategoryId}
+                      onActiveCategoryChange={setActiveCategoryId}
+                      onChanged={() => fetchStructure(selectedId!)}
+                      onAddItem={(categoryId) => { setAddItemCategoryId(categoryId); setCreateWorkOpen(true); }}
+                      draggingCategoryId={draggingCategoryId}
+                      onCategoryDragStart={setDraggingCategoryId}
+                      onCategoryDragEnd={() => setDraggingCategoryId(null)}
+                      draggingItemId={draggingItemId}
+                      onItemDrop={handleItemDropOnCategory}
+                    >
+                      {activeCategoryId && (() => {
+                        const hiddenInCategory = columns.filter((col) => col.categoryId === activeCategoryId && hiddenItemIds.has(col.id));
+                        return (
+                          <>
+                            {hiddenInCategory.length > 0 && (
+                              <div style={{ marginBottom: 8 }}>
+                                <Text type="secondary" style={{ fontSize: 12, marginRight: 8 }}>Ocultas en tu vista:</Text>
+                                <Space wrap size={4}>
+                                  {hiddenInCategory.map((col) => (
+                                    <Tag key={col.id} style={{ cursor: 'pointer' }} onClick={() => toggleHideItem(col.id, false)}>
+                                      {col.name} <EyeOutlined style={{ marginLeft: 4 }} />
+                                    </Tag>
+                                  ))}
+                                </Space>
+                              </div>
+                            )}
+                            <Table
+                              rowKey="id"
+                              dataSource={students}
+                              columns={tableColumns.filter((c: any) => c.key === 'name' || c.key === 'final' || (columns.find((col) => col.id === c.key && col.categoryId === activeCategoryId) && !hiddenItemIds.has(c.key)))}
+                              pagination={false}
+                              scroll={{ x: 'max-content' }}
+                              size={isMobile ? 'small' : 'middle'}
+                              rowSelection={selectionMode ? {
+                                selectedRowKeys: selectedStudentIds,
+                                onChange: (keys) => setSelectedStudentIds(keys as string[]),
+                              } : undefined}
+                            />
+                          </>
+                        );
+                      })()}
+                    </GradebookCategoryGroup>
+                  )}
+                </div>
+              ))}
+              {structureTabs.filter((t) => t.type === 'attendance' && t.id === activeStructureTabId).map((tab) => (
+                <div key={tab.id}>
+                  <SubjectAttendanceReadOnlyTab students={students} classGroupId={headerInfo?.classGroup?.id} />
+                </div>
+              ))}
+              {structureTabs.filter((t) => t.type === 'afternoon_tasks' && t.id === activeStructureTabId).map((tab) => (
+                <div key={tab.id}>
+                  <SubjectTasksTab subjectAssignmentId={selectedId!} students={students} />
+                </div>
+              ))}
+              {selectionMode && selectedStudentIds.length > 0 && (
+                <div style={{ position: 'sticky', bottom: 0, background: '#fff', padding: 12, marginTop: 8, borderTop: '1px solid #f0f0f0', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Text strong>{selectedStudentIds.length} alumnos seleccionados</Text>
+                  <Select
+                    placeholder="Columna a calificar"
+                    style={{ minWidth: 200 }}
+                    value={magicBoxColumn?.id}
+                    onChange={(id) => setMagicBoxColumn(columns.find((c) => c.id === id) || null)}
+                    options={columns.filter((c) => c.editable).map((c) => ({ value: c.id, label: c.name }))}
+                  />
+                  <InputNumber
+                    min={0}
+                    max={magicBoxColumn?.maxScore}
+                    placeholder="Nota"
+                    value={magicBoxValue ?? undefined}
+                    onChange={(v) => setMagicBoxValue(v)}
+                    disabled={!magicBoxColumn}
+                  />
+                  <Button type="primary" loading={magicBoxSaving} disabled={!magicBoxColumn || magicBoxValue === null}
+                    onClick={applyMagicBox}>
+                    Aplicar a seleccionados
+                  </Button>
+                </div>
+              )}
             </>
           )}
         </Card>
@@ -670,27 +1143,19 @@ const GradebookCore: React.FC = () => {
         </Form>
       </Modal>
 
-      {/* Modal: Nueva columna */}
-      <Modal title="Nueva columna de notas" open={newColumnOpen} onCancel={() => setNewColumnOpen(false)}
-        onOk={() => columnForm.submit()} okText="Añadir columna">
-        <Form form={columnForm} layout="vertical" onFinish={handleCreateColumn}>
-          <Form.Item name="name" label="Nombre" rules={[{ required: true, message: 'Indica un nombre' }]}>
-            <Input placeholder="p. ej. Examen Tema 3, Trabajo en grupo..." />
-          </Form.Item>
-          <Form.Item name="tipo" label="Tipo" initialValue="Prueba">
-            <Select>
-              <Option value="Prueba">Prueba / Examen</Option>
-              <Option value="Trabajo">Trabajo</Option>
-              <Option value="Practica">Práctica</Option>
-              <Option value="Otro">Otro</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item name="maxScore" label="Puntuación máxima" initialValue={10} rules={[{ required: true, message: 'Indica la puntuación máxima' }]}>
-            <InputNumber min={1} max={1000} style={{ width: '100%' }} />
-          </Form.Item>
-          <Text type="secondary">La nota de cada alumno se convertirá automáticamente a porcentaje sobre esta puntuación máxima.</Text>
-        </Form>
-      </Modal>
+      {rubricDrawerCell && (
+        <RubricGradingDrawer
+          open={!!rubricDrawerCell}
+          taskId={rubricDrawerCell.column.id}
+          studentId={rubricDrawerCell.studentId}
+          rubricId={rubricDrawerCell.column.rubricId!}
+          onClose={() => setRubricDrawerCell(null)}
+          onSaved={(grade) => {
+            const { column, studentId } = rubricDrawerCell;
+            setColumns((prev) => prev.map((c) => (c.id === column.id ? { ...c, grades: { ...c.grades, [studentId]: grade } } : c)));
+          }}
+        />
+      )}
 
       {/* Modal: Pesos de la nota ponderada */}
       <GradebookWeightsModal
@@ -698,6 +1163,7 @@ const GradebookCore: React.FC = () => {
         subjectId={selected?.subject?.id}
         subjectAssignmentId={selectedId}
         columns={columns}
+        tabs={structureTabs}
         onChanged={onWeightsChanged}
         onClose={() => setWeightsOpen(false)}
       />
@@ -705,8 +1171,10 @@ const GradebookCore: React.FC = () => {
       {/* Modal: Crear trabajo unificado */}
       <CreateWorkModal
         open={createWorkOpen}
-        onClose={() => setCreateWorkOpen(false)}
+        onClose={() => { setCreateWorkOpen(false); setAddItemCategoryId(null); }}
         defaultSubjectAssignmentId={selectedId}
+        defaultCategoryId={addItemCategoryId}
+        onCreated={() => { if (selectedId) { fetchGradebook(selectedId); fetchStructure(selectedId); } }}
       />
 
       {/* Cajón: saberes de una celda (trabajo x alumno) */}
@@ -716,7 +1184,19 @@ const GradebookCore: React.FC = () => {
         work={saberCell?.work ?? null}
         student={saberCell?.student ?? null}
       />
-    </div>
+
+      {/* Modal: configuración condicional de color/valor de una columna */}
+      {settingsModalColumn && (
+        <ColumnConditionalSettingsModal
+          open={!!settingsModalColumn}
+          onClose={() => setSettingsModalColumn(null)}
+          columnType={settingsModalColumn.source === 'activity' ? 'activity' : 'task'}
+          columnId={settingsModalColumn.id}
+          columnName={settingsModalColumn.name}
+          onSaved={() => selectedId && fetchGradebook(selectedId)}
+        />
+      )}
+    </Page>
   );
 };
 
@@ -725,18 +1205,20 @@ const GradebookCore: React.FC = () => {
  * calificación/evaluación en una sola página, sin páginas sueltas duplicadas.
  */
 const TeacherGradebookPage: React.FC = () => {
+  const [selectedId, setSelectedId] = useState<string | undefined>();
   const items = [
-    { key: 'notas', label: <span><BookOutlined /> Notas</span>, children: <GradebookCore /> },
-    { key: 'trabajos', label: <span><FileTextOutlined /> Trabajos</span>, children: <TrabajosTab /> },
+    { key: 'notas', label: <span><BookOutlined /> Notas</span>, children: <GradebookCore selectedId={selectedId} onSelectedIdChange={setSelectedId} /> },
+    { key: 'trabajos', label: <span><FileTextOutlined /> Trabajos</span>, children: <TrabajosTab initialSubjectAssignmentId={selectedId} /> },
+    { key: 'saberes', label: <span><ProfileOutlined /> Saberes por Alumno</span>, children: <Suspense fallback={<TabFallback />}><StudentSaberesTab initialSubjectAssignmentId={selectedId} /></Suspense> },
+    { key: 'recuperacion', label: <span><SyncOutlined /> Pendientes y recuperación</span>, children: <RecoveryFollowUpsTab subjectAssignmentId={selectedId} /> },
     { key: 'rubricas', label: <span><BarsOutlined /> Rúbricas</span>, children: <Suspense fallback={<TabFallback />}><RubricsPageWithFolders /></Suspense> },
-    { key: 'competencias', label: <span><RadarChartOutlined /> Evaluación Competencial</span>, children: <Suspense fallback={<TabFallback />}><TeacherEvaluationsPage /></Suspense> },
   ];
 
   return (
-    <div style={{ padding: 8 }}>
+    <Page>
       <SectionInfoBanner text="Tu cuaderno de notas del grupo/asignatura." />
       <Tabs defaultActiveKey="notas" items={items} destroyInactiveTabPane size="large" />
-    </div>
+    </Page>
   );
 };
 

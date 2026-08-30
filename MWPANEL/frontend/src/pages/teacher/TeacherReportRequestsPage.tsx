@@ -37,7 +37,6 @@ import {
   PlusOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
-  SearchOutlined,
   EyeOutlined,
   DeleteOutlined,
   TagOutlined,
@@ -55,8 +54,9 @@ import qualitativeReportService, {
   UpdateReportDto,
   ContextTags,
 } from '../../services/qualitativeReportService';
+import { Page, PageHeader, StatCard, FilterBar, SectionCard } from '@/components/ui';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 const { TextArea } = Input;
 const { TabPane } = Tabs;
 const { Panel } = Collapse;
@@ -575,81 +575,67 @@ const TeacherReportRequestsPage: React.FC = () => {
   }
 
   return (
-    <div className={isMobile ? 'px-2 py-3' : 'p-6'}>
-      <Title level={isMobile ? 4 : 2} className={isMobile ? 'mb-3' : 'mb-6'}>
-        <FileTextOutlined className="mr-2" />
-        {isMobile ? 'Informes' : 'Solicitudes de Informe'}
-      </Title>
+    <Page>
+      <PageHeader
+        title={isMobile ? 'Informes' : 'Solicitudes de Informe'}
+        icon={<FileTextOutlined />}
+      />
 
       {/* Estadísticas */}
-      <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]} className={isMobile ? 'mb-3' : 'mb-6'}>
+      <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]}>
         <Col xs={8} sm={12} md={4}>
-          <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '12px' }}>
-            <div className="text-center">
-              <Text type="secondary" style={{ fontSize: isMobile ? '10px' : '12px' }}>{isMobile ? 'Total' : 'Total Asignados'}</Text>
-              <Title level={isMobile ? 4 : 3} className="mb-0" style={{ marginTop: isMobile ? '4px' : '8px' }}>
-                {stats.total}
-              </Title>
-            </div>
-          </Card>
+          <StatCard
+            title={isMobile ? 'Total' : 'Total Asignados'}
+            value={stats.total}
+            tone="blue"
+          />
         </Col>
         <Col xs={8} sm={12} md={4}>
-          <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '12px' }}>
-            <div className="text-center">
-              <Text type="secondary" style={{ fontSize: isMobile ? '10px' : '12px' }}>Grupos</Text>
-              <Title level={isMobile ? 4 : 3} className="mb-0" style={{ color: '#722ed1', marginTop: isMobile ? '4px' : '8px' }}>
-                {stats.totalGroups}
-              </Title>
-            </div>
-          </Card>
+          <StatCard
+            title="Grupos"
+            value={stats.totalGroups}
+            tone="green"
+          />
         </Col>
         <Col xs={8} sm={12} md={4}>
-          <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '12px' }}>
-            <div className="text-center">
-              <Text type="secondary" style={{ fontSize: isMobile ? '10px' : '12px' }}>{isMobile ? 'Pend.' : 'Pendientes'}</Text>
-              <Title level={isMobile ? 4 : 3} className="mb-0" style={{ color: '#faad14', marginTop: isMobile ? '4px' : '8px' }}>
-                {stats.pending}
-              </Title>
-            </div>
-          </Card>
+          <StatCard
+            title={isMobile ? 'Pend.' : 'Pendientes'}
+            value={stats.pending}
+            tone="amber"
+          />
         </Col>
         <Col xs={8} sm={12} md={4}>
-          <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '12px' }}>
-            <div className="text-center">
-              <Text type="secondary" style={{ fontSize: isMobile ? '10px' : '12px' }}>{isMobile ? 'Compl.' : 'Completados'}</Text>
-              <Title level={isMobile ? 4 : 3} className="mb-0" style={{ color: '#52c41a', marginTop: isMobile ? '4px' : '8px' }}>
-                {stats.completed}
-              </Title>
-            </div>
-          </Card>
+          <StatCard
+            title={isMobile ? 'Compl.' : 'Completados'}
+            value={stats.completed}
+            tone="green"
+          />
         </Col>
         <Col xs={8} sm={12} md={4}>
-          <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '12px' }}>
-            <div className="text-center">
-              <Text type="secondary" style={{ fontSize: isMobile ? '10px' : '12px' }}>{isMobile ? 'Inform.' : 'Mis Informes'}</Text>
-              <Title level={isMobile ? 4 : 3} className="mb-0" style={{ color: '#1890ff', marginTop: isMobile ? '4px' : '8px' }}>
-                {stats.totalReports}
-              </Title>
-            </div>
-          </Card>
+          <StatCard
+            title={isMobile ? 'Inform.' : 'Mis Informes'}
+            value={stats.totalReports}
+            tone="blue"
+          />
         </Col>
         <Col xs={8} sm={12} md={4}>
-          <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '12px' }}>
-            <div className="text-center">
-              <Text type="secondary" style={{ fontSize: isMobile ? '10px' : '12px' }}>Progreso</Text>
+          <StatCard
+            title="Progreso"
+            value={
               <Progress
                 type="circle"
                 percent={stats.total > 0 ? Math.round((stats.completed / stats.total) * 100) : 0}
                 size={isMobile ? 36 : 50}
                 strokeColor={stats.completed === stats.total ? '#52c41a' : '#1890ff'}
               />
-            </div>
-          </Card>
+            }
+            tone="teal"
+          />
         </Col>
       </Row>
 
       {/* Tabs */}
-      <Card size={isMobile ? 'small' : 'default'} bodyStyle={{ padding: isMobile ? '8px' : '24px' }}>
+      <SectionCard bodyStyle={{ padding: isMobile ? '8px' : '24px' }}>
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}
@@ -669,79 +655,69 @@ const TeacherReportRequestsPage: React.FC = () => {
               children: (
                 <>
                   {/* Filtros */}
-                  <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 12]} className={isMobile ? 'mb-3' : 'mb-4'}>
-                    <Col xs={24} sm={12} md={6}>
-                      <Input
-                        placeholder={isMobile ? 'Buscar...' : 'Buscar estudiante...'}
-                        prefix={<SearchOutlined />}
-                        value={searchText}
-                        onChange={(e) => setSearchText(e.target.value)}
-                        allowClear
-                        size={isMobile ? 'middle' : 'large'}
-                      />
-                    </Col>
-                    <Col xs={12} sm={6} md={5}>
-                      <Select
-                        value={filterGroup}
-                        onChange={setFilterGroup}
-                        style={{ width: '100%' }}
-                        placeholder={isMobile ? 'Grupo' : 'Filtrar por grupo'}
-                        size={isMobile ? 'middle' : 'large'}
-                      >
-                        <Select.Option value="all">
-                          <TeamOutlined className="mr-1" />
-                          {isMobile ? 'Todos' : 'Todos los grupos'}
+                  <FilterBar
+                    search={{
+                      value: searchText,
+                      onChange: setSearchText,
+                      placeholder: isMobile ? 'Buscar...' : 'Buscar estudiante...',
+                    }}
+                  >
+                    <Select
+                      value={filterGroup}
+                      onChange={setFilterGroup}
+                      style={{ width: isMobile ? '100%' : 220 }}
+                      placeholder={isMobile ? 'Grupo' : 'Filtrar por grupo'}
+                      size={isMobile ? 'middle' : 'large'}
+                    >
+                      <Select.Option value="all">
+                        <TeamOutlined className="mr-1" />
+                        {isMobile ? 'Todos' : 'Todos los grupos'}
+                      </Select.Option>
+                      {uniqueGroups.map((group) => (
+                        <Select.Option key={group} value={group}>
+                          {isMobile ? group : <><TeamOutlined className="mr-1" />{group}</>}
                         </Select.Option>
-                        {uniqueGroups.map((group) => (
-                          <Select.Option key={group} value={group}>
-                            {isMobile ? group : <><TeamOutlined className="mr-1" />{group}</>}
-                          </Select.Option>
-                        ))}
-                      </Select>
-                    </Col>
-                    <Col xs={12} sm={6} md={5}>
-                      <Select
-                        value={filterStatus}
-                        onChange={setFilterStatus}
-                        style={{ width: '100%' }}
-                        size={isMobile ? 'middle' : 'large'}
-                      >
-                        <Select.Option value="all">Todos</Select.Option>
-                        <Select.Option value="pending">
-                          <ClockCircleOutlined className="mr-1" style={{ color: '#faad14' }} />
-                          {isMobile ? 'Pend.' : 'Pendientes'}
-                        </Select.Option>
-                        <Select.Option value="completed">
-                          <CheckCircleOutlined className="mr-1" style={{ color: '#52c41a' }} />
-                          {isMobile ? 'Compl.' : 'Con informe'}
-                        </Select.Option>
-                      </Select>
-                    </Col>
+                      ))}
+                    </Select>
+                    <Select
+                      value={filterStatus}
+                      onChange={setFilterStatus}
+                      style={{ width: isMobile ? '100%' : 200 }}
+                      size={isMobile ? 'middle' : 'large'}
+                    >
+                      <Select.Option value="all">Todos</Select.Option>
+                      <Select.Option value="pending">
+                        <ClockCircleOutlined className="mr-1" style={{ color: '#faad14' }} />
+                        {isMobile ? 'Pend.' : 'Pendientes'}
+                      </Select.Option>
+                      <Select.Option value="completed">
+                        <CheckCircleOutlined className="mr-1" style={{ color: '#52c41a' }} />
+                        {isMobile ? 'Compl.' : 'Con informe'}
+                      </Select.Option>
+                    </Select>
                     {!isMobile && (
-                      <Col xs={24} sm={6} md={8} className="flex justify-end">
-                        <Button.Group>
-                          <Tooltip title="Vista agrupada por clase">
-                            <Button
-                              type={viewMode === 'grouped' ? 'primary' : 'default'}
-                              icon={<AppstoreOutlined />}
-                              onClick={() => setViewMode('grouped')}
-                            >
-                              Por Grupo
-                            </Button>
-                          </Tooltip>
-                          <Tooltip title="Vista de lista">
-                            <Button
-                              type={viewMode === 'list' ? 'primary' : 'default'}
-                              icon={<UnorderedListOutlined />}
-                              onClick={() => setViewMode('list')}
-                            >
-                              Lista
-                            </Button>
-                          </Tooltip>
-                        </Button.Group>
-                      </Col>
+                      <Button.Group>
+                        <Tooltip title="Vista agrupada por clase">
+                          <Button
+                            type={viewMode === 'grouped' ? 'primary' : 'default'}
+                            icon={<AppstoreOutlined />}
+                            onClick={() => setViewMode('grouped')}
+                          >
+                            Por Grupo
+                          </Button>
+                        </Tooltip>
+                        <Tooltip title="Vista de lista">
+                          <Button
+                            type={viewMode === 'list' ? 'primary' : 'default'}
+                            icon={<UnorderedListOutlined />}
+                            onClick={() => setViewMode('list')}
+                          >
+                            Lista
+                          </Button>
+                        </Tooltip>
+                      </Button.Group>
                     )}
-                  </Row>
+                  </FilterBar>
 
                   {/* Lista de estudiantes */}
                   {filteredAssignments.length === 0 ? (
@@ -828,7 +804,7 @@ const TeacherReportRequestsPage: React.FC = () => {
             },
           ]}
         />
-      </Card>
+      </SectionCard>
 
       {/* Modal/Drawer de creación/edición de informe */}
       {isMobile ? (
@@ -1086,7 +1062,7 @@ const TeacherReportRequestsPage: React.FC = () => {
           </Form>
         </Modal>
       )}
-    </div>
+    </Page>
   );
 };
 

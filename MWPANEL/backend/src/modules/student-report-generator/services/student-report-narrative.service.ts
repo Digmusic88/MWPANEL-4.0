@@ -10,11 +10,11 @@ export class StudentReportNarrativeService {
 
   async build(metrics: StudentReportMetrics, data: StudentReportData): Promise<StudentReportNarrative> {
     const apiKey = this.config.get<string>('ANTHROPIC_API_KEY');
-    if (!apiKey) return this.buildFallback(metrics, data);
+    const model = this.config.get<string>('AI_MODEL');
+    if (!apiKey || !model) return this.buildFallback(metrics, data);
     const detailed = !!data.filters?.detailed;
     try {
       const client = new Anthropic({ apiKey });
-      const model = this.config.get<string>('AI_MODEL') || 'claude-opus-4-7';
       const prompt = this.prompt(metrics, data);
       const resp = await client.messages.create({
         model, max_tokens: detailed ? 2200 : 1500,

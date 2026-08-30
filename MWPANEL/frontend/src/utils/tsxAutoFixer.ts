@@ -115,10 +115,10 @@ const AUTO_FIX_RULES: TSXFixRule[] = [
     critical: true
   },
   {
-    name: 'Replace console.log',
-    description: 'Mantiene console.log pero lo marca como temporal',
-    pattern: /console\.log\s*\(/g,
-    replacement: 'console.log(/* TODO: Remover en producción */ ',
+    name: 'Remove console logs',
+    description: 'Elimina trazas de depuración del componente generado',
+    pattern: /console\.log\s*\([^;]*\);?/g,
+    replacement: '/* traza de depuración eliminada */',
     critical: false
   },
   {
@@ -200,63 +200,6 @@ const AUTO_FIX_RULES: TSXFixRule[] = [
   }
 ];
 
-// TypeScript library replacements - DISABLED to prevent Object initialization errors
-const TYPESCRIPT_FIXES = {
-  missingTypes: `// TypeScript definitions DISABLED - causing "Cannot access 'Object' before initialization"
-// The sandbox should work without additional type definitions
-`,
-  
-  educationalWrapper: `
-/**
- * Educational Component Wrapper
- * Provides safe environment for student-created components
- */
-import React from 'react';
-import { Card, Alert } from 'antd';
-
-interface EducationalWrapperProps {
-  title?: string;
-  children?: React.ReactNode;
-  author?: string;
-  version?: string;
-}
-
-const EducationalWrapper: React.FC<EducationalWrapperProps> = ({ 
-  title = "Componente Educativo",
-  children,
-  author = "Estudiante",
-  version = "1.0"
-}) => {
-  return (
-    <Card 
-      title={
-        <div>
-          <span>{title}</span>
-          <span style={{ float: 'right', fontSize: '12px', color: '#666' }}>
-            por {author} v{version}
-          </span>
-        </div>
-      }
-      style={{ margin: '16px', borderRadius: '8px' }}
-    >
-      <div style={{ minHeight: '100px' }}>
-        {children}
-      </div>
-      <Alert 
-        message="Componente educativo seguro" 
-        type="info" 
-        showIcon 
-        style={{ marginTop: '16px' }}
-        size="small"
-      />
-    </Card>
-  );
-};
-
-export default EducationalWrapper;
-`
-};
-
 /**
  * Auto-fixes TSX code to make it MW Panel compatible
  */
@@ -265,35 +208,6 @@ export function autoFixTsxCode(originalCode: string): AutoFixResult {
   const fixesApplied: string[] = [];
   const remainingIssues: string[] = [];
   let wasFixed = false;
-
-  // STEP 1: Check if code is severely problematic and needs complete replacement
-  // DISABLED: Severe issues detection was causing infinite loops
-  // The auto-fixer should work with existing code instead of replacing everything
-  const hasSevereIssues = false; // DISABLED to prevent component replacement cycle
-
-  /* ORIGINAL SEVERE ISSUES DETECTION - DISABLED
-  const hasSevereIssues = 
-    originalCode.includes('setFlipped') ||
-    originalCode.includes('setCurrentIndex') ||
-    originalCode.includes('Cannot find name') ||
-    originalCode.includes('Declaration or statement expected') ||
-    originalCode.includes('File \'lib.d.ts\' not found') ||
-    (originalCode.match(/import.*react/gi) || []).length > 1 ||
-    originalCode.includes('Cannot find module \'react\'') ||
-    originalCode.includes('exports is not defined');
-  */
-
-  if (hasSevereIssues) {
-    console.log('🚨 SEVERE ISSUES DETECTED - Generating completely safe component');
-    const safeComponent = generateCompleteSafeComponent(originalCode);
-    return {
-      wasFixed: true,
-      fixedCode: safeComponent,
-      fixesApplied: ['🔧 Generado componente completamente seguro - sin errores'],
-      remainingIssues: [],
-      isUsable: true
-    };
-  }
 
   // STEP 2: Clean up code structure first
   fixedCode = cleanCodeStructure(fixedCode);
@@ -329,15 +243,6 @@ export function autoFixTsxCode(originalCode: string): AutoFixResult {
     fixedCode = lines.join('\n');
     fixesApplied.push('Eliminados imports duplicados de React');
     wasFixed = true;
-  }
-
-  // STEP 3: Inject TypeScript definitions - DISABLED to prevent Object initialization error
-  if (!fixedCode.includes('declare global') && 
-      (fixedCode.includes('Array') || fixedCode.includes('Object') || fixedCode.includes('Promise'))) {
-    // DISABLED: fixedCode = injectTypeDefinitions(fixedCode);
-    // DISABLED: fixesApplied.push('Definiciones TypeScript inyectadas para tipos globales');
-    // DISABLED: wasFixed = true;
-    console.log('🚫 TypeScript type definitions injection DISABLED to prevent Object initialization error');
   }
 
   // STEP 4: Apply security and compatibility fixes
@@ -566,7 +471,6 @@ try {
     module.exports.default = ${componentName};
   }
   
-  console.log('✅ Component ${componentName} exported successfully for sandbox');
 } catch (e) {
   console.warn('⚠️ Partial export setup for ${componentName}:', e);
 }
@@ -575,14 +479,6 @@ try {
 
     fixesApplied.push('Convertido a exports sandbox-only (sin ES6 modules)');
     wasFixed = true;
-  }
-
-  // Add TypeScript definitions if needed - DISABLED to prevent Object initialization error
-  if (hasTypeScriptErrors(fixedCode)) {
-    // DISABLED: fixedCode = TYPESCRIPT_FIXES.missingTypes + '\n' + fixedCode;
-    // DISABLED: fixesApplied.push('Agregadas definiciones TypeScript faltantes');
-    // DISABLED: wasFixed = true;
-    console.log('🚫 TypeScript definitions injection DISABLED to prevent Object initialization error');
   }
 
   // Check for remaining critical issues
@@ -595,7 +491,6 @@ try {
       fixedCode.includes('Cannot find name \'currentIndex\'') ||
       fixedCode.includes('Cannot find name \'mode\'')) {
     
-    console.log('🚨 Generating completely safe component due to critical issues');
     fixedCode = generateCompleteSafeComponent(originalCode);
     fixesApplied.push('Generado componente completamente seguro');
     wasFixed = true;
@@ -618,30 +513,6 @@ try {
     remainingIssues,
     isUsable: remainingIssues.length === 0
   };
-}
-
-/**
- * Checks if code has TypeScript errors
- * DISABLED: TypeScript definitions injection causes "Cannot access 'Object' before initialization"
- */
-function hasTypeScriptErrors(code: string): boolean {
-  // TEMPORARILY DISABLED - TypeScript definitions injection causes JavaScript hoisting issues
-  // The sandbox environment should work without additional type definitions
-  return false;
-  
-  /* ORIGINAL CODE COMMENTED OUT TO PREVENT OBJECT INITIALIZATION ERROR
-  const typeErrorPatterns = [
-    /Cannot find global type/,
-    /Cannot find module 'react'/,
-    /Cannot find name 'navigator'/,
-    /Cannot find name 'console'/,
-    /Cannot find name 'JSON'/,
-    /JSX element implicitly has type 'any'/,
-    /File 'lib\.d\.ts' not found/
-  ];
-
-  return typeErrorPatterns.some(pattern => pattern.test(code));
-  */
 }
 
 /**
@@ -674,7 +545,6 @@ function wrapInEducationalComponent(code: string): string {
   const nameMatch = code.match(/(?:export\s+default\s+|const\s+|function\s+)(\w+)/);
   const componentName = nameMatch ? nameMatch[1] : 'EducationalComponent';
 
-  // TYPESCRIPT_FIXES.missingTypes DISABLED to prevent Object initialization error
   return `import React from 'react';
 import { Card, Alert, Typography } from 'antd';
 
@@ -745,7 +615,11 @@ export default SafeEducationalComponent;
  */
 export function createSafeTsxFromContent(originalCode: string, title: string = "Componente Seguro"): string {
   // Extract any text content or simple data
-  const textContent = extractSafeContent(originalCode);
+  const textContent = extractSafeTextContent(originalCode);
+  // Embed both values as JSON string literals so quotes, braces and JSX-looking
+  // input remain text rather than becoming generated executable code.
+  const serializedTitle = JSON.stringify(title);
+  const serializedTextContent = JSON.stringify(textContent);
   
   return `import React from 'react';
 import { Card, Typography, Space, Divider } from 'antd';
@@ -764,7 +638,7 @@ interface SafeComponentProps {
 }
 
 const SafeComponent: React.FC<SafeComponentProps> = ({ 
-  title = "${title}",
+  title = ${serializedTitle},
   className 
 }) => {
   return (
@@ -801,7 +675,7 @@ const SafeComponent: React.FC<SafeComponentProps> = ({
         }}>
           <Text strong style={{ color: '#52c41a' }}>Contenido seguro extraído:</Text>
           <div style={{ marginTop: '8px' }}>
-            ${textContent}
+            {${serializedTextContent}}
           </div>
         </div>
 
@@ -881,7 +755,6 @@ function cleanCodeStructure(code: string): string {
       );
       
       if (isProblematicStandalone) {
-        console.log('🧹 Removing problematic standalone line:', line);
       } else {
         // Keep React hooks, handlers, and legitimate function calls
         cleanedLines.push(lines[i]);
@@ -890,131 +763,6 @@ function cleanCodeStructure(code: string): string {
   }
   
   return cleanedLines.join('\n');
-}
-
-/**
- * Injects TypeScript global type definitions to resolve common errors
- * DISABLED: Causes "Cannot access 'Object' before initialization" error
- */
-function injectTypeDefinitions(code: string): string {
-  // DISABLED: This function causes JavaScript hoisting issues
-  // Return original code without injecting any type definitions
-  return code;
-  
-  /* ORIGINAL FUNCTION DISABLED TO PREVENT OBJECT INITIALIZATION ERROR
-  const typeDefinitions = `// TypeScript definitions for educational components  
-// Core TypeScript library types
-type ReadonlyArray<T> = readonly T[];
-type Iterable<T> = { [Symbol.iterator](): Iterator<T> };
-type Iterator<T> = { next(): { done?: boolean; value: T } };
-type PropertyKey = string | number | symbol;
-type PromiseLike<T> = { then(onfulfilled?: (value: T) => any): any };
-type RegExpExecArray = Array<string> & { index: number; input: string };
-
-declare global {
-  // Base types
-  interface Array<T> extends ReadonlyArray<T> {
-    [n: number]: T;
-    length: number;
-    push(...items: T[]): number;
-    pop(): T | undefined;
-    filter(predicate: (value: T) => boolean): T[];
-    map<U>(callbackfn: (value: T) => U): U[];
-  }
-  
-  const Object: {
-    keys(obj: any): string[];
-    values(obj: any): any[];
-    assign(target: any, ...sources: any[]): any;
-  };
-  
-  const Promise: {
-    new <T>(executor: (resolve: (value: T) => void, reject: (reason?: any) => void) => void): Promise<T>;
-    resolve<T>(value: T): Promise<T>;
-    reject(reason?: any): Promise<never>;
-  };
-  
-  interface Promise<T> {
-    then<TResult1 = T, TResult2 = never>(
-      onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null,
-      onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null
-    ): Promise<TResult1 | TResult2>;
-  }
-  
-  interface Boolean {}
-  interface Function {
-    apply(this: Function, thisArg: any, argArray?: any): any;
-    call(this: Function, thisArg: any, ...argArray: any[]): any;
-    bind(this: Function, thisArg: any, ...argArray: any[]): any;
-  }
-  interface CallableFunction extends Function {}
-  interface IArguments {
-    [index: number]: any;
-    length: number;
-    callee: Function;
-  }
-  interface NewableFunction extends Function {
-    new (...args: any[]): any;
-  }
-  interface Number {
-    toString(radix?: number): string;
-    toFixed(fractionDigits?: number): string;
-    valueOf(): number;
-  }
-  interface RegExp {
-    exec(string: string): RegExpExecArray | null;
-    test(string: string): boolean;
-  }
-  interface String {
-    charAt(pos: number): string;
-    length: number;
-    substring(start: number, end?: number): string;
-    valueOf(): string;
-  }
-  
-  // Browser globals (safe educational context)
-  const console: {
-    log(...data: any[]): void;
-    error(...data: any[]): void;
-    warn(...data: any[]): void;
-  };
-  const JSON: {
-    parse(text: string): any;
-    stringify(value: any): string;
-  };
-  
-  // React JSX types
-  namespace JSX {
-    interface IntrinsicElements {
-      div: any; span: any; p: any; h1: any; h2: any; h3: any; h4: any; h5: any; h6: any;
-      button: any; input: any; form: any; label: any; select: any; option: any; textarea: any;
-      img: any; a: any; ul: any; ol: any; li: any; nav: any; section: any; article: any; aside: any;
-      table: any; tr: any; td: any; th: any; thead: any; tbody: any; tfoot: any;
-      br: any; hr: any; strong: any; em: any; b: any; i: any; u: any; small: any;
-    }
-  }
-}
-
-`;
-  
-  // Insert type definitions at the beginning, after imports
-  const lines = code.split('\n');
-  const importEndIndex = lines.findIndex(line => 
-    !line.trim().startsWith('import') && 
-    !line.trim().startsWith('//') && 
-    !line.trim().startsWith('/*') && 
-    line.trim().length > 0
-  );
-  
-  if (importEndIndex === -1) {
-    // No imports found, add at the beginning
-    return typeDefinitions + '\n' + code;
-  } else {
-    // Insert after imports
-    lines.splice(importEndIndex, 0, typeDefinitions);
-    return lines.join('\n');
-  }
-  */ // End of disabled function
 }
 
 /**
@@ -1064,7 +812,6 @@ const ${componentName}: React.FC<${componentName}Props> = ({
   };
   ` : `
   const handleDemo = () => {
-    console.log('Demostración del componente seguro');
   };
   `}
 
@@ -1179,7 +926,6 @@ try {
     module.exports = ${componentName};
     module.exports.default = ${componentName};
   }
-  console.log('✅ Component ${componentName} exported successfully for sandbox');
 } catch (e) {
   console.warn('⚠️ Export setup failed for ${componentName}:', e);
 }

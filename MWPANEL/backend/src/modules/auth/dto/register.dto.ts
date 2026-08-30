@@ -21,7 +21,7 @@ export class RegisterDto {
 
   @ApiProperty({
     description: 'Contraseña del usuario',
-    example: 'Password123!',
+    example: 'Una-Clave-Segura-2026!',
     minLength: 8,
   })
   @IsString({ message: 'La contraseña debe ser una cadena de texto' })

@@ -140,7 +140,13 @@ export class StudentReportDataCollector {
     if (this.wants(filters, 'dua')) {
       try {
         const profile = await this.dua.findProfileByStudent(studentId);
-        const accs = profile ? await this.accommodation.findAccommodationsByProfile(studentId) : [];
+        const accs = profile
+          ? await this.accommodation.findAccommodationsByProfile(
+              studentId,
+              userId,
+              userRole === UserRole.ADMIN,
+            )
+          : [];
         result.dua = {
           hasData: !!profile || accs.length > 0,
           strengths: profile?.strengths || [], barriers: profile?.barriersIdentified || [],

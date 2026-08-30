@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Card,
   Form,
   Input,
   Button,
@@ -18,7 +17,6 @@ import {
   List,
   Avatar,
   Tag,
-  Table,
 } from 'antd';
 import {
   LockOutlined,
@@ -37,8 +35,9 @@ import {
   HomeOutlined,
 } from '@ant-design/icons';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, DataTable, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
 
@@ -50,15 +49,10 @@ interface ChangePasswordForm {
 
 interface NotificationSettings {
   enableEmailNotifications: boolean;
-  enableSmsNotifications: boolean;
   grades: boolean;
   attendance: boolean;
   assignments: boolean;
-  teacherMessages: boolean;
-  schoolAnnouncements: boolean;
   events: boolean;
-  emergencyAlerts: boolean;
-  reminderTime: string;
   digestFrequency: 'immediate' | 'daily' | 'weekly';
 }
 
@@ -103,6 +97,63 @@ interface PrivacySettings {
   thirdPartySharing: boolean;
 }
 
+// ==================== MAPEO Notificaciones (frontend) <-> Backend real ====================
+// Backend real: GET/PUT /families/notifications/preferences
+// (family-notification-preferences.controller.ts / .entity.ts)
+//
+// El formulario de esta página usa categorías simples (grades/attendance/assignments/events)
+// y una frecuencia única (digestFrequency). El backend usa un array `enabledAlertTypes`
+// (AlertType[]) y 3 booleanos independientes (immediateAlerts/dailySummary/weeklySummary)
+// que en el backend NO son mutuamente excluyentes. Este mapeo es "best-effort": al guardar,
+// se fuerza exactamente un modo de frecuencia activo, pudiendo sobrescribir combinaciones
+// previas más finas que tuviera la familia.
+const ALERT_TYPE_GROUPS = {
+  grades: ['low_subject_grade', 'low_task_grade'],
+  attendance: ['unjustified_absence', 'student_absent', 'student_late', 'pattern_absences', 'pattern_tardiness'],
+  assignments: ['pending_tasks', 'homework_not_done', 'homework_partial'],
+  events: ['upcoming_exam'],
+} as const;
+
+function mapPreferencesToNotificationForm(
+  prefs: any,
+  currentDefaults: NotificationSettings,
+): NotificationSettings {
+  const enabledTypes: string[] = Array.isArray(prefs?.enabledAlertTypes) ? prefs.enabledAlertTypes : [];
+  const hasAny = (types: readonly string[]) => types.some((t) => enabledTypes.includes(t));
+
+  let digestFrequency: NotificationSettings['digestFrequency'] = currentDefaults.digestFrequency;
+  if (prefs?.immediateAlerts) digestFrequency = 'immediate';
+  else if (prefs?.dailySummary) digestFrequency = 'daily';
+  else if (prefs?.weeklySummary) digestFrequency = 'weekly';
+
+  return {
+    ...currentDefaults,
+    enableEmailNotifications: typeof prefs?.isActive === 'boolean' ? prefs.isActive : currentDefaults.enableEmailNotifications,
+    grades: hasAny(ALERT_TYPE_GROUPS.grades),
+    attendance: hasAny(ALERT_TYPE_GROUPS.attendance),
+    assignments: hasAny(ALERT_TYPE_GROUPS.assignments),
+    events: hasAny(ALERT_TYPE_GROUPS.events),
+    digestFrequency,
+  };
+}
+
+function mapNotificationFormToAlertTypes(values: NotificationSettings): string[] {
+  const types: string[] = [];
+  if (values.grades) types.push(...ALERT_TYPE_GROUPS.grades);
+  if (values.attendance) types.push(...ALERT_TYPE_GROUPS.attendance);
+  if (values.assignments) types.push(...ALERT_TYPE_GROUPS.assignments);
+  if (values.events) types.push(...ALERT_TYPE_GROUPS.events);
+  return types;
+}
+
+function mapDigestFrequencyToFlags(freq: NotificationSettings['digestFrequency']) {
+  return {
+    immediateAlerts: freq === 'immediate',
+    dailySummary: freq === 'daily',
+    weeklySummary: freq === 'weekly',
+  };
+}
+
 const FamilySettingsPage: React.FC = () => {
   const [passwordForm] = Form.useForm();
   const [notificationForm] = Form.useForm();
@@ -115,15 +166,10 @@ const FamilySettingsPage: React.FC = () => {
   
   const [notifications, setNotifications] = useState<NotificationSettings>({
     enableEmailNotifications: true,
-    enableSmsNotifications: false,
     grades: true,
     attendance: true,
     assignments: true,
-    teacherMessages: true,
-    schoolAnnouncements: true,
     events: true,
-    emergencyAlerts: true,
-    reminderTime: '15',
     digestFrequency: 'daily',
   });
 
@@ -153,43 +199,65 @@ const FamilySettingsPage: React.FC = () => {
 
   useEffect(() => {
     loadSettings();
-    loadChildren();
+    loadNotificationSettings();
   }, []);
 
+  // Carga real desde el backend: GET /families/me/settings (comunicación,
+  // contacto de emergencia, privacidad y permisos por hijo) + GET
+  // /families/my-children (lista de hijos, para poder mapear permisos por
+  // studentId). Se cargan juntos porque los permisos por hijo dependen de
+  // ambas respuestas.
   const loadSettings = async () => {
     try {
-      // Usar valores por defecto - en implementación real estos vendrían de la BD
-      notificationForm.setFieldsValue(notifications);
-      communicationForm.setFieldsValue(communication);
-      emergencyForm.setFieldsValue(emergencyContact);
-      privacyForm.setFieldsValue(privacy);
+      const [settingsRes, childrenRes] = await Promise.all([
+        apiClient.get('/families/me/settings'),
+        apiClient.get('/families/my-children'),
+      ]);
+      const settings = settingsRes.data || {};
+
+      const mergedCommunication: CommunicationPreferences = { ...communication, ...(settings.communication || {}) };
+      setCommunication(mergedCommunication);
+      communicationForm.setFieldsValue(mergedCommunication);
+
+      const mergedEmergency: EmergencyContact = { ...emergencyContact, ...(settings.emergencyContact || {}) };
+      setEmergencyContact(mergedEmergency);
+      emergencyForm.setFieldsValue(mergedEmergency);
+
+      const mergedPrivacy: PrivacySettings = { ...privacy, ...(settings.privacy || {}) };
+      setPrivacy(mergedPrivacy);
+      privacyForm.setFieldsValue(mergedPrivacy);
+
+      const childPermissionsData: Record<string, any> = settings.childPermissions || {};
+      const childrenData = childrenRes.data || [];
+      const defaultPermissions = {
+        viewGrades: true,
+        viewAttendance: true,
+        viewAssignments: true,
+        receiveNotifications: true,
+        allowTeacherContact: true,
+        shareAcademicInfo: true,
+      };
+      const mappedChildren: ChildPermissions[] = childrenData.map((child: any) => ({
+        studentId: child.id,
+        studentName: `${child.user?.profile?.firstName || ''} ${child.user?.profile?.lastName || ''}`.trim(),
+        permissions: { ...defaultPermissions, ...(childPermissionsData[child.id] || {}) },
+      }));
+      setChildren(mappedChildren);
     } catch (error: any) {
       console.error('Error loading family settings:', error);
     }
   };
 
-  const loadChildren = async () => {
+  const loadNotificationSettings = async () => {
     try {
-      const response = await apiClient.get('/families/my-children');
-      const childrenData = response.data || [];
-      
-      const mappedChildren: ChildPermissions[] = childrenData.map((child: any) => ({
-        studentId: child.id,
-        studentName: `${child.user?.profile?.firstName || ''} ${child.user?.profile?.lastName || ''}`.trim(),
-        permissions: {
-          viewGrades: true,
-          viewAttendance: true,
-          viewAssignments: true,
-          receiveNotifications: true,
-          allowTeacherContact: true,
-          shareAcademicInfo: true,
-        }
-      }));
-      
-      setChildren(mappedChildren);
+      const response = await apiClient.get('/families/notifications/preferences');
+      const mapped = mapPreferencesToNotificationForm(response.data, notifications);
+      setNotifications(mapped);
+      notificationForm.setFieldsValue(mapped);
     } catch (error: any) {
-      console.error('Error loading children:', error);
-      setChildren([]);
+      console.error('Error loading notification preferences:', error);
+      // Si falla la carga, se mantienen los valores por defecto en el formulario
+      notificationForm.setFieldsValue(notifications);
     }
   };
 
@@ -212,8 +280,54 @@ const FamilySettingsPage: React.FC = () => {
     }
   };
 
-  const handleSaveNotifications = async (values: any) => {
+  const handleSaveNotifications = async (values: NotificationSettings) => {
     try {
+      // 1. Leer preferencias actuales para no pisar (read-modify-write) los campos que
+      //    este formulario no expone (límites, horas de silencio, idioma, CC, etc.)
+      const { data: currentPrefs } = await apiClient.get('/families/notifications/preferences');
+
+      const { immediateAlerts, dailySummary, weeklySummary } = mapDigestFrequencyToFlags(values.digestFrequency);
+
+      // 2. Combinar: lo gestionado por este formulario + todo lo demás intacto
+      const payload = {
+        immediateAlerts,
+        dailySummary,
+        weeklySummary,
+        enabledAlertTypes: mapNotificationFormToAlertTypes(values),
+        maxEmailsPerDay: currentPrefs.maxEmailsPerDay,
+        maxImmediateAlertsPerHour: currentPrefs.maxImmediateAlertsPerHour,
+        quietHoursStart: currentPrefs.quietHoursStart,
+        quietHoursEnd: currentPrefs.quietHoursEnd,
+        respectQuietHours: currentPrefs.respectQuietHours,
+        dailySummaryTime: currentPrefs.dailySummaryTime,
+        weeklySummaryDay: currentPrefs.weeklySummaryDay,
+        weeklySummaryTime: currentPrefs.weeklySummaryTime,
+        language: currentPrefs.language,
+        emailFormat: currentPrefs.emailFormat,
+        onlyCriticalImmediate: currentPrefs.onlyCriticalImmediate,
+        includeLowPriorityInSummary: currentPrefs.includeLowPriorityInSummary,
+        digestMode: currentPrefs.digestMode,
+        digestIntervalMinutes: currentPrefs.digestIntervalMinutes,
+        sendResolutionNotifications: currentPrefs.sendResolutionNotifications,
+        additionalEmails: currentPrefs.additionalEmails,
+        customSettings: currentPrefs.customSettings,
+      };
+
+      await apiClient.put('/families/notifications/preferences', payload);
+
+      // 3. El interruptor maestro (isActive) no forma parte del DTO de PUT: se gestiona
+      //    con los endpoints dedicados de activar/desactivar.
+      if (values.enableEmailNotifications !== currentPrefs.isActive) {
+        if (values.enableEmailNotifications) {
+          await apiClient.post('/families/notifications/enable');
+        } else {
+          await apiClient.post('/families/notifications/disable-temporarily', {
+            disableUntil: '2099-12-31T23:59:59.000Z',
+            reason: 'Desactivado desde Configuración > Notificaciones',
+          });
+        }
+      }
+
       setNotifications(values);
       message.success('Preferencias de notificaciones guardadas');
     } catch (error: any) {
@@ -222,48 +336,73 @@ const FamilySettingsPage: React.FC = () => {
     }
   };
 
+  // Comunicación, contacto de emergencia, permisos por hijo y privacidad ya
+  // tienen backend real: PATCH /families/me/settings hace merge parcial por
+  // sección (communication / emergencyContact / privacy / childPermissions),
+  // preservando el resto de secciones ya guardadas.
   const handleSaveCommunication = async (values: any) => {
     try {
-      setCommunication(values);
+      const { data } = await apiClient.patch('/families/me/settings', { communication: values });
+      const merged = data?.communication || values;
+      setCommunication(merged);
+      communicationForm.setFieldsValue(merged);
       message.success('Preferencias de comunicación guardadas');
     } catch (error: any) {
-      console.error('Error saving communication preferences:', error);
-      message.error('Error al guardar las preferencias de comunicación');
+      console.error('Error saving communication settings:', error);
+      message.error(error.response?.data?.message || 'Error al guardar las preferencias de comunicación');
     }
   };
 
   const handleSaveEmergencyContact = async (values: any) => {
     try {
-      setEmergencyContact(values);
+      const { data } = await apiClient.patch('/families/me/settings', { emergencyContact: values });
+      const merged = data?.emergencyContact || values;
+      setEmergencyContact(merged);
+      emergencyForm.setFieldsValue(merged);
       message.success('Contacto de emergencia guardado');
     } catch (error: any) {
       console.error('Error saving emergency contact:', error);
-      message.error('Error al guardar el contacto de emergencia');
+      message.error(error.response?.data?.message || 'Error al guardar el contacto de emergencia');
     }
   };
 
   const handleSavePrivacy = async (values: any) => {
     try {
-      setPrivacy(values);
+      const { data } = await apiClient.patch('/families/me/settings', { privacy: values });
+      const merged = data?.privacy || values;
+      setPrivacy(merged);
+      privacyForm.setFieldsValue(merged);
       message.success('Configuración de privacidad guardada');
     } catch (error: any) {
       console.error('Error saving privacy settings:', error);
-      message.error('Error al guardar la configuración de privacidad');
+      message.error(error.response?.data?.message || 'Error al guardar la configuración de privacidad');
     }
   };
 
   const handleChildPermissionsChange = async (studentId: string, permissions: any) => {
+    // Actualización optimista para que el Switch responda al instante.
+    setChildren(prev => prev.map(child =>
+      child.studentId === studentId
+        ? { ...child, permissions }
+        : child
+    ));
     try {
-      setChildren(prev => prev.map(child => 
-        child.studentId === studentId 
-          ? { ...child, permissions }
+      const { data } = await apiClient.patch('/families/me/settings', {
+        childPermissions: { [studentId]: permissions },
+      });
+      const savedPermissions = data?.childPermissions?.[studentId] || permissions;
+      setChildren(prev => prev.map(child =>
+        child.studentId === studentId
+          ? { ...child, permissions: savedPermissions }
           : child
       ));
-      
-      message.success('Permisos del estudiante actualizados');
+      message.success('Permisos actualizados');
     } catch (error: any) {
-      console.error('Error updating child permissions:', error);
-      message.error('Error al actualizar los permisos del estudiante');
+      console.error('Error saving child permissions:', error);
+      message.error(error.response?.data?.message || 'Error al guardar los permisos del estudiante');
+      // Revertimos recargando desde el servidor para no dejar el switch en un
+      // estado que en realidad no se persistió.
+      loadSettings();
     }
   };
 
@@ -361,8 +500,7 @@ const FamilySettingsPage: React.FC = () => {
         </span>
       ),
       children: (
-        <Card>
-          <Title level={4}>Cambiar Contraseña</Title>
+        <SectionCard title="Cambiar Contraseña">
           <Alert
             message="Requisitos de contraseña"
             description={
@@ -437,7 +575,7 @@ const FamilySettingsPage: React.FC = () => {
               </Button>
             </Form.Item>
           </Form>
-        </Card>
+        </SectionCard>
       ),
     },
     {
@@ -449,7 +587,7 @@ const FamilySettingsPage: React.FC = () => {
         </span>
       ),
       children: (
-        <Card title="Configuración de Notificaciones">
+        <SectionCard title="Configuración de Notificaciones">
           <Form
             form={notificationForm}
             layout="vertical"
@@ -461,9 +599,6 @@ const FamilySettingsPage: React.FC = () => {
                 <Divider orientation="left">Métodos de Notificación</Divider>
                 <Form.Item name="enableEmailNotifications" valuePropName="checked">
                   <Checkbox>Notificaciones por email</Checkbox>
-                </Form.Item>
-                <Form.Item name="enableSmsNotifications" valuePropName="checked">
-                  <Checkbox>Notificaciones por SMS</Checkbox>
                 </Form.Item>
               </Col>
             </Row>
@@ -482,19 +617,10 @@ const FamilySettingsPage: React.FC = () => {
                     <Form.Item name="assignments" valuePropName="checked">
                       <Checkbox>Tareas y deberes</Checkbox>
                     </Form.Item>
-                    <Form.Item name="teacherMessages" valuePropName="checked">
-                      <Checkbox>Mensajes de profesores</Checkbox>
-                    </Form.Item>
                   </Col>
                   <Col span={12}>
-                    <Form.Item name="schoolAnnouncements" valuePropName="checked">
-                      <Checkbox>Comunicados del centro</Checkbox>
-                    </Form.Item>
                     <Form.Item name="events" valuePropName="checked">
                       <Checkbox>Eventos y actividades</Checkbox>
-                    </Form.Item>
-                    <Form.Item name="emergencyAlerts" valuePropName="checked">
-                      <Checkbox>Alertas de emergencia</Checkbox>
                     </Form.Item>
                   </Col>
                 </Row>
@@ -502,18 +628,7 @@ const FamilySettingsPage: React.FC = () => {
             </Row>
 
             <Row gutter={16}>
-              <Col span={12}>
-                <Form.Item name="reminderTime" label="Recordatorio antes de eventos (minutos)">
-                  <Select>
-                    <Option value="5">5 minutos</Option>
-                    <Option value="15">15 minutos</Option>
-                    <Option value="30">30 minutos</Option>
-                    <Option value="60">1 hora</Option>
-                    <Option value="120">2 horas</Option>
-                  </Select>
-                </Form.Item>
-              </Col>
-              <Col span={12}>
+              <Col span={24}>
                 <Form.Item name="digestFrequency" label="Frecuencia de resumen">
                   <Select>
                     <Option value="immediate">Inmediato</Option>
@@ -530,7 +645,7 @@ const FamilySettingsPage: React.FC = () => {
               </Button>
             </Form.Item>
           </Form>
-        </Card>
+        </SectionCard>
       ),
     },
     {
@@ -542,7 +657,7 @@ const FamilySettingsPage: React.FC = () => {
         </span>
       ),
       children: (
-        <Card title="Preferencias de Comunicación">
+        <SectionCard title="Preferencias de Comunicación">
           <Form
             form={communicationForm}
             layout="vertical"
@@ -591,7 +706,7 @@ const FamilySettingsPage: React.FC = () => {
               </Button>
             </Form.Item>
           </Form>
-        </Card>
+        </SectionCard>
       ),
     },
     {
@@ -603,22 +718,19 @@ const FamilySettingsPage: React.FC = () => {
         </span>
       ),
       children: (
-        <Card title="Configuración de Permisos por Estudiante">
-          <Alert
-            message="Gestión de Permisos"
-            description="Configura qué información puedes ver de cada uno de tus hijos y qué notificaciones recibir."
-            type="info"
-            style={{ marginBottom: 24 }}
-          />
-          
-          <Table
+        <SectionCard title="Configuración de Permisos por Estudiante">
+          <Text type="secondary" style={{ display: 'block', marginBottom: 24 }}>
+            Los cambios se guardan automáticamente al activar o desactivar cada permiso.
+          </Text>
+
+          <DataTable
             dataSource={children}
             columns={childPermissionsColumns}
             rowKey="studentId"
             pagination={false}
             locale={{ emptyText: 'No hay estudiantes vinculados' }}
           />
-        </Card>
+        </SectionCard>
       ),
     },
     {
@@ -630,7 +742,7 @@ const FamilySettingsPage: React.FC = () => {
         </span>
       ),
       children: (
-        <Card title="Contacto de Emergencia">
+        <SectionCard title="Contacto de Emergencia">
           <Form
             form={emergencyForm}
             layout="vertical"
@@ -710,7 +822,7 @@ const FamilySettingsPage: React.FC = () => {
               </Button>
             </Form.Item>
           </Form>
-        </Card>
+        </SectionCard>
       ),
     },
     {
@@ -722,20 +834,13 @@ const FamilySettingsPage: React.FC = () => {
         </span>
       ),
       children: (
-        <Card title="Configuración de Privacidad">
+        <SectionCard title="Configuración de Privacidad">
           <Form
             form={privacyForm}
             layout="vertical"
             onFinish={handleSavePrivacy}
             initialValues={privacy}
           >
-            <Alert
-              message="Política de Privacidad"
-              description="Estas configuraciones determinan cómo se comparte tu información con terceros y otros padres."
-              type="info"
-              style={{ marginBottom: 24 }}
-            />
-
             <Divider orientation="left">Compartir Información</Divider>
             <Form.Item name="shareContactWithOtherParents" valuePropName="checked">
               <Checkbox>Compartir información de contacto con otros padres del centro</Checkbox>
@@ -761,29 +866,26 @@ const FamilySettingsPage: React.FC = () => {
               </Button>
             </Form.Item>
           </Form>
-        </Card>
+        </SectionCard>
       ),
     },
   ];
 
   return (
-    <div className="family-settings-page">
-      <div style={{ maxWidth: 900, margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <HeartOutlined style={{ fontSize: '48px', color: '#eb2f96', marginBottom: 16 }} />
-          <Title level={2}>Configuración Familiar</Title>
-          <Text type="secondary">
-            Gestiona las preferencias de comunicación y privacidad de tu familia
-          </Text>
-        </div>
-
-        <Tabs 
-          defaultActiveKey="security" 
+    <Page maxWidth={900}>
+      <div className="family-settings-page">
+        <PageHeader
+          title="Configuración Familiar"
+          subtitle="Gestiona las preferencias de comunicación y privacidad de tu familia"
+          icon={<HeartOutlined />}
+        />
+        <Tabs
+          defaultActiveKey="security"
           size="large"
           items={tabItems}
         />
       </div>
-    </div>
+    </Page>
   );
 };
 

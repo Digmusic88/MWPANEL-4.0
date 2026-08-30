@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { apiUrl } from '../../config/api';
 import { Modal, Typography, Tag, Space, Button, Card, Divider, Switch, message } from 'antd';
 import {
   PictureOutlined,
@@ -15,6 +16,7 @@ import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/es';
 import { StudentNote } from '../../types/student-notes';
+import studentNotesApi from '../../services/studentNotesApi';
 
 dayjs.extend(relativeTime);
 dayjs.locale('es');
@@ -34,6 +36,9 @@ const AuthenticatedImageViewer: React.FC<AuthenticatedImageViewerProps> = ({ not
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let createdBlobUrl: string | null = null;
+
     const loadImage = async () => {
       try {
         setIsLoading(true);
@@ -46,8 +51,10 @@ const AuthenticatedImageViewer: React.FC<AuthenticatedImageViewerProps> = ({ not
           try {
             const { state } = JSON.parse(authData);
             token = state.accessToken;
-          } catch (error) {
-            console.warn('🎨 Failed to parse auth data:', error);
+          } catch {
+            setError('La sesión de autenticación no es válida');
+            setIsLoading(false);
+            return;
           }
         }
 
@@ -58,22 +65,18 @@ const AuthenticatedImageViewer: React.FC<AuthenticatedImageViewerProps> = ({ not
         }
 
         // Hacer fetch autenticado y crear blob URL (como VoicePlayer)
-        const apiUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/${noteId}/stream`;
+        const streamUrl = apiUrl(`/student-notes/${noteId}/stream`);
         
-        console.log('🎨 AuthenticatedImageViewer: Realizando fetch autenticado a:', apiUrl);
-        
-        const response = await fetch(apiUrl, {
+        const response = await fetch(streamUrl, {
+          signal: controller.signal,
           headers: {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
         });
 
-        console.log('🎨 AuthenticatedImageViewer Response status:', response.status, 'OK:', response.ok);
-
         if (!response.ok) {
           if (response.status === 401) {
-            console.warn('🎨 Token expirado - limpiando sesión...');
             localStorage.removeItem('mw-panel-auth');
             window.location.href = '/login';
             return;
@@ -82,28 +85,24 @@ const AuthenticatedImageViewer: React.FC<AuthenticatedImageViewerProps> = ({ not
         }
 
         const blob = await response.blob();
-        console.log('🎨 AuthenticatedImageViewer Blob recibido, size:', blob.size, 'type:', blob.type);
-        
-        const blobUrl = URL.createObjectURL(blob);
-        setImageUrl(blobUrl);
-        console.log('🎨 AuthenticatedImageViewer: Blob URL creada desde backend stream:', blobUrl);
+        if (controller.signal.aborted) return;
+        createdBlobUrl = URL.createObjectURL(blob);
+        setImageUrl(createdBlobUrl);
 
       } catch (error) {
-        console.error('🎨 AuthenticatedImageViewer Error al obtener imagen autenticada:', error);
-        setError(`Error de autenticación: ${error.message}`);
+        if (!controller.signal.aborted) {
+          setError(`Error de autenticación: ${error instanceof Error ? error.message : 'Error desconocido'}`);
+        }
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
 
     loadImage();
 
-    // Cleanup blob URL on unmount
     return () => {
-      if (imageUrl && imageUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(imageUrl);
-        console.log('🎨 AuthenticatedImageViewer Blob URL limpiada');
-      }
+      controller.abort();
+      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
     };
   }, [noteId]);
 
@@ -148,8 +147,7 @@ const AuthenticatedImageViewer: React.FC<AuthenticatedImageViewerProps> = ({ not
         className="max-w-full h-auto rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
         style={{ maxHeight: '400px' }}
         onClick={onFullscreen}
-        onError={(e) => {
-          console.error('🎨 AuthenticatedImageViewer Error al cargar imagen desde blob URL:', e);
+        onError={() => {
           setError('Error al mostrar imagen');
         }}
       />
@@ -183,24 +181,13 @@ const DrawingNoteModal: React.FC<DrawingNoteModalProps> = ({
   const handleDownload = async () => {
     try {
       if (!note.webContentLink) {
-        console.error('No hay URL de descarga disponible');
+        message.warning('No hay un dibujo disponible para descargar');
         return;
       }
 
-      // Usar el endpoint de streaming del backend
-      const imageUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/${note.id}/stream`;
-
-      const link = document.createElement('a');
-      link.href = imageUrl;
-      link.download = note.fileName || `dibujo-${note.id}.jpg`;
-      
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      
-      console.log('Descarga iniciada via streaming proxy:', note.id);
-    } catch (error) {
-      console.error('Error al descargar dibujo:', error);
+      await studentNotesApi.downloadStream(note.id, note.fileName || `dibujo-${note.id}.jpg`);
+    } catch {
+      message.error('Error al descargar el dibujo');
     }
   };
 
@@ -213,22 +200,21 @@ const DrawingNoteModal: React.FC<DrawingNoteModalProps> = ({
         try {
           const { state } = JSON.parse(authData);
           token = state.accessToken;
-        } catch (error) {
-          console.warn('🎨 Failed to parse auth data for fullscreen:', error);
+        } catch {
+          message.error('La sesión de autenticación no es válida');
+          return;
         }
       }
 
       if (!token) {
-        console.error('🎨 No se encontró token para pantalla completa');
+        message.error('No se encontró token de autenticación');
         return;
       }
 
       // Hacer fetch autenticado
-      const apiUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/${note.id}/stream`;
+      const streamUrl = apiUrl(`/student-notes/${note.id}/stream`);
       
-      console.log('🎨 Fullscreen: Realizando fetch autenticado a:', apiUrl);
-      
-      const response = await fetch(apiUrl, {
+      const response = await fetch(streamUrl, {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json',
@@ -237,7 +223,6 @@ const DrawingNoteModal: React.FC<DrawingNoteModalProps> = ({
 
       if (!response.ok) {
         if (response.status === 401) {
-          console.warn('🎨 Token expirado en fullscreen - limpiando sesión...');
           localStorage.removeItem('mw-panel-auth');
           window.location.href = '/login';
           return;
@@ -248,63 +233,28 @@ const DrawingNoteModal: React.FC<DrawingNoteModalProps> = ({
       const blob = await response.blob();
       const blobUrl = URL.createObjectURL(blob);
       
-      console.log('🎨 Fullscreen: Blob URL creada para pantalla completa:', blobUrl);
-      
-      // Abrir imagen en nueva ventana usando blob URL
+      // Construir la vista con nodos DOM evita interpretar el título como HTML.
       const newWindow = window.open('', '_blank');
       if (newWindow) {
-        newWindow.document.write(`
-          <html>
-            <head>
-              <title>${note.title} - Pantalla Completa</title>
-              <style>
-                body { 
-                  margin: 0; 
-                  padding: 20px; 
-                  background: #000; 
-                  display: flex; 
-                  justify-content: center; 
-                  align-items: center; 
-                  min-height: 100vh;
-                  font-family: Arial, sans-serif;
-                }
-                img { 
-                  max-width: 100%; 
-                  max-height: 100vh; 
-                  object-fit: contain;
-                  border-radius: 8px;
-                  box-shadow: 0 4px 20px rgba(255,255,255,0.1);
-                }
-                .title {
-                  position: absolute;
-                  top: 20px;
-                  left: 20px;
-                  color: white;
-                  background: rgba(0,0,0,0.7);
-                  padding: 10px 20px;
-                  border-radius: 8px;
-                  font-size: 16px;
-                  font-weight: bold;
-                }
-              </style>
-            </head>
-            <body>
-              <div class="title">${note.title}</div>
-              <img src="${blobUrl}" alt="${note.title}" />
-              <script>
-                // Limpiar blob URL cuando se cierre la ventana
-                window.addEventListener('beforeunload', () => {
-                  URL.revokeObjectURL('${blobUrl}');
-                });
-              </script>
-            </body>
-          </html>
-        `);
-        newWindow.document.close();
+        const document = newWindow.document;
+        document.title = `${note.title} - Pantalla Completa`;
+        const style = document.createElement('style');
+        style.textContent = 'body{margin:0;padding:20px;background:#000;display:flex;justify-content:center;align-items:center;min-height:100vh;font-family:Arial,sans-serif}img{max-width:100%;max-height:100vh;object-fit:contain;border-radius:8px}.title{position:absolute;top:20px;left:20px;color:#fff;background:rgba(0,0,0,.7);padding:10px 20px;border-radius:8px;font-size:16px;font-weight:bold}';
+        document.head.appendChild(style);
+        const title = document.createElement('div');
+        title.className = 'title';
+        title.textContent = note.title;
+        const image = document.createElement('img');
+        image.src = blobUrl;
+        image.alt = note.title;
+        document.body.append(title, image);
+        newWindow.addEventListener('beforeunload', () => URL.revokeObjectURL(blobUrl));
+      } else {
+        URL.revokeObjectURL(blobUrl);
       }
       
-    } catch (error) {
-      console.error('🎨 Error al abrir imagen en pantalla completa:', error);
+    } catch {
+      message.error('Error al abrir la imagen en pantalla completa');
     }
   };
 
@@ -339,8 +289,7 @@ const DrawingNoteModal: React.FC<DrawingNoteModalProps> = ({
                     };
                     await onUpdateNote(updatedNote);
                     message.success(`Nota cambiada a ${checked ? 'pública' : 'privada'}`);
-                  } catch (error) {
-                    console.error('Error updating privacy:', error);
+                  } catch {
                     message.error('Error al cambiar privacidad');
                   }
                 }
@@ -416,7 +365,7 @@ const DrawingNoteModal: React.FC<DrawingNoteModalProps> = ({
 
         {/* Visor de imagen principal */}
         {note.webContentLink ? (
-          <Card className="bg-gradient-to-r from-orange-50 to-yellow-50">
+          <Card className="bg-amber-50 border-amber-100">
             <AuthenticatedImageViewer 
               noteId={note.id}
               title={note.title}
@@ -492,7 +441,7 @@ const DrawingNoteModal: React.FC<DrawingNoteModalProps> = ({
                 <AntText strong className="block mb-1">Etiquetas:</AntText>
                 <Space wrap>
                   {note.tagsArray.map((tag, index) => (
-                    <Tag key={index} color="purple">
+                    <Tag key={index} color="green">
                       {tag}
                     </Tag>
                   ))}

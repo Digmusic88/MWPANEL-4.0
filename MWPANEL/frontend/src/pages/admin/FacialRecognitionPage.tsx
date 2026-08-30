@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Layout,
   Card,
   Row,
   Col,
@@ -8,12 +7,12 @@ import {
   Button,
   Space,
   Statistic,
-  Table,
   Tag,
   message,
   Modal,
   Tabs,
-  Alert
+  Alert,
+  Tooltip
 } from 'antd';
 import {
   CameraOutlined,
@@ -29,9 +28,9 @@ import {
 import { motion } from 'framer-motion';
 import { FacialRecognitionBulk } from '../../components/facial-recognition/FacialRecognitionBulk';
 import { useAuthStore } from '@store/authStore';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
 const { Title, Text } = Typography;
-const { Content } = Layout;
 const { TabPane } = Tabs;
 
 interface GroupPhotoRecord {
@@ -302,90 +301,77 @@ export const FacialRecognitionPage: React.FC = () => {
   ];
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Content style={{ padding: '24px' }}>
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-        >
-          {/* Encabezado */}
-          <div style={{ marginBottom: '24px' }}>
-            <Title level={1}>
-              <CameraOutlined /> Reconocimiento Facial
-            </Title>
-            <Text type="secondary">
-              Sistema de reconocimiento facial para fotos grupales de estudiantes
-            </Text>
-          </div>
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.5 }}
+    >
+      <Page>
+        {/* Encabezado */}
+        <PageHeader
+          icon={<CameraOutlined />}
+          title="Reconocimiento Facial"
+          subtitle="Sistema de reconocimiento facial para fotos grupales de estudiantes"
+        />
 
-          {/* Estadísticas */}
-          <Row gutter={16} style={{ marginBottom: '24px' }}>
-            <Col span={4}>
-              <Card>
-                <Statistic
-                  title="Total de Fotos"
-                  value={statistics.totalPhotos}
-                  prefix={<CameraOutlined />}
-                />
-              </Card>
-            </Col>
-            <Col span={4}>
-              <Card>
-                <Statistic
-                  title="Total de Caras"
-                  value={statistics.totalFaces}
-                  prefix={<UserOutlined />}
-                />
-              </Card>
-            </Col>
-            <Col span={4}>
-              <Card>
-                <Statistic
-                  title="Caras Asignadas"
-                  value={statistics.assignedFaces}
-                  prefix={<UserOutlined />}
-                  valueStyle={{ color: '#3f8600' }}
-                />
-              </Card>
-            </Col>
-            <Col span={4}>
-              <Card>
-                <Statistic
-                  title="Sin Asignar"
-                  value={statistics.unassignedFaces}
-                  prefix={<UserOutlined />}
-                  valueStyle={{ color: '#cf1322' }}
-                />
-              </Card>
-            </Col>
-            <Col span={4}>
-              <Card>
-                <Statistic
-                  title="Tasa de Éxito"
-                  value={statistics.successRate}
-                  suffix="%"
-                  prefix={<PieChartOutlined />}
-                  valueStyle={{ color: '#1890ff' }}
-                />
-              </Card>
-            </Col>
-            <Col span={4}>
-              <Card>
-                <Statistic
-                  title="Progreso Total"
-                  value={statistics.totalFaces > 0 ? Math.round((statistics.assignedFaces / statistics.totalFaces) * 100) : 0}
-                  suffix="%"
-                  valueStyle={{ 
-                    color: statistics.unassignedFaces === 0 ? '#3f8600' : '#1890ff' 
-                  }}
-                />
-              </Card>
-            </Col>
-          </Row>
+        {/* Estadísticas */}
+        <Row gutter={16}>
+          <Col span={4}>
+            <StatCard
+              tone="blue"
+              title="Total de Fotos"
+              value={statistics.totalPhotos}
+              icon={<CameraOutlined />}
+            />
+          </Col>
+          <Col span={4}>
+            <StatCard
+              tone="blue"
+              title="Total de Caras"
+              value={statistics.totalFaces}
+              icon={<UserOutlined />}
+            />
+          </Col>
+          <Col span={4}>
+            <StatCard
+              tone="green"
+              title="Caras Asignadas"
+              value={statistics.assignedFaces}
+              icon={<UserOutlined />}
+            />
+          </Col>
+          <Col span={4}>
+            <StatCard
+              tone="red"
+              title="Sin Asignar"
+              value={statistics.unassignedFaces}
+              icon={<UserOutlined />}
+            />
+          </Col>
+          <Col span={4}>
+            <StatCard
+              tone="blue"
+              title="Tasa de Éxito"
+              value={`${statistics.successRate}%`}
+              icon={<PieChartOutlined />}
+            />
+          </Col>
+          <Col span={4}>
+            <Card>
+              <Statistic
+                title="Progreso Total"
+                value={statistics.totalFaces > 0 ? Math.round((statistics.assignedFaces / statistics.totalFaces) * 100) : 0}
+                suffix="%"
+                valueStyle={{
+                  color: statistics.unassignedFaces === 0 ? '#3f8600' : '#1890ff'
+                }}
+              />
+            </Card>
+          </Col>
+        </Row>
 
-          {/* Contenido principal */}
-          <Card>
+        {/* Contenido principal */}
+        <Card>
             <Tabs activeKey={activeTab} onChange={setActiveTab}>
               <TabPane 
                 tab={
@@ -427,13 +413,10 @@ export const FacialRecognitionPage: React.FC = () => {
                     >
                       Actualizar
                     </Button>
-                    <Button icon={<DownloadOutlined />}>
-                      Exportar Datos
-                    </Button>
                   </Space>
                 </div>
                 
-                <Table
+                <DataTable
                   dataSource={photoRecords}
                   columns={columns}
                   rowKey="id"
@@ -442,7 +425,7 @@ export const FacialRecognitionPage: React.FC = () => {
                     pageSize: 10,
                     showSizeChanger: true,
                     showQuickJumper: true,
-                    showTotal: (total, range) => 
+                    showTotal: (total, range) =>
                       `${range[0]}-${range[1]} de ${total} fotos`
                   }}
                 />
@@ -486,23 +469,20 @@ export const FacialRecognitionPage: React.FC = () => {
 
                 <Row gutter={16}>
                   <Col span={12}>
-                    <Card size="small">
-                      <Statistic
-                        title="Caras Detectadas"
-                        value={selectedRecord.facesDetected}
-                        prefix={<UserOutlined />}
-                      />
-                    </Card>
+                    <StatCard
+                      tone="blue"
+                      title="Caras Detectadas"
+                      value={selectedRecord.facesDetected}
+                      icon={<UserOutlined />}
+                    />
                   </Col>
                   <Col span={12}>
-                    <Card size="small">
-                      <Statistic
-                        title="Caras Asignadas"
-                        value={selectedRecord.assignedFaces || 0}
-                        prefix={<UserOutlined />}
-                        valueStyle={{ color: '#3f8600' }}
-                      />
-                    </Card>
+                    <StatCard
+                      tone="green"
+                      title="Caras Asignadas"
+                      value={selectedRecord.assignedFaces || 0}
+                      icon={<UserOutlined />}
+                    />
                   </Col>
                 </Row>
 
@@ -522,8 +502,7 @@ export const FacialRecognitionPage: React.FC = () => {
               </Space>
             )}
           </Modal>
-        </motion.div>
-      </Content>
-    </Layout>
+      </Page>
+    </motion.div>
   );
 };

@@ -26,6 +26,7 @@ describe('GradesService.getStudentGrades year filter', () => {
     leftJoinAndSelect: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     getMany: jest.fn().mockResolvedValue([]),
   });
@@ -54,7 +55,7 @@ describe('GradesService.getStudentGrades year filter', () => {
     const examGradeRepo: any = { createQueryBuilder: jest.fn().mockReturnValue(examQB) };
     const evaluationRepo: any = { find: evaluationFind };
     const subjectAssignmentRepo: any = {
-      find: jest.fn().mockResolvedValue([]),
+      createQueryBuilder: jest.fn().mockImplementation(() => buildQB()),
       manager: { findOne: managerFindOne, query: jest.fn() },
     };
 

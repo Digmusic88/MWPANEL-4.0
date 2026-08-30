@@ -95,7 +95,7 @@ show_stats
 echo -e "\n${BLUE}4. URLs de Acceso${NC}"
 echo "==============="
 echo -e "  🎯 Prometheus: http://localhost:9090"
-echo -e "  📊 Grafana: http://localhost:3001 (admin/admin123)"
+echo -e "  📊 Grafana: http://localhost:3001 (credenciales configuradas en el entorno)"
 echo -e "  📈 MW Panel Metrics: http://localhost:3000/api/metrics"
 
 echo -e "\n${GREEN}✅ Verificación completada${NC}"

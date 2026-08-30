@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Query, Body, Req, Res, UseGuards, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Query, Param, Body, Req, Res, UseGuards, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -25,7 +25,7 @@ export class AcademiaController {
 
   /** Reenvía y traduce: fallo de red → 502; el resto se propaga tal cual. */
   private async pass(
-    res: Response, method: 'GET' | 'POST' | 'DELETE', path: string, token: string,
+    res: Response, method: 'GET' | 'POST' | 'DELETE' | 'PATCH', path: string, token: string,
     opts: { query?: any; body?: any } = {},
   ) {
     let r: { status: number; body: any };
@@ -51,7 +51,7 @@ export class AcademiaController {
     } catch {
       return res.status(HttpStatus.BAD_GATEWAY).json({ message: 'No se pudo contactar con Secretaría' });
     }
-    if (r.status !== 200) return res.status(HttpStatus.OK).json({ hasAcademia: false, groups: [] });
+    if (r.status !== HttpStatus.OK) return res.status(r.status).json(r.body);
     const groups = r.body?.groups || [];
     return res.status(HttpStatus.OK).json({ hasAcademia: groups.length > 0, groups });
   }
@@ -111,5 +111,62 @@ export class AcademiaController {
     @Query('academicYearId') academicYearId?: string, @Query('groupId') groupId?: string) {
     await this.access.ensureTeacherAccess(this.userId(req));
     return this.pass(res, 'GET', 'secretaria/schedule', this.rawToken(req), { query: { academicYearId, groupId } });
+  }
+
+  // ---- Cuaderno de planificación (tarde) — proxy a secretaria/notebook ----
+  @Get('notebook/week') @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cuaderno de tarde: instancias de clase de la semana (proxy a Secretaría)' })
+  async nbWeek(@Req() req: any, @Res() res: Response, @Query('from') from: string, @Query('to') to: string) {
+    await this.access.ensureTeacherAccess(this.userId(req));
+    return this.pass(res, 'GET', 'secretaria/notebook/week', this.rawToken(req), { query: { from, to } });
+  }
+
+  @Get('notebook/day') @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cuaderno de tarde: clases del día (proxy a Secretaría)' })
+  async nbDay(@Req() req: any, @Res() res: Response, @Query('date') date: string) {
+    await this.access.ensureTeacherAccess(this.userId(req));
+    return this.pass(res, 'GET', 'secretaria/notebook/day', this.rawToken(req), { query: { date } });
+  }
+
+  @Get('notebook/sections') @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cuaderno de tarde: apartados de un grupo (proxy a Secretaría)' })
+  async nbSections(@Req() req: any, @Res() res: Response, @Query('groupId') groupId: string) {
+    await this.access.ensureTeacherAccess(this.userId(req));
+    return this.pass(res, 'GET', 'secretaria/notebook/sections', this.rawToken(req), { query: { groupId } });
+  }
+
+  @Post('notebook/sections') @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cuaderno de tarde: crear apartado (proxy a Secretaría)' })
+  async nbAddSection(@Req() req: any, @Res() res: Response, @Body() body: any) {
+    await this.access.ensureTeacherAccess(this.userId(req));
+    return this.pass(res, 'POST', 'secretaria/notebook/sections', this.rawToken(req), { body });
+  }
+
+  @Patch('notebook/sections/:id') @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cuaderno de tarde: renombrar/reordenar apartado (proxy a Secretaría)' })
+  async nbPatchSection(@Req() req: any, @Res() res: Response, @Param('id') id: string, @Body() body: any) {
+    await this.access.ensureTeacherAccess(this.userId(req));
+    return this.pass(res, 'PATCH', `secretaria/notebook/sections/${encodeURIComponent(id)}`, this.rawToken(req), { body });
+  }
+
+  @Delete('notebook/sections/:id') @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cuaderno de tarde: borrar apartado (proxy a Secretaría)' })
+  async nbDelSection(@Req() req: any, @Res() res: Response, @Param('id') id: string) {
+    await this.access.ensureTeacherAccess(this.userId(req));
+    return this.pass(res, 'DELETE', `secretaria/notebook/sections/${encodeURIComponent(id)}`, this.rawToken(req));
+  }
+
+  @Post('notebook/entry') @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cuaderno de tarde: guardar plan de un apartado/fecha (proxy a Secretaría)' })
+  async nbEntry(@Req() req: any, @Res() res: Response, @Body() body: any) {
+    await this.access.ensureTeacherAccess(this.userId(req));
+    return this.pass(res, 'POST', 'secretaria/notebook/entry', this.rawToken(req), { body });
+  }
+
+  @Get('notebook/search') @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cuaderno de tarde: búsqueda full-text en el plan (proxy a Secretaría)' })
+  async nbSearch(@Req() req: any, @Res() res: Response, @Query('q') q: string, @Query('limit') limit?: string) {
+    await this.access.ensureTeacherAccess(this.userId(req));
+    return this.pass(res, 'GET', 'secretaria/notebook/search', this.rawToken(req), { query: { q, limit } });
   }
 }

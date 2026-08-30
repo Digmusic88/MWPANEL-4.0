@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Etapa 1: Builder
-FROM node:18-alpine AS builder
+FROM node:22-alpine AS builder
 
 LABEL maintainer="MW Panel Team"
 LABEL version="2.0"
@@ -30,10 +30,9 @@ COPY tailwind.config.js ./
 COPY postcss.config.js ./
 COPY index.html ./
 
-# Instalar dependencias con rollup fix
-RUN npm install --legacy-peer-deps && \
-    npm install @rollup/rollup-linux-x64-musl --save-dev || true && \
-    npm cache clean --force
+# Instalar exactamente las versiones fijadas. El lockfile ya incluye el
+# binario opcional de Rollup para Alpine/musl.
+RUN npm ci --legacy-peer-deps && npm cache clean --force
 
 # Copiar código fuente
 COPY src/ ./src/
@@ -41,7 +40,9 @@ COPY public/ ./public/
 
 # Variables de build (se pueden sobrescribir desde docker-compose)
 ARG VITE_API_URL
+ARG VITE_SECRETARIA_URL=https://secretaria.mundoworld.school
 ENV VITE_API_URL=${VITE_API_URL}
+ENV VITE_SECRETARIA_URL=${VITE_SECRETARIA_URL}
 
 # Construir aplicación para producción
 RUN npm run build
@@ -78,11 +79,17 @@ server {
         try_files $uri $uri/ /index.html;
     }
 
-    # Archivos estáticos SIN cache para desarrollo
-    location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
+    # Los assets llevan hash de contenido: se pueden cachear de forma inmutable.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    # El HTML debe revalidarse para descubrir cada nueva versión.
+    location = /index.html {
         expires -1;
         add_header Cache-Control "no-cache, no-store, must-revalidate";
-        add_header Pragma "no-cache";
     }
 
     # Configuración de compresión
@@ -124,7 +131,7 @@ RUN cat > /usr/share/nginx/html/404.html << 'EOF'
     <style>
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: #edf5f0;
             margin: 0;
             padding: 0;
             display: flex;
@@ -137,13 +144,14 @@ RUN cat > /usr/share/nginx/html/404.html << 'EOF'
             text-align: center;
             background: white;
             padding: 3rem;
-            border-radius: 20px;
-            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            border: 1px solid #cfe1d6;
+            border-radius: 10px;
+            box-shadow: 0 14px 34px rgba(43, 70, 56, 0.10);
             max-width: 500px;
             margin: 2rem;
         }
         h1 {
-            color: #667eea;
+            color: #4f8068;
             font-size: 4rem;
             margin: 0;
             font-weight: 700;
@@ -160,11 +168,11 @@ RUN cat > /usr/share/nginx/html/404.html << 'EOF'
         }
         .btn {
             display: inline-block;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: #5e8f78;
             color: white;
             padding: 12px 30px;
             text-decoration: none;
-            border-radius: 25px;
+            border-radius: 6px;
             margin-top: 2rem;
             transition: transform 0.3s ease;
         }

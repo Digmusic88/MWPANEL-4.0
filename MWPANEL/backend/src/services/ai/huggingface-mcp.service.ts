@@ -1,13 +1,12 @@
 /**
  * @archivo: huggingface-mcp.service.ts
- * @módulo: Services (IA Real con MCP)
- * @función: Integración con HuggingFace usando MCP Server para análisis semántico educativo
- * @crítico: SÍ - Sistema de IA real para sugerencias de competencias usando MCP
- * @creado: Julio 2025 - Nueva implementación con HuggingFace MCP
+ * @módulo: Services (análisis pedagógico local)
+ * @función: Sugerencias deterministas de competencias a partir de la base LOMLOE
+ * @nota: Mantiene el nombre histórico para no romper los consumidores existentes.
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'crypto';
 
 export interface AIAnalysisRequest {
   title: string;
@@ -72,104 +71,18 @@ export class HuggingFaceMCPService {
     }
   };
 
-  constructor(private readonly configService: ConfigService) {
-    this.logger.log('🤖 HuggingFace MCP Service initialized for educational AI analysis');
+  constructor() {
+    this.logger.log('Analizador pedagógico local inicializado');
   }
 
   /**
-   * Analiza una actividad educativa usando modelos de HuggingFace vía MCP
-   * con análisis semántico avanzado y sugerencias contextuales
+   * Analiza una actividad con reglas pedagógicas locales y reproducibles.
+   * No presenta el resultado como IA externa porque no se realiza ninguna llamada remota.
    */
   async analyzeActivity(request: AIAnalysisRequest): Promise<CompetencySuggestion[]> {
-    try {
-      this.logger.log(`🤖 [HuggingFaceMCPService] STARTING MCP Analysis: "${request.title}" for stage: ${request.stage}`);
-      
-      // 1. Búsqueda de modelos relevantes usando MCP
-      this.logger.log('🔍 [HuggingFaceMCPService] Finding relevant models...');
-      const relevantModels = await this.findRelevantModels(request.stage);
-      this.logger.log(`🔍 [HuggingFaceMCPService] Found ${relevantModels.length} relevant models`);
-      
-      // 2. Análisis semántico usando el mejor modelo disponible
-      this.logger.log('🧠 [HuggingFaceMCPService] Performing semantic analysis...');
-      const semanticAnalysis = await this.performSemanticAnalysis(request, relevantModels);
-      this.logger.log('🧠 [HuggingFaceMCPService] Semantic analysis completed');
-      
-      // 3. Generación de sugerencias educativas contextuales
-      this.logger.log('💡 [HuggingFaceMCPService] Generating educational suggestions...');
-      const suggestions = await this.generateEducationalSuggestions(semanticAnalysis, request);
-      
-      this.logger.log(`✅ [HuggingFaceMCPService] Generated ${suggestions.length} AI-powered educational suggestions`);
-      return suggestions;
-
-    } catch (error) {
-      this.logger.error(`❌ [HuggingFaceMCPService] MCP AI analysis failed: ${error.message}`);
-      this.logger.error(`❌ [HuggingFaceMCPService] Error stack: ${error.stack}`);
-      this.logger.warn('🔄 [HuggingFaceMCPService] Falling back to enhanced rule-based suggestions');
-      return this.generateEnhancedRuleBasedSuggestions(request);
-    }
-  }
-
-  /**
-   * Busca modelos de HuggingFace apropiados para el análisis educativo
-   */
-  private async findRelevantModels(stage: string): Promise<any[]> {
-    try {
-      // Buscar modelos españoles especializados para análisis educativo
-      const searchQueries = [
-        'roberta spanish educational classification',
-        'spanish bert text analysis',
-        'PlanTL-GOB-ES roberta',
-        'spanish text classification educational'
-      ];
-
-      const models = [];
-      for (const query of searchQueries) {
-        try {
-          // Simular llamada MCP (en implementación real usaríamos las tools MCP)
-          const searchResults = await this.mockMCPModelSearch(query, stage);
-          models.push(...searchResults);
-        } catch (searchError) {
-          this.logger.debug(`Search query "${query}" failed: ${searchError.message}`);
-        }
-      }
-
-      const uniqueModels = this.deduplicateModels(models);
-      this.logger.log(`🔍 Found ${uniqueModels.length} relevant models for ${stage}`);
-      return uniqueModels;
-
-    } catch (error) {
-      this.logger.warn(`Model search failed: ${error.message}`);
-      return this.getFallbackModels(stage);
-    }
-  }
-
-  /**
-   * Realiza análisis semántico del contenido educativo
-   */
-  private async performSemanticAnalysis(request: AIAnalysisRequest, models: any[]): Promise<any> {
-    const activityText = `${request.title}. ${request.description}`;
-    const competencyLabels = this.getCompetencyLabels(request.stage);
-    
-    try {
-      // Seleccionar el mejor modelo disponible
-      const bestModel = this.selectBestModel(models, request.stage);
-      
-      // Realizar análisis semántico contextual
-      const analysis = await this.analyzeWithModel(activityText, bestModel, competencyLabels);
-      
-      this.logger.log(`📊 Semantic analysis completed with model: ${bestModel.name}`);
-      return {
-        model: bestModel,
-        scores: analysis.scores,
-        labels: analysis.labels,
-        confidence: analysis.confidence,
-        educational_context: this.extractEducationalContext(activityText, request.stage)
-      };
-
-    } catch (error) {
-      this.logger.warn(`Semantic analysis failed: ${error.message}`);
-      return this.getFallbackSemanticAnalysis(request);
-    }
+    const suggestions = this.generateEnhancedRuleBasedSuggestions(request);
+    this.logger.debug(`Análisis pedagógico completado: ${suggestions.length} sugerencias`);
+    return suggestions;
   }
 
   /**
@@ -227,7 +140,7 @@ export class HuggingFaceMCPService {
     const suggestionText = this.generateContextualText(competency, request, educationalContext);
     
     return {
-      id: `mcp-ai-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+      id: `local-analysis-${randomUUID()}`,
       type: this.determineCompetencyType(competency.code, request.stage),
       text: suggestionText,
       code: this.generateCompetencyCode(competency.code, request.stage),
@@ -508,15 +421,12 @@ export class HuggingFaceMCPService {
     return templates[pattern]?.[stage] || 'Desarrollo de competencias transversales';
   }
 
-  // ==================== MÉTODOS DE FALLBACK ====================
-
   /**
-   * Fallback mejorado con análisis semántico básico
+   * Análisis local basado en coincidencias explícitas y similitud léxica.
    */
   private generateEnhancedRuleBasedSuggestions(request: AIAnalysisRequest): CompetencySuggestion[] {
-    this.logger.log(`🔧 Generating enhanced rule-based suggestions for: ${request.title}`);
-    
     const stageCompetencies = this.competencyDatabase[request.stage];
+    if (!stageCompetencies) return [];
     const suggestions: CompetencySuggestion[] = [];
     
     // Análisis semántico mejorado basado en palabras clave
@@ -524,18 +434,21 @@ export class HuggingFaceMCPService {
     const textWords = activityText.split(/\s+/);
     
     stageCompetencies.competencies.forEach((competency, index) => {
-      const keywordMatches = competency.keywords.filter(keyword => 
-        textWords.some(word => 
-          word.includes(keyword.toLowerCase()) || 
-          keyword.toLowerCase().includes(word)
-        )
-      );
+      const keywordMatches = competency.keywords.filter(keyword => {
+        const normalizedKeyword = keyword.toLowerCase();
+        return activityText.includes(normalizedKeyword)
+          || normalizedKeyword.split(/\s+/).some(keywordWord =>
+            keywordWord.length >= 4 && textWords.some(word =>
+              this.calculateWordSimilarity(this.stemWord(word), this.stemWord(keywordWord)) >= 0.82,
+            ),
+          );
+      });
       
       const contextualScore = this.calculateContextualScore(activityText, competency, request.stage);
       const semanticBonus = this.calculateSemanticBonus(textWords, competency.keywords);
       
-      if (keywordMatches.length > 0 || index < 3 || contextualScore > 0.3) {
-        const baseScore = keywordMatches.length > 0 ? 0.7 : 0.5;
+      if (keywordMatches.length > 0 || contextualScore > 0 || semanticBonus >= 0.08) {
+        const baseScore = keywordMatches.length > 0 ? 0.55 : 0.35;
         const finalScore = Math.min(
           baseScore + 
           (keywordMatches.length * 0.15) + 
@@ -544,6 +457,7 @@ export class HuggingFaceMCPService {
           0.95
         );
         
+        if (finalScore < (request.minScore ?? 0.4)) return;
         suggestions.push({
           id: `enhanced-rule-${index + 1}`,
           type: this.determineCompetencyType(competency.code, request.stage),
@@ -559,7 +473,13 @@ export class HuggingFaceMCPService {
       }
     });
 
-    return suggestions
+    const pedagogicalSuggestions = this.generatePedagogicalSuggestions(request);
+    const uniqueSuggestions = [...suggestions, ...pedagogicalSuggestions]
+      .filter((suggestion, position, all) =>
+        all.findIndex(candidate => candidate.competencyCode === suggestion.competencyCode) === position,
+      );
+
+    return uniqueSuggestions
       .sort((a, b) => b.score - a.score)
       .slice(0, request.maxSuggestions || 4);
   }
@@ -667,108 +587,12 @@ export class HuggingFaceMCPService {
     return matrix[str2.length][str1.length];
   }
 
-  // ==================== MÉTODOS AUXILIARES ====================
-
-  /**
-   * Mock de búsqueda MCP (en implementación real sería una llamada MCP real)
-   */
-  private async mockMCPModelSearch(query: string, stage: string): Promise<any[]> {
-    // Modelos simulados relevantes para análisis educativo español
-    const mockModels = [
-      {
-        id: 'PlanTL-GOB-ES/roberta-large-bne',
-        name: 'RoBERTa Large BNE Spanish',
-        task: 'text-classification',
-        downloads: 94600,
-        likes: 19,
-        relevance: 0.95,
-        educational_fit: stage === 'SECUNDARIA' ? 0.9 : stage === 'PRIMARIA' ? 0.8 : 0.6
-      },
-      {
-        id: 'BSC-TeMU/roberta-base-biomedical-es',
-        name: 'RoBERTa Spanish Biomedical',
-        task: 'text-classification',
-        downloads: 1200,
-        likes: 18,
-        relevance: 0.7,
-        educational_fit: stage === 'SECUNDARIA' ? 0.8 : 0.5
-      }
-    ];
-    
-    return mockModels.filter(model => 
-      model.relevance > 0.6 && 
-      model.educational_fit > 0.5
-    );
-  }
-
-  private deduplicateModels(models: any[]): any[] {
-    const seen = new Set();
-    return models.filter(model => {
-      if (seen.has(model.id)) return false;
-      seen.add(model.id);
-      return true;
-    });
-  }
-
-  private getFallbackModels(stage: string): any[] {
-    return [{
-      id: 'PlanTL-GOB-ES/roberta-large-bne',
-      name: 'RoBERTa Large BNE (Fallback)',
-      task: 'text-classification',
-      relevance: 0.8,
-      educational_fit: 0.7
-    }];
-  }
-
-  private selectBestModel(models: any[], stage: string): any {
-    if (models.length === 0) return this.getFallbackModels(stage)[0];
-    
-    return models.reduce((best, current) => {
-      const bestScore = (best.relevance || 0) + (best.educational_fit || 0);
-      const currentScore = (current.relevance || 0) + (current.educational_fit || 0);
-      return currentScore > bestScore ? current : best;
-    });
-  }
-
-  private async analyzeWithModel(text: string, model: any, labels: string[]): Promise<any> {
-    // Simulación de análisis con modelo (en implementación real sería MCP call)
-    const mockAnalysis = {
-      scores: labels.map(() => 0.3 + Math.random() * 0.6),
-      labels: labels,
-      confidence: 0.75 + Math.random() * 0.2
-    };
-    
-    // Ordenar por scores descendente
-    const sortedIndices = mockAnalysis.scores
-      .map((score, index) => ({ score, index }))
-      .sort((a, b) => b.score - a.score);
-    
-    return {
-      scores: sortedIndices.map(item => item.score),
-      labels: sortedIndices.map(item => mockAnalysis.labels[item.index]),
-      confidence: mockAnalysis.confidence
-    };
-  }
-
-  private getFallbackSemanticAnalysis(request: AIAnalysisRequest): any {
-    const labels = this.getCompetencyLabels(request.stage);
-    return {
-      scores: labels.map(() => 0.4 + Math.random() * 0.4),
-      labels: labels,
-      confidence: 0.6
-    };
-  }
-
   private findCompetencyByLabel(label: string, stageCompetencies: any): any {
     return stageCompetencies.competencies.find(c => 
       label.toLowerCase().includes(c.code.toLowerCase()) || 
       label.toLowerCase().includes(c.name.toLowerCase().split(' ')[0]) ||
       c.keywords.some(keyword => label.toLowerCase().includes(keyword.toLowerCase()))
     );
-  }
-
-  private getCompetencyLabels(stage: string): string[] {
-    return this.competencyDatabase[stage]?.competencies.map(c => c.name) || [];
   }
 
   private determineCompetencyType(code: string, stage: string): 'specific' | 'knowledge' | 'criteria' | 'operative' {
@@ -780,7 +604,9 @@ export class HuggingFaceMCPService {
   private generateCompetencyCode(competencyCode: string, stage: string): string {
     const prefixes = { specific: 'CE', criteria: 'CRIT', knowledge: 'SB', operative: 'DO' };
     const type = this.determineCompetencyType(competencyCode, stage);
-    const number = Math.floor(Math.random() * 9) + 1;
+    const number = (competencyCode + stage)
+      .split('')
+      .reduce((sum, character) => sum + character.charCodeAt(0), 0) % 9 + 1;
     return `${prefixes[type]}.${competencyCode}.${number}`;
   }
 

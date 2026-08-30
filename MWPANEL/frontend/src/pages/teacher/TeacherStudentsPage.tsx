@@ -3,7 +3,6 @@ import { useProfilePhoto } from '../../hooks/useProfilePhoto';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
   Card,
-  Table,
   Typography,
   Space,
   Tag,
@@ -13,8 +12,6 @@ import {
   message,
   Row,
   Col,
-  Statistic,
-  Input,
   Select,
   Badge,
   Tooltip,
@@ -22,7 +19,6 @@ import {
 import {
   TeamOutlined,
   UserOutlined,
-  SearchOutlined,
   EyeOutlined,
   MailOutlined,
   PhoneOutlined,
@@ -31,6 +27,7 @@ import {
   MessageOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
+import { Page, PageHeader, StatCard, DataTable, FilterBar } from '@/components/ui';
 
 // Componente para Avatar de estudiante con foto real
 const StudentAvatar: React.FC<{ 
@@ -45,7 +42,7 @@ const StudentAvatar: React.FC<{
       src={photoUrl}
       icon={!hasPhoto ? <UserOutlined /> : undefined}
       style={{ 
-        backgroundColor: hasPhoto ? undefined : '#1890ff', 
+        backgroundColor: hasPhoto ? undefined : '#579172',
       }} 
     />
   )
@@ -53,8 +50,7 @@ const StudentAvatar: React.FC<{
 import { useNavigate } from 'react-router-dom';
 import apiClient from '@services/apiClient';
 
-const { Title, Text } = Typography;
-const { Search } = Input;
+const { Text } = Typography;
 const { Option } = Select;
 
 interface Student {
@@ -204,81 +200,75 @@ const TeacherStudentsPage: React.FC = () => {
     });
   };
 
-  // Columnas móviles - vista de tarjeta compacta
-  const mobileColumns: ColumnsType<Student & { classGroup: ClassGroup }> = [
-    {
-      title: 'Estudiante',
-      key: 'mobile',
-      render: (_, record) => {
-        const studentWithClass = record as Student & { classGroup: ClassGroup };
-        return (
-          <div className="py-2">
-            {/* Header: Avatar, nombre y estado */}
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <StudentAvatar
-                  avatarUrl={record.user?.profile?.avatar}
-                  size={40}
-                />
-                <div>
-                  <Text strong className="text-sm">
-                    {record.user.profile.firstName} {record.user.profile.lastName}
-                  </Text>
-                  <div className="text-xs text-gray-500">{record.enrollmentNumber}</div>
-                </div>
-              </div>
-              <Badge
-                status={record.user.isActive ? 'success' : 'error'}
-                text={record.user.isActive ? 'Activo' : 'Inactivo'}
-              />
-            </div>
-
-            {/* Clase */}
-            <div className="mb-2">
-              <Tag color="blue" className="text-xs">
-                {studentWithClass.classGroup?.name} {studentWithClass.classGroup?.section}
-              </Tag>
-            </div>
-
-            {/* Contacto */}
-            <div className="text-xs text-gray-600 mb-2">
-              <div className="flex items-center gap-1 mb-1">
-                <MailOutlined style={{ color: '#1890ff', fontSize: '11px' }} />
-                <span className="truncate" style={{ maxWidth: '180px' }}>{record.user.email}</span>
-              </div>
-              {record.user.profile.phone && (
-                <div className="flex items-center gap-1">
-                  <PhoneOutlined style={{ color: '#52c41a', fontSize: '11px' }} />
-                  <span>{record.user.profile.phone}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Acciones */}
-            <div className="flex gap-2 pt-2 border-t border-gray-100">
-              <Button
-                size="small"
-                type="primary"
-                ghost
-                icon={<EyeOutlined />}
-                onClick={() => safeNavigate(`/teacher/student/${record.id}`)}
-              >
-                Ver
-              </Button>
-              <Button
-                size="small"
-                icon={<MessageOutlined />}
-                onClick={() => handleSendMessage(record)}
-                style={{ color: '#52c41a', borderColor: '#52c41a' }}
-              >
-                Mensaje
-              </Button>
+  // Tarjeta móvil compacta (DataTable la usa vía mobileCardRender)
+  const renderMobileCard = (record: Student & { classGroup: ClassGroup }) => {
+    const studentWithClass = record as Student & { classGroup: ClassGroup };
+    return (
+      <div className="py-2">
+        {/* Header: Avatar, nombre y estado */}
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <StudentAvatar
+              avatarUrl={record.user?.profile?.avatar}
+              size={40}
+            />
+            <div>
+              <Text strong className="text-sm">
+                {record.user.profile.firstName} {record.user.profile.lastName}
+              </Text>
+              <div className="text-xs text-gray-500">{record.enrollmentNumber}</div>
             </div>
           </div>
-        );
-      },
-    },
-  ];
+          <Badge
+            status={record.user.isActive ? 'success' : 'error'}
+            text={record.user.isActive ? 'Activo' : 'Inactivo'}
+          />
+        </div>
+
+        {/* Clase */}
+        <div className="mb-2">
+          <Tag color="green" className="text-xs">
+            {studentWithClass.classGroup?.name} {studentWithClass.classGroup?.section}
+          </Tag>
+        </div>
+
+        {/* Contacto */}
+        <div className="text-xs text-gray-600 mb-2">
+          <div className="flex items-center gap-1 mb-1">
+            <MailOutlined style={{ color: '#579172', fontSize: '11px' }} />
+            <span className="truncate" style={{ maxWidth: '180px' }}>{record.user.email}</span>
+          </div>
+          {record.user.profile.phone && (
+            <div className="flex items-center gap-1">
+              <PhoneOutlined style={{ color: '#52c41a', fontSize: '11px' }} />
+              <span>{record.user.profile.phone}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Acciones */}
+        <div className="flex gap-2 pt-2 border-t border-gray-100">
+          <Button
+            size="small"
+            type="primary"
+            ghost
+            icon={<EyeOutlined />}
+            onClick={() => safeNavigate(`/teacher/student/${record.id}`)}
+          >
+            Ver
+          </Button>
+          <Button
+            size="small"
+            icon={<MessageOutlined />}
+            onClick={() => handleSendMessage(record)}
+            style={{ color: '#52c41a', borderColor: '#52c41a' }}
+          >
+            Mensaje
+          </Button>
+        </div>
+      </div>
+    );
+  };
 
   // Columnas desktop - tabla completa
   const desktopColumns: ColumnsType<Student & { classGroup: ClassGroup }> = [
@@ -309,7 +299,7 @@ const TeacherStudentsPage: React.FC = () => {
       render: (_, record) => {
         const studentWithClass = record as Student & { classGroup: ClassGroup };
         return (
-          <Tag color="blue">
+          <Tag color="green">
             {studentWithClass.classGroup?.name} {studentWithClass.classGroup?.section}
           </Tag>
         );
@@ -321,7 +311,7 @@ const TeacherStudentsPage: React.FC = () => {
       render: (_, record) => (
         <Space direction="vertical" size="small">
           <Space size="small">
-            <MailOutlined style={{ color: '#1890ff' }} />
+            <MailOutlined style={{ color: '#579172' }} />
             <Text style={{ fontSize: '12px' }}>{record.user.email}</Text>
           </Space>
           {record.user.profile.phone && (
@@ -368,9 +358,6 @@ const TeacherStudentsPage: React.FC = () => {
     },
   ];
 
-  // Seleccionar columnas según dispositivo
-  const columns = isMobile ? mobileColumns : desktopColumns;
-
   const totalStudents = allStudents.length;
   const activeStudents = allStudents.filter(s => s.user.isActive).length;
   const totalClasses = classGroups.length;
@@ -388,92 +375,73 @@ const TeacherStudentsPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: isMobile ? '12px' : '24px' }}>
-      <div style={{ marginBottom: isMobile ? '16px' : '24px' }}>
-        <Title level={isMobile ? 4 : 2}>
-          <TeamOutlined /> Mis Estudiantes
-        </Title>
-        <Text type="secondary" style={{ fontSize: isMobile ? '12px' : '14px' }}>
-          Gestión de estudiantes en las clases donde eres tutor
-        </Text>
-      </div>
+    <Page>
+      <PageHeader
+        title="Mis Estudiantes"
+        subtitle="Gestión de estudiantes en las clases donde eres tutor"
+        icon={<TeamOutlined />}
+      />
 
       {/* Statistics Cards - 2x2 en móvil, 3 cols en desktop */}
-      <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]} style={{ marginBottom: isMobile ? '16px' : '24px' }}>
+      <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]}>
         <Col xs={12} sm={8}>
-          <Card bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Total Estudiantes</span>}
-              value={totalStudents}
-              prefix={<TeamOutlined />}
-              valueStyle={{ color: '#1890ff', fontSize: isMobile ? '20px' : '24px' }}
-            />
-          </Card>
+          <StatCard
+            title="Total Estudiantes"
+            value={totalStudents}
+            icon={<TeamOutlined />}
+            tone="green"
+          />
         </Col>
         <Col xs={12} sm={8}>
-          <Card bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Estudiantes Activos</span>}
-              value={activeStudents}
-              prefix={<UserOutlined />}
-              valueStyle={{ color: '#52c41a', fontSize: isMobile ? '20px' : '24px' }}
-            />
-          </Card>
+          <StatCard
+            title="Estudiantes Activos"
+            value={activeStudents}
+            icon={<UserOutlined />}
+            tone="green"
+          />
         </Col>
         <Col xs={24} sm={8}>
-          <Card bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Clases Tutorizadas</span>}
-              value={totalClasses}
-              prefix={<BookOutlined />}
-              valueStyle={{ color: '#722ed1', fontSize: isMobile ? '20px' : '24px' }}
-            />
-          </Card>
+          <StatCard
+            title="Clases Tutorizadas"
+            value={totalClasses}
+            icon={<BookOutlined />}
+            tone="green"
+          />
         </Col>
       </Row>
 
       {/* Filters - Stack en móvil */}
-      <Card style={{ marginBottom: isMobile ? '16px' : '24px' }} bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
-        <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]} align="middle">
-          <Col xs={24} sm={12}>
-            <Search
-              placeholder={isMobile ? "Buscar estudiante..." : "Buscar por nombre, número de matrícula o email"}
-              allowClear
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              style={{ width: '100%' }}
-              prefix={<SearchOutlined />}
-              size={isMobile ? 'middle' : 'large'}
-            />
-          </Col>
-          <Col xs={24} sm={8}>
-            <Select
-              placeholder="Filtrar por clase"
-              value={selectedClass}
-              onChange={(value) => setSelectedClass(value)}
-              style={{ width: '100%' }}
-              suffixIcon={<FilterOutlined />}
-              size={isMobile ? 'middle' : 'large'}
-            >
-              <Option value="all">Todas las clases</Option>
-              {classGroups.map((classGroup) => (
-                <Option key={classGroup.id} value={classGroup.id}>
-                  {classGroup.name} {classGroup.section}
-                </Option>
-              ))}
-            </Select>
-          </Col>
-          <Col xs={24} sm={4}>
-            <Button
-              type="primary"
-              onClick={() => safeNavigate('/teacher/classes')}
-              style={{ width: '100%' }}
-              size={isMobile ? 'middle' : 'large'}
-            >
-              {isMobile ? 'Clases' : 'Gestionar Clases'}
-            </Button>
-          </Col>
-        </Row>
+      <Card bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
+        <FilterBar
+          search={{
+            value: searchText,
+            onChange: setSearchText,
+            placeholder: isMobile ? 'Buscar estudiante...' : 'Buscar por nombre, número de matrícula o email',
+          }}
+        >
+          <Select
+            placeholder="Filtrar por clase"
+            value={selectedClass}
+            onChange={(value) => setSelectedClass(value)}
+            style={{ width: isMobile ? '100%' : 220 }}
+            suffixIcon={<FilterOutlined />}
+            size={isMobile ? 'middle' : 'large'}
+          >
+            <Option value="all">Todas las clases</Option>
+            {classGroups.map((classGroup) => (
+              <Option key={classGroup.id} value={classGroup.id}>
+                {classGroup.name} {classGroup.section}
+              </Option>
+            ))}
+          </Select>
+          <Button
+            type="primary"
+            onClick={() => safeNavigate('/teacher/classes')}
+            size={isMobile ? 'middle' : 'large'}
+          >
+            {isMobile ? 'Clases' : 'Gestionar Clases'}
+          </Button>
+        </FilterBar>
       </Card>
 
       {/* Students Table */}
@@ -489,12 +457,13 @@ const TeacherStudentsPage: React.FC = () => {
         }
         bodyStyle={{ padding: isMobile ? '8px' : '24px' }}
       >
-        <Table
-          columns={columns}
+        <DataTable
+          columns={desktopColumns}
           dataSource={filteredStudents}
           rowKey="id"
           size={isMobile ? 'small' : 'middle'}
           scroll={isMobile ? undefined : { x: 800 }}
+          mobileCardRender={renderMobileCard}
           pagination={{
             total: filteredStudents.length,
             pageSize: isMobile ? 5 : 10,
@@ -525,7 +494,7 @@ const TeacherStudentsPage: React.FC = () => {
           }}
         />
       </Card>
-    </div>
+    </Page>
   );
 };
 

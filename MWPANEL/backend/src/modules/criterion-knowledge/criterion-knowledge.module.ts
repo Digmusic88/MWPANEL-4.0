@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CriterionBasicKnowledge } from './entities/criterion-basic-knowledge.entity';
 import { EvaluationCriterion } from '../competencies/entities/evaluation-criterion.entity';
@@ -17,7 +17,7 @@ import { CriterionAssessmentModule } from '../criterion-assessment/criterion-ass
 @Module({
   imports: [TypeOrmModule.forFeature([
     CriterionBasicKnowledge, EvaluationCriterion, SpecificCompetency, BasicKnowledge, Subject, Course, Cycle, SystemSetting,
-  ]), CriterionAssessmentModule],
+  ]), forwardRef(() => CriterionAssessmentModule)],
   providers: [CandidatePoolService, AiSuggestionService, CriterionKnowledgeService],
   controllers: [CriterionKnowledgeController],
   exports: [CandidatePoolService, AiSuggestionService, CriterionKnowledgeService],

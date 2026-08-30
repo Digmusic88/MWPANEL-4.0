@@ -9,6 +9,15 @@ import { Injectable } from '@nestjs/common';
 import * as PDFKit from 'pdfkit';
 import * as fs from 'fs';
 import * as path from 'path';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
+
+const PLATFORM_HOST = (() => {
+  try {
+    return new URL(PUBLIC_PLATFORM_URL).host;
+  } catch {
+    return PUBLIC_PLATFORM_URL;
+  }
+})();
 
 // Colores corporativos de MW Panel
 const COLORS = {
@@ -119,9 +128,7 @@ export class TutorReportPdfService {
     }) || '';
 
     if (this.logoPath) {
-      console.log('📄 [TutorReportPdfService] Logo encontrado en:', this.logoPath);
     } else {
-      console.log('📄 [TutorReportPdfService] Logo no encontrado, se usará texto');
     }
   }
 
@@ -414,7 +421,7 @@ export class TutorReportPdfService {
       .font('Helvetica')
       .fillColor(COLORS.textSecondary)
       .text('Sistema de Gestión Educativa', rightX, startY + 20, { width: 180, align: 'right' })
-      .text('plataforma.mundoworld.school', rightX, startY + 32, { width: 180, align: 'right' });
+      .text(PLATFORM_HOST, rightX, startY + 32, { width: 180, align: 'right' });
 
     // Línea separadora
     doc.moveTo(leftX, startY + 60)

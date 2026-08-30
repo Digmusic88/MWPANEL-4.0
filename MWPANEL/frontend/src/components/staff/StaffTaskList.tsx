@@ -145,7 +145,7 @@ export const StaffTaskList: React.FC<StaffTaskListProps> = ({
                   </Tag>
                   {hasMeetingOrigin && (
                     <Tooltip title="Tarea originada de reunion">
-                      <Tag color="purple" icon={<LinkOutlined />}>
+                      <Tag color="green" icon={<LinkOutlined />}>
                         Reunion
                       </Tag>
                     </Tooltip>

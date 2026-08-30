@@ -10,7 +10,6 @@ import {
   Row,
   Col,
   Button,
-  Input,
   Select,
   Typography,
   message,
@@ -21,13 +20,10 @@ import {
   Badge,
   Modal,
   Progress,
-  Space,
 } from 'antd';
 import {
   PlusOutlined,
-  SearchOutlined,
   TeamOutlined,
-  FilterOutlined,
   ReloadOutlined,
   UserOutlined,
   CalendarOutlined,
@@ -46,6 +42,7 @@ import {
 import { StaffTaskList, StaffTaskForm, StaffTaskDetail, StaffTaskArchive } from '@/components/staff';
 import type { StaffTask, StaffTaskStatus, StaffTaskPriority, CreateStaffTaskDto, UpdateStaffTaskDto } from '@/types/staff';
 import { useAuth } from '@/hooks/useAuth';
+import { Page, PageHeader, FilterBar } from '@/components/ui';
 
 const { Title, Text } = Typography;
 
@@ -232,27 +229,23 @@ const TeacherStaffTasksPage: React.FC = () => {
     }).length;
 
   return (
-    <div className="p-6">
+    <Page>
       {/* Header */}
-      <div className="mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <Title level={2} className="mb-2">
-            <TeamOutlined className="mr-2" />
-            Tareas del Claustro
-          </Title>
-          <Text type="secondary">
-            Gestiona tus tareas y colabora con el equipo docente
-          </Text>
-        </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={handleCreateTask}
-          size="large"
-        >
-          Nueva Tarea
-        </Button>
-      </div>
+      <PageHeader
+        title="Tareas del Claustro"
+        subtitle="Gestiona tus tareas y colabora con el equipo docente"
+        icon={<TeamOutlined />}
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={handleCreateTask}
+            size="large"
+          >
+            Nueva Tarea
+          </Button>
+        }
+      />
 
       {/* My Progress Card */}
       <Row gutter={[16, 16]} className="mb-6">
@@ -363,74 +356,59 @@ const TeacherStaffTasksPage: React.FC = () => {
                 </Tabs>
 
                 {/* Filters */}
-                <Card className="mb-6">
-                  <Row gutter={[16, 16]} align="middle">
-                    <Col xs={24} sm={12} md={8}>
-                      <Input
-                        placeholder="Buscar tareas..."
-                        prefix={<SearchOutlined />}
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        allowClear
-                      />
-                    </Col>
-                    <Col xs={12} sm={6} md={4}>
-                      <Select
-                        placeholder="Estado"
-                        value={statusFilter}
-                        onChange={setStatusFilter}
-                        allowClear
-                        style={{ width: '100%' }}
-                      >
-                        <Select.Option value="pending">
-                          <Tag color="gold">Pendiente</Tag>
-                        </Select.Option>
-                        <Select.Option value="in_progress">
-                          <Tag color="blue">En progreso</Tag>
-                        </Select.Option>
-                        <Select.Option value="completed">
-                          <Tag color="green">Completada</Tag>
-                        </Select.Option>
-                      </Select>
-                    </Col>
-                    <Col xs={12} sm={6} md={4}>
-                      <Select
-                        placeholder="Prioridad"
-                        value={priorityFilter}
-                        onChange={setPriorityFilter}
-                        allowClear
-                        style={{ width: '100%' }}
-                      >
-                        <Select.Option value="high">
-                          <Tag color="red">Alta</Tag>
-                        </Select.Option>
-                        <Select.Option value="medium">
-                          <Tag color="orange">Media</Tag>
-                        </Select.Option>
-                        <Select.Option value="low">
-                          <Tag color="default">Baja</Tag>
-                        </Select.Option>
-                      </Select>
-                    </Col>
-                    <Col xs={24} sm={12} md={8}>
-                      <Space>
-                        <Button onClick={clearFilters} icon={<FilterOutlined />}>
-                          Limpiar
-                        </Button>
-                        <Button
-                          onClick={() => {
-                            refetchMyTasks();
-                            refetchCreatedTasks();
-                            refetchAllTasks();
-                          }}
-                          icon={<ReloadOutlined />}
-                        >
-                          Actualizar
-                        </Button>
-                      </Space>
-                    </Col>
-                  </Row>
-                </Card>
+                <FilterBar
+                  search={{
+                    value: searchTerm,
+                    onChange: setSearchTerm,
+                    placeholder: 'Buscar tareas...',
+                  }}
+                  onClear={clearFilters}
+                >
+                  <Select
+                    placeholder="Estado"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    allowClear
+                    style={{ width: 180 }}
+                  >
+                    <Select.Option value="pending">
+                      <Tag color="gold">Pendiente</Tag>
+                    </Select.Option>
+                    <Select.Option value="in_progress">
+                      <Tag color="blue">En progreso</Tag>
+                    </Select.Option>
+                    <Select.Option value="completed">
+                      <Tag color="green">Completada</Tag>
+                    </Select.Option>
+                  </Select>
+                  <Select
+                    placeholder="Prioridad"
+                    value={priorityFilter}
+                    onChange={setPriorityFilter}
+                    allowClear
+                    style={{ width: 180 }}
+                  >
+                    <Select.Option value="high">
+                      <Tag color="red">Alta</Tag>
+                    </Select.Option>
+                    <Select.Option value="medium">
+                      <Tag color="orange">Media</Tag>
+                    </Select.Option>
+                    <Select.Option value="low">
+                      <Tag color="default">Baja</Tag>
+                    </Select.Option>
+                  </Select>
+                  <Button
+                    onClick={() => {
+                      refetchMyTasks();
+                      refetchCreatedTasks();
+                      refetchAllTasks();
+                    }}
+                    icon={<ReloadOutlined />}
+                  >
+                    Actualizar
+                  </Button>
+                </FilterBar>
 
                 {/* Tasks List */}
                 {isLoading ? (
@@ -514,7 +492,7 @@ const TeacherStaffTasksPage: React.FC = () => {
         onEdit={handleEditTask}
         currentUserId={currentUserId}
       />
-    </div>
+    </Page>
   );
 };
 

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Card,
-  Table,
   Button,
   Space,
   Tag,
@@ -14,10 +13,8 @@ import {
   message,
   Popconfirm,
   Badge,
-  Typography,
   Row,
   Col,
-  Statistic,
 } from 'antd';
 import {
   PlusOutlined,
@@ -37,9 +34,9 @@ import RichTextEditor from '@/components/common/RichTextEditor';
 import useClassGroups from '@/hooks/useClassGroups';
 import MediaGallery from '@/components/blog/MediaGallery';
 import BlogPostViewModal from '@/components/blog/BlogPostViewModal';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
 const { TextArea } = Input;
-const { Title } = Typography;
 
 interface BlogPost {
   id: string;
@@ -97,7 +94,6 @@ const BlogPage: React.FC = () => {
   const handleMediaSelect = useCallback((selectedMedia) => {
     const mediaIds = selectedMedia.map(m => m.id);
     setSelectedMediaIds(mediaIds);
-    console.log('Media seleccionados:', mediaIds);
   }, []);
 
   // Statistics
@@ -391,55 +387,48 @@ const BlogPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '24px' }}>
-        <Title level={2}>
-          <FileTextOutlined /> Gestión de Blog
-        </Title>
+    <Page>
+      <PageHeader
+        title="Gestión de Blog"
+        subtitle="Administra las publicaciones, categorías y visibilidad del blog institucional."
+        icon={<FileTextOutlined />}
+      />
 
-        {/* Statistics */}
-        <Row gutter={16} style={{ marginBottom: '24px' }}>
-          <Col span={6}>
-            <Card>
-              <Statistic
-                title="Total Publicaciones"
-                value={stats.totalPosts}
-                prefix={<FileTextOutlined />}
-              />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card>
-              <Statistic
-                title="Publicadas"
-                value={stats.publishedPosts}
-                prefix={<EyeOutlined />}
-                valueStyle={{ color: '#3f8600' }}
-              />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card>
-              <Statistic
-                title="Borradores"
-                value={stats.draftPosts}
-                prefix={<EditOutlined />}
-                valueStyle={{ color: '#cf1322' }}
-              />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card>
-              <Statistic
-                title="Total Visualizaciones"
-                value={stats.totalViews}
-                prefix={<BarChartOutlined />}
-                valueStyle={{ color: '#579172' }}
-              />
-            </Card>
-          </Col>
-        </Row>
-      </div>
+      {/* Statistics */}
+      <Row gutter={16}>
+        <Col span={6}>
+          <StatCard
+            title="Total Publicaciones"
+            value={stats.totalPosts}
+            icon={<FileTextOutlined />}
+            tone="blue"
+          />
+        </Col>
+        <Col span={6}>
+          <StatCard
+            title="Publicadas"
+            value={stats.publishedPosts}
+            icon={<EyeOutlined />}
+            tone="green"
+          />
+        </Col>
+        <Col span={6}>
+          <StatCard
+            title="Borradores"
+            value={stats.draftPosts}
+            icon={<EditOutlined />}
+            tone="red"
+          />
+        </Col>
+        <Col span={6}>
+          <StatCard
+            title="Total Visualizaciones"
+            value={stats.totalViews}
+            icon={<BarChartOutlined />}
+            tone="green"
+          />
+        </Col>
+      </Row>
 
       <Card
         title="Publicaciones del Blog"
@@ -461,7 +450,7 @@ const BlogPage: React.FC = () => {
           </Space>
         }
       >
-        <Table
+        <DataTable
           columns={columns}
           dataSource={posts}
           loading={loading}
@@ -470,7 +459,7 @@ const BlogPage: React.FC = () => {
             pageSize: 10,
             showSizeChanger: true,
             showQuickJumper: true,
-            showTotal: (total, range) => 
+            showTotal: (total, range) =>
               `${range[0]}-${range[1]} de ${total} publicaciones`,
           }}
         />
@@ -735,16 +724,16 @@ const BlogPage: React.FC = () => {
                 </Space>
               </Select.Option>
               <Select.Option 
-                value="#722ed1" 
+                value="#6D9F83"
                 label={
                   <Space>
-                    <div style={{ width: '12px', height: '12px', backgroundColor: '#722ed1', borderRadius: '2px', border: '1px solid #d9d9d9' }} />
+                    <div style={{ width: '12px', height: '12px', backgroundColor: '#6D9F83', borderRadius: '2px', border: '1px solid #d9d9d9' }} />
                     Púrpura
                   </Space>
                 }
               >
                 <Space>
-                  <div style={{ width: '16px', height: '16px', backgroundColor: '#722ed1', borderRadius: '3px', border: '1px solid #d9d9d9' }} />
+                  <div style={{ width: '16px', height: '16px', backgroundColor: '#6D9F83', borderRadius: '3px', border: '1px solid #d9d9d9' }} />
                   Púrpura
                 </Space>
               </Select.Option>
@@ -784,7 +773,7 @@ const BlogPage: React.FC = () => {
           setViewPost(null);
         }}
       />
-    </div>
+    </Page>
   );
 };
 

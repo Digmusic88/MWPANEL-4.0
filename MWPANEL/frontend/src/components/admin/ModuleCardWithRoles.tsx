@@ -184,7 +184,7 @@ const ModuleCardWithRoles: React.FC<ModuleCardWithRolesProps> = ({
   const getModuleColor = (key: string) => {
     const colorMap: { [key: string]: string } = {
       'expedientes': '#1890ff',
-      'calendario': '#722ed1',
+      'calendario': '#6D9F83',
       'recursos': '#13c2c2',
       'analytics': '#eb2f96',
       'chat': '#52c41a',

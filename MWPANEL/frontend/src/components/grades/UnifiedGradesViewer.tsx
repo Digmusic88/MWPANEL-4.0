@@ -158,7 +158,7 @@ const UnifiedGradesViewer: React.FC = () => {
     switch (scale) {
       case 'standard': return '#1890ff';
       case 'cambridge': return '#52c41a';
-      case 'rubric': return '#722ed1';
+      case 'rubric': return '#6D9F83';
       case 'numeric_10': return '#fa8c16';
       default: return '#666666';
     }

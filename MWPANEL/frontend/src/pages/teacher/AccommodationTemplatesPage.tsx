@@ -31,8 +31,6 @@ import {
 import {
   CopyOutlined,
   EyeOutlined,
-  SearchOutlined,
-  FilterOutlined,
   PlusOutlined,
   ArrowLeftOutlined,
   FileTextOutlined,
@@ -48,10 +46,10 @@ import { useNavigate } from 'react-router-dom';
 import { useAccommodationTemplates, useCreateDuaAccommodation } from '../../hooks/useDua';
 import { useDuaProfiles } from '../../hooks/useDua';
 import { DuaPageHeader } from '../../components/dua/DuaPageHeader';
+import { Page, FilterBar } from '@/components/ui';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
-const { Search } = Input;
 
 // Tipos de acomodación con iconos y colores
 const ACCOMMODATION_TYPES = {
@@ -155,7 +153,7 @@ const AccommodationTemplatesPage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: '24px' }}>
+    <Page>
       <DuaPageHeader
         title="Plantillas de Acomodaciones DUA"
         subtitle="Explora y utiliza plantillas predefinidas para crear acomodaciones rápidamente"
@@ -189,54 +187,38 @@ const AccommodationTemplatesPage: React.FC = () => {
       />
 
       {/* Filtros */}
-      <Card style={{ marginBottom: '24px' }}>
-        <Row gutter={[16, 16]} align="middle">
-          <Col xs={24} sm={12} md={8}>
-            <Search
-              placeholder="Buscar plantillas..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              style={{ width: '100%' }}
-              allowClear
-            />
-          </Col>
-          <Col xs={24} sm={12} md={8}>
-            <Select
-              placeholder="Filtrar por tipo"
-              value={selectedType}
-              onChange={setSelectedType}
-              style={{ width: '100%' }}
-              allowClear
-            >
-              {Object.entries(ACCOMMODATION_TYPES).map(([key, type]) => (
-                <Option key={key} value={key}>
-                  <Space>
-                    {type.icon}
-                    {type.label}
-                  </Space>
-                </Option>
-              ))}
-            </Select>
-          </Col>
-          <Col xs={24} sm={24} md={8}>
-            <Space>
-              <Button 
-                icon={<FilterOutlined />} 
-                onClick={handleClearFilters}
-              >
-                Limpiar filtros
-              </Button>
-              <Button 
-                type="primary"
-                icon={<PlusOutlined />} 
-                onClick={() => safeNavigate('/teacher/dua/accommodations/new')}
-              >
-                Nueva Acomodación
-              </Button>
-            </Space>
-          </Col>
-        </Row>
-      </Card>
+      <FilterBar
+        search={{
+          value: searchTerm,
+          onChange: setSearchTerm,
+          placeholder: 'Buscar plantillas...',
+        }}
+        onClear={handleClearFilters}
+      >
+        <Select
+          placeholder="Filtrar por tipo"
+          value={selectedType}
+          onChange={setSelectedType}
+          style={{ width: 220 }}
+          allowClear
+        >
+          {Object.entries(ACCOMMODATION_TYPES).map(([key, type]) => (
+            <Option key={key} value={key}>
+              <Space>
+                {type.icon}
+                {type.label}
+              </Space>
+            </Option>
+          ))}
+        </Select>
+        <Button
+          type="primary"
+          icon={<PlusOutlined />}
+          onClick={() => safeNavigate('/teacher/dua/accommodations/new')}
+        >
+          Nueva Acomodación
+        </Button>
+      </FilterBar>
 
       {/* Lista de plantillas */}
       <Row gutter={[16, 16]}>
@@ -559,7 +541,7 @@ const AccommodationTemplatesPage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

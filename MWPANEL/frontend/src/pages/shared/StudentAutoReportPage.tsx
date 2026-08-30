@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, Select, Spin, Alert, Typography, message } from 'antd';
+import { Card, Select, Spin, Alert, message } from 'antd';
 import { useParams } from 'react-router-dom';
 import { useStudentAutoReport } from '@/hooks/useStudentAutoReport';
 import { ReportFilterPanel, FilterConfig } from '@/components/student-reports/auto/ReportFilterPanel';
 import { ReportView } from '@/components/student-reports/auto/ReportView';
 import { useAcademicYear } from '@/contexts/AcademicYearContext';
 import studentsService, { Student } from '@/services/studentsService';
-
-const { Title } = Typography;
+import { Page, PageHeader } from '@/components/ui';
 
 interface Props {
   role: 'teacher' | 'admin';
@@ -107,8 +106,11 @@ export const StudentAutoReportPage: React.FC<Props> = ({ role }) => {
   );
 
   return (
-    <div style={{ padding: 16 }}>
-      <Title level={3}>Informe automático del alumno</Title>
+    <Page>
+      <PageHeader
+        title="Informe automático del alumno"
+        subtitle="Genera y descarga el informe de seguimiento de un alumno"
+      />
 
       {!params.studentId && (
         <Card style={{ marginBottom: 16 }}>
@@ -144,7 +146,7 @@ export const StudentAutoReportPage: React.FC<Props> = ({ role }) => {
         ))}
 
       {report && <ReportView result={report} activeSections={activeSections} />}
-    </div>
+    </Page>
   );
 };
 

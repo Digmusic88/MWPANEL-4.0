@@ -44,20 +44,6 @@ export class DuaController {
   constructor(private readonly duaService: DuaService) {}
 
   /**
-   * Test endpoint para verificar que el módulo funciona
-   */
-  @Get('test')
-  @ApiOperation({ summary: 'Test endpoint para DUA module' })
-  @ApiResponse({ status: 200, description: 'DUA module funcionando' })
-  async testEndpoint() {
-    return {
-      success: true,
-      message: 'Módulo DUA funcionando correctamente',
-      timestamp: new Date().toISOString(),
-    };
-  }
-
-  /**
    * Crear un nuevo perfil DUA
    */
   @Post('profiles')
@@ -524,7 +510,10 @@ export class DuaController {
   @ApiResponse({ status: 200, description: 'Configuración restablecida' })
   async resetConfig(@Request() req: any) {
     try {
-      const defaultConfig = await this.duaService.resetConfiguration(req.user.userId);
+      const defaultConfig = await this.duaService.resetConfiguration(
+        req.user.userId,
+        req.user.role,
+      );
       return {
         success: true,
         message: 'Configuración restablecida a valores por defecto',

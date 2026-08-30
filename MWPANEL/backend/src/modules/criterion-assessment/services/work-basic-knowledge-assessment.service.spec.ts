@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { WorkBasicKnowledgeAssessmentService } from './work-basic-knowledge-assessment.service';
 import { BulkWorkSaberDto } from '../dto/work-saber.dto';
+import { proportionalMean, STATE_TO_VALUE } from './saber-rollup.util';
 
 function makeRepo(rows: any[] = []) {
   const store = [...rows];
@@ -244,5 +245,133 @@ describe('bulkUpsert', () => {
     const result = await svc.bulkUpsert('T1', 'teacher', dto);
     expect(result.criterionIds.sort()).toEqual(['C-OTHER', 'C1'].sort());
     expect(result.criterionIds).not.toContain('C-REJECTED');
+  });
+});
+
+describe('autoUpsert', () => {
+  function makeDto(marks: Array<{ basicKnowledgeId: string; levelValue: string }>): BulkWorkSaberDto {
+    return { workId: 't1', workType: 'task', studentId: 'S1', marks } as BulkWorkSaberDto;
+  }
+  function baseRepos(existingWbka: any[] = []) {
+    const wbkaRepo = makeRepo(existingWbka);
+    const bkaRepo = makeRepo();
+    const period = { id: 'P1' };
+    const epRepo = makeEpRepo(period);
+    const saRepo = makeRepo([{ id: 'SA3', academicYear: { id: 'AY1' }, teacherId: 'TEACHER-1' }]);
+    const linkRepo = makeRepo();
+    const bkRepo = makeRepo();
+    const taskRepo = { findOne: jest.fn(async () => ({
+      id: 't1', subjectAssignment: { id: 'SA3' }, assignedDate: '2026-01-10', evaluationCriteria: [{ id: 'C1' }],
+    })) } as any;
+    const actRepo = { findOne: jest.fn() } as any;
+    return { wbkaRepo, bkaRepo, epRepo, saRepo, linkRepo, bkRepo, taskRepo, actRepo };
+  }
+
+  it('crea filas nuevas marcadas como source=auto, sin comprobar autorización de usuario', async () => {
+    const { wbkaRepo, bkaRepo, epRepo, saRepo, linkRepo, bkRepo, taskRepo, actRepo } = baseRepos();
+    const criterionService = makeCriterionService();
+    const svc = new WorkBasicKnowledgeAssessmentService(
+      wbkaRepo, bkaRepo, epRepo, saRepo, taskRepo, actRepo, linkRepo, bkRepo, criterionService,
+    );
+    const result = await svc.autoUpsert(makeDto([{ basicKnowledgeId: 'K1', levelValue: 'ACHIEVED' }]));
+    expect(result.saved).toBe(1);
+    expect(criterionService.assertTeacherAssignment).not.toHaveBeenCalled();
+    expect(wbkaRepo.save).toHaveBeenCalledWith(expect.objectContaining({ source: 'auto', levelValue: 'ACHIEVED', teacherId: 'TEACHER-1' }));
+  });
+
+  it('NUNCA sobreescribe una fila existente con source=manual', async () => {
+    const existing = { id: 'w1', studentId: 'S1', basicKnowledgeId: 'K1', workId: 't1', evaluationPeriodId: 'P1', levelValue: 'NOT_ACHIEVED', source: 'manual' };
+    const { wbkaRepo, bkaRepo, epRepo, saRepo, linkRepo, bkRepo, taskRepo, actRepo } = baseRepos([existing]);
+    const svc = new WorkBasicKnowledgeAssessmentService(
+      wbkaRepo, bkaRepo, epRepo, saRepo, taskRepo, actRepo, linkRepo, bkRepo, makeCriterionService(),
+    );
+    const result = await svc.autoUpsert(makeDto([{ basicKnowledgeId: 'K1', levelValue: 'ACHIEVED' }]));
+    expect(result.saved).toBe(0);
+    expect(wbkaRepo.save).not.toHaveBeenCalled();
+    expect(existing.levelValue).toBe('NOT_ACHIEVED');
+  });
+
+  it('SÍ sobreescribe una fila existente con source=auto (recalificación)', async () => {
+    const existing = { id: 'w1', studentId: 'S1', basicKnowledgeId: 'K1', workId: 't1', evaluationPeriodId: 'P1', levelValue: 'NOT_ACHIEVED', source: 'auto' };
+    const { wbkaRepo, bkaRepo, epRepo, saRepo, linkRepo, bkRepo, taskRepo, actRepo } = baseRepos([existing]);
+    const svc = new WorkBasicKnowledgeAssessmentService(
+      wbkaRepo, bkaRepo, epRepo, saRepo, taskRepo, actRepo, linkRepo, bkRepo, makeCriterionService(),
+    );
+    const result = await svc.autoUpsert(makeDto([{ basicKnowledgeId: 'K1', levelValue: 'ACHIEVED' }]));
+    expect(result.saved).toBe(1);
+    expect(wbkaRepo.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'w1', source: 'auto', levelValue: 'ACHIEVED' }));
+  });
+
+  it('bulkUpsert (manual) sigue etiquetando source=manual como antes (no-regresión)', async () => {
+    const { wbkaRepo, bkaRepo, epRepo, saRepo, linkRepo, bkRepo, taskRepo, actRepo } = baseRepos();
+    const svc = new WorkBasicKnowledgeAssessmentService(
+      wbkaRepo, bkaRepo, epRepo, saRepo, taskRepo, actRepo, linkRepo, bkRepo, makeCriterionService({ teacherId: 'TEACHER-1' }),
+    );
+    await svc.bulkUpsert('T1', 'teacher', makeDto([{ basicKnowledgeId: 'K1', levelValue: 'ACHIEVED' }]));
+    expect(wbkaRepo.save).toHaveBeenCalledWith(expect.objectContaining({ source: 'manual' }));
+  });
+});
+
+describe('getWorkCriterionIds', () => {
+  it('devuelve los criterionIds del trabajo resuelto', async () => {
+    const wbkaRepo = makeRepo();
+    const bkaRepo = makeRepo();
+    const epRepo = {} as any;
+    const saRepo = makeRepo();
+    const linkRepo = makeRepo();
+    const bkRepo = makeRepo();
+    const taskRepo = { findOne: jest.fn(async () => ({
+      id: 't1', subjectAssignment: { id: 'SA1' }, assignedDate: '2026-01-10', evaluationCriteria: [{ id: 'C1' }, { id: 'C2' }],
+    })) } as any;
+    const actRepo = { findOne: jest.fn() } as any;
+    const svc = new WorkBasicKnowledgeAssessmentService(
+      wbkaRepo, bkaRepo, epRepo, saRepo, taskRepo, actRepo, linkRepo, bkRepo, makeCriterionService(),
+    );
+    const ids = await svc.getWorkCriterionIds('t1', 'task');
+    expect(ids.sort()).toEqual(['C1', 'C2']);
+  });
+
+  it('devuelve [] si el trabajo no existe', async () => {
+    const wbkaRepo = makeRepo();
+    const bkaRepo = makeRepo();
+    const epRepo = {} as any;
+    const saRepo = makeRepo();
+    const linkRepo = makeRepo();
+    const bkRepo = makeRepo();
+    const taskRepo = { findOne: jest.fn(async () => null) } as any;
+    const actRepo = { findOne: jest.fn() } as any;
+    const svc = new WorkBasicKnowledgeAssessmentService(
+      wbkaRepo, bkaRepo, epRepo, saRepo, taskRepo, actRepo, linkRepo, bkRepo, makeCriterionService(),
+    );
+    expect(await svc.getWorkCriterionIds('missing', 'task')).toEqual([]);
+  });
+});
+
+// Reproducción de la lógica de agregación pura para fijar el contrato esperado.
+// (El método real vive en el servicio; este test fija el álgebra de la media.)
+const STATE_VALUE_TO_NORMALIZED = [0, 50, 100];
+
+function averageForSaber(rows: { numericScore: number | null; levelValue: string }[]): number | null {
+  if (!rows.length) return null;
+  const values = rows.map((r) =>
+    r.numericScore !== null && r.numericScore !== undefined
+      ? Number(r.numericScore)
+      : STATE_VALUE_TO_NORMALIZED[STATE_TO_VALUE[r.levelValue as keyof typeof STATE_TO_VALUE]],
+  );
+  return proportionalMean(values);
+}
+
+describe('getStudentSaberes average algebra', () => {
+  it('promedia numericScore reales por-banda', () => {
+    expect(averageForSaber([{ numericScore: 75, levelValue: 'IN_PROGRESS' }, { numericScore: 90, levelValue: 'ACHIEVED' }])).toBe(82.5);
+  });
+  it('usa 0/50/100 cuando falta numericScore (manual)', () => {
+    expect(averageForSaber([{ numericScore: null, levelValue: 'ACHIEVED' }, { numericScore: null, levelValue: 'IN_PROGRESS' }])).toBe(75);
+  });
+  it('mezcla numérico y fallback de estado', () => {
+    expect(averageForSaber([{ numericScore: 100, levelValue: 'ACHIEVED' }, { numericScore: null, levelValue: 'NOT_ACHIEVED' }])).toBe(50);
+  });
+  it('sin filas -> null (sin datos)', () => {
+    expect(averageForSaber([])).toBeNull();
   });
 });

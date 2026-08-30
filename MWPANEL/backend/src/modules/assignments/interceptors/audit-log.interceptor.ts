@@ -30,9 +30,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { Observable } from 'rxjs';
 import { tap, catchError } from 'rxjs/operators';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { User } from '../../users/entities/user.entity';
+import { randomUUID } from 'crypto';
 
 /**
  * Tipos de eventos de auditoría
@@ -117,11 +115,7 @@ export const AuditLog = (config: AuditConfig) =>
 export class AuditLogInterceptor implements NestInterceptor {
   private readonly logger = new Logger(AuditLogInterceptor.name);
 
-  constructor(
-    private reflector: Reflector,
-    @InjectRepository(User)
-    private readonly userRepository: Repository<User>,
-  ) {}
+  constructor(private reflector: Reflector) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const auditConfig = this.reflector.getAllAndOverride<AuditConfig>(
@@ -212,9 +206,6 @@ export class AuditLogInterceptor implements NestInterceptor {
     } else {
       this.logger.error(JSON.stringify(auditLog));
     }
-
-    // Aquí se podría enviar a sistemas externos de auditoría
-    this.sendToExternalAuditSystems(auditLog);
 
     // Log específicos para eventos críticos
     this.handleCriticalEvents(logEntry);
@@ -387,30 +378,13 @@ export class AuditLogInterceptor implements NestInterceptor {
    * Genera un ID único para el evento
    */
   private generateEventId(): string {
-    return `audit_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-  }
-
-  /**
-   * Envía logs a sistemas externos de auditoría
-   */
-  private sendToExternalAuditSystems(logEntry: any): void {
-    // TODO: Implementar integración con sistemas externos
-    // Ejemplos: Elasticsearch, Splunk, CloudWatch, etc.
-    
-    // Por ahora, solo almacenar localmente
-    // En un entorno de producción, aquí se enviaría a:
-    // - SIEM (Security Information and Event Management)
-    // - Sistemas de compliance
-    // - Bases de datos de auditoría especializadas
+    return `audit_${randomUUID()}`;
   }
 
   /**
    * Envía alertas para eventos críticos
    */
   private sendCriticalEventAlert(logEntry: AuditLogEntry): void {
-    // TODO: Implementar sistema de alertas
-    // Ejemplos: Email, Slack, webhook, SMS, etc.
-    
     this.logger.error(
       `ALERT: Critical event ${logEntry.eventType} requires attention`,
       JSON.stringify(logEntry),

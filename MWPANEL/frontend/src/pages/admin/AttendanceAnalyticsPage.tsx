@@ -3,10 +3,8 @@ import {
   Card,
   Tabs,
   DatePicker,
-  Statistic,
   Row,
   Col,
-  Table,
   Tag,
   Button,
   Alert,
@@ -32,8 +30,9 @@ import {
 import dayjs, { Dayjs } from 'dayjs';
 import apiClient from '@services/apiClient';
 import type { ColumnsType } from 'antd/es/table';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { RangePicker } = DatePicker;
 const { TabPane } = Tabs;
 const { Option } = Select;
@@ -423,15 +422,14 @@ export const AttendanceAnalyticsPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px', background: 'linear-gradient(135deg, #f0f5ff 0%, #f9f0ff 100%)', minHeight: '100vh' }}>
-      <Title level={2}>
-        <FileTextOutlined /> Análisis de Asistencia
-      </Title>
-      <Text type="secondary">
-        Panel completo de administración para revisar asistencias por profesor, grupo y alumno
-      </Text>
+    <Page>
+      <PageHeader
+        title="Análisis de Asistencia"
+        subtitle="Panel completo de administración para revisar asistencias por profesor, grupo y alumno"
+        icon={<FileTextOutlined />}
+      />
 
-      <Card style={{ marginTop: '24px' }}>
+      <Card>
         <Space style={{ marginBottom: '16px' }}>
           <RangePicker
             value={dateRange}
@@ -455,48 +453,36 @@ export const AttendanceAnalyticsPage: React.FC = () => {
                 <>
                   <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
                     <Col xs={24} sm={12} md={6}>
-                      <Card style={{ borderTop: '4px solid #1890ff' }}>
-                        <Statistic
-                          title="Total Registros"
-                          value={overview.totalRecords}
-                          prefix={<FileTextOutlined />}
-                          valueStyle={{ color: '#1890ff' }}
-                        />
-                      </Card>
+                      <StatCard
+                        title="Total Registros"
+                        value={overview.totalRecords}
+                        icon={<FileTextOutlined />}
+                        tone="blue"
+                      />
                     </Col>
                     <Col xs={24} sm={12} md={6}>
-                      <Card style={{ borderTop: '4px solid #13c2c2' }}>
-                        <Statistic
-                          title="Estudiantes"
-                          value={overview.uniqueStudents}
-                          prefix={<UserOutlined />}
-                          valueStyle={{ color: '#13c2c2' }}
-                        />
-                      </Card>
+                      <StatCard
+                        title="Estudiantes"
+                        value={overview.uniqueStudents}
+                        icon={<UserOutlined />}
+                        tone="teal"
+                      />
                     </Col>
                     <Col xs={24} sm={12} md={6}>
-                      <Card style={{ borderTop: `4px solid ${overview.rates.attendance >= 85 ? '#52c41a' : '#ff4d4f'}` }}>
-                        <Statistic
-                          title="Tasa Asistencia"
-                          value={overview.rates.attendance}
-                          precision={1}
-                          suffix="%"
-                          prefix={<CheckCircleOutlined />}
-                          valueStyle={{ color: overview.rates.attendance >= 85 ? '#3f8600' : '#cf1322' }}
-                        />
-                      </Card>
+                      <StatCard
+                        title="Tasa Asistencia"
+                        value={`${overview.rates.attendance.toFixed(1)}%`}
+                        icon={<CheckCircleOutlined />}
+                        tone={overview.rates.attendance >= 85 ? 'green' : 'red'}
+                      />
                     </Col>
                     <Col xs={24} sm={12} md={6}>
-                      <Card style={{ borderTop: `4px solid ${overview.rates.punctuality >= 90 ? '#52c41a' : '#ff4d4f'}` }}>
-                        <Statistic
-                          title="Puntualidad"
-                          value={overview.rates.punctuality}
-                          precision={1}
-                          suffix="%"
-                          prefix={<ClockCircleOutlined />}
-                          valueStyle={{ color: overview.rates.punctuality >= 90 ? '#3f8600' : '#cf1322' }}
-                        />
-                      </Card>
+                      <StatCard
+                        title="Puntualidad"
+                        value={`${overview.rates.punctuality.toFixed(1)}%`}
+                        icon={<ClockCircleOutlined />}
+                        tone={overview.rates.punctuality >= 90 ? 'green' : 'red'}
+                      />
                     </Col>
                   </Row>
 
@@ -508,7 +494,7 @@ export const AttendanceAnalyticsPage: React.FC = () => {
                         { label: 'Ausentes', value: overview.byStatus.absent, color: '#ff4d4f', tagColor: 'red' },
                         { label: 'Tardanzas', value: overview.byStatus.late, color: '#faad14', tagColor: 'orange' },
                         { label: 'Salidas Anticipadas', value: overview.byStatus.earlyDeparture, color: '#1890ff', tagColor: 'blue' },
-                        { label: 'Justificadas', value: overview.byStatus.justifiedAbsence, color: '#722ed1', tagColor: 'purple' },
+                        { label: 'Justificadas', value: overview.byStatus.justifiedAbsence, color: '#6D9F83', tagColor: 'purple' },
                       ];
                       return (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -555,7 +541,7 @@ export const AttendanceAnalyticsPage: React.FC = () => {
                   showIcon
                   style={{ marginBottom: '16px' }}
                 />
-                <Table
+                <DataTable
                   columns={teacherColumns}
                   dataSource={teacherStats}
                   rowKey={(record) => record.teacher.id}
@@ -572,7 +558,7 @@ export const AttendanceAnalyticsPage: React.FC = () => {
                     </Button>
                   }
                 >
-                  <Table
+                  <DataTable
                     columns={teacherRecordsColumns}
                     dataSource={teacherRecords}
                     rowKey={(record) => record.id}
@@ -607,40 +593,34 @@ export const AttendanceAnalyticsPage: React.FC = () => {
                 <>
                   <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
                     <Col xs={24} sm={8}>
-                      <Card>
-                        <Statistic
-                          title="Alertas Estudiantes"
-                          value={alerts.summary.totalStudentAlerts}
-                          prefix={<ExclamationCircleOutlined />}
-                          valueStyle={{ color: alerts.summary.totalStudentAlerts > 0 ? '#cf1322' : '#3f8600' }}
-                        />
-                      </Card>
+                      <StatCard
+                        title="Alertas Estudiantes"
+                        value={alerts.summary.totalStudentAlerts}
+                        icon={<ExclamationCircleOutlined />}
+                        tone={alerts.summary.totalStudentAlerts > 0 ? 'red' : 'green'}
+                      />
                     </Col>
                     <Col xs={24} sm={8}>
-                      <Card>
-                        <Statistic
-                          title="Estudiantes Críticos"
-                          value={alerts.summary.criticalStudents}
-                          prefix={<CloseCircleOutlined />}
-                          valueStyle={{ color: '#cf1322' }}
-                        />
-                      </Card>
+                      <StatCard
+                        title="Estudiantes Críticos"
+                        value={alerts.summary.criticalStudents}
+                        icon={<CloseCircleOutlined />}
+                        tone="red"
+                      />
                     </Col>
                     <Col xs={24} sm={8}>
-                      <Card>
-                        <Statistic
-                          title="Profesores Sin Actividad"
-                          value={alerts.summary.totalTeacherAlerts}
-                          prefix={<WarningOutlined />}
-                          valueStyle={{ color: alerts.summary.totalTeacherAlerts > 0 ? '#fa8c16' : '#3f8600' }}
-                        />
-                      </Card>
+                      <StatCard
+                        title="Profesores Sin Actividad"
+                        value={alerts.summary.totalTeacherAlerts}
+                        icon={<WarningOutlined />}
+                        tone={alerts.summary.totalTeacherAlerts > 0 ? 'amber' : 'green'}
+                      />
                     </Col>
                   </Row>
 
                   <Card title="Alertas de Estudiantes" style={{ marginBottom: '16px' }}>
                     {alerts.studentAlerts.length > 0 ? (
-                      <Table
+                      <DataTable
                         columns={studentAlertsColumns}
                         dataSource={alerts.studentAlerts}
                         rowKey={(record) => record.student!.id}
@@ -653,7 +633,7 @@ export const AttendanceAnalyticsPage: React.FC = () => {
 
                   <Card title="Alertas de Profesores">
                     {alerts.teacherAlerts.length > 0 ? (
-                      <Table
+                      <DataTable
                         columns={teacherAlertsColumns}
                         dataSource={alerts.teacherAlerts}
                         rowKey={(record) => record.teacher!.id}
@@ -669,6 +649,6 @@ export const AttendanceAnalyticsPage: React.FC = () => {
           </TabPane>
         </Tabs>
       </Card>
-    </div>
+    </Page>
   );
 };

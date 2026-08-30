@@ -5,7 +5,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, Brackets } from 'typeorm';
 import { Classroom } from '../students/entities/classroom.entity';
 import { TimeSlot } from '../students/entities/time-slot.entity';
 import { ScheduleSession } from '../students/entities/schedule-session.entity';
@@ -13,6 +13,7 @@ import { AcademicCalendar } from '../students/entities/academic-calendar.entity'
 import { EducationalLevel } from '../students/entities/educational-level.entity';
 import { SubjectAssignment } from '../students/entities/subject-assignment.entity';
 import { AcademicYear } from '../students/entities/academic-year.entity';
+import { Student } from '../students/entities/student.entity';
 import { CreateClassroomDto } from './dto/create-classroom.dto';
 import { UpdateClassroomDto } from './dto/update-classroom.dto';
 import { CreateTimeSlotDto } from './dto/create-time-slot.dto';
@@ -37,6 +38,8 @@ export class SchedulesService {
     private readonly subjectAssignmentRepository: Repository<SubjectAssignment>,
     @InjectRepository(AcademicYear)
     private readonly academicYearRepository: Repository<AcademicYear>,
+    @InjectRepository(Student)
+    private readonly studentRepository: Repository<Student>,
   ) {}
 
   // ==================== CLASSROOMS ====================
@@ -280,6 +283,24 @@ export class SchedulesService {
     });
   }
 
+  async findScheduleSessionsByTeacherUser(userId: string): Promise<ScheduleSession[]> {
+    return this.scheduleSessionRepository.find({
+      where: {
+        subjectAssignment: { teacher: { user: { id: userId } } },
+        isActive: true,
+      },
+      relations: [
+        'subjectAssignment',
+        'subjectAssignment.subject',
+        'subjectAssignment.classGroup',
+        'classroom',
+        'timeSlot',
+        'academicYear',
+      ],
+      order: { dayOfWeek: 'ASC', timeSlot: { order: 'ASC' } },
+    });
+  }
+
   async findScheduleSessionsByClassGroup(classGroupId: string): Promise<ScheduleSession[]> {
     return this.scheduleSessionRepository.find({
       where: { 
@@ -301,8 +322,14 @@ export class SchedulesService {
   }
 
   async findScheduleSessionsForStudent(userId: string): Promise<ScheduleSession[]> {
-    // Get student's class groups and then find schedule sessions
-    return this.scheduleSessionRepository
+    const student = await this.studentRepository.findOne({
+      where: { user: { id: userId } },
+      relations: ['classGroups'],
+    });
+    if (!student) return [];
+    const classGroupIds = (student.classGroups || []).map(cg => cg.id);
+
+    const qb = this.scheduleSessionRepository
       .createQueryBuilder('session')
       .leftJoinAndSelect('session.subjectAssignment', 'assignment')
       .leftJoinAndSelect('assignment.teacher', 'teacher')
@@ -313,13 +340,30 @@ export class SchedulesService {
       .leftJoinAndSelect('session.classroom', 'classroom')
       .leftJoinAndSelect('session.timeSlot', 'timeSlot')
       .leftJoinAndSelect('session.academicYear', 'academicYear')
-      .innerJoin('classGroup.students', 'student')
-      .innerJoin('student.user', 'user')
-      .where('user.id = :userId', { userId })
-      .andWhere('session.isActive = :isActive', { isActive: true })
+      .where('session.isActive = :isActive', { isActive: true })
+      .andWhere(new Brackets(w => {
+        w.where(
+          'EXISTS (SELECT 1 FROM subject_assignment_students sas WHERE sas."subjectAssignmentId" = assignment.id AND sas."studentId" = :sid)',
+        ).orWhere(new Brackets(w2 => {
+          w2.where('NOT EXISTS (SELECT 1 FROM subject_assignment_students sas2 WHERE sas2."subjectAssignmentId" = assignment.id)');
+          if (classGroupIds.length) {
+            w2.andWhere('assignment.classGroupId IN (:...cgids)', { cgids: classGroupIds });
+            w2.andWhere(
+              'NOT EXISTS (SELECT 1 FROM subject_assignment_students sx ' +
+              'JOIN subject_assignments ax ON ax.id = sx."subjectAssignmentId" ' +
+              'WHERE sx."studentId" = :sid AND ax."subjectId" = assignment."subjectId" ' +
+              'AND ax."academicYearId" = assignment."academicYearId")',
+            );
+          } else {
+            w2.andWhere('1 = 0');
+          }
+        }));
+      }))
+      .setParameter('sid', student.id)
       .orderBy('session.dayOfWeek', 'ASC')
-      .addOrderBy('timeSlot.order', 'ASC')
-      .getMany();
+      .addOrderBy('timeSlot.order', 'ASC');
+
+    return qb.getMany();
   }
 
   async findScheduleSessionsByClassroom(classroomId: string): Promise<ScheduleSession[]> {
@@ -381,9 +425,6 @@ export class SchedulesService {
       throw new NotFoundException(`Año académico con ID ${academicYearId} no encontrado`);
     }
 
-    // Check for conflicts
-    await this.checkScheduleConflicts(createScheduleSessionDto);
-
     const scheduleSession = this.scheduleSessionRepository.create({
       ...sessionData,
       subjectAssignment,
@@ -395,72 +436,6 @@ export class SchedulesService {
     return this.scheduleSessionRepository.save(scheduleSession);
   }
 
-  private async checkScheduleConflicts(scheduleDto: CreateScheduleSessionDto): Promise<void> {
-    const { subjectAssignmentId, classroomId, timeSlotId, dayOfWeek, academicYearId } = scheduleDto;
-
-    // Check classroom conflict
-    const classroomConflict = await this.scheduleSessionRepository.findOne({
-      where: {
-        classroom: { id: classroomId },
-        timeSlot: { id: timeSlotId },
-        dayOfWeek,
-        academicYear: { id: academicYearId },
-        isActive: true,
-      },
-    });
-
-    if (classroomConflict) {
-      throw new ConflictException('El aula ya está ocupada en ese horario');
-    }
-
-    // Check teacher conflict (teacher can't be in two places at once)
-    const subjectAssignment = await this.subjectAssignmentRepository.findOne({
-      where: { id: subjectAssignmentId },
-      relations: ['teacher', 'classGroup'],
-    });
-
-    if (!subjectAssignment) {
-      throw new NotFoundException(`Asignación de asignatura con ID ${subjectAssignmentId} no encontrada`);
-    }
-
-    if (!subjectAssignment.teacher) {
-      throw new NotFoundException(`La asignación de asignatura con ID ${subjectAssignmentId} no tiene profesor asignado`);
-    }
-
-    if (!subjectAssignment.classGroup) {
-      throw new NotFoundException(`La asignación de asignatura con ID ${subjectAssignmentId} no tiene grupo de clase asignado`);
-    }
-
-    const teacherConflict = await this.scheduleSessionRepository.findOne({
-      where: {
-        subjectAssignment: { teacher: { id: subjectAssignment.teacher.id } },
-        timeSlot: { id: timeSlotId },
-        dayOfWeek,
-        academicYear: { id: academicYearId },
-        isActive: true,
-      },
-    });
-
-    if (teacherConflict) {
-      throw new ConflictException('El profesor ya tiene una clase asignada en ese horario');
-    }
-
-    // Check class group conflict (students can't be in two classes at once)
-    const classGroupConflict = await this.scheduleSessionRepository.findOne({
-      where: {
-        subjectAssignment: { classGroup: { id: subjectAssignment.classGroup.id } },
-        timeSlot: { id: timeSlotId },
-        dayOfWeek,
-        academicYear: { id: academicYearId },
-        isActive: true,
-      },
-    });
-
-    if (classGroupConflict) {
-      throw new ConflictException('El grupo de clase ya tiene una asignatura asignada en ese horario');
-    }
-  }
-
   async updateScheduleSession(id: string, updateScheduleSessionDto: UpdateScheduleSessionDto): Promise<ScheduleSession> {
     const scheduleSession = await this.scheduleSessionRepository.findOne({
       where: { id },
@@ -469,36 +444,6 @@ export class SchedulesService {
 
     if (!scheduleSession) {
       throw new NotFoundException(`Sesión de horario con ID ${id} no encontrada`);
-    }
-
-    // If critical fields are being updated, check for conflicts
-    const conflictFields = ['subjectAssignmentId', 'classroomId', 'timeSlotId', 'dayOfWeek', 'academicYearId'];
-    const hasConflictChanges = conflictFields.some(field => updateScheduleSessionDto[field] !== undefined);
-
-    if (hasConflictChanges) {
-      const conflictDto = {
-        subjectAssignmentId: updateScheduleSessionDto.subjectAssignmentId || scheduleSession.subjectAssignment.id,
-        classroomId: updateScheduleSessionDto.classroomId || scheduleSession.classroom.id,
-        timeSlotId: updateScheduleSessionDto.timeSlotId || scheduleSession.timeSlot.id,
-        dayOfWeek: updateScheduleSessionDto.dayOfWeek || scheduleSession.dayOfWeek,
-        academicYearId: updateScheduleSessionDto.academicYearId || scheduleSession.academicYear.id,
-      };
-
-      // Temporarily disable the current session to avoid self-conflict
-      scheduleSession.isActive = false;
-      await this.scheduleSessionRepository.save(scheduleSession);
-
-      try {
-        await this.checkScheduleConflicts(conflictDto as CreateScheduleSessionDto);
-      } catch (error) {
-        // Re-enable the session if there's a conflict
-        scheduleSession.isActive = true;
-        await this.scheduleSessionRepository.save(scheduleSession);
-        throw error;
-      }
-
-      // Re-enable the session
-      scheduleSession.isActive = true;
     }
 
     // Update referenced entities if IDs are provided
@@ -542,14 +487,12 @@ export class SchedulesService {
       scheduleSession.academicYear = academicYear;
     }
 
-    // Update other fields
-    Object.assign(scheduleSession, {
-      dayOfWeek: updateScheduleSessionDto.dayOfWeek,
-      startDate: updateScheduleSessionDto.startDate,
-      endDate: updateScheduleSessionDto.endDate,
-      isActive: updateScheduleSessionDto.isActive,
-      notes: updateScheduleSessionDto.notes,
-    });
+    // Update other fields (solo los definidos — evita pisar con undefined en PATCH parcial)
+    if (updateScheduleSessionDto.dayOfWeek !== undefined) scheduleSession.dayOfWeek = updateScheduleSessionDto.dayOfWeek;
+    if (updateScheduleSessionDto.startDate !== undefined) scheduleSession.startDate = updateScheduleSessionDto.startDate as any;
+    if (updateScheduleSessionDto.endDate !== undefined) scheduleSession.endDate = updateScheduleSessionDto.endDate as any;
+    if (updateScheduleSessionDto.isActive !== undefined) scheduleSession.isActive = updateScheduleSessionDto.isActive;
+    if (updateScheduleSessionDto.notes !== undefined) scheduleSession.notes = updateScheduleSessionDto.notes;
 
     return this.scheduleSessionRepository.save(scheduleSession);
   }
@@ -564,5 +507,161 @@ export class SchedulesService {
     }
 
     await this.scheduleSessionRepository.remove(scheduleSession);
+  }
+
+  // ==================== GRID DATA (read-only, para rejilla editable) ====================
+
+  async getScheduleGridByClassGroup(classGroupId: string, academicYearId: string) {
+    // Resolver el educationalLevel del grupo: class_group → course → cycle → educationalLevel
+    const rows: Array<{ levelId: string }> = await this.scheduleSessionRepository.manager.query(
+      `SELECT DISTINCT c.id AS "levelId"
+       FROM class_groups cg
+       JOIN class_group_courses cgc ON cgc."classGroupId" = cg.id
+       JOIN courses co ON co.id = cgc."courseId"
+       JOIN cycles cy ON cy.id = co."cycleId"
+       JOIN educational_levels c ON c.id = cy."educationalLevelId"
+       WHERE cg.id = $1
+       LIMIT 1`,
+      [classGroupId],
+    );
+    const levelId = rows[0]?.levelId ?? null;
+    const timeSlots = levelId
+      ? await this.timeSlotRepository.find({
+          where: { educationalLevel: { id: levelId }, isActive: true },
+          order: { order: 'ASC' },
+        })
+      : [];
+    const sessions = await this.findScheduleSessionsByClassGroup(classGroupId);
+    return { timeSlots, sessions };
+  }
+
+  // ==================== TASK 3: GUARD DE SOLAPE DE ALUMNO ====================
+
+  async getAssignmentSlots(assignmentId: string): Promise<ScheduleSession[]> {
+    return this.scheduleSessionRepository.find({
+      where: { subjectAssignment: { id: assignmentId }, isActive: true },
+      relations: ['timeSlot', 'subjectAssignment', 'subjectAssignment.subject'],
+    });
+  }
+
+  async getStudentScheduleSlots(studentId: string, excludeAssignmentId?: string, academicYearId?: string): Promise<ScheduleSession[]> {
+    const student = await this.studentRepository.findOne({
+      where: { id: studentId },
+      relations: ['classGroups'],
+    });
+    if (!student) return [];
+    const classGroupIds = (student.classGroups || []).map(cg => cg.id);
+
+    const qb = this.scheduleSessionRepository
+      .createQueryBuilder('session')
+      .leftJoinAndSelect('session.subjectAssignment', 'assignment')
+      .leftJoinAndSelect('assignment.subject', 'subject')
+      .leftJoinAndSelect('session.timeSlot', 'timeSlot')
+      .where('session.isActive = :active', { active: true });
+    if (excludeAssignmentId) {
+      qb.andWhere(
+        'NOT EXISTS (SELECT 1 FROM subject_assignments axt WHERE axt.id = :exq ' +
+        'AND axt."subjectId" = assignment."subjectId" AND axt."academicYearId" = assignment."academicYearId")',
+        { exq: excludeAssignmentId },
+      );
+    }
+    if (academicYearId) {
+      qb.andWhere('"session"."academicYearId" = :ayid', { ayid: academicYearId });
+    }
+    qb.andWhere(new Brackets(w => {
+      w.where(
+        'EXISTS (SELECT 1 FROM subject_assignment_students sas WHERE sas."subjectAssignmentId" = assignment.id AND sas."studentId" = :sid)',
+      ).orWhere(new Brackets(w2 => {
+        w2.where('NOT EXISTS (SELECT 1 FROM subject_assignment_students sas2 WHERE sas2."subjectAssignmentId" = assignment.id)');
+        if (classGroupIds.length) {
+          w2.andWhere('assignment.classGroupId IN (:...cgids)', { cgids: classGroupIds });
+          w2.andWhere(
+            'NOT EXISTS (SELECT 1 FROM subject_assignment_students sx ' +
+            'JOIN subject_assignments ax ON ax.id = sx."subjectAssignmentId" ' +
+            'WHERE sx."studentId" = :sid AND ax."subjectId" = assignment."subjectId" ' +
+            'AND ax."academicYearId" = assignment."academicYearId")',
+          );
+        } else {
+          w2.andWhere('1 = 0');
+        }
+      }));
+    }));
+    qb.setParameter('sid', studentId);
+    return qb.getMany();
+  }
+
+  private slotMinutes(ts: TimeSlot): number {
+    // "HH:MM:SS" → minutos
+    const [sh, sm] = (ts.startTime || '0:0').split(':').map(Number);
+    const [eh, em] = (ts.endTime || '0:0').split(':').map(Number);
+    return (eh * 60 + em) - (sh * 60 + sm);
+  }
+
+  async getStudentWeeklyHours(studentId: string, academicYearId?: string) {
+    let yearId = academicYearId;
+    if (!yearId) {
+      const cur = await this.academicYearRepository.findOne({ where: { isCurrent: true } });
+      yearId = cur?.id;
+    }
+    const slots = await this.getStudentScheduleSlots(studentId, undefined, yearId);
+    const bySubject = new Map<string, { subjectId: string; subjectName: string; minutes: number; sessionCount: number }>();
+    for (const s of slots) {
+      if (!s.timeSlot || s.timeSlot.isBreak) continue;
+      const subj = s.subjectAssignment?.subject;
+      if (!subj) continue;
+      const mins = this.slotMinutes(s.timeSlot);
+      const acc = bySubject.get(subj.id) || { subjectId: subj.id, subjectName: subj.name, minutes: 0, sessionCount: 0 };
+      acc.minutes += mins; acc.sessionCount += 1;
+      bySubject.set(subj.id, acc);
+    }
+    const round1 = (m: number) => Math.round((m / 60) * 10) / 10;
+    const subjects = Array.from(bySubject.values())
+      .map(v => ({ subjectId: v.subjectId, subjectName: v.subjectName, weeklyHours: round1(v.minutes), sessionCount: v.sessionCount }))
+      .sort((a, b) => a.subjectName.localeCompare(b.subjectName));
+    const totalMinutes = Array.from(bySubject.values()).reduce((t, v) => t + v.minutes, 0);
+    return { academicYearId: yearId ?? null, totalHours: round1(totalMinutes), subjects };
+  }
+
+  async getWeeklyHoursForUser(userId: string, academicYearId?: string) {
+    const student = await this.studentRepository.findOne({ where: { user: { id: userId } } });
+    if (!student) return { academicYearId: academicYearId ?? null, totalHours: 0, subjects: [] as any[] };
+    return this.getStudentWeeklyHours(student.id, academicYearId);
+  }
+
+  async canTeacherAccessStudent(userId: string, studentId: string): Promise<boolean> {
+    // Nota: los alias camelCase (classGroups/subjectTeacher/tutorTeacher) deben ir
+    // entrecomillados en los fragmentos SQL crudos: Postgres pliega a minúsculas los
+    // identificadores sin comillas y no coincide con el alias real generado por TypeORM.
+    const count = await this.studentRepository
+      .createQueryBuilder('student')
+      .leftJoin('student.classGroups', 'classGroups')
+      .leftJoin('subject_assignments', 'sa', 'sa."classGroupId" = "classGroups".id')
+      .leftJoin('teachers', 'subjectTeacher', '"subjectTeacher".id = sa."teacherId"')
+      .leftJoin('teachers', 'tutorTeacher', '"tutorTeacher".id = "classGroups"."tutorId"')
+      .where('student.id = :studentId', { studentId })
+      .andWhere('("subjectTeacher"."userId" = :userId OR "tutorTeacher"."userId" = :userId)', { userId })
+      .getCount();
+    return count > 0;
+  }
+
+  async getScheduleGridRooms(academicYearId: string) {
+    const classrooms = await this.classroomRepository.find({
+      where: { isActive: true },
+      order: { name: 'ASC' },
+    });
+    const timeSlots = await this.timeSlotRepository.find({
+      where: { isActive: true },
+      order: { order: 'ASC' },
+    });
+    const sessions = await this.scheduleSessionRepository.find({
+      where: { academicYear: { id: academicYearId }, isActive: true },
+      relations: [
+        'subjectAssignment', 'subjectAssignment.teacher', 'subjectAssignment.teacher.user',
+        'subjectAssignment.teacher.user.profile', 'subjectAssignment.subject',
+        'subjectAssignment.classGroup', 'classroom', 'timeSlot', 'academicYear',
+      ],
+      order: { dayOfWeek: 'ASC', timeSlot: { order: 'ASC' } },
+    });
+    return { classrooms, timeSlots, sessions };
   }
 }

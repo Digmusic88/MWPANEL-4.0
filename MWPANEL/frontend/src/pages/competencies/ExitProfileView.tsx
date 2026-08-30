@@ -26,7 +26,6 @@ import {
   Alert,
 } from 'antd';
 import {
-  BookOutlined,
   SearchOutlined,
   FilterOutlined,
   InfoCircleOutlined,
@@ -44,7 +43,7 @@ const { Option } = Select;
 const COMPETENCY_COLORS = {
   'CCL': '#3B82F6',   // Competencia en comunicación lingüística - Azul
   'CP': '#10B981',    // Competencia plurilingüe - Verde
-  'STEM': '#8B5CF6',  // Competencia matemática y en ciencia, tecnología e ingeniería - Morado
+  'STEM': '#5E8F78',  // Competencia matemática y en ciencia, tecnología e ingeniería - Verde salvia
   'CD': '#F59E0B',    // Competencia digital - Amarillo
   'CPSAA': '#EF4444', // Competencia personal, social y de aprender a aprender - Rojo
   'CC': '#F97316',    // Competencia ciudadana - Naranja
@@ -141,23 +140,10 @@ const ExitProfileView: React.FC<ExitProfileViewProps> = ({ className }) => {
         transition={{ duration: 0.5 }}
       >
         <Card className="mb-6 shadow-sm">
-          <Row align="middle" justify="space-between">
-            <Col>
-              <Space size="large">
-                <div>
-                  <Title level={2} className="mb-1">
-                    <BookOutlined className="mr-2 text-blue-600" />
-                    Perfil de Salida
-                  </Title>
-                  <Text type="secondary" className="text-base">
-                    Competencias clave del sistema educativo español (LOMLOE)
-                  </Text>
-                </div>
-              </Space>
-            </Col>
+          <Row align="middle" justify="end">
             <Col>
               <Space>
-                <Button 
+                <Button
                   icon={<DownloadOutlined />}
                   disabled={!selectedProfile}
                 >

@@ -36,7 +36,6 @@ import {
   CalendarOutlined,
   UserOutlined,
   CloseCircleOutlined,
-  InboxOutlined,
   BookOutlined,
   TrophyOutlined,
   GroupOutlined
@@ -92,10 +91,10 @@ const statusConfig = {
     icon: <CloseCircleOutlined />,
     bgColor: '#fff2f0'
   },
-  [CampaignStatus.ARCHIVED]: {
+  [CampaignStatus.EXPIRED]: {
     color: 'default',
-    text: 'Archivada',
-    icon: <InboxOutlined />,
+    text: 'Expirada',
+    icon: <ClockCircleOutlined />,
     bgColor: '#fafafa'
   }
 };

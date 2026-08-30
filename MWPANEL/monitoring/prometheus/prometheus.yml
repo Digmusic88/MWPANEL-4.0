@@ -8,7 +8,7 @@ scrape_configs:
   # MW Panel Backend metrics
   - job_name: 'mw-panel-backend'
     static_configs:
-      - targets: ['backend:3000']
+      - targets: ['mw-panel-backend-prod:3000']
     metrics_path: '/api/metrics'
     scrape_interval: 10s
 

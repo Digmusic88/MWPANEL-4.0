@@ -3,7 +3,6 @@ import { useProfilePhoto } from '../../hooks/useProfilePhoto'
 import dayjs from 'dayjs'
 import {
   Card,
-  Table,
   Button,
   Space,
   Typography,
@@ -22,7 +21,6 @@ import {
   Divider,
   Row,
   Col,
-  Statistic,
 } from 'antd'
 import InteractiveButton from '@components/animations/InteractiveButton'
 import ScrollReveal from '@components/animations/ScrollReveal'
@@ -46,9 +44,10 @@ import type { ColumnsType } from 'antd/es/table'
 import apiClient from '@services/apiClient'
 import BirthdayIcon from '../../components/common/BirthdayIcon'
 import { useAuthStore } from '@store/authStore'
-import ResponsiveTable, { useResponsiveColumns } from '../../components/common/ResponsiveTable'
+import { useResponsiveColumns } from '../../components/common/ResponsiveTable'
 import ResponsiveModal from '../../components/common/ResponsiveModal'
 import { useResponsive } from '../../hooks/useResponsive'
+import { Page, PageHeader, StatCard, DataTable, FilterBar } from '@/components/ui'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -132,10 +131,8 @@ const TeachersPage = () => {
     try {
       setLoading(true)
       setError(null)
-      console.log('Fetching teachers...')
       // Solicitar todos los profesores incluyendo inactivos
       const response = await apiClient.get('/teachers?includeInactive=true')
-      console.log('Teachers fetched:', response.data)
       setTeachers(response.data || [])
     } catch (error: any) {
       console.error('Error fetching teachers:', error)
@@ -201,7 +198,6 @@ const TeachersPage = () => {
         userId,
         newPassword
       })
-      console.log('✅ Password changed successfully using admin endpoint for user:', userId)
     } catch (error: any) {
       console.error('❌ Error changing password with admin endpoint:', error)
       throw error
@@ -605,138 +601,122 @@ const TeachersPage = () => {
 
   return (
     <ScrollReveal>
-      <div className="space-y-6">
+      <Page>
         {/* Statistics Cards */}
         <FadeInUp>
           <Row gutter={[16, 16]}>
             <Col xs={24} sm={12} lg={6}>
-              <Card className="text-center hover:shadow-lg transition-shadow">
-                <Statistic
-                  title="Total Profesores"
-                  value={totalTeachers}
-                  prefix={<TeamOutlined className="text-blue-500" />}
-                  valueStyle={{ color: '#1890ff' }}
-                />
-              </Card>
+              <StatCard
+                title="Total Profesores"
+                value={totalTeachers}
+                icon={<TeamOutlined className="text-blue-500" />}
+                tone="blue"
+              />
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card className="text-center hover:shadow-lg transition-shadow">
-                <Statistic
-                  title="Activos"
-                  value={activeTeachers}
-                  prefix={<UserOutlined className="text-green-500" />}
-                  valueStyle={{ color: '#52c41a' }}
-                />
-              </Card>
+              <StatCard
+                title="Activos"
+                value={activeTeachers}
+                icon={<UserOutlined className="text-green-500" />}
+                tone="green"
+              />
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card className="text-center hover:shadow-lg transition-shadow">
-                <Statistic
-                  title="Inactivos"
-                  value={inactiveTeachers}
-                  valueStyle={{ color: '#ff4d4f' }}
-                />
-              </Card>
+              <StatCard
+                title="Inactivos"
+                value={inactiveTeachers}
+                tone="red"
+              />
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card className="text-center hover:shadow-lg transition-shadow">
-                <Statistic
-                  title="Departamentos"
-                  value={departmentCount}
-                  valueStyle={{ color: '#722ed1' }}
-                />
-              </Card>
+              <StatCard
+                title="Departamentos"
+                value={departmentCount}
+                tone="green"
+              />
             </Col>
           </Row>
         </FadeInUp>
 
         {/* Header */}
         <FadeInUp delay={0.1}>
-          <div className={`flex ${isMobile ? 'flex-col space-y-4' : 'justify-between items-center'}`}>
-            <div>
-              <Title level={2} className="!mb-2">Gestión de Profesores</Title>
-              <Text type="secondary">
-                Administra los profesores del centro educativo
-              </Text>
-            </div>
-            <Space direction={isMobile ? 'vertical' : 'horizontal'} className={isMobile ? 'w-full' : ''}>
-              <InteractiveButton
-                icon={<DownloadOutlined />}
-                onClick={() => handleDownloadCredentials(false)}
-                loading={loading}
-                className={isMobile ? 'w-full' : ''}
-              >
-                Descargar Credenciales
-              </InteractiveButton>
-              <InteractiveButton
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => {
-                  setEditingTeacher(null)
-                  form.resetFields()
-                  setIsModalVisible(true)
-                }}
-                className={isMobile ? 'w-full' : ''}
-              >
-                Nuevo Profesor
-              </InteractiveButton>
-            </Space>
-          </div>
+          <PageHeader
+            title="Gestión de Profesores"
+            subtitle="Administra los profesores del centro educativo"
+            actions={
+              <Space direction={isMobile ? 'vertical' : 'horizontal'} className={isMobile ? 'w-full' : ''}>
+                <InteractiveButton
+                  icon={<DownloadOutlined />}
+                  onClick={() => handleDownloadCredentials(false)}
+                  loading={loading}
+                  className={isMobile ? 'w-full' : ''}
+                >
+                  Descargar Credenciales
+                </InteractiveButton>
+                <InteractiveButton
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => {
+                    setEditingTeacher(null)
+                    form.resetFields()
+                    setIsModalVisible(true)
+                  }}
+                  className={isMobile ? 'w-full' : ''}
+                >
+                  Nuevo Profesor
+                </InteractiveButton>
+              </Space>
+            }
+          />
         </FadeInUp>
 
         {/* Filters */}
         <FadeInUp delay={0.2}>
           <Card className="hover:shadow-lg transition-shadow">
-            <Row gutter={[16, 16]}>
-              <Col xs={24} md={12} lg={8}>
-                <AutoComplete
-                  style={{ width: '100%' }}
-                  placeholder="Buscar por nombre, email, número de empleado..."
-                  value={searchValue}
-                  onChange={setSearchValue}
-                  options={generateSearchOptions(searchValue)}
-                  filterOption={false}
-                >
-                  <Input
-                    prefix={<SearchOutlined />}
-                    allowClear
-                    style={{ height: isMobile ? '44px' : undefined }}
-                  />
-                </AutoComplete>
-              </Col>
-              <Col xs={24} md={6} lg={4}>
-                <Select
-                  style={{ width: '100%', height: isMobile ? '44px' : undefined }}
-                  placeholder="Estado"
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                >
-                  <Option value="all">Todos los estados</Option>
-                  <Option value="active">Activos</Option>
-                  <Option value="inactive">Inactivos</Option>
-                </Select>
-              </Col>
-              <Col xs={24} md={6} lg={4}>
-                <Select
-                  style={{ width: '100%', height: isMobile ? '44px' : undefined }}
-                  placeholder="Departamento"
-                  value={departmentFilter}
-                  onChange={setDepartmentFilter}
-                >
-                  <Option value="all">Todos los departamentos</Option>
-                  {departments.map(dept => (
-                    <Option key={dept} value={dept?.toLowerCase()}>{dept}</Option>
-                  ))}
-                </Select>
-              </Col>
-            </Row>
+            <FilterBar>
+              <AutoComplete
+                style={{ width: 320, maxWidth: '100%' }}
+                placeholder="Buscar por nombre, email, número de empleado..."
+                value={searchValue}
+                onChange={setSearchValue}
+                options={generateSearchOptions(searchValue)}
+                filterOption={false}
+              >
+                <Input
+                  prefix={<SearchOutlined />}
+                  allowClear
+                  style={{ height: isMobile ? '44px' : undefined }}
+                />
+              </AutoComplete>
+              <Select
+                style={{ width: 180, height: isMobile ? '44px' : undefined }}
+                placeholder="Estado"
+                value={statusFilter}
+                onChange={setStatusFilter}
+              >
+                <Option value="all">Todos los estados</Option>
+                <Option value="active">Activos</Option>
+                <Option value="inactive">Inactivos</Option>
+              </Select>
+              <Select
+                style={{ width: 200, height: isMobile ? '44px' : undefined }}
+                placeholder="Departamento"
+                value={departmentFilter}
+                onChange={setDepartmentFilter}
+              >
+                <Option value="all">Todos los departamentos</Option>
+                {departments.map(dept => (
+                  <Option key={dept} value={dept?.toLowerCase()}>{dept}</Option>
+                ))}
+              </Select>
+            </FilterBar>
           </Card>
         </FadeInUp>
 
         {/* Teachers Table */}
         <FadeInUp delay={0.3}>
           <Card className="hover:shadow-lg transition-shadow">
-            <ResponsiveTable
+            <DataTable
               columns={columns}
               dataSource={filteredTeachers}
               rowKey="id"
@@ -927,7 +907,7 @@ const TeachersPage = () => {
                   }
                 ]}
               >
-                <Input placeholder="Opcional - Se generará automáticamente (ej: EMP-2025-0001)" />
+                <Input placeholder={`Opcional - Se generará automáticamente (ej: EMP-${new Date().getFullYear()}-0001)`} />
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>
@@ -1200,7 +1180,7 @@ const TeachersPage = () => {
           </div>
         )}
         </AnimatedDrawer>
-      </div>
+      </Page>
     </ScrollReveal>
   )
 }

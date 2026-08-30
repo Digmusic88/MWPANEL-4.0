@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Typography,
   Row,
   Col,
@@ -24,10 +23,12 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/es';
 import apiClient from '@services/apiClient';
 import { getSubjectColor } from '@utils/subjectColors';
+import { Page, PageHeader, DataTable, SectionCard } from '@/components/ui';
+import WeeklyHoursPanel from '@/components/schedule/WeeklyHoursPanel';
 
 dayjs.locale('es');
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 interface ScheduleSession {
   id: string;
@@ -92,27 +93,10 @@ const StudentSchedulePage: React.FC = () => {
   const fetchStudentSchedule = async () => {
     try {
       setLoading(true);
-      
-      // First get current user info to find the student's class groups
-      const userResponse = await apiClient.get('/auth/me');
-      const studentId = userResponse.data.studentId;
-      
-      if (!studentId) {
-        throw new Error('No se encontró información del estudiante');
-      }
-      
-      // Get student details to find class groups
-      const studentResponse = await apiClient.get(`/students/${studentId}`);
-      const classGroups = studentResponse.data.classGroups || [];
-      
-      if (classGroups.length === 0) {
-        setSchedule([]);
-        return;
-      }
-      
-      // Get schedule for the first class group (students usually belong to one main group)
-      const classGroupId = classGroups[0].id;
-      const response = await apiClient.get(`/schedules/sessions/by-class-group/${classGroupId}`);
+
+      // Horario propio del alumno: resuelve al alumno autenticado en el backend,
+      // B1-aware (incluye sesiones de agrupaciones flexibles, no solo el grupo base).
+      const response = await apiClient.get('/schedules/student/current');
       const scheduleData = response.data || [];
       setSchedule(scheduleData);
       
@@ -254,16 +238,12 @@ const StudentSchedulePage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: 24 }}>
-      <div style={{ marginBottom: 24 }}>
-        <Title level={2}>
-          <CalendarOutlined style={{ marginRight: 12 }} />
-          Mi Horario
-        </Title>
-        <Text type="secondary">
-          Consulta tu horario semanal de clases
-        </Text>
-      </div>
+    <Page>
+      <PageHeader
+        title="Mi Horario"
+        subtitle="Consulta tu horario semanal de clases"
+        icon={<CalendarOutlined />}
+      />
 
       {schedule.length === 0 ? (
         <Card>
@@ -275,8 +255,8 @@ const StudentSchedulePage: React.FC = () => {
       ) : (
         <>
           {/* Schedule Grid */}
-          <Card title="Horario Semanal" style={{ marginBottom: 24 }}>
-            <Table
+          <SectionCard title="Horario Semanal" style={{ marginBottom: 24 }}>
+            <DataTable
               columns={tableColumns}
               dataSource={tableData}
               pagination={false}
@@ -284,12 +264,19 @@ const StudentSchedulePage: React.FC = () => {
               bordered
               scroll={{ x: 800 }}
             />
-          </Card>
+          </SectionCard>
+
+          {/* Weekly Hours Panel */}
+          <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
+            <Col xs={24} lg={12}>
+              <WeeklyHoursPanel source={{ mode: 'current' }} />
+            </Col>
+          </Row>
 
           {/* Summary Information */}
           <Row gutter={[16, 16]}>
             <Col xs={24} lg={12}>
-              <Card title="Resumen del Horario">
+              <SectionCard title="Resumen del Horario">
                 <Descriptions column={1} size="small">
                   <Descriptions.Item label="Total de clases semanales">
                     {schedule.length}
@@ -301,25 +288,25 @@ const StudentSchedulePage: React.FC = () => {
                     {schedule[0]?.subjectAssignment?.classGroup?.name || ''} {schedule[0]?.subjectAssignment?.classGroup?.section || ''}
                   </Descriptions.Item>
                 </Descriptions>
-              </Card>
+              </SectionCard>
             </Col>
-            
+
             <Col xs={24} lg={12}>
-              <Card title="Asignaturas">
+              <SectionCard title="Asignaturas">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {Array.from(new Set(schedule.map(s => s?.subjectAssignment?.subject?.id).filter(Boolean)))
                     .map(subjectId => {
                       const subject = schedule.find(s => s?.subjectAssignment?.subject?.id === subjectId)?.subjectAssignment?.subject;
                       const subjectColors = getSubjectColor(subject?.name || '');
                       const sessionCount = schedule.filter(s => s?.subjectAssignment?.subject?.id === subjectId).length;
-                      
+
                       if (!subject) return null;
-                      
+
                       return (
                         <div key={subjectId} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <Avatar 
-                            size="small" 
-                            style={{ 
+                          <Avatar
+                            size="small"
+                            style={{
                               backgroundColor: subjectColors.border,
                               color: 'white',
                               fontWeight: 'bold'
@@ -328,10 +315,10 @@ const StudentSchedulePage: React.FC = () => {
                             {subject?.code?.slice(0, 2) || 'AS'}
                           </Avatar>
                           <Text>{subject?.name || 'Sin nombre'}</Text>
-                          <Tag style={{ 
+                          <Tag style={{
                             backgroundColor: subjectColors.background,
                             borderColor: subjectColors.border,
-                            color: subjectColors.text 
+                            color: subjectColors.text
                           }}>
                             {sessionCount} clases/semana
                           </Tag>
@@ -340,12 +327,12 @@ const StudentSchedulePage: React.FC = () => {
                     }).filter(Boolean)
                   }
                 </div>
-              </Card>
+              </SectionCard>
             </Col>
           </Row>
         </>
       )}
-    </div>
+    </Page>
   );
 };
 

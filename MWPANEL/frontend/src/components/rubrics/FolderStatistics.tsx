@@ -62,7 +62,6 @@ export const FolderStatistics: React.FC<FolderStatisticsProps> = ({
   useEffect(() => {
     // CRITICAL: Add loading protection and data validation
     if (!loading && folders.length > 0) {
-      console.log('🔍 FOLDER STATS: Loading general stats for', folders.length, 'folders');
       // Validate folders have required properties
       const validFolders = folders.filter(folder => folder && folder.id);
       if (validFolders.length > 0) {
@@ -71,7 +70,6 @@ export const FolderStatistics: React.FC<FolderStatisticsProps> = ({
         console.warn('⚠️ FOLDER STATS: No valid folders found');
       }
     } else if (loading) {
-      console.log('🔍 FOLDER STATS: Skipping stats load during loading state');
     }
   }, [folders, loading]);
 
@@ -79,10 +77,8 @@ export const FolderStatistics: React.FC<FolderStatisticsProps> = ({
   useEffect(() => {
     // CRITICAL: Add safety checks to prevent race condition errors
     if (selectedFolder && selectedFolder.id) {
-      console.log('🔍 FOLDER STATS: Loading stats for folder', selectedFolder.id);
       loadFolderStats(selectedFolder.id);
     } else {
-      console.log('🔍 FOLDER STATS: No valid selectedFolder, clearing stats');
       setSelectedStats(null);
     }
   }, [selectedFolder]);
@@ -105,7 +101,6 @@ export const FolderStatistics: React.FC<FolderStatisticsProps> = ({
         return;
       }
 
-      console.log('🔍 FOLDER STATS: Processing', validFolders.length, 'valid folders');
       
       const statsPromises = validFolders.map(folder =>
         RubricFoldersApiService.getFolderStats(folder.id)
@@ -301,7 +296,7 @@ export const FolderStatistics: React.FC<FolderStatisticsProps> = ({
               value={averageRubricsPerFolder}
               precision={1}
               prefix={<TrophyOutlined />}
-              valueStyle={{ color: '#722ed1' }}
+              valueStyle={{ color: '#6D9F83' }}
             />
           </Col>
         </Row>

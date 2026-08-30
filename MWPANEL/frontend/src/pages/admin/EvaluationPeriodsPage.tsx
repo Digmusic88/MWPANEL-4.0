@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Button,
   Space,
   Typography,
@@ -16,6 +15,8 @@ import {
   Row,
   Col,
   Alert,
+  Timeline,
+  Drawer,
 } from 'antd';
 import {
   PlusOutlined,
@@ -24,12 +25,17 @@ import {
   CalendarOutlined,
   CheckCircleOutlined,
   PlayCircleOutlined,
+  LockOutlined,
+  AuditOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, DataTable } from '@/components/ui';
+import EvaluationSessionsPanel from '@/components/evaluation/EvaluationSessionsPanel';
+import EvaluationQualityPanel from '@/components/evaluation/EvaluationQualityPanel';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { RangePicker } = DatePicker;
 const { Option } = Select;
 
@@ -46,7 +52,12 @@ interface EvaluationPeriod {
   };
   createdAt: string;
   updatedAt: string;
+  workflowState?: 'draft' | 'review' | 'published' | 'closed';
+  closedAt?: string | null;
+  reopenReason?: string | null;
 }
+
+interface AuditEntry { id: string; action: string; reason: string; actorUserId?: string; previousValue?: any; newValue?: any; createdAt: string }
 
 interface AcademicYear {
   id: string;
@@ -74,6 +85,9 @@ const PERIOD_TYPE_COLORS = {
   extraordinary: 'magenta',
 };
 
+const WORKFLOW_LABELS = { draft: 'Borrador', review: 'En revisión', published: 'Publicado', closed: 'Cerrado' };
+const WORKFLOW_COLORS = { draft: 'default', review: 'orange', published: 'blue', closed: 'red' };
+
 const EvaluationPeriodsPage: React.FC = () => {
   const [periods, setPeriods] = useState<EvaluationPeriod[]>([]);
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
@@ -83,6 +97,10 @@ const EvaluationPeriodsPage: React.FC = () => {
   const [selectedPeriod, setSelectedPeriod] = useState<EvaluationPeriod | null>(null);
   const [form] = Form.useForm();
   const [editForm] = Form.useForm();
+  const [transitionForm] = Form.useForm();
+  const [transition, setTransition] = useState<{ period: EvaluationPeriod; state: string; reopen?: boolean } | null>(null);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
 
   useEffect(() => {
     fetchPeriods();
@@ -170,23 +188,12 @@ const EvaluationPeriodsPage: React.FC = () => {
 
   const handleDeletePeriod = async (periodId: string) => {
     try {
-      await apiClient.delete(`/evaluations/periods/${periodId}`);
+      await apiClient.delete(`/evaluations/periods/${periodId}`, { data: { reason: 'Eliminación confirmada desde administración' } });
       message.success('Período eliminado exitosamente');
       fetchPeriods();
     } catch (error: any) {
       console.error('Error deleting period:', error);
       message.error('Error al eliminar período');
-    }
-  };
-
-  const handleToggleActive = async (periodId: string, isActive: boolean) => {
-    try {
-      await apiClient.patch(`/evaluations/periods/${periodId}`, { isActive: !isActive });
-      message.success(isActive ? 'Período desactivado' : 'Período activado');
-      fetchPeriods();
-    } catch (error: any) {
-      console.error('Error toggling period status:', error);
-      message.error('Error al cambiar estado del período');
     }
   };
 
@@ -198,8 +205,44 @@ const EvaluationPeriodsPage: React.FC = () => {
       academicYearId: period.academicYear.id,
       dateRange: [dayjs(period.startDate), dayjs(period.endDate)],
       isActive: period.isActive,
+      reason: '',
     });
     setEditModalVisible(true);
+  };
+
+  const submitTransition = async () => {
+    if (!transition) return;
+    const { reason } = await transitionForm.validateFields();
+    try {
+      if (transition.reopen) await apiClient.post(`/evaluations/periods/${transition.period.id}/reopen`, { reason });
+      else await apiClient.post(`/evaluations/periods/${transition.period.id}/transition`, { state: transition.state, reason });
+      message.success(transition.reopen ? 'Período reabierto con trazabilidad' : 'Estado formal actualizado');
+      setTransition(null);
+      transitionForm.resetFields();
+      fetchPeriods();
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'No se pudo cambiar el estado formal');
+    }
+  };
+
+  const openAudit = async (period: EvaluationPeriod) => {
+    try {
+      const response = await apiClient.get('/evaluations/audit-log', { params: { entityType: 'evaluation_period', entityId: period.id } });
+      setAuditEntries(response.data || []);
+      setAuditOpen(true);
+    } catch { message.error('No se pudo cargar la auditoría'); }
+  };
+
+  const workflowActions = (period: EvaluationPeriod) => {
+    const state = period.workflowState || 'draft';
+    const next = state === 'draft' ? 'review' : state === 'review' ? 'published' : state === 'published' ? 'closed' : null;
+    return <Space wrap>
+      {next && <Button icon={next === 'closed' ? <LockOutlined /> : <PlayCircleOutlined />} onClick={() => setTransition({ period, state: next })}>
+        {next === 'review' ? 'Enviar a revisión' : next === 'published' ? 'Publicar' : 'Cerrar período'}
+      </Button>}
+      {state === 'closed' && <Button onClick={() => setTransition({ period, state: 'review', reopen: true })}>Reabrir</Button>}
+      <Button aria-label="Ver auditoría" icon={<AuditOutlined />} onClick={() => openAudit(period)} />
+    </Space>;
   };
 
   const columns: ColumnsType<EvaluationPeriod> = [
@@ -238,12 +281,10 @@ const EvaluationPeriodsPage: React.FC = () => {
       title: 'Estado',
       key: 'status',
       render: (_, record: EvaluationPeriod) => (
-        <Tag
-          color={record.isActive ? 'green' : 'default'}
-          icon={record.isActive ? <CheckCircleOutlined /> : undefined}
-        >
-          {record.isActive ? 'Activo' : 'Inactivo'}
-        </Tag>
+        <Space direction="vertical" size={2}>
+          <Tag color={WORKFLOW_COLORS[record.workflowState || 'draft']}>{WORKFLOW_LABELS[record.workflowState || 'draft']}</Tag>
+          <Tag color={record.isActive ? 'green' : 'default'} icon={record.isActive ? <CheckCircleOutlined /> : undefined}>{record.isActive ? 'Activo' : 'Inactivo'}</Tag>
+        </Space>
       ),
     },
     {
@@ -254,15 +295,10 @@ const EvaluationPeriodsPage: React.FC = () => {
           <Button
             type="text"
             icon={<EditOutlined />}
+            disabled={(record.workflowState || 'draft') === 'closed'}
             onClick={() => openEditModal(record)}
           />
-          <Button
-            type="text"
-            icon={record.isActive ? <CheckCircleOutlined /> : <PlayCircleOutlined />}
-            onClick={() => handleToggleActive(record.id, record.isActive)}
-          >
-            {record.isActive ? 'Desactivar' : 'Activar'}
-          </Button>
+          {workflowActions(record)}
           <Popconfirm
             title="¿Estás seguro de eliminar este período?"
             description="Esta acción no se puede deshacer."
@@ -274,6 +310,7 @@ const EvaluationPeriodsPage: React.FC = () => {
               type="text"
               danger
               icon={<DeleteOutlined />}
+              disabled={(record.workflowState || 'draft') === 'closed'}
             />
           </Popconfirm>
         </Space>
@@ -282,46 +319,42 @@ const EvaluationPeriodsPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-6">
+    <Page>
       {/* Header */}
-      <div className="flex justify-between items-center">
-        <div>
-          <Title level={2} className="!mb-2">
-            Períodos de Evaluación
-          </Title>
-          <Text type="secondary">
-            Gestiona los períodos de evaluación del centro educativo
-          </Text>
-        </div>
-        <Space>
-          <Button
-            icon={<CalendarOutlined />}
-            onClick={handleInitializePeriods}
-            loading={loading}
-          >
-            Inicializar Períodos
-          </Button>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setModalVisible(true)}
-          >
-            Nuevo Período
-          </Button>
-        </Space>
-      </div>
+      <PageHeader
+        title="Períodos de Evaluación"
+        subtitle="Gestiona los períodos de evaluación del centro educativo"
+        actions={
+          <Space>
+            <Button
+              icon={<CalendarOutlined />}
+              onClick={handleInitializePeriods}
+              loading={loading}
+            >
+              Inicializar Períodos
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => setModalVisible(true)}
+            >
+              Nuevo Período
+            </Button>
+          </Space>
+        }
+      />
 
       {/* Información */}
       <Alert
         message="Gestión de Períodos de Evaluación"
-        description="Los períodos de evaluación definen cuándo se pueden realizar evaluaciones por competencias. Los profesores podrán crear evaluaciones solo en períodos activos."
+        description="Flujo formal: borrador → revisión → publicado → cerrado. El cierre bloquea cambios en backend; cualquier reapertura queda motivada y registrada en una auditoría inmutable."
         type="info"
         showIcon
       />
 
       {/* Tabla de períodos */}
       <Card>
-        <Table
+        <DataTable
           columns={columns}
           dataSource={periods}
           rowKey="id"
@@ -335,6 +368,18 @@ const EvaluationPeriodsPage: React.FC = () => {
           }}
         />
       </Card>
+      <EvaluationSessionsPanel periods={periods} />
+      <EvaluationQualityPanel periods={periods} />
+
+      <Modal title={transition?.reopen ? 'Reabrir período cerrado' : 'Confirmar cambio de estado'} open={!!transition} onCancel={() => setTransition(null)} onOk={submitTransition} okText="Confirmar">
+        <Alert type={transition?.state === 'closed' ? 'warning' : 'info'} showIcon message={transition?.state === 'closed' ? 'El cierre bloqueará la modificación de evaluaciones y calificaciones.' : `Nuevo estado: ${WORKFLOW_LABELS[(transition?.state as keyof typeof WORKFLOW_LABELS) || 'draft']}`} style={{ marginBottom: 16 }} />
+        <Form form={transitionForm} layout="vertical"><Form.Item name="reason" label="Motivo / acuerdo" rules={[{ required: true, min: transition?.reopen ? 10 : 3 }]}><Input.TextArea rows={4} maxLength={1000} showCount /></Form.Item></Form>
+      </Modal>
+
+      <Drawer title="Auditoría académica del período" width={560} open={auditOpen} onClose={() => setAuditOpen(false)}>
+        <Timeline items={auditEntries.map((entry) => ({ color: entry.action === 'reopened' ? 'orange' : 'blue', children: <div><strong>{entry.action}</strong><div>{entry.reason}</div><Text type="secondary">{dayjs(entry.createdAt).format('DD/MM/YYYY HH:mm')}</Text></div> }))} />
+        {!auditEntries.length && <Text type="secondary">Sin movimientos registrados.</Text>}
+      </Drawer>
 
       {/* Modal crear período */}
       <Modal
@@ -503,6 +548,10 @@ const EvaluationPeriodsPage: React.FC = () => {
             </Col>
           </Row>
 
+          <Form.Item name="reason" label="Motivo de la modificación" rules={[{ required: true, min: 3, message: 'Indique el motivo del cambio' }]}>
+            <Input.TextArea rows={3} maxLength={500} showCount />
+          </Form.Item>
+
           <div className="flex justify-end space-x-2 mt-6">
             <Button onClick={() => setEditModalVisible(false)}>
               Cancelar
@@ -513,7 +562,7 @@ const EvaluationPeriodsPage: React.FC = () => {
           </div>
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

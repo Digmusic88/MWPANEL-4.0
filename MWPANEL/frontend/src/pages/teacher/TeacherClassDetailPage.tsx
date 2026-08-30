@@ -11,25 +11,21 @@ import {
   message,
   Row,
   Col,
-  Statistic,
   Divider,
   List,
   Empty,
-  Badge,
   Descriptions,
-  Table,
 } from 'antd';
 import {
   TeamOutlined,
   BookOutlined,
-  EyeOutlined,
   UserOutlined,
   CalendarOutlined,
-  FileTextOutlined,
   ArrowLeftOutlined,
   EditOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
+import { Page, PageHeader, StatCard, DataTable, SectionCard } from '@/components/ui';
 
 // Componente para Avatar de estudiante con foto real
 const StudentAvatar: React.FC<{ 
@@ -162,10 +158,6 @@ const TeacherClassDetailPage: React.FC = () => {
     safeNavigate(`/teacher/grades?classId=${classId}`);
   };
 
-  const handleManageEvaluations = () => {
-    safeNavigate(`/teacher/evaluations?classId=${classId}`);
-  };
-
   const handleManageTasks = () => {
     safeNavigate(`/teacher/tasks?classId=${classId}`);
   };
@@ -228,218 +220,199 @@ const TeacherClassDetailPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center space-x-4">
+    <Page>
+      <PageHeader
+        title={classGroup.name}
+        actions={
           <Button
             icon={<ArrowLeftOutlined />}
             onClick={() => safeNavigate('/teacher/classes')}
           >
             Volver
           </Button>
-          <div>
-            <Title level={2} className="!mb-1">
-              {classGroup.name}
-            </Title>
-            <Space>
-              <Tag color="blue">Sección {classGroup.section}</Tag>
-              <Tag color={classGroup.academicYear.isCurrent ? 'green' : 'default'}>
-                {classGroup.academicYear.name}
-              </Tag>
-            </Space>
-          </div>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Statistics Cards */}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Estudiantes"
-              value={classGroup.students.length}
-              prefix={<TeamOutlined />}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Cursos"
-              value={classGroup.courses?.length || 0}
-              prefix={<BookOutlined />}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Nivel Educativo"
-              value={classGroup.courses?.[0]?.cycle?.educationalLevel?.name || 'N/A'}
-              valueStyle={{ fontSize: '16px' }}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Estado"
-              value={classGroup.academicYear.isCurrent ? 'Activo' : 'Inactivo'}
-              valueStyle={{ 
-                color: classGroup.academicYear.isCurrent ? '#52c41a' : '#8c8c8c',
-                fontSize: '16px'
-              }}
-            />
-          </Card>
-        </Col>
-      </Row>
+      <div className="space-y-6">
+        <Space>
+          <Tag color="blue">Sección {classGroup.section}</Tag>
+          <Tag color={classGroup.academicYear.isCurrent ? 'green' : 'default'}>
+            {classGroup.academicYear.name}
+          </Tag>
+        </Space>
 
-      {/* Quick Actions */}
-      <Card title="Acciones Rápidas">
+        {/* Statistics Cards */}
         <Row gutter={[16, 16]}>
           <Col xs={24} sm={6}>
-            <Button
-              type="primary"
-              icon={<CalendarOutlined />}
-              block
-              onClick={handleManageAttendance}
-            >
-              Gestionar Asistencia
-            </Button>
+            <StatCard
+              title="Estudiantes"
+              value={classGroup.students.length}
+              icon={<TeamOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Button
+            <StatCard
+              title="Cursos"
+              value={classGroup.courses?.length || 0}
               icon={<BookOutlined />}
-              block
-              onClick={handleManageGrades}
-            >
-              Ver Calificaciones
-            </Button>
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Button
-              icon={<FileTextOutlined />}
-              block
-              onClick={handleManageEvaluations}
-            >
-              Evaluaciones
-            </Button>
+            <StatCard
+              title="Nivel Educativo"
+              value={classGroup.courses?.[0]?.cycle?.educationalLevel?.name || 'N/A'}
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Button
-              icon={<EditOutlined />}
-              block
-              onClick={handleManageTasks}
-            >
-              Gestionar Tareas
-            </Button>
+            <StatCard
+              title="Estado"
+              value={classGroup.academicYear.isCurrent ? 'Activo' : 'Inactivo'}
+              tone={classGroup.academicYear.isCurrent ? 'green' : undefined}
+            />
           </Col>
         </Row>
-      </Card>
 
-      <Row gutter={[16, 16]}>
-        {/* Class Information */}
-        <Col xs={24} lg={12}>
-          <Card title="Información de la Clase">
-            <Descriptions column={1} size="small">
-              <Descriptions.Item label="Nombre de la Clase">
-                {classGroup.name}
-              </Descriptions.Item>
-              <Descriptions.Item label="Sección">
-                {classGroup.section}
-              </Descriptions.Item>
-              <Descriptions.Item label="Año Académico">
-                {classGroup.academicYear.name}
-              </Descriptions.Item>
-              <Descriptions.Item label="Tutor">
-                {classGroup.tutor.user.profile.firstName} {classGroup.tutor.user.profile.lastName}
-              </Descriptions.Item>
-              <Descriptions.Item label="Departamento">
-                {classGroup.tutor.user.profile.department}
-              </Descriptions.Item>
-            </Descriptions>
+        {/* Quick Actions */}
+        <SectionCard title="Acciones Rápidas">
+          <Row gutter={[16, 16]}>
+            <Col xs={24} sm={8}>
+              <Button
+                type="primary"
+                icon={<CalendarOutlined />}
+                block
+                onClick={handleManageAttendance}
+              >
+                Gestionar Asistencia
+              </Button>
+            </Col>
+            <Col xs={24} sm={8}>
+              <Button
+                icon={<BookOutlined />}
+                block
+                onClick={handleManageGrades}
+              >
+                Ver Calificaciones
+              </Button>
+            </Col>
+            <Col xs={24} sm={8}>
+              <Button
+                icon={<EditOutlined />}
+                block
+                onClick={handleManageTasks}
+              >
+                Gestionar Tareas
+              </Button>
+            </Col>
+          </Row>
+        </SectionCard>
 
-            <Divider />
+        <Row gutter={[16, 16]}>
+          {/* Class Information */}
+          <Col xs={24} lg={12}>
+            <SectionCard title="Información de la Clase">
+              <Descriptions column={1} size="small">
+                <Descriptions.Item label="Nombre de la Clase">
+                  {classGroup.name}
+                </Descriptions.Item>
+                <Descriptions.Item label="Sección">
+                  {classGroup.section}
+                </Descriptions.Item>
+                <Descriptions.Item label="Año Académico">
+                  {classGroup.academicYear.name}
+                </Descriptions.Item>
+                <Descriptions.Item label="Tutor">
+                  {classGroup.tutor?.user?.profile
+                    ? `${classGroup.tutor.user.profile.firstName} ${classGroup.tutor.user.profile.lastName}`
+                    : 'Sin tutor asignado'}
+                </Descriptions.Item>
+                <Descriptions.Item label="Departamento">
+                  {classGroup.tutor?.user?.profile?.department || '-'}
+                </Descriptions.Item>
+              </Descriptions>
 
-            <Title level={4}>Cursos</Title>
-            {classGroup.courses && classGroup.courses.length > 0 ? (
-              <List
-                size="small"
-                dataSource={classGroup.courses}
-                renderItem={(course) => (
-                  <List.Item>
-                    <div>
-                      <Text strong>{course.name}</Text>
-                      <br />
-                      <Text type="secondary" style={{ fontSize: '12px' }}>
-                        {course.cycle.educationalLevel.name} - Orden: {course.order}
-                      </Text>
-                    </div>
-                  </List.Item>
-                )}
-              />
-            ) : (
-              <Text type="secondary">No hay cursos asignados</Text>
-            )}
-          </Card>
-        </Col>
+              <Divider />
 
-        {/* Students List */}
-        <Col xs={24} lg={12}>
-          <Card title={`Estudiantes (${classGroup.students.length})`}>
-            {classGroup.students.length > 0 ? (
-              isMobile || isTablet ? (
+              <Title level={4}>Cursos</Title>
+              {classGroup.courses && classGroup.courses.length > 0 ? (
                 <List
                   size="small"
-                  dataSource={classGroup.students}
-                  renderItem={(student) => (
+                  dataSource={classGroup.courses}
+                  renderItem={(course) => (
                     <List.Item>
-                      <List.Item.Meta
-                        avatar={<StudentAvatar 
-                          avatarUrl={student.user?.profile?.avatar} 
-                          size="small"
-                        />}
-                        title={`${student.user.profile.firstName} ${student.user.profile.lastName}`}
-                        description={
-                          <div>
-                            <Text type="secondary" style={{ fontSize: '12px' }}>
-                              {student.enrollmentNumber}
-                            </Text>
-                            <br />
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              {student.user.email}
-                            </Text>
-                          </div>
-                        }
-                      />
+                      <div>
+                        <Text strong>{course.name}</Text>
+                        <br />
+                        <Text type="secondary" style={{ fontSize: '12px' }}>
+                          {course.cycle.educationalLevel.name} - Orden: {course.order}
+                        </Text>
+                      </div>
                     </List.Item>
                   )}
                 />
               ) : (
-                <Table
-                  columns={studentColumns}
-                  dataSource={classGroup.students}
-                  rowKey="id"
-                  size="small"
-                  pagination={{
-                    pageSize: 10,
-                    showSizeChanger: false,
-                    showTotal: (total, range) =>
-                      `${range[0]}-${range[1]} de ${total} estudiantes`,
-                  }}
+                <Text type="secondary">No hay cursos asignados</Text>
+              )}
+            </SectionCard>
+          </Col>
+
+          {/* Students List */}
+          <Col xs={24} lg={12}>
+            <SectionCard title={`Estudiantes (${classGroup.students.length})`}>
+              {classGroup.students.length > 0 ? (
+                isMobile || isTablet ? (
+                  <List
+                    size="small"
+                    dataSource={classGroup.students}
+                    renderItem={(student) => (
+                      <List.Item>
+                        <List.Item.Meta
+                          avatar={<StudentAvatar
+                            avatarUrl={student.user?.profile?.avatar}
+                            size="small"
+                          />}
+                          title={`${student.user.profile.firstName} ${student.user.profile.lastName}`}
+                          description={
+                            <div>
+                              <Text type="secondary" style={{ fontSize: '12px' }}>
+                                {student.enrollmentNumber}
+                              </Text>
+                              <br />
+                              <Text type="secondary" style={{ fontSize: '11px' }}>
+                                {student.user.email}
+                              </Text>
+                            </div>
+                          }
+                        />
+                      </List.Item>
+                    )}
+                  />
+                ) : (
+                  <DataTable
+                    columns={studentColumns}
+                    dataSource={classGroup.students}
+                    rowKey="id"
+                    size="small"
+                    pagination={{
+                      pageSize: 10,
+                      showSizeChanger: false,
+                      showTotal: (total, range) =>
+                        `${range[0]}-${range[1]} de ${total} estudiantes`,
+                    }}
+                  />
+                )
+              ) : (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="No hay estudiantes matriculados en esta clase"
                 />
-              )
-            ) : (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="No hay estudiantes matriculados en esta clase"
-              />
-            )}
-          </Card>
-        </Col>
-      </Row>
-    </div>
+              )}
+            </SectionCard>
+          </Col>
+        </Row>
+      </div>
+    </Page>
   );
 };
 

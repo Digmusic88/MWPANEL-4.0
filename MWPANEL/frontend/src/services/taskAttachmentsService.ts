@@ -53,12 +53,8 @@ class TaskAttachmentsService {
    * Obtener archivos adjuntos de una tarea
    */
   async getTaskAttachments(taskId: string): Promise<TaskAttachment[]> {
-    console.log('📎 getTaskAttachments: Fetching attachments for task:', taskId);
-    
     try {
       const response = await api.get(`/tasks/${taskId}/attachments`);
-      console.log('✅ Successfully fetched task attachments:', response.data?.length || 0);
-      
       // El backend devuelve array directamente
       return Array.isArray(response.data) ? response.data : [];
     } catch (error) {
@@ -71,12 +67,8 @@ class TaskAttachmentsService {
    * Obtener información de visualización de un attachment
    */
   async getAttachmentInfo(attachmentId: string): Promise<TaskAttachmentInfo> {
-    console.log('📋 getAttachmentInfo: Getting info for attachment:', attachmentId);
-    
     try {
       const response = await api.get(`/tasks/attachments/${attachmentId}/download?action=info`);
-      console.log('✅ Successfully fetched attachment info:', response.data);
-      
       return response.data;
     } catch (error) {
       console.error('❌ Error fetching attachment info:', error);
@@ -88,14 +80,10 @@ class TaskAttachmentsService {
    * Descargar archivo adjunto (solo archivos locales)
    */
   async downloadAttachment(attachmentId: string): Promise<Blob> {
-    console.log('⬇️ downloadAttachment: Starting download for:', attachmentId);
-    
     try {
       const response = await api.get(`/tasks/attachments/${attachmentId}/download`, {
         responseType: 'blob',
       });
-      console.log('✅ Successfully downloaded attachment');
-      
       return response.data;
     } catch (error) {
       console.error('❌ Error downloading attachment:', error);
@@ -108,19 +96,15 @@ class TaskAttachmentsService {
    * Detecta si es Google Drive o local y actúa en consecuencia
    */
   async handleAttachmentView(attachmentId: string, originalName: string): Promise<void> {
-    console.log('👁️ handleAttachmentView: Processing attachment:', attachmentId);
-    
     try {
       // Primero obtener info del attachment
       const info = await this.getAttachmentInfo(attachmentId);
       
       if (info.isGoogleDrive && info.driveWebViewLink) {
         // Abrir Google Drive en nueva pestaña
-        console.log('🌤️ Opening Google Drive file in new tab:', info.driveWebViewLink);
-        window.open(info.driveWebViewLink, '_blank');
+        window.open(info.driveWebViewLink, '_blank', 'noopener,noreferrer');
       } else if (info.hasLocalFile) {
         // Descargar archivo local
-        console.log('💾 Downloading local file');
         const blob = await this.downloadAttachment(attachmentId);
         
         // Crear enlace de descarga
@@ -133,7 +117,6 @@ class TaskAttachmentsService {
         document.body.removeChild(link);
         window.URL.revokeObjectURL(url);
         
-        console.log('✅ Local file download initiated');
       } else {
         throw new Error('Archivo no disponible para visualización o descarga');
       }
@@ -232,7 +215,7 @@ class TaskAttachmentsService {
       instruction: 'blue',
       resource: 'green', 
       submission: 'orange',
-      example: 'purple'
+      example: 'cyan'
     };
     
     return colors[type] || 'default';

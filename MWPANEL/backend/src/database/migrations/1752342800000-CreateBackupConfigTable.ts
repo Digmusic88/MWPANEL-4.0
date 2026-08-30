@@ -18,7 +18,7 @@ export class CreateBackupConfigTable1752342800000 implements MigrationInterface 
           {
             name: 'enableAutoBackup',
             type: 'boolean',
-            default: true,
+            default: false,
           },
           {
             name: 'backupFrequency',
@@ -77,7 +77,7 @@ export class CreateBackupConfigTable1752342800000 implements MigrationInterface 
         "retentionCount",
         "isActive"
       ) VALUES (
-        true,
+        false,
         'daily',
         '02:00',
         10,

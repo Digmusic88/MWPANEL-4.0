@@ -22,6 +22,10 @@ import { UserProfile } from '../users/entities/user-profile.entity';
 import { Teacher } from '../teachers/entities/teacher.entity';
 import { Evaluation } from '../evaluations/entities/evaluation.entity';
 import { Task } from '../tasks/entities/task.entity';
+import { GradesModule } from '../grades/grades.module';
+import { TasksModule } from '../tasks/tasks.module';
+import { AttendanceModule } from '../attendance/attendance.module';
+import { StudentDashboardService } from './services/student-dashboard.service';
 
 @Module({
   imports: [
@@ -44,9 +48,12 @@ import { Task } from '../tasks/entities/task.entity';
       inject: [ConfigService],
       useFactory: (cs: ConfigService) => ({ secret: cs.get<string>('app.jwt.secret') }),
     }),
+    GradesModule,
+    TasksModule,
+    AttendanceModule,
   ],
   controllers: [StudentsController, EducationalLevelsController],
-  providers: [StudentsService, EnrollmentNumberService, EducationalLevelsService, RecentActivityService, SecretariaFichaService],
+  providers: [StudentsService, EnrollmentNumberService, EducationalLevelsService, RecentActivityService, SecretariaFichaService, StudentDashboardService],
   exports: [
     StudentsService, 
     EnrollmentNumberService, 

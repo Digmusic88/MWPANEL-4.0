@@ -7,6 +7,7 @@ import { CurriculumGeneration, GenerationStatus, GenerationScopeType } from '../
 import { SystemSetting } from '../../settings/entities/system-setting.entity';
 import { DecreeLoaderService } from './decree-loader.service';
 import { CurriculumPromptService } from './curriculum-prompt.service';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const OPENROUTER_MODEL = 'google/gemini-2.5-flash';
@@ -40,7 +41,7 @@ export class CurriculumGenerationService {
         max_tokens: 12000, temperature: 0.2, response_format: { type: 'json_object' },
       }, { headers: {
         'Content-Type': 'application/json', 'Authorization': `Bearer ${key}`,
-        'HTTP-Referer': 'https://plataforma.mundoworld.school', 'X-Title': 'MW Panel - Curriculum Generation',
+        'HTTP-Referer': PUBLIC_PLATFORM_URL, 'X-Title': 'MW Panel - Curriculum Generation',
       }, timeout: 120000 });
       const content = resp.data?.choices?.[0]?.message?.content ?? '';
       const a = content.indexOf('{'); const b = content.lastIndexOf('}');

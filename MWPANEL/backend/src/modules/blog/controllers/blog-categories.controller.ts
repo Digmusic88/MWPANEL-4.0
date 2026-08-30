@@ -18,6 +18,7 @@ import { RolesGuard } from '../../../common/guards/roles.guard';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { BlogCategory } from '../entities';
 import { UserRole } from '../../users/entities/user.entity';
+import { Public } from '../../../common/decorators/public.decorator';
 
 @ApiTags('Blog Categories')
 @Controller('blog-categories')
@@ -35,17 +36,19 @@ export class BlogCategoriesController {
   }
 
   @Get()
+  @Public()
   @ApiOperation({ summary: 'Get all blog categories' })
   @ApiResponse({ status: HttpStatus.OK, description: 'Categories retrieved successfully', type: [BlogCategory] })
   async findAll(): Promise<BlogCategory[]> {
-    return this.categoryService.findAll();
+    return this.categoryService.findAllPublic();
   }
 
   @Get('by-id/:id')
+  @Public()
   @ApiOperation({ summary: 'Get blog category by ID' })
   @ApiResponse({ status: HttpStatus.OK, description: 'Category retrieved successfully', type: BlogCategory })
   async findOne(@Param('id', ParseUUIDPipe) id: string): Promise<BlogCategory> {
-    return this.categoryService.findOne(id);
+    return this.categoryService.findOnePublic(id);
   }
 
   @Patch('by-id/:id')

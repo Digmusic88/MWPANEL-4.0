@@ -10,7 +10,6 @@ import {
   Typography,
   Alert,
   Badge,
-  Table,
   Select,
   DatePicker,
   Spin,
@@ -31,7 +30,6 @@ import {
   ThunderboltOutlined,
   BarChartOutlined,
   BugOutlined,
-  ReloadOutlined,
   DeleteOutlined,
   MonitorOutlined,
   CloudServerOutlined,
@@ -40,8 +38,9 @@ import {
 import { Line, Column, Gauge } from '@ant-design/plots';
 import apiClient from '@services/apiClient';
 import { formatNumber } from '@utils/numberFormat';
+import { Page, PageHeader, SectionCard, StatCard, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { RangePicker } = DatePicker;
 
@@ -81,7 +80,6 @@ interface PerformanceMetrics {
   activeConnections: number;
   cacheHitRate: number;
   databaseConnections: number;
-  queueSize: number;
   timestamp: string;
 }
 
@@ -183,47 +181,11 @@ const MonitoringDashboard: React.FC = () => {
   const checkServiceHealth = useCallback(async () => {
     try {
       const response = await apiClient.get('/monitoring/health');
-      // Simular múltiples servicios basados en la respuesta del health check
-      const healthData = response.data;
-      const mockServices: ServiceStatus[] = [
-        {
-          name: 'API Backend',
-          status: healthData.status === 'healthy' ? 'healthy' : 'unhealthy',
-          uptime: healthData.uptime || 0,
-          lastCheck: new Date().toISOString(),
-          responseTime: 45,
-        },
-        {
-          name: 'Database',
-          status: 'healthy',
-          uptime: healthData.uptime || 0,
-          lastCheck: new Date().toISOString(),
-          responseTime: 12,
-        },
-        {
-          name: 'Redis Cache',
-          status: 'healthy',
-          uptime: healthData.uptime || 0,
-          lastCheck: new Date().toISOString(),
-          responseTime: 3,
-        },
-        {
-          name: 'File Storage',
-          status: 'healthy',
-          uptime: healthData.uptime || 0,
-          lastCheck: new Date().toISOString(),
-          responseTime: 28,
-        },
-      ];
-      setServices(mockServices);
+      setServices(Array.isArray(response.data.services) ? response.data.services : []);
     } catch (error: any) {
       console.error('Error checking service health:', error);
-      // En caso de error, marcar todos los servicios como unhealthy
       setServices([
         { name: 'API Backend', status: 'unhealthy', uptime: 0, lastCheck: new Date().toISOString(), error: error.message },
-        { name: 'Database', status: 'unhealthy', uptime: 0, lastCheck: new Date().toISOString() },
-        { name: 'Redis Cache', status: 'unhealthy', uptime: 0, lastCheck: new Date().toISOString() },
-        { name: 'File Storage', status: 'unhealthy', uptime: 0, lastCheck: new Date().toISOString() },
       ]);
     }
   }, []);
@@ -235,37 +197,6 @@ const MonitoringDashboard: React.FC = () => {
     } catch (error: any) {
       console.error('Error clearing cache:', error);
       message.error('Error al limpiar el cache');
-    }
-  };
-
-  const handleRestartService = async (serviceName: string) => {
-    Modal.confirm({
-      title: `Reiniciar ${serviceName}`,
-      content: `¿Está seguro de que desea reiniciar el servicio ${serviceName}?`,
-      okText: 'Confirmar',
-      cancelText: 'Cancelar',
-      onOk: async () => {
-        try {
-          await apiClient.post(`/monitoring/diagnostics/restart/${serviceName.toLowerCase().replace(' ', '-')}`);
-          message.success(`Servicio ${serviceName} reiniciado correctamente`);
-          checkServiceHealth();
-        } catch (error: any) {
-          console.error('Error restarting service:', error);
-          message.error(`Error al reiniciar el servicio ${serviceName}`);
-        }
-      },
-    });
-  };
-
-  const handleResolveAlert = async (alertId: string) => {
-    try {
-      await apiClient.post(`/monitoring/alerts/${alertId}/resolve`);
-      message.success('Alerta resuelta correctamente');
-      fetchActiveAlerts();
-      fetchAlertHistory();
-    } catch (error: any) {
-      console.error('Error resolving alert:', error);
-      message.error('Error al resolver la alerta');
     }
   };
 
@@ -387,60 +318,47 @@ const MonitoringDashboard: React.FC = () => {
           >
             Detalles
           </Button>
-          {record.status === 'active' && (
-            <Button
-              size="small"
-              type="link"
-              onClick={() => handleResolveAlert(record.id)}
-            >
-              Resolver
-            </Button>
-          )}
         </Space>
       ),
     },
   ];
 
   return (
-    <div style={{ padding: '24px', background: '#f5f5f5' }}>
-      <div style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div>
-          <Title level={2}>
-            <MonitorOutlined style={{ marginRight: '8px', color: '#1890ff' }} />
-            Dashboard de Monitoreo del Sistema
-          </Title>
-          <Text type="secondary">
-            Supervisión en tiempo real del rendimiento y salud del sistema
-          </Text>
-        </div>
-        <Space>
-          <Select
-            value={timeRange}
-            onChange={setTimeRange}
-            style={{ width: 120 }}
-          >
-            <Option value="1h">1 hora</Option>
-            <Option value="6h">6 horas</Option>
-            <Option value="24h">24 horas</Option>
-            <Option value="7d">7 días</Option>
-          </Select>
-          <Button
-            type={autoRefresh ? 'primary' : 'default'}
-            icon={<ReloadOutlined spin={autoRefresh} />}
-            onClick={() => setAutoRefresh(!autoRefresh)}
-          >
-            Auto-refresh
-          </Button>
-          <Button
-            type="primary"
-            icon={<ReloadOutlined />}
-            onClick={refreshData}
-            loading={loading}
-          >
-            Actualizar
-          </Button>
-        </Space>
-      </div>
+    <Page>
+      <PageHeader
+        icon={<MonitorOutlined />}
+        title="Dashboard de Monitoreo del Sistema"
+        subtitle="Supervisión en tiempo real del rendimiento y salud del sistema"
+        actions={
+          <Space>
+            <Select
+              value={timeRange}
+              onChange={setTimeRange}
+              style={{ width: 120 }}
+            >
+              <Option value="1h">1 hora</Option>
+              <Option value="6h">6 horas</Option>
+              <Option value="24h">24 horas</Option>
+              <Option value="7d">7 días</Option>
+            </Select>
+            <Button
+              type={autoRefresh ? 'primary' : 'default'}
+              icon={<ReloadOutlined spin={autoRefresh} />}
+              onClick={() => setAutoRefresh(!autoRefresh)}
+            >
+              Auto-refresh
+            </Button>
+            <Button
+              type="primary"
+              icon={<ReloadOutlined />}
+              onClick={refreshData}
+              loading={loading}
+            >
+              Actualizar
+            </Button>
+          </Space>
+        }
+      />
 
       {/* Estado de servicios críticos */}
       <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
@@ -466,15 +384,7 @@ const MonitoringDashboard: React.FC = () => {
                     </div>
                   )}
                 </div>
-                {service.status === 'unhealthy' && (
-                  <Button
-                    size="small"
-                    icon={<ReloadOutlined />}
-                    onClick={() => handleRestartService(service.name)}
-                  >
-                    Reiniciar
-                  </Button>
-                )}
+                {service.error && <Tooltip title={service.error}><CloseCircleOutlined style={{ color: '#c43030' }} /></Tooltip>}
               </div>
             </Card>
           </Col>
@@ -582,15 +492,12 @@ const MonitoringDashboard: React.FC = () => {
           </Card>
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Card>
-            <Statistic
-              title="Throughput"
-              value={performanceMetrics?.throughput || 0}
-              suffix="req/s"
-              prefix={<ThunderboltOutlined />}
-              formatter={(value) => formatNumber(Number(value))}
-            />
-          </Card>
+          <StatCard
+            tone="blue"
+            title="Throughput"
+            value={`${formatNumber(performanceMetrics?.throughput || 0)} req/s`}
+            icon={<ThunderboltOutlined />}
+          />
         </Col>
         <Col xs={24} sm={12} md={6}>
           <Card>
@@ -607,14 +514,12 @@ const MonitoringDashboard: React.FC = () => {
           </Card>
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Card>
-            <Statistic
-              title="Conexiones Activas"
-              value={performanceMetrics?.activeConnections || 0}
-              prefix={<CloudServerOutlined />}
-              formatter={(value) => formatNumber(Number(value))}
-            />
-          </Card>
+          <StatCard
+            tone="green"
+            title="Conexiones Activas"
+            value={formatNumber(performanceMetrics?.activeConnections || 0)}
+            icon={<CloudServerOutlined />}
+          />
         </Col>
       </Row>
 
@@ -626,13 +531,6 @@ const MonitoringDashboard: React.FC = () => {
           type="warning"
           showIcon
           style={{ marginBottom: '24px' }}
-          action={
-            <Space>
-              <Button size="small" type="primary" danger>
-                Ver Todas
-              </Button>
-            </Space>
-          }
         />
       )}
 
@@ -648,62 +546,48 @@ const MonitoringDashboard: React.FC = () => {
               >
                 Limpiar Cache
               </Button>
-              <Button
-                block
-                icon={<BugOutlined />}
-                onClick={() => message.info('Ejecutando diagnósticos...')}
-              >
-                Ejecutar Diagnósticos
-              </Button>
-              <Button
-                block
-                icon={<SettingOutlined />}
-                onClick={() => message.info('Configurando monitoreo...')}
-              >
-                Configurar Monitoreo
-              </Button>
             </Space>
           </Card>
         </Col>
         <Col xs={24} lg={16}>
-          <Card title="Resumen de Alertas" size="small">
+          <SectionCard title="Resumen de Alertas" size="small">
             <Row gutter={16}>
               <Col span={6}>
-                <Statistic
+                <StatCard
+                  tone="red"
                   title="Críticas"
                   value={activeAlerts.filter(a => a.severity === 'critical').length}
-                  valueStyle={{ color: '#cf1322' }}
                 />
               </Col>
               <Col span={6}>
-                <Statistic
+                <StatCard
+                  tone="amber"
                   title="Altas"
                   value={activeAlerts.filter(a => a.severity === 'high').length}
-                  valueStyle={{ color: '#fa8c16' }}
                 />
               </Col>
               <Col span={6}>
-                <Statistic
+                <StatCard
+                  tone="amber"
                   title="Medias"
                   value={activeAlerts.filter(a => a.severity === 'medium').length}
-                  valueStyle={{ color: '#fadb14' }}
                 />
               </Col>
               <Col span={6}>
-                <Statistic
+                <StatCard
+                  tone="green"
                   title="Bajas"
                   value={activeAlerts.filter(a => a.severity === 'low').length}
-                  valueStyle={{ color: '#52c41a' }}
                 />
               </Col>
             </Row>
-          </Card>
+          </SectionCard>
         </Col>
       </Row>
 
       {/* Historial de alertas */}
       <Card title="Historial de Alertas Recientes">
-        <Table
+        <DataTable
           columns={alertColumns}
           dataSource={[...activeAlerts, ...alertHistory.slice(0, 10)]}
           rowKey="id"
@@ -725,20 +609,6 @@ const MonitoringDashboard: React.FC = () => {
           <Button key="close" onClick={() => setIsAlertModalVisible(false)}>
             Cerrar
           </Button>,
-          selectedAlert?.status === 'active' && (
-            <Button
-              key="resolve"
-              type="primary"
-              onClick={() => {
-                if (selectedAlert) {
-                  handleResolveAlert(selectedAlert.id);
-                  setIsAlertModalVisible(false);
-                }
-              }}
-            >
-              Resolver
-            </Button>
-          ),
         ]}
         width={600}
       >
@@ -764,7 +634,7 @@ const MonitoringDashboard: React.FC = () => {
           </Descriptions>
         )}
       </Modal>
-    </div>
+    </Page>
   );
 };
 

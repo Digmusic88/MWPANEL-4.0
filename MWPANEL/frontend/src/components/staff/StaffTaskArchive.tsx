@@ -124,7 +124,7 @@ export const StaffTaskArchive: React.FC<StaffTaskArchiveProps> = ({ onViewDetail
               title="Tiempo Promedio"
               value={stats?.avgCompletionDays ?? '-'}
               suffix={stats?.avgCompletionDays !== null ? 'días' : ''}
-              prefix={<ClockCircleOutlined style={{ color: '#722ed1' }} />}
+              prefix={<ClockCircleOutlined style={{ color: '#6D9F83' }} />}
               loading={isLoadingStats}
             />
           </Card>

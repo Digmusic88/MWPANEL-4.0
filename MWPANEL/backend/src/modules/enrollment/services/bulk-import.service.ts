@@ -6,11 +6,12 @@ import { BulkEnrollmentRowDto, BulkImportResult, BulkImportError, BulkImportWarn
 import { CreateEnrollmentDto } from '../dto/create-enrollment.dto';
 import { User } from '../../users/entities/user.entity';
 import { Student } from '../../students/entities/student.entity';
-import { EducationalLevel } from '../../students/entities/educational-level.entity';
+import { EducationalLevel, EducationalLevelCode } from '../../students/entities/educational-level.entity';
 import { Course } from '../../students/entities/course.entity';
 import { FamilyRelationship } from '../../users/entities/family.entity';
-import * as XLSX from 'xlsx';
 import * as ExcelJS from 'exceljs';
+import { Readable } from 'stream';
+import { randomBytes } from 'crypto';
 import { validate } from 'class-validator';
 import { plainToClass } from 'class-transformer';
 
@@ -48,9 +49,6 @@ export class BulkImportService {
       const educationalLevels = await this.educationalLevelsRepository.find();
       const courses = await this.coursesRepository.find({ relations: ['cycle', 'cycle.educationalLevel'] });
 
-      console.log('🎓 Available educational levels:', educationalLevels.map(l => `${l.name} (${l.id})`));
-      console.log('📚 Available courses:', courses.map(c => `${c.name} (${c.id})`));
-
       // Process each row
       for (let i = 0; i < data.length; i++) {
         const rowNumber = i + 2; // +2 because Excel rows start at 1 and we have header
@@ -81,8 +79,6 @@ export class BulkImportService {
           });
 
         } catch (error) {
-          console.error(`❌ Error processing row ${rowNumber}:`, error);
-          console.error(`📝 Row data:`, JSON.stringify(rowData, null, 2));
           result.failedImports++;
           result.errors.push({
             rowNumber,
@@ -100,60 +96,7 @@ export class BulkImportService {
   }
 
   private async parseFile(file: any): Promise<any[]> {
-    // Handle CSV files with proper UTF-8 encoding
-    let workbook;
-    if (file.mimetype === 'text/csv' || file.originalname.endsWith('.csv')) {
-      // For CSV files, try multiple encoding approaches
-      console.log('🔍 File details:', { 
-        mimetype: file.mimetype, 
-        originalname: file.originalname, 
-        size: file.size 
-      });
-      
-      // Try UTF-8 first
-      let csvContent = file.buffer.toString('utf8');
-      console.log('📄 CSV content (UTF-8, first 200 chars):', csvContent.substring(0, 200));
-      
-      // If we detect encoding issues, try other approaches
-      if (csvContent.includes('Ã³') || csvContent.includes('Ã¡') || csvContent.includes('Ãº')) {
-        console.log('⚠️ Detected potential encoding issue, trying latin1...');
-        csvContent = file.buffer.toString('latin1');
-        console.log('📄 CSV content (latin1, first 200 chars):', csvContent.substring(0, 200));
-        
-        // If still problematic, try iso-8859-1
-        if (csvContent.includes('Ã³') || csvContent.includes('Ã¡') || csvContent.includes('Ãº')) {
-          console.log('⚠️ Still problematic, trying binary approach...');
-          // Try reading as binary and converting
-          const uint8Array = new Uint8Array(file.buffer);
-          const decoder = new TextDecoder('utf-8', { fatal: false });
-          csvContent = decoder.decode(uint8Array);
-          console.log('📄 CSV content (TextDecoder, first 200 chars):', csvContent.substring(0, 200));
-        }
-      }
-      
-      workbook = XLSX.read(csvContent, { 
-        type: 'string',
-        codepage: 65001, // UTF-8 codepage
-        raw: false
-      });
-    } else {
-      // For Excel files
-      workbook = XLSX.read(file.buffer, { 
-        type: 'buffer',
-        codepage: 65001, // UTF-8 codepage
-        raw: false
-      });
-    }
-    
-    const sheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[sheetName];
-    
-    // Convert to JSON with headers
-    const data = XLSX.utils.sheet_to_json(worksheet, { 
-      header: 1,
-      defval: '',
-      blankrows: false
-    });
+    const data = await this.readSpreadsheetRows(file);
 
     if (data.length < 2) {
       throw new BadRequestException('El archivo debe contener al menos una fila de datos además de la cabecera');
@@ -171,6 +114,45 @@ export class BulkImportService {
       });
       return obj;
     });
+  }
+
+  private async readSpreadsheetRows(file: any): Promise<any[][]> {
+    const workbook = new ExcelJS.Workbook();
+    const isCsv = file.mimetype === 'text/csv' || file.originalname?.toLowerCase().endsWith('.csv');
+
+    if (isCsv) {
+      let content = file.buffer.toString('utf8');
+      if (content.includes('Ã³') || content.includes('Ã¡') || content.includes('Ãº')) {
+        content = file.buffer.toString('latin1');
+      }
+      const firstLine = content.split(/\r?\n/, 1)[0] || '';
+      const delimiter = (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0)
+        ? ';'
+        : ',';
+      await workbook.csv.read(Readable.from([content]), { parserOptions: { delimiter } });
+    } else {
+      await workbook.xlsx.load(file.buffer);
+    }
+
+    const worksheet = workbook.worksheets[0];
+    if (!worksheet) return [];
+
+    const rows: any[][] = [];
+    worksheet.eachRow({ includeEmpty: false }, (row) => {
+      const values = Array.isArray(row.values) ? row.values.slice(1) : [];
+      rows.push(values.map((value) => this.spreadsheetCellValue(value)));
+    });
+    return rows;
+  }
+
+  private spreadsheetCellValue(value: ExcelJS.CellValue): any {
+    if (value === null || value === undefined) return '';
+    if (value instanceof Date) return value.toISOString().slice(0, 10);
+    if (typeof value !== 'object') return value;
+    if ('result' in value) return this.spreadsheetCellValue(value.result as ExcelJS.CellValue);
+    if ('text' in value) return value.text;
+    if ('richText' in value) return value.richText.map((part) => part.text).join('');
+    return String(value);
   }
 
   private normalizeColumnName(columnName: string): string {
@@ -224,10 +206,8 @@ export class BulkImportService {
     educationalLevels: EducationalLevel[], 
     courses: Course[]
   ): Promise<BulkEnrollmentRowDto | null> {
-    console.log(`🔍 Validating row ${rowNumber}:`, JSON.stringify(rowData, null, 2));
     
     if (!rowData || Object.keys(rowData).length === 0) {
-      console.log(`⚠️ Row ${rowNumber} is empty, skipping`);
       return null;
     }
     
@@ -242,20 +222,14 @@ export class BulkImportService {
         .replace(/\s+/g, ' '); // Normalize spaces
 
       const inputLevel = normalizeText(rowData.educationalLevelId);
-      console.log(`🔍 Looking for educational level: "${rowData.educationalLevelId}" (normalized: "${inputLevel}")`);
-      
       const level = educationalLevels.find(l => {
         const dbLevel = normalizeText(l.name);
-        console.log(`  📝 Comparing with: "${l.name}" (normalized: "${dbLevel}")`);
         return dbLevel === inputLevel;
       });
       
       if (level) {
-        console.log(`✅ Found matching level: ${level.name} (${level.id})`);
         rowData.educationalLevelId = level.id;
       } else {
-        console.log(`❌ No match found for: ${rowData.educationalLevelId}`);
-        console.log(`Available levels: ${educationalLevels.map(l => l.name).join(', ')}`);
         throw new Error(`Nivel educativo no encontrado: ${rowData.educationalLevelId}`);
       }
     }
@@ -271,20 +245,14 @@ export class BulkImportService {
         .replace(/\s+/g, ' '); // Normalize spaces
 
       const inputCourse = normalizeText(rowData.courseId);
-      console.log(`🔍 Looking for course: "${rowData.courseId}" (normalized: "${inputCourse}")`);
-      
       const course = courses.find(c => {
         const dbCourse = normalizeText(c.name);
-        console.log(`  📝 Comparing with: "${c.name}" (normalized: "${dbCourse}")`);
         return dbCourse === inputCourse;
       });
       
       if (course) {
-        console.log(`✅ Found matching course: ${course.name} (${course.id})`);
         rowData.courseId = course.id;
       } else {
-        console.log(`❌ No match found for course: ${rowData.courseId}`);
-        console.log(`Available courses: ${courses.map(c => c.name).join(', ')}`);
         throw new Error(`Curso no encontrado: ${rowData.courseId}`);
       }
     }
@@ -320,15 +288,10 @@ export class BulkImportService {
       };
 
       const normalizedRelationship = rowData.relationshipToPrimary.toLowerCase().trim();
-      console.log(`🔍 Looking for relationship: "${rowData.relationshipToPrimary}" (normalized: "${normalizedRelationship}")`);
-      
       if (relationshipMap[normalizedRelationship]) {
         const mappedValue = relationshipMap[normalizedRelationship];
-        console.log(`✅ Mapped relationship "${rowData.relationshipToPrimary}" to "${mappedValue}"`);
         rowData.relationshipToPrimary = mappedValue;
       } else {
-        console.log(`❌ Unknown relationship value: ${rowData.relationshipToPrimary}`);
-        console.log(`✅ Accepted values: ${Object.keys(relationshipMap).join(', ')}`);
         throw new Error(`Relación familiar no válida: "${rowData.relationshipToPrimary}". Valores aceptados: mother, father, parent, guardian, tutor, other, madre, padre, mamá, papá, etc.`);
       }
     }
@@ -345,35 +308,42 @@ export class BulkImportService {
       };
 
       const normalizedRelationship = rowData.relationshipToSecondary.toLowerCase().trim();
-      console.log(`🔍 Looking for secondary relationship: "${rowData.relationshipToSecondary}" (normalized: "${normalizedRelationship}")`);
-      
       if (relationshipMap[normalizedRelationship]) {
         const mappedValue = relationshipMap[normalizedRelationship];
-        console.log(`✅ Mapped secondary relationship "${rowData.relationshipToSecondary}" to "${mappedValue}"`);
         rowData.relationshipToSecondary = mappedValue;
       } else {
-        console.log(`❌ Unknown secondary relationship value: ${rowData.relationshipToSecondary}`);
         throw new Error(`Relación familiar secundaria no válida: "${rowData.relationshipToSecondary}". Valores aceptados: mother, father, parent, guardian, tutor, other, madre, padre, etc.`);
       }
     }
 
-    // Create DTO instance with minimal validation (for debugging)
-    const enrollmentRow = plainToClass(BulkEnrollmentRowDto, rowData);
-    
     // Minimal validation - only check required fields manually
-    if (!rowData.studentFirstName || !rowData.studentLastName || !rowData.studentEmail || !rowData.studentPassword) {
-      throw new Error(`Errores de validación en fila ${rowNumber}: Faltan datos obligatorios del estudiante (nombre, apellidos, email, contraseña)`);
+    if (!rowData.studentFirstName || !rowData.studentLastName || !rowData.studentEmail) {
+      throw new Error(`Errores de validación en fila ${rowNumber}: Faltan datos obligatorios del estudiante (nombre, apellidos o email)`);
     }
     
-    if (!rowData.primaryFirstName || !rowData.primaryEmail || !rowData.primaryPassword) {
-      throw new Error(`Errores de validación en fila ${rowNumber}: Faltan datos obligatorios del progenitor principal (nombre, email, contraseña)`);
+    if (!rowData.primaryFirstName || !rowData.primaryEmail) {
+      throw new Error(`Errores de validación en fila ${rowNumber}: Faltan datos obligatorios del progenitor principal (nombre o email)`);
     }
 
-    console.log(`✅ DTO created for row ${rowNumber} with validation passed:`, {
-      relationshipToPrimary: enrollmentRow.relationshipToPrimary,
-      relationshipToSecondary: enrollmentRow.relationshipToSecondary,
-      hasSecondaryContact: enrollmentRow.hasSecondaryContact
+    this.assertNotTemplateEmails([
+      rowData.studentEmail,
+      rowData.primaryEmail,
+      rowData.secondaryEmail,
+    ]);
+
+    rowData.studentPassword ||= this.generatePassword();
+    rowData.primaryPassword ||= this.generatePassword();
+
+    const enrollmentRow = plainToClass(BulkEnrollmentRowDto, rowData);
+
+    const validationErrors = await validate(enrollmentRow, {
+      skipMissingProperties: false,
+      forbidUnknownValues: true,
     });
+    if (validationErrors.length) {
+      const details = validationErrors.flatMap((error) => Object.values(error.constraints || {}));
+      throw new Error(`Errores de validación en fila ${rowNumber}: ${details.join('; ')}`);
+    }
 
     return enrollmentRow;
   }
@@ -392,7 +362,6 @@ export class BulkImportService {
     const normalizedRelationship = relationship.toLowerCase().trim();
     const mappedRelationship = relationshipMap[normalizedRelationship] || relationship;
     
-    console.log(`🔗 Bulk import - mapping relationship: "${relationship}" → "${mappedRelationship}"`);
     return mappedRelationship as FamilyRelationship;
   }
 
@@ -402,7 +371,7 @@ export class BulkImportService {
         firstName: rowData.studentFirstName,
         lastName: rowData.studentLastName,
         email: rowData.studentEmail,
-        password: rowData.studentPassword,
+        password: rowData.studentPassword!,
         birthDate: rowData.studentBirthDate, // Can be undefined for optional birth date
         documentNumber: rowData.studentDocumentNumber,
         phone: rowData.studentPhone,
@@ -416,7 +385,7 @@ export class BulkImportService {
           firstName: rowData.primaryFirstName,
           lastName: rowData.primaryLastName || '', // Provide default empty string if undefined
           email: rowData.primaryEmail,
-          password: rowData.primaryPassword,
+          password: rowData.primaryPassword!,
           phone: rowData.primaryPhone,
           documentNumber: rowData.primaryDocumentNumber,
           dateOfBirth: rowData.primaryDateOfBirth,
@@ -428,7 +397,7 @@ export class BulkImportService {
             firstName: rowData.secondaryFirstName || '',
             lastName: rowData.secondaryLastName || '',
             email: rowData.secondaryEmail,
-            password: rowData.secondaryPassword || 'defaultpass123',
+            password: rowData.secondaryPassword || this.generatePassword(),
             phone: rowData.secondaryPhone || '',
             documentNumber: rowData.secondaryDocumentNumber,
             dateOfBirth: rowData.secondaryDateOfBirth,
@@ -446,15 +415,7 @@ export class BulkImportService {
     const educationalLevels = await this.educationalLevelsRepository.find();
     const courses = await this.coursesRepository.find({ relations: ['cycle', 'cycle.educationalLevel'] });
     
-    // Organize courses by educational level
-    const coursesByLevel = {
-      'Educación Infantil': courses.filter(c => c.cycle.educationalLevel.name === 'Educación Infantil').map(c => c.name),
-      'Educación Primaria': courses.filter(c => c.cycle.educationalLevel.name === 'Educación Primaria').map(c => c.name),
-      'Educación Secundaria Obligatoria': courses.filter(c => c.cycle.educationalLevel.name === 'Educación Secundaria Obligatoria').map(c => c.name)
-    };
-
-    // Use XLSX since ExcelJS is not available in container
-    return this.generateTemplateWithXLSX(educationalLevels, courses);
+    return this.generateTemplateWithDropdowns(educationalLevels, courses);
   }
 
   private async generateTemplateWithDropdowns(educationalLevels: EducationalLevel[], courses: Course[]): Promise<Buffer> {
@@ -515,7 +476,7 @@ export class BulkImportService {
       'Sofia Isabel',
       'Martínez Rodriguez',
       'sofia.martinez@ejemplo.com',
-      'password123',
+      '', // Se genera de forma segura al importar
       '2011-03-22',
       '98765432B',
       '677654321',
@@ -525,7 +486,7 @@ export class BulkImportService {
       'Carmen',
       'Rodriguez López',
       'carmen.rodriguez@ejemplo.com',
-      'password123',
+      '', // Se genera de forma segura al importar
       '655443322',
       '11223344D',
       '1983-11-15',
@@ -536,7 +497,7 @@ export class BulkImportService {
       'Miguel',
       '', // Apellido opcional para progenitor 2
       'miguel.martinez@ejemplo.com',
-      'password123',
+      '', // Se genera de forma segura al importar
       '688776655',
       '55667788E',
       '1980-07-08',
@@ -550,7 +511,7 @@ export class BulkImportService {
       'Luis Carlos',
       'González Pérez',
       'luis.gonzalez@ejemplo.com',
-      'password123',
+      '', // Se genera de forma segura al importar
       '', // Fecha nacimiento vacía - opcional
       '87654321C',
       '622998877',
@@ -560,7 +521,7 @@ export class BulkImportService {
       'Ana María',
       '', // Apellido opcional para progenitor principal
       'ana.maria@ejemplo.com',
-      'password123',
+      '', // Se genera de forma segura al importar
       '611223344',
       '22334455F',
       '', // Fecha nacimiento vacía - opcional
@@ -701,7 +662,7 @@ export class BulkImportService {
       ['Nombre del Estudiante', 'Nombre propio del estudiante', 'Sí', 'Texto libre'],
       ['Apellidos del Estudiante', 'Apellidos completos del estudiante', 'Sí', 'Texto libre'],
       ['Email del Estudiante', 'Correo electrónico único del estudiante', 'Sí', 'Texto libre (formato email)'],
-      ['Contraseña del Estudiante', 'Contraseña de acceso (mínimo 6 caracteres)', 'Sí', 'Texto libre'],
+      ['Contraseña del Estudiante', 'Opcional; si se deja vacía se genera una contraseña segura', 'No', 'Texto libre'],
       ['Fecha de Nacimiento del Estudiante', 'Fecha de nacimiento', 'No', 'Texto libre (formato YYYY-MM-DD, opcional)'],
       ['DNI/NIE del Estudiante', 'Documento de identidad', 'No', 'Texto libre'],
       ['Teléfono del Estudiante', 'Número de teléfono', 'No', 'Texto libre'],
@@ -711,7 +672,7 @@ export class BulkImportService {
       ['Nombre del Contacto Principal', 'Nombre del primer contacto familiar', 'Sí', 'Texto libre'],
       ['Apellidos del Contacto Principal', 'Apellidos del primer contacto familiar', 'No', 'Texto libre (opcional)'],
       ['Email del Contacto Principal', 'Email único del contacto principal', 'Sí', 'Texto libre (formato email)'],
-      ['Contraseña del Contacto Principal', 'Contraseña de acceso (mínimo 6 caracteres)', 'Sí', 'Texto libre'],
+      ['Contraseña del Contacto Principal', 'Opcional; si se deja vacía se genera una contraseña segura', 'No', 'Texto libre'],
       ['Teléfono del Contacto Principal', 'Teléfono del contacto principal', 'Sí', 'Texto libre'],
       ['DNI/NIE del Contacto Principal', 'Documento del contacto principal', 'No', 'Texto libre'],
       ['Fecha de Nacimiento del Contacto Principal', 'Fecha de nacimiento del contacto', 'No', 'Texto libre (formato YYYY-MM-DD)'],
@@ -800,7 +761,7 @@ export class BulkImportService {
     referenceWs.getColumn(3).width = 40;
   }
 
-  private generateTemplateWithXLSX(educationalLevels: EducationalLevel[], courses: Course[]): Buffer {
+  private async generateTemplateWithXLSX(educationalLevels: EducationalLevel[], courses: Course[]): Promise<Buffer> {
     const headers = [
       'Nombre del Estudiante',
       'Apellidos del Estudiante', 
@@ -839,7 +800,7 @@ export class BulkImportService {
       'Sofia Isabel',
       'Martínez Rodriguez',
       'sofia.martinez@ejemplo.com',
-      'password123',
+      '', // Se genera de forma segura al importar
       '2011-03-22',
       '98765432B',
       '677654321',
@@ -849,7 +810,7 @@ export class BulkImportService {
       'Carmen',
       'Rodriguez López',
       'carmen.rodriguez@ejemplo.com',
-      'password123',
+      '', // Se genera de forma segura al importar
       '655443322',
       '11223344D',
       '1983-11-15',
@@ -860,7 +821,7 @@ export class BulkImportService {
       'Miguel',
       'Martínez Ruiz',
       'miguel.martinez@ejemplo.com',
-      'password123',
+      '', // Se genera de forma segura al importar
       '688776655',
       '55667788E',
       '1980-07-08',
@@ -869,15 +830,10 @@ export class BulkImportService {
       'father',
     ];
 
-    // Create main worksheet
-    const ws = XLSX.utils.aoa_to_sheet([headers, exampleRow]);
-    
-    // Set column widths
-    const colWidths = headers.map(() => ({ wch: 25 }));
-    ws['!cols'] = colWidths;
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Plantilla Inscripción');
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Plantilla Inscripción');
+    ws.addRows([headers, exampleRow]);
+    ws.columns.forEach((column) => { column.width = 25; });
 
     // Add instructions sheet
     const instructionsHeaders = ['Campo', 'Descripción', 'Obligatorio', 'Tipo de Input'];
@@ -885,7 +841,7 @@ export class BulkImportService {
       ['Nombre del Estudiante', 'Nombre propio del estudiante', 'Sí', 'Texto libre'],
       ['Apellidos del Estudiante', 'Apellidos completos del estudiante', 'Sí', 'Texto libre'],
       ['Email del Estudiante', 'Correo electrónico único del estudiante', 'Sí', 'Texto libre (formato email)'],
-      ['Contraseña del Estudiante', 'Contraseña de acceso (mínimo 6 caracteres)', 'Sí', 'Texto libre'],
+      ['Contraseña del Estudiante', 'Opcional; si se deja vacía se genera una contraseña segura', 'No', 'Texto libre'],
       ['Fecha de Nacimiento del Estudiante', 'Fecha de nacimiento', 'No', 'Texto libre (formato YYYY-MM-DD, opcional)'],
       ['DNI/NIE del Estudiante', 'Documento de identidad', 'No', 'Texto libre'],
       ['Teléfono del Estudiante', 'Número de teléfono', 'No', 'Texto libre'],
@@ -895,7 +851,7 @@ export class BulkImportService {
       ['Nombre del Contacto Principal', 'Nombre del primer contacto familiar', 'Sí', 'Texto libre'],
       ['Apellidos del Contacto Principal', 'Apellidos del primer contacto familiar', 'Sí', 'Texto libre'],
       ['Email del Contacto Principal', 'Email único del contacto principal', 'Sí', 'Texto libre (formato email)'],
-      ['Contraseña del Contacto Principal', 'Contraseña de acceso (mínimo 6 caracteres)', 'Sí', 'Texto libre'],
+      ['Contraseña del Contacto Principal', 'Opcional; si se deja vacía se genera una contraseña segura', 'No', 'Texto libre'],
       ['Teléfono del Contacto Principal', 'Teléfono del contacto principal', 'Sí', 'Texto libre'],
       ['DNI/NIE del Contacto Principal', 'Documento del contacto principal', 'No', 'Texto libre'],
       ['Fecha de Nacimiento del Contacto Principal', 'Fecha de nacimiento del contacto', 'No', 'Texto libre (formato YYYY-MM-DD)'],
@@ -915,9 +871,11 @@ export class BulkImportService {
       ['Relación con el Estudiante (Secundario)', 'Relación del segundo contacto', 'Solo si tiene contacto secundario', '⚠️ USAR: parent, guardian, other'],
     ];
 
-    const instructionsWs = XLSX.utils.aoa_to_sheet([instructionsHeaders, ...instructions]);
-    instructionsWs['!cols'] = [{ wch: 30 }, { wch: 50 }, { wch: 15 }, { wch: 40 }];
-    XLSX.utils.book_append_sheet(wb, instructionsWs, 'Instrucciones');
+    const instructionsWs = wb.addWorksheet('Instrucciones');
+    instructionsWs.addRows([instructionsHeaders, ...instructions]);
+    [30, 50, 15, 40].forEach((width, index) => {
+      instructionsWs.getColumn(index + 1).width = width;
+    });
 
     // Add reference sheet with valid values from database
     const referenceHeaders = ['🔍 Tipo de Campo', '✅ Valores Exactos a Copiar', '📍 Notas Importantes'];
@@ -949,11 +907,13 @@ export class BulkImportService {
       ['', '3. Verificar en esta hoja antes de subir', 'Prevenir errores de importación'],
     ];
 
-    const referenceWs = XLSX.utils.aoa_to_sheet([referenceHeaders, ...referenceData]);
-    referenceWs['!cols'] = [{ wch: 25 }, { wch: 40 }, { wch: 40 }];
-    XLSX.utils.book_append_sheet(wb, referenceWs, '🔍 VALORES EXACTOS');
+    const referenceWs = wb.addWorksheet('VALORES EXACTOS');
+    referenceWs.addRows([referenceHeaders, ...referenceData]);
+    [25, 40, 40].forEach((width, index) => {
+      referenceWs.getColumn(index + 1).width = width;
+    });
 
-    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    return Buffer.from(await wb.xlsx.writeBuffer());
   }
 
   // ===============================
@@ -974,8 +934,6 @@ export class BulkImportService {
       // Parse file based on extension
       const data = await this.parseSimplifiedFile(file);
       result.totalRows = data.length;
-
-      console.log('🎯 Processing simplified bulk import with', data.length, 'rows');
 
       // Process each row
       for (let i = 0; i < data.length; i++) {
@@ -1012,7 +970,7 @@ export class BulkImportService {
             : simplifiedRow.secondaryPassword;
 
           // Convert to full enrollment DTO format with simplified data
-          const enrollmentDto = this.convertSimplifiedToEnrollmentDto(simplifiedRow, {
+          const enrollmentDto = await this.convertSimplifiedToEnrollmentDto(simplifiedRow, {
             studentPassword,
             primaryPassword,
             secondaryPassword
@@ -1065,7 +1023,6 @@ export class BulkImportService {
           });
 
         } catch (error) {
-          console.error(`❌ Error processing simplified row ${rowNumber}:`, error);
           result.failedImports++;
           result.errors.push({
             rowNumber,
@@ -1083,37 +1040,7 @@ export class BulkImportService {
   }
 
   private async parseSimplifiedFile(file: any): Promise<any[]> {
-    // Use the same parsing logic as the full import
-    let workbook;
-    if (file.mimetype === 'text/csv' || file.originalname.endsWith('.csv')) {
-      let csvContent = file.buffer.toString('utf8');
-      
-      // Handle encoding issues
-      if (csvContent.includes('Ã³') || csvContent.includes('Ã¡') || csvContent.includes('Ãº')) {
-        csvContent = file.buffer.toString('latin1');
-      }
-      
-      workbook = XLSX.read(csvContent, { 
-        type: 'string',
-        codepage: 65001,
-        raw: false
-      });
-    } else {
-      workbook = XLSX.read(file.buffer, { 
-        type: 'buffer',
-        codepage: 65001,
-        raw: false
-      });
-    }
-    
-    const sheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[sheetName];
-    
-    const data = XLSX.utils.sheet_to_json(worksheet, { 
-      header: 1,
-      defval: '',
-      blankrows: false
-    });
+    const data = await this.readSpreadsheetRows(file);
 
     if (data.length < 2) {
       throw new BadRequestException('El archivo debe contener al menos una fila de datos además de la cabecera');
@@ -1164,10 +1091,8 @@ export class BulkImportService {
     rowData: any, 
     rowNumber: number
   ): Promise<SimplifiedBulkEnrollmentRowDto | null> {
-    console.log(`🔍 Validating simplified row ${rowNumber}:`, JSON.stringify(rowData, null, 2));
     
     if (!rowData || Object.keys(rowData).length === 0) {
-      console.log(`⚠️ Row ${rowNumber} is empty, skipping`);
       return null;
     }
 
@@ -1183,11 +1108,16 @@ export class BulkImportService {
       throw new Error('Faltan datos obligatorios del progenitor 1 (nombre, email)');
     }
 
+    this.assertNotTemplateEmails([
+      simplifiedRow.studentEmail,
+      simplifiedRow.primaryEmail,
+      simplifiedRow.secondaryEmail,
+    ]);
+
     // Check secondary contact - if incomplete, clear it but continue with import
     if ((simplifiedRow.secondaryFirstName || simplifiedRow.secondaryLastName || simplifiedRow.secondaryEmail) &&
         !(simplifiedRow.secondaryFirstName && simplifiedRow.secondaryEmail)) {
       // Clear incomplete secondary contact data and add warning
-      console.log(`⚠️ Row ${rowNumber}: Datos incompletos del progenitor 2 - se omitirá contacto secundario pero se continuará importación`);
       simplifiedRow.secondaryFirstName = undefined;
       simplifiedRow.secondaryLastName = undefined;
       simplifiedRow.secondaryEmail = undefined;
@@ -1195,30 +1125,72 @@ export class BulkImportService {
       // This will be handled as a warning in the main processing function
     }
 
-    console.log(`✅ Simplified row ${rowNumber} validation passed`);
+    const validationErrors = await validate(simplifiedRow, {
+      skipMissingProperties: false,
+      forbidUnknownValues: true,
+    });
+    if (validationErrors.length) {
+      const details = validationErrors.flatMap((error) => Object.values(error.constraints || {}));
+      throw new Error(`Datos no válidos: ${details.join('; ')}`);
+    }
+
     return simplifiedRow;
   }
 
-  private convertSimplifiedToEnrollmentDto(
+  private assertNotTemplateEmails(emails: Array<string | undefined>): void {
+    const reservedDomains = new Set([
+      'ejemplo.com',
+      'example.com',
+      'example.org',
+      'example.net',
+      'example.test',
+      'test.local',
+    ]);
+    const sampleEmail = emails.find((email) => {
+      const domain = email?.trim().toLowerCase().split('@')[1];
+      return domain && reservedDomains.has(domain);
+    });
+    if (sampleEmail) {
+      throw new Error(
+        `El correo ${sampleEmail} pertenece a una fila de ejemplo; elimine las filas de muestra antes de importar`,
+      );
+    }
+  }
+
+  private async convertSimplifiedToEnrollmentDto(
     simplifiedRow: SimplifiedBulkEnrollmentRowDto, 
     passwords: { studentPassword: string; primaryPassword: string; secondaryPassword?: string }
-  ): CreateEnrollmentDto {
+  ): Promise<CreateEnrollmentDto> {
     // Convert birth date from DD/MM/YYYY to YYYY-MM-DD format
-    let formattedBirthDate = '2010-01-01'; // Default birth date - can be updated later
+    let formattedBirthDate: string | undefined;
     if (simplifiedRow.studentBirthDate) {
       try {
         // Expect format DD/MM/YYYY, convert to YYYY-MM-DD
         const parts = simplifiedRow.studentBirthDate.split('/');
-        if (parts.length === 3) {
-          const day = parts[0].padStart(2, '0');
-          const month = parts[1].padStart(2, '0');
-          const year = parts[2];
-          formattedBirthDate = `${year}-${month}-${day}`;
+        if (parts.length !== 3) {
+          throw new Error('Formato esperado DD/MM/YYYY');
         }
+        const [dayValue, monthValue, yearValue] = parts.map(Number);
+        const parsed = new Date(Date.UTC(yearValue, monthValue - 1, dayValue));
+        if (
+          !Number.isInteger(dayValue) || !Number.isInteger(monthValue) || !Number.isInteger(yearValue)
+          || parsed.getUTCFullYear() !== yearValue
+          || parsed.getUTCMonth() !== monthValue - 1
+          || parsed.getUTCDate() !== dayValue
+        ) {
+          throw new Error('Fecha imposible');
+        }
+        formattedBirthDate = `${yearValue}-${String(monthValue).padStart(2, '0')}-${String(dayValue).padStart(2, '0')}`;
       } catch (error) {
-        console.log(`⚠️ Error formatting birth date "${simplifiedRow.studentBirthDate}", using default`);
-        // Keep default birth date if formatting fails
+        throw new BadRequestException(`Fecha de nacimiento no válida: ${simplifiedRow.studentBirthDate}`);
       }
+    }
+
+    const primaryLevel = await this.educationalLevelsRepository.findOne({
+      where: { code: EducationalLevelCode.PRIMARIA },
+    });
+    if (!primaryLevel) {
+      throw new BadRequestException('No está configurado el nivel de Educación Primaria');
     }
 
     // Convert simplified data to full enrollment format with defaults
@@ -1232,7 +1204,7 @@ export class BulkImportService {
         documentNumber: undefined,
         phone: undefined,
         enrollmentNumber: undefined, // Auto-generated
-        educationalLevelId: 'e0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', // Default to Primary Education
+        educationalLevelId: primaryLevel.id,
         courseId: undefined,
         classGroupIds: [],
       },
@@ -1242,7 +1214,7 @@ export class BulkImportService {
           lastName: simplifiedRow.primaryLastName,
           email: simplifiedRow.primaryEmail,
           password: passwords.primaryPassword,
-          phone: '600000000', // Default phone - can be updated later
+          phone: undefined,
           documentNumber: undefined,
           dateOfBirth: undefined,
           address: undefined,
@@ -1254,7 +1226,7 @@ export class BulkImportService {
             lastName: simplifiedRow.secondaryLastName!,
             email: simplifiedRow.secondaryEmail,
             password: passwords.secondaryPassword!,
-            phone: '600000000', // Default phone - can be updated later
+            phone: undefined,
             documentNumber: undefined,
             dateOfBirth: undefined,
             address: undefined,
@@ -1267,21 +1239,10 @@ export class BulkImportService {
   }
 
   private generatePassword(): string {
-    // Generate a simple, secure password
-    const length = 8;
-    const charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let password = '';
-    
-    for (let i = 0; i < length; i++) {
-      password += charset.charAt(Math.floor(Math.random() * charset.length));
-    }
-    
-    return password;
+    return `Mw!${randomBytes(9).toString('base64url')}`;
   }
 
   async generateSimplifiedTemplate(): Promise<Buffer> {
-    console.log('🎯 Generating simplified template...');
-
     const headers = [
       'Nombre del Estudiante',
       'Apellidos del Estudiante',
@@ -1308,7 +1269,7 @@ export class BulkImportService {
         'María',
         'López Martín',
         'maria.lopez@ejemplo.com',
-        'mipassword123',
+        '', // Vacío - se generará automáticamente
         'Carlos',
         'García Ruiz',
         'carlos.garcia@ejemplo.com',
@@ -1318,7 +1279,7 @@ export class BulkImportService {
         'Luis',
         'Martínez Santos',
         'luis.martinez@ejemplo.com',
-        'luispass456',
+        '', // Vacío - se generará automáticamente
         '22/08/2012', // Fecha de nacimiento en formato DD/MM/YYYY
         'Carmen',
         'Santos Gil',
@@ -1331,15 +1292,10 @@ export class BulkImportService {
       ]
     ];
 
-    // Create main worksheet
-    const ws = XLSX.utils.aoa_to_sheet([headers, ...exampleRows]);
-    
-    // Set column widths
-    const colWidths = headers.map(() => ({ wch: 25 }));
-    ws['!cols'] = colWidths;
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Datos Simplificados');
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Datos Simplificados');
+    ws.addRows([headers, ...exampleRows]);
+    ws.columns.forEach((column) => { column.width = 25; });
 
     // Add instructions sheet
     const instructionsHeaders = ['Campo', 'Obligatorio', 'Descripción'];
@@ -1364,10 +1320,12 @@ export class BulkImportService {
       ['• Los estudiantes se asignarán automáticamente a Educación Primaria', '', ''],
     ];
 
-    const instructionsWs = XLSX.utils.aoa_to_sheet([instructionsHeaders, ...instructions]);
-    instructionsWs['!cols'] = [{ wch: 30 }, { wch: 15 }, { wch: 60 }];
-    XLSX.utils.book_append_sheet(wb, instructionsWs, 'Instrucciones');
+    const instructionsWs = wb.addWorksheet('Instrucciones');
+    instructionsWs.addRows([instructionsHeaders, ...instructions]);
+    [30, 15, 60].forEach((width, index) => {
+      instructionsWs.getColumn(index + 1).width = width;
+    });
 
-    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    return Buffer.from(await wb.xlsx.writeBuffer());
   }
 }

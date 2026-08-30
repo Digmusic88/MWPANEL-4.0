@@ -45,7 +45,6 @@ declare global {
 }
 
 window.__emergencyCleanObjects = () => {
-  console.log('🆘 Emergency object cleanup triggered');
   
   // Find all elements with potential object content
   const allElements = document.querySelectorAll('*');
@@ -53,10 +52,8 @@ window.__emergencyCleanObjects = () => {
   
   allElements.forEach(el => {
     if (el.textContent && el.textContent.includes('[object Object]')) {
-      console.log('Found problematic element:', el);
       cleanedCount++;
     }
   });
   
-  console.log(`🧹 Emergency cleanup completed. Found ${cleanedCount} problematic elements.`);
 };

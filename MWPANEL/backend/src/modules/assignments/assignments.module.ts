@@ -39,15 +39,20 @@ import { ProgressTrackingService } from './services/progress-tracking.service';
 import { AssignmentCampaignController } from './controllers/assignment-campaign.controller';
 import { ProgressTrackingController } from './controllers/progress-tracking.controller';
 
-// === GUARDS E INTERCEPTORS ===
-import { AssignmentPermissionsGuard } from './guards/assignment-permissions.guard';
-import { ResourceOwnershipGuard } from './guards/resource-ownership.guard';
+// === MIDDLEWARE ===
 import { AssignmentRateLimitMiddleware } from './middleware/assignment-rate-limit.middleware';
 // import { AuditLogInterceptor } from './interceptors/audit-log.interceptor'; // DISABLED - Audit system removed
 
 // === MÓDULOS RELACIONADOS ===
 import { UsersModule } from '../users/users.module';
 import { EducationalResourcesModule } from '../educational-resources/educational-resources.module';
+import { Student } from '../students/entities/student.entity';
+import { ClassGroup } from '../students/entities/class-group.entity';
+import { Subject } from '../students/entities/subject.entity';
+import { EducationalLevel } from '../students/entities/educational-level.entity';
+import { SubjectAssignment } from '../students/entities/subject-assignment.entity';
+import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
+import { FamilyAccessModule } from '../../common/family-access/family-access.module';
 
 @Module({
   imports: [
@@ -57,30 +62,25 @@ import { EducationalResourcesModule } from '../educational-resources/educational
       CampaignResource,
       CampaignTarget,
       AssignmentProgress,
+      Student,
+      ClassGroup,
+      Subject,
+      EducationalLevel,
+      SubjectAssignment,
       // ProgressActivity, // Entity not found
     ]),
     
     // Módulos relacionados - usando forwardRef para evitar dependencias circulares
     forwardRef(() => UsersModule),
     forwardRef(() => EducationalResourcesModule),
+    TeacherAccessModule,
+    FamilyAccessModule,
   ],
   
   providers: [
     // === SERVICIOS DE NEGOCIO ===
     AssignmentCampaignService,
     ProgressTrackingService,
-    
-    // === SEGURIDAD Y GUARDS ===
-    AssignmentPermissionsGuard,
-    ResourceOwnershipGuard,
-    // AuditLogInterceptor, // DISABLED - Audit system removed
-    
-    // === CONFIGURACIÓN GLOBAL DE GUARDS ===
-    // Interceptor de auditoría global para el módulo - DISABLED
-    // {
-    //   provide: APP_INTERCEPTOR,
-    //   useClass: AuditLogInterceptor,
-    // },
     
     // TODO: Servicios futuros a implementar
     // NotificationService,
@@ -123,9 +123,5 @@ export class AssignmentsModule {
   }
   
   constructor() {
-    console.log('🎯 Assignments Module initialized - Enterprise Assignment System');
-    console.log('📊 Features: Multi-target campaigns, Progress tracking, Analytics');
-    console.log('🔒 Security: Role-based permissions, Input validation, Audit logging');
-    console.log('⚡ Middleware: Rate limiting, Audit logging, Permission validation');
   }
 }

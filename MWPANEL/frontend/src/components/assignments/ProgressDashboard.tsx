@@ -56,7 +56,6 @@ import {
   BellOutlined,
   EyeOutlined,
   FileExcelOutlined,
-  FilePdfOutlined,
   RiseOutlined,
   FallOutlined,
   AlertOutlined
@@ -67,14 +66,13 @@ import dayjs from 'dayjs';
 import { StudentProgressCard } from './StudentProgressCard';
 import { ProgressChart } from './ProgressChart';
 import { ActivityFeed } from './ActivityFeed';
-import { AlertsPanel } from './AlertsPanel';
 import { useAuth } from '../../hooks/useAuth';
 import { assignmentsService } from '../../services/assignmentsService';
 import {
   AssignmentProgress,
   ProgressDashboardResponse,
   ProgressFilters,
-  ProgressAlert
+  AssignmentCampaign
 } from '../../types/assignments';
 
 const { Title, Text, Paragraph } = Typography;
@@ -107,7 +105,8 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
   // Estados principales
   const [dashboard, setDashboard] = useState<ProgressDashboardResponse | null>(null);
   const [progress, setProgress] = useState<AssignmentProgress[]>([]);
-  const [alerts, setAlerts] = useState<ProgressAlert[]>([]);
+  const [campaignOptions, setCampaignOptions] = useState<AssignmentCampaign[]>([]);
+  const [userOptions, setUserOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
 
@@ -126,8 +125,14 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
   // Cargar datos iniciales
   useEffect(() => {
     loadDashboardData();
-    loadAlerts();
   }, [selectedCampaign, selectedUser, filters]);
+
+  useEffect(() => {
+    if (!user?.role || !['admin', 'teacher'].includes(user.role)) return;
+    assignmentsService.campaigns.getCampaigns({}, { page: 1, limit: 100, sortBy: 'createdAt', sortOrder: 'DESC' })
+      .then((result) => setCampaignOptions(result.data))
+      .catch((err) => console.error('Error loading campaign options:', err));
+  }, [user?.role]);
 
   // Función para cargar datos del dashboard
   const loadDashboardData = useCallback(async () => {
@@ -155,6 +160,10 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           filters
         );
         setProgress(campaignProgress);
+        setUserOptions([...new Map(campaignProgress
+          .filter((item) => item.userId)
+          .map((item) => [item.userId, item.user?.name || item.user?.email || item.userId])).entries()]
+          .map(([id, name]) => ({ id, name })));
       } else {
         // Vista general - implementar cuando se necesite
         setProgress([]);
@@ -169,23 +178,13 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
     }
   }, [selectedCampaign, selectedUser, filters]);
 
-  // Función para cargar alertas
-  const loadAlerts = useCallback(async () => {
-    try {
-      const alertsData = await assignmentsService.progress.getProgressAlerts();
-      setAlerts(alertsData);
-    } catch (err) {
-      console.error('Error loading alerts:', err);
-    }
-  }, []);
-
   // Función para actualizar filtros
   const handleFiltersChange = useCallback((newFilters: Partial<ProgressFilters>) => {
     setFilters(prev => ({ ...prev, ...newFilters }));
   }, []);
 
   // Función para exportar reportes
-  const handleExport = useCallback(async (format: 'pdf' | 'excel' = 'pdf') => {
+  const handleExport = useCallback(async () => {
     if (!selectedCampaign) {
       message.warning('Seleccione una campaña para exportar');
       return;
@@ -193,13 +192,13 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
 
     try {
       setExporting(true);
-      const blob = await assignmentsService.progress.generateProgressReport(selectedCampaign, format);
+      const blob = await assignmentsService.progress.generateProgressReport(selectedCampaign, 'excel');
       
       // Crear URL y descargar
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `progreso-campaña-${selectedCampaign}-${dayjs().format('YYYY-MM-DD')}.${format}`;
+      a.download = `progreso-campaña-${selectedCampaign}-${dayjs().format('YYYY-MM-DD')}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -218,12 +217,14 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
   const stats = useMemo(() => {
     if (!dashboard && progress.length === 0) return null;
 
-    const totalStudents = progress.length || dashboard?.totalAssignments || 0;
-    const completedCount = progress.filter(p => p.status === 'COMPLETED').length || dashboard?.completedAssignments || 0;
-    const inProgressCount = progress.filter(p => p.status === 'IN_PROGRESS').length || dashboard?.inProgressAssignments || 0;
+    const totalStudents = progress.length || dashboard?.overallStats.totalCampaignsAssigned || 0;
+    const completedCount = progress.filter(p => p.status === 'COMPLETED').length || dashboard?.overallStats.totalCampaignsCompleted || 0;
+    const inProgressCount = progress.filter(p => p.status === 'IN_PROGRESS').length || dashboard?.activeCampaigns.length || 0;
     const averageCompletion = progress.length > 0 
       ? Math.round(progress.reduce((acc, p) => acc + (p.completionPercentage || 0), 0) / progress.length)
-      : dashboard?.averageCompletion ? Math.round(dashboard.averageCompletion * 100) : 0;
+      : dashboard?.activeCampaigns.length
+        ? Math.round(dashboard.activeCampaigns.reduce((sum, campaign) => sum + campaign.progressPercentage, 0) / dashboard.activeCampaigns.length)
+        : dashboard?.completedCampaigns.length ? 100 : 0;
 
     return {
       total: totalStudents,
@@ -255,22 +256,13 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           <Space>
             <Button 
               icon={<FileExcelOutlined />}
-              onClick={() => handleExport('excel')}
+              onClick={handleExport}
               loading={exporting}
               disabled={!selectedCampaign}
             >
               Exportar Excel
             </Button>
             
-            <Button 
-              icon={<FilePdfOutlined />}
-              onClick={() => handleExport('pdf')}
-              loading={exporting}
-              disabled={!selectedCampaign}
-            >
-              Exportar PDF
-            </Button>
-
             <Button 
               icon={<ReloadOutlined />}
               onClick={() => {
@@ -300,7 +292,9 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                     onChange={setSelectedCampaign}
                     allowClear
                   >
-                    {/* TODO: Cargar campañas disponibles */}
+                    {campaignOptions.map((campaign) => (
+                      <Option key={campaign.id} value={campaign.id}>{campaign.title}</Option>
+                    ))}
                   </Select>
                 </Col>
 
@@ -315,7 +309,9 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                     onChange={setSelectedUser}
                     allowClear
                   >
-                    {/* TODO: Cargar usuarios disponibles */}
+                    {userOptions.map(({ id, name }) => (
+                      <Option key={id} value={id}>{name}</Option>
+                    ))}
                   </Select>
                 </Col>
               </>
@@ -361,17 +357,6 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           </Row>
         </Card>
 
-        {/* Alertas */}
-        {alerts.length > 0 && (
-          <AlertsPanel 
-            alerts={alerts} 
-            onMarkAsRead={async (alertId) => {
-              await assignmentsService.progress.markAlertAsRead(alertId);
-              setAlerts(prev => prev.filter(a => a.id !== alertId));
-            }}
-            className="mb-4"
-          />
-        )}
       </div>
 
       {/* Contenido principal */}
@@ -494,7 +479,6 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                           <StudentProgressCard 
                             key={`${progressItem.campaignId}-${progressItem.userId}`}
                             progress={progressItem}
-                            onView={() => message.info('Vista detallada en desarrollo')}
                             compact={true}
                           />
                         ))}
@@ -538,7 +522,6 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                     <StudentProgressCard 
                       key={`${progressItem.campaignId}-${progressItem.userId}`}
                       progress={progressItem}
-                      onView={() => message.info('Vista detallada en desarrollo')}
                       compact={false}
                       showDetails={true}
                     />

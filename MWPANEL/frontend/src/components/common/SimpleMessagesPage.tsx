@@ -9,13 +9,9 @@ const SimpleMessagesPage: React.FC = () => {
   const location = useLocation();
 
   useEffect(() => {
-    console.log('🔔 SIMPLE MESSAGES: Component mounted');
-    console.log('🔔 SIMPLE MESSAGES: Location:', location);
-    console.log('🔔 SIMPLE MESSAGES: Search params:', location.search);
     
     const urlParams = new URLSearchParams(location.search);
     const messageId = urlParams.get('messageId');
-    console.log('🔔 SIMPLE MESSAGES: MessageId:', messageId);
   }, [location]);
 
   return (

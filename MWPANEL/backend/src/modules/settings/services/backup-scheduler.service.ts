@@ -63,7 +63,7 @@ export class BackupSchedulerService {
   }
 
   // TIME MACHINE CRON JOBS
-  
+
   // Every hour at minute 0 - Time Machine Hourly Backup
   @Cron('0 * * * *') // Every hour
   async createTimeMachineHourlyBackup(): Promise<void> {
@@ -113,10 +113,14 @@ export class BackupSchedulerService {
   }
 
   // Manual Time Machine backup trigger
-  async triggerTimeMachineBackup(type: 'hourly' | 'daily' | 'weekly' | 'monthly'): Promise<{ success: boolean; message: string }> {
+  async triggerTimeMachineBackup(type: 'hourly' | 'daily' | 'weekly' | 'monthly'): Promise<{
+    success: boolean;
+    message: string;
+    backup?: { filename: string; size: string; path: string };
+  }> {
     try {
       this.logger.log(`🔧 Manual Time Machine ${type.toUpperCase()} backup triggered`);
-      
+
       let result;
       switch (type) {
         case 'hourly':
@@ -132,10 +136,11 @@ export class BackupSchedulerService {
           result = await this.timeMachineService.createMonthlyBackup();
           break;
       }
-      
+
       return {
         success: true,
-        message: `Time Machine ${type} backup completed: ${result.filename} (${result.size})`
+        message: `Time Machine ${type} backup completed: ${result.filename} (${result.size})`,
+        backup: result,
       };
     } catch (error) {
       this.logger.error(`❌ Error during manual Time Machine ${type} backup: ${error.message}`);

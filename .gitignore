@@ -2,18 +2,49 @@
 node_modules/
 dist/
 frontend-dist/
+frontend-dist.backup-*/
+frontend-dist-pre-*/
 build/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
 
 # Logs y temporales
 *.log
 npm-debug.log*
 .DS_Store
-1224
+*.tmp
+*.temp
+*.backup-*
+temp/
+tmp/
 
 # Secretos — NO publicar
 .env
 backend/.env
+.env.*
+**/.env.*
 *.env.local
+!.env.example
+!**/.env.example
+!**/.env.*.example
+!**/.env.sample
+!**/.env.template
+google-credentials.json
+.auth_response.json
+.auth*.json
+.*_auth.json
+cookies.txt
+token.txt
+*_token.txt
+temp_token.txt
+test_response.json
+.token
+ssl/
+*.crt
+*.p12
+*.pfx
 
 # Datos personales / copias — NO publicar
 backups/
@@ -21,3 +52,13 @@ backups/
 *.pem
 *.key
 *credentials*.json
+uploads/
+*.sql.gz
+database-backup-*.sql
+pre-*.sql.gz
+*.audit.json
+
+# Ad-hoc diagnostics from the operational MW Panel tree may contain sessions.
+MWPANEL/decode-jwt.js
+MWPANEL/test-*.js
+MWPANEL/test-*.sh

@@ -63,8 +63,6 @@ export class AzureContentSafetyService {
     }
 
     try {
-      this.logger.debug(`Moderating text with Azure Content Safety: ${text.substring(0, 100)}...`);
-
       const analyzeTextOption = {
         text: text,
         categories: options.categories || ['Hate', 'Sexual', 'Violence', 'SelfHarm'],
@@ -189,8 +187,6 @@ export class AzureContentSafetyService {
     }
 
     try {
-      this.logger.debug(`Moderating image with Azure Content Safety: ${imageUrl}`);
-
       const analyzeImageOption = {
         image: { blobUrl: imageUrl },
         categories: ['Hate', 'Sexual', 'Violence', 'SelfHarm']

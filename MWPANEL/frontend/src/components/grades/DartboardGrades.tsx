@@ -160,7 +160,7 @@ const DartboardGrades: React.FC<DartboardGradesProps> = ({ studentId }) => {
         <div className="relative">
           {/* Animated dartboard loading */}
           <motion.div
-            className="w-64 h-64 border-4 border-gray-200 border-t-purple-500 rounded-full"
+            className="w-64 h-64 border-4 border-gray-200 border-t-emerald-600 rounded-full"
             animate={{ rotate: 360 }}
             transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
           />

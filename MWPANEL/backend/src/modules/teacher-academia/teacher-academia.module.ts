@@ -5,5 +5,6 @@ import { AcademiaAccessService } from './academia-access.service';
 @Module({
   controllers: [AcademiaController],
   providers: [AcademiaAccessService],
+  exports: [AcademiaAccessService],
 })
 export class TeacherAcademiaModule {}

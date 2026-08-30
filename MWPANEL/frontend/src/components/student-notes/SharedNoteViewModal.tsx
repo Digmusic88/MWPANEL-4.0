@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { apiUrl } from '../../config/api';
 import {
   Modal,
   Typography,
@@ -28,6 +29,7 @@ import {
   CalendarOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import DOMPurify from 'dompurify';
 import { SharedNote, NoteType } from '../../types/student-notes';
 import studentNotesApi from '../../services/studentNotesApi';
 import VoicePlayer from './VoicePlayer';
@@ -53,6 +55,9 @@ const AuthenticatedSharedImageViewer: React.FC<AuthenticatedSharedImageViewerPro
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let createdBlobUrl: string | null = null;
+
     const loadImage = async () => {
       try {
         setIsLoading(true);
@@ -65,8 +70,10 @@ const AuthenticatedSharedImageViewer: React.FC<AuthenticatedSharedImageViewerPro
           try {
             const { state } = JSON.parse(authData);
             token = state.accessToken;
-          } catch (error) {
-            console.warn('🎨 Failed to parse auth data:', error);
+          } catch {
+            setError('La sesión de autenticación no es válida');
+            setIsLoading(false);
+            return;
           }
         }
 
@@ -77,22 +84,18 @@ const AuthenticatedSharedImageViewer: React.FC<AuthenticatedSharedImageViewerPro
         }
 
         // Hacer fetch autenticado a endpoint de shared streaming
-        const apiUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/shared/${sharedNoteId}/stream`;
+        const streamUrl = apiUrl(`/student-notes/shared/${sharedNoteId}/stream`);
         
-        console.log('🎨 AuthenticatedSharedImageViewer: Realizando fetch autenticado a:', apiUrl);
-        
-        const response = await fetch(apiUrl, {
+        const response = await fetch(streamUrl, {
+          signal: controller.signal,
           headers: {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
         });
 
-        console.log('🎨 AuthenticatedSharedImageViewer Response status:', response.status, 'OK:', response.ok);
-
         if (!response.ok) {
           if (response.status === 401) {
-            console.warn('🎨 Token expirado - limpiando sesión...');
             localStorage.removeItem('mw-panel-auth');
             window.location.href = '/login';
             return;
@@ -101,28 +104,24 @@ const AuthenticatedSharedImageViewer: React.FC<AuthenticatedSharedImageViewerPro
         }
 
         const blob = await response.blob();
-        console.log('🎨 AuthenticatedSharedImageViewer Blob recibido, size:', blob.size, 'type:', blob.type);
-        
-        const blobUrl = URL.createObjectURL(blob);
-        setImageUrl(blobUrl);
-        console.log('🎨 AuthenticatedSharedImageViewer: Blob URL creada desde shared stream:', blobUrl);
+        if (controller.signal.aborted) return;
+        createdBlobUrl = URL.createObjectURL(blob);
+        setImageUrl(createdBlobUrl);
 
       } catch (error) {
-        console.error('🎨 AuthenticatedSharedImageViewer Error al obtener imagen autenticada:', error);
-        setError(`Error de autenticación: ${error.message}`);
+        if (!controller.signal.aborted) {
+          setError(`Error de autenticación: ${error instanceof Error ? error.message : 'Error desconocido'}`);
+        }
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
 
     loadImage();
 
-    // Cleanup blob URL on unmount
     return () => {
-      if (imageUrl && imageUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(imageUrl);
-        console.log('🎨 AuthenticatedSharedImageViewer Blob URL limpiada');
-      }
+      controller.abort();
+      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
     };
   }, [sharedNoteId]);
 
@@ -167,8 +166,7 @@ const AuthenticatedSharedImageViewer: React.FC<AuthenticatedSharedImageViewerPro
         className="max-w-full h-auto rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
         style={{ maxHeight: '400px' }}
         onClick={onFullscreen}
-        onError={(e) => {
-          console.error('🎨 AuthenticatedSharedImageViewer Error al cargar imagen desde blob URL:', e);
+        onError={() => {
           setError('Error al mostrar imagen');
         }}
       />
@@ -195,7 +193,7 @@ const typeColors: Record<NoteType, string> = {
   [NoteType.VOICE]: '#52c41a',
   [NoteType.DRAWING]: '#fa8c16',
   [NoteType.PRESENTATION]: '#eb2f96',
-  [NoteType.MIXED]: '#722ed1',
+  [NoteType.MIXED]: '#6D9F83',
 };
 
 interface SharedNoteViewModalProps {
@@ -251,8 +249,7 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
       setLoadingComments(true);
       const fetchedComments = await studentNotesApi.getComments(sharedNote.id);
       setComments(fetchedComments || []);
-    } catch (error) {
-      console.error('Error loading comments:', error);
+    } catch {
       message.error('Error al cargar comentarios');
     } finally {
       setLoadingComments(false);
@@ -275,8 +272,7 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
       setComments([...comments, newComment]);
       setCommentText('');
       message.success('Comentario agregado exitosamente');
-    } catch (error) {
-      console.error('Error adding comment:', error);
+    } catch {
       message.error('Error al agregar comentario');
     } finally {
       setSubmittingComment(false);
@@ -284,32 +280,10 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
   };
 
   const renderNoteContent = () => {
-    // Debug: mostrar qué datos tenemos
-    console.log('🔍 SharedNoteViewModal DEBUG:', {
-      noteType: note.type,
-      hasContent: !!note.content,
-      contentLength: note.content?.length || 0,
-      contentPreview: note.content?.substring(0, 100) + '...',
-      hasFileUrl: !!note.fileUrl,
-      fileUrl: note.fileUrl,
-      metadata: note.metadata,
-      fileName: note.fileName,
-      fileMimeType: note.fileMimeType,
-      driveFileId: note.metadata?.driveFileId,
-      note: note
-    });
-
     switch (note.type) {
       case NoteType.VOICE:
         // Para notas de voz compartidas, usar endpoint de streaming autenticado
-        console.log('🎵 VOICE Note Debug - Using shared streaming endpoint:', { 
-          noteId: note.id, 
-          sharedNoteId: sharedNote.id,
-          fileName: note.fileName, 
-          metadata: note.metadata 
-        });
-        
-        const audioStreamUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/shared/${sharedNote.id}/stream`;
+        const audioStreamUrl = apiUrl(`/student-notes/shared/${sharedNote.id}/stream`);
         
         return (
           <div style={{ marginTop: 16 }}>
@@ -317,7 +291,7 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
               <AudioOutlined style={{ color: '#52c41a', marginRight: 8 }} />
               Nota de Voz Compartida
             </Title>
-            <Card className="bg-gradient-to-r from-blue-50 to-green-50">
+            <Card className="bg-green-50 border-green-100">
               <VoicePlayer
                 audioUrl={audioStreamUrl}
                 fileName={note.fileName || 'audio.mp3'}
@@ -346,11 +320,6 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
 
       case NoteType.TEXT:
         // Para notas de texto, mostrar el contenido
-        console.log('📝 TEXT Note Debug:', { 
-          hasContent: !!note.content, 
-          contentLength: note.content?.length || 0,
-          contentPreview: note.content?.substring(0, 200)
-        });
         if (note.content) {
           return (
             <div style={{ marginTop: 16 }}>
@@ -370,7 +339,7 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
                   lineHeight: '1.6',
                   fontSize: '14px'
                 }}
-                dangerouslySetInnerHTML={{ __html: note.content }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(note.content) }}
               />
             </div>
           );
@@ -389,25 +358,17 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
 
       case NoteType.DRAWING:
         // Para dibujos compartidos, usar endpoint de streaming autenticado
-        console.log('🎨 DRAWING Note Debug - Using shared streaming endpoint:', { 
-          noteId: note.id,
-          sharedNoteId: sharedNote.id,
-          fileName: note.fileName,
-          metadata: note.metadata 
-        });
-        
         return (
           <div style={{ marginTop: 16 }}>
             <Title level={5}>
               <PictureOutlined style={{ color: '#fa8c16', marginRight: 8 }} />
               Dibujo Compartido
             </Title>
-            <Card className="bg-gradient-to-r from-orange-50 to-yellow-50">
+            <Card className="bg-amber-50 border-amber-100">
               <AuthenticatedSharedImageViewer 
                 sharedNoteId={sharedNote.id}
                 title={note.title}
                 onFullscreen={async () => {
-                  console.log('🎨 Fullscreen requested for shared image');
                   try {
                     // Fetch the image to create a fullscreen blob URL
                     // Obtener token del auth store (mismo método que AuthenticatedSharedImageViewer)
@@ -417,8 +378,9 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
                       try {
                         const { state } = JSON.parse(authData);
                         token = state.accessToken;
-                      } catch (error) {
-                        console.warn('🎨 Failed to parse auth data:', error);
+                      } catch {
+                        message.error('La sesión de autenticación no es válida');
+                        return;
                       }
                     }
                     
@@ -427,18 +389,15 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
                       return;
                     }
                     
-                    console.log('🎨 Using token for fullscreen:', token ? 'Token found' : 'No token');
-
-                    const apiUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/shared/${sharedNote.id}/stream`;
+                    const streamUrl = apiUrl(`/student-notes/shared/${sharedNote.id}/stream`);
                     
-                    const response = await fetch(apiUrl, {
+                    const response = await fetch(streamUrl, {
                       headers: {
                         'Authorization': `Bearer ${token}`,
                         'Content-Type': 'application/json',
                       },
                     });
 
-                    console.log('🎨 Fullscreen fetch response:', response.status, response.ok);
                     if (!response.ok) {
                       throw new Error(`HTTP error! status: ${response.status}`);
                     }
@@ -446,9 +405,7 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
                     const blob = await response.blob();
                     const blobUrl = URL.createObjectURL(blob);
                     setFullscreenImageUrl(blobUrl);
-                    console.log('🎨 Fullscreen image URL created:', blobUrl);
-                  } catch (error) {
-                    console.error('🎨 Error loading fullscreen image:', error);
+                  } catch {
                     message.error('Error al cargar imagen en pantalla completa');
                   }
                 }}
@@ -463,7 +420,7 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
         return (
           <div style={{ marginTop: 16 }}>
             <Title level={5}>
-              <BookOutlined style={{ color: '#722ed1', marginRight: 8 }} />
+              <BookOutlined style={{ color: '#6D9F83', marginRight: 8 }} />
               Contenido Mixto
             </Title>
             {note.content && (
@@ -477,7 +434,7 @@ const SharedNoteViewModal: React.FC<SharedNoteViewModalProps> = ({
                   maxHeight: 300,
                   overflow: 'auto'
                 }}
-                dangerouslySetInnerHTML={{ __html: note.content }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(note.content) }}
               />
             )}
             {note.fileUrl && (

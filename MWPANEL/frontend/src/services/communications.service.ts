@@ -245,6 +245,12 @@ class CommunicationsService {
     return response.data;
   }
 
+  async getParentsByStudents(studentIds: string[]): Promise<User[]> {
+    const params = new URLSearchParams({ studentIds: studentIds.join(',') });
+    const response = await apiClient.get(`${this.baseURL}/parents-by-students?${params}`);
+    return response.data;
+  }
+
   // ==================== NOTIFICACIONES ====================
 
   async getNotifications(filters?: {

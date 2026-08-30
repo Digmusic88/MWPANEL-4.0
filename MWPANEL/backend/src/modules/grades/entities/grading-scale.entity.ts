@@ -9,11 +9,15 @@ import { User } from '../../users/entities/user.entity';
 @Index('idx_grading_scales_type', ['scale_type'])
 @Index('idx_grading_scales_active', ['is_active'])
 @Index('idx_grading_scales_default', ['is_default'])
+@Index('uq_grading_scales_owner_name_active', ['created_by_id', 'name'], {
+  unique: true,
+  where: '"is_active" = true',
+})
 export class GradingScale {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ type: 'varchar', length: 100, unique: true })
+  @Column({ type: 'varchar', length: 100 })
   name: string;
 
   @Column({ 

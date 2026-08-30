@@ -143,19 +143,39 @@ const RubricFamilyViewer: React.FC<RubricFamilyViewerProps> = ({
     )
   }
 
-  const getScoreColor = (percentage: number): string => {
-    if (percentage >= 85) return '#52c41a' // Verde excelente
-    if (percentage >= 70) return '#722ed1' // Morado bueno
-    if (percentage >= 60) return '#faad14' // Amarillo satisfactorio
-    return '#ff4d4f' // Rojo necesita mejorar
-  }
+  const configuredLevels = Array.from(
+    new Map(
+      rubric.criteria
+        .flatMap(criterion => criterion.levels || [])
+        .map(level => [level.id, level]),
+    ).values(),
+  ).filter(level => Number.isFinite(Number(level.score)))
 
-  const getScoreText = (percentage: number): string => {
-    if (percentage >= 85) return 'Excelente'
-    if (percentage >= 70) return 'Bueno'
-    if (percentage >= 60) return 'Satisfactorio'
-    return 'Necesita mejorar'
-  }
+  const totalWeight = rubricAssessment.criterionAssessments.reduce(
+    (sum, item) => sum + Math.max(0, Number(item.criterion?.weight) || 0),
+    0,
+  )
+  const averageLevelScore = rubricAssessment.criterionAssessments.length
+    ? totalWeight > 0
+      ? rubricAssessment.criterionAssessments.reduce(
+          (sum, item) => sum
+            + Number(item.level?.score || 0) * Math.max(0, Number(item.criterion?.weight) || 0),
+          0,
+        ) / totalWeight
+      : rubricAssessment.criterionAssessments.reduce(
+          (sum, item) => sum + Number(item.level?.score || 0),
+          0,
+        ) / rubricAssessment.criterionAssessments.length
+    : 0
+  const overallLevel = configuredLevels.reduce<RubricLevel | null>((closest, level) => {
+    if (!closest) return level
+    return Math.abs(Number(level.score) - averageLevelScore)
+      < Math.abs(Number(closest.score) - averageLevelScore)
+      ? level
+      : closest
+  }, null)
+  const overallColor = overallLevel?.color || '#6D9F83'
+  const overallText = overallLevel?.name || 'Resultado'
 
   // Helper para obtener el contenido de la celda seleccionada
   const getCellContent = (record: CriterionAssessment): string => {
@@ -240,7 +260,7 @@ const RubricFamilyViewer: React.FC<RubricFamilyViewerProps> = ({
           precision={1}
           valueStyle={{ 
             fontSize: '16px', 
-            color: getScoreColor((level.score / 4) * 100) 
+            color: level.color || '#6D9F83'
           }}
           suffix="/4"
         />
@@ -330,7 +350,7 @@ const RubricFamilyViewer: React.FC<RubricFamilyViewerProps> = ({
                 value={rubricAssessment.totalScore}
                 precision={1}
                 suffix={`/ ${rubricAssessment.maxPossibleScore}`}
-                valueStyle={{ color: getScoreColor(rubricAssessment.percentage) }}
+                valueStyle={{ color: overallColor }}
                 prefix={<TrophyOutlined />}
               />
             </Card>
@@ -341,7 +361,7 @@ const RubricFamilyViewer: React.FC<RubricFamilyViewerProps> = ({
                 title="Criterios Evaluados"
                 value={rubricAssessment.criterionAssessments.length}
                 suffix={`/ ${rubric.criteria.length}`}
-                valueStyle={{ color: getScoreColor(rubricAssessment.percentage) }}
+                valueStyle={{ color: overallColor }}
                 prefix={<CheckCircleOutlined />}
               />
             </Card>
@@ -351,10 +371,10 @@ const RubricFamilyViewer: React.FC<RubricFamilyViewerProps> = ({
               <div className="text-center">
                 <Text type="secondary" className="block mb-2">Nivel General</Text>
                 <Tag 
-                  color={getScoreColor(rubricAssessment.percentage)} 
+                  color={overallColor}
                   className="text-lg px-3 py-1"
                 >
-                  {getScoreText(rubricAssessment.percentage)}
+                  {overallText}
                 </Tag>
               </div>
             </Card>
@@ -367,7 +387,7 @@ const RubricFamilyViewer: React.FC<RubricFamilyViewerProps> = ({
                   type="circle"
                   size={60}
                   percent={Math.round(rubricAssessment.percentage)}
-                  strokeColor={getScoreColor(rubricAssessment.percentage)}
+                  strokeColor={overallColor}
                   format={() => '✓'}
                 />
               </div>

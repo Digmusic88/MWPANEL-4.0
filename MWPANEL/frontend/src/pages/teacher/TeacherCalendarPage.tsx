@@ -1,11 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Card,
   Row,
   Col,
   Button,
   Space,
-  Table,
   Typography,
   Tag,
   Select,
@@ -15,7 +13,6 @@ import {
   Avatar,
   Badge,
   Tabs,
-  Statistic,
   Alert,
   Modal,
   Form,
@@ -26,19 +23,18 @@ import {
   CalendarOutlined,
   PlusOutlined,
   BookOutlined,
-  TeamOutlined,
   ClockCircleOutlined,
   CheckCircleOutlined,
   ExclamationCircleOutlined,
-  BellOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import CalendarPage from '../shared/CalendarPage';
 import { useResponsive } from '../../hooks/useResponsive';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
+import { Page, PageHeader, StatCard, DataTable, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TabPane } = Tabs;
 
@@ -72,6 +68,11 @@ interface ClassEvent {
   description?: string;
 }
 
+interface TeacherClassGroupOption {
+  id: string;
+  name: string;
+}
+
 const TeacherCalendarPage: React.FC = () => {
   const navigate = useNavigate();
   const { isMobile, isTablet } = useResponsive();
@@ -93,11 +94,23 @@ const TeacherCalendarPage: React.FC = () => {
   const [taskDeadlines, setTaskDeadlines] = useState<TaskDeadline[]>([]);
   const [classEvents, setClassEvents] = useState<ClassEvent[]>([]);
   const [quickEventModalVisible, setQuickEventModalVisible] = useState(false);
+  const [teacherClassGroups, setTeacherClassGroups] = useState<TeacherClassGroupOption[]>([]);
   const [form] = Form.useForm();
 
   useEffect(() => {
     fetchTeacherData();
+    fetchTeacherClassGroups();
   }, []);
+
+  const fetchTeacherClassGroups = async () => {
+    try {
+      const response = await apiClient.get('/class-groups/my-classes');
+      setTeacherClassGroups(response.data || []);
+    } catch (error) {
+      console.warn('Error loading teacher class groups:', error);
+      setTeacherClassGroups([]);
+    }
+  };
 
   const fetchTeacherData = async () => {
     try {
@@ -144,12 +157,14 @@ const TeacherCalendarPage: React.FC = () => {
 
   const handleQuickEvent = async (values: any) => {
     try {
+      const { classGroupId, date, ...rest } = values;
       await apiClient.post('/calendar', {
-        ...values,
-        startDate: values.date.toISOString(),
-        endDate: values.date.add(1, 'hour').toISOString(),
+        ...rest,
+        startDate: date.toISOString(),
+        endDate: date.add(1, 'hour').toISOString(),
         type: 'activity',
         visibility: 'class_specific',
+        ...(classGroupId ? { classGroupIds: [classGroupId] } : {}),
       });
       
       message.success('Evento rápido creado exitosamente');
@@ -231,82 +246,63 @@ const TeacherCalendarPage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: isMobile ? '12px' : '24px' }}>
-      {/* Header */}
-      <div className={isMobile ? 'mb-3' : 'mb-6'}>
-        <Row justify="space-between" align="middle" gutter={[8, 8]}>
-          <Col xs={24} sm={18}>
-            <Title level={isMobile ? 4 : 2} className="!mb-1">
-              <CalendarOutlined className="mr-2" />
-              {isMobile ? 'Calendario' : 'Mi Calendario de Clases'}
-            </Title>
-            <Text type="secondary" style={{ fontSize: isMobile ? '12px' : '14px' }}>
-              {isMobile ? 'Horario y eventos' : 'Gestiona tu horario, eventos y fechas importantes'}
-            </Text>
-          </Col>
-          <Col xs={24} sm={6} className={isMobile ? 'mt-2' : ''}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => setQuickEventModalVisible(true)}
-              size={isMobile ? 'middle' : 'large'}
-              block={isMobile}
-            >
-              {isMobile ? 'Evento' : 'Evento Rápido'}
-            </Button>
-          </Col>
-        </Row>
-      </div>
+    <Page>
+      <PageHeader
+        icon={<CalendarOutlined />}
+        title={isMobile ? 'Calendario' : 'Mi Calendario de Clases'}
+        subtitle={isMobile ? 'Horario y eventos' : 'Gestiona tu horario, eventos y fechas importantes'}
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setQuickEventModalVisible(true)}
+            size={isMobile ? 'middle' : 'large'}
+            block={isMobile}
+          >
+            {isMobile ? 'Evento' : 'Evento Rápido'}
+          </Button>
+        }
+      />
 
       {/* Quick Stats */}
       <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]} className={isMobile ? 'mb-3' : 'mb-6'}>
         <Col xs={8} sm={8}>
-          <Card size={isMobile ? 'small' : 'default'} bodyStyle={{ padding: isMobile ? '8px' : '24px' }}>
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '10px' : '14px' }}>{isMobile ? 'Hoy' : 'Clases Hoy'}</span>}
-              value={teacherSchedule.filter(s => s.dayOfWeek === dayjs().format('dddd')).length}
-              prefix={<BookOutlined />}
-              valueStyle={{ color: '#1890ff', fontSize: isMobile ? '18px' : '24px' }}
-            />
-          </Card>
+          <StatCard
+            title={isMobile ? 'Hoy' : 'Clases Hoy'}
+            value={teacherSchedule.filter(s => s.dayOfWeek === dayjs().format('dddd')).length}
+            icon={<BookOutlined />}
+            tone="blue"
+          />
         </Col>
         <Col xs={8} sm={8}>
-          <Card size={isMobile ? 'small' : 'default'} bodyStyle={{ padding: isMobile ? '8px' : '24px' }}>
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '10px' : '14px' }}>{isMobile ? 'Vencer' : 'Tareas por Vencer'}</span>}
-              value={taskDeadlines.filter(d => d.status === 'upcoming').length}
-              prefix={<ClockCircleOutlined />}
-              valueStyle={{ color: '#faad14', fontSize: isMobile ? '18px' : '24px' }}
-            />
-          </Card>
+          <StatCard
+            title={isMobile ? 'Vencer' : 'Tareas por Vencer'}
+            value={taskDeadlines.filter(d => d.status === 'upcoming').length}
+            icon={<ClockCircleOutlined />}
+            tone="amber"
+          />
         </Col>
         <Col xs={8} sm={8}>
-          <Card size={isMobile ? 'small' : 'default'} bodyStyle={{ padding: isMobile ? '8px' : '24px' }}>
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '10px' : '14px' }}>{isMobile ? 'Semana' : 'Eventos Esta Semana'}</span>}
-              value={classEvents.filter(e => dayjs(e.date).isSame(dayjs(), 'week')).length}
-              prefix={<CalendarOutlined />}
-              valueStyle={{ color: '#52c41a', fontSize: isMobile ? '18px' : '24px' }}
-            />
-          </Card>
+          <StatCard
+            title={isMobile ? 'Semana' : 'Eventos Esta Semana'}
+            value={classEvents.filter(e => dayjs(e.date).isSame(dayjs(), 'week')).length}
+            icon={<CalendarOutlined />}
+            tone="green"
+          />
         </Col>
       </Row>
 
       {/* Main Calendar - Full Width */}
       <Row gutter={[isMobile ? 8 : 24, isMobile ? 8 : 24]}>
         <Col span={24}>
-          <Card
-            title={
-              <span style={{ fontSize: isMobile ? '14px' : '16px' }}>
-                <CalendarOutlined className="mr-2" />
-                {isMobile ? 'Calendario' : 'Calendario de Eventos'}
-              </span>
-            }
+          <SectionCard
+            icon={<CalendarOutlined />}
+            title={isMobile ? 'Calendario' : 'Calendario de Eventos'}
             size={isMobile ? 'small' : 'default'}
             bodyStyle={{ padding: isMobile ? '8px' : '24px' }}
           >
             <CalendarPage />
-          </Card>
+          </SectionCard>
         </Col>
       </Row>
 
@@ -314,12 +310,8 @@ const TeacherCalendarPage: React.FC = () => {
       <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]} className={isMobile ? 'mt-3' : 'mt-6'}>
         {/* Today's Schedule */}
         <Col xs={24} sm={12} lg={6}>
-          <Card
-            title={
-              <span style={{ fontSize: isMobile ? '13px' : '14px' }}>
-                {isMobile ? 'Hoy' : 'Horario de Hoy'}
-              </span>
-            }
+          <SectionCard
+            title={isMobile ? 'Hoy' : 'Horario de Hoy'}
             size="small"
             extra={<Badge count={teacherSchedule.filter(s => s.dayOfWeek === dayjs().format('dddd')).length} />}
             bodyStyle={{ padding: isMobile ? '8px' : '12px' }}
@@ -342,17 +334,13 @@ const TeacherCalendarPage: React.FC = () => {
               )}
               locale={{ emptyText: <span style={{ fontSize: isMobile ? '11px' : '12px' }}>Sin clases hoy</span> }}
             />
-          </Card>
+          </SectionCard>
         </Col>
 
         {/* Task Deadlines */}
         <Col xs={24} sm={12} lg={6}>
-          <Card
-            title={
-              <span style={{ fontSize: isMobile ? '13px' : '14px' }}>
-                {isMobile ? 'Vencimientos' : 'Fechas Límite de Tareas'}
-              </span>
-            }
+          <SectionCard
+            title={isMobile ? 'Vencimientos' : 'Fechas Límite de Tareas'}
             size="small"
             bodyStyle={{ padding: isMobile ? '8px' : '12px' }}
           >
@@ -389,17 +377,13 @@ const TeacherCalendarPage: React.FC = () => {
               }}
               locale={{ emptyText: <span style={{ fontSize: isMobile ? '11px' : '12px' }}>Sin vencimientos</span> }}
             />
-          </Card>
+          </SectionCard>
         </Col>
 
         {/* Upcoming Class Events */}
         <Col xs={24} sm={12} lg={6}>
-          <Card
-            title={
-              <span style={{ fontSize: isMobile ? '13px' : '14px' }}>
-                {isMobile ? 'Eventos' : 'Próximos Eventos de Clase'}
-              </span>
-            }
+          <SectionCard
+            title={isMobile ? 'Eventos' : 'Próximos Eventos de Clase'}
             size="small"
             bodyStyle={{ padding: isMobile ? '8px' : '12px' }}
           >
@@ -433,17 +417,13 @@ const TeacherCalendarPage: React.FC = () => {
               )}
               locale={{ emptyText: <span style={{ fontSize: isMobile ? '11px' : '12px' }}>Sin eventos</span> }}
             />
-          </Card>
+          </SectionCard>
         </Col>
 
         {/* Quick Actions */}
         <Col xs={24} sm={12} lg={6}>
-          <Card
-            title={
-              <span style={{ fontSize: isMobile ? '13px' : '14px' }}>
-                {isMobile ? 'Acciones' : 'Acciones Rápidas'}
-              </span>
-            }
+          <SectionCard
+            title={isMobile ? 'Acciones' : 'Acciones Rápidas'}
             size="small"
             bodyStyle={{ padding: isMobile ? '8px' : '12px' }}
           >
@@ -466,22 +446,6 @@ const TeacherCalendarPage: React.FC = () => {
                 >
                   Tarea
                 </Button>
-                <Button
-                  size="small"
-                  icon={<TeamOutlined />}
-                  onClick={() => safeNavigate('/teacher/evaluations')}
-                  className="text-xs"
-                >
-                  Evaluar
-                </Button>
-                <Button
-                  size="small"
-                  icon={<BellOutlined />}
-                  onClick={() => message.info('Próximamente')}
-                  className="text-xs"
-                >
-                  Recordar
-                </Button>
               </div>
             ) : (
               /* Vista desktop: lista vertical */
@@ -502,41 +466,21 @@ const TeacherCalendarPage: React.FC = () => {
                 >
                   Nueva Tarea
                 </Button>
-                <Button
-                  block
-                  size="small"
-                  icon={<TeamOutlined />}
-                  onClick={() => safeNavigate('/teacher/evaluations')}
-                >
-                  Evaluación
-                </Button>
-                <Button
-                  block
-                  size="small"
-                  icon={<BellOutlined />}
-                  onClick={() => message.info('Función próximamente disponible')}
-                >
-                  Recordatorio
-                </Button>
               </Space>
             )}
-          </Card>
+          </SectionCard>
         </Col>
       </Row>
 
       {/* Weekly Schedule Tab */}
-      <Card
-        title={
-          <span style={{ fontSize: isMobile ? '14px' : '16px' }}>
-            <CalendarOutlined className="mr-2" />
-            {isMobile ? 'Semanal' : 'Horario Semanal'}
-          </span>
-        }
+      <SectionCard
+        icon={<CalendarOutlined />}
+        title={isMobile ? 'Semanal' : 'Horario Semanal'}
         className={isMobile ? 'mt-3' : 'mt-6'}
         size={isMobile ? 'small' : 'default'}
         bodyStyle={{ padding: isMobile ? '8px' : '24px' }}
       >
-        <Table
+        <DataTable
           dataSource={teacherSchedule}
           columns={scheduleColumns}
           rowKey="id"
@@ -544,7 +488,7 @@ const TeacherCalendarPage: React.FC = () => {
           size="small"
           scroll={isMobile ? undefined : { x: 600 }}
         />
-      </Card>
+      </SectionCard>
 
       {/* Quick Event - Drawer for mobile, Modal for desktop */}
       {isMobile ? (
@@ -613,9 +557,12 @@ const TeacherCalendarPage: React.FC = () => {
               name="classGroupId"
               label={<span className="text-sm">Grupo</span>}
             >
-              <Select placeholder="Opcional">
-                <Option value="grupo1">1º ESO A</Option>
-                <Option value="grupo2">2º ESO B</Option>
+              <Select placeholder="Opcional" allowClear>
+                {teacherClassGroups.map(group => (
+                  <Option key={group.id} value={group.id}>
+                    {group.name}
+                  </Option>
+                ))}
               </Select>
             </Form.Item>
           </Form>
@@ -668,9 +615,12 @@ const TeacherCalendarPage: React.FC = () => {
               name="classGroupId"
               label="Grupo (opcional)"
             >
-              <Select placeholder="Selecciona un grupo">
-                <Option value="grupo1">1º ESO A</Option>
-                <Option value="grupo2">2º ESO B</Option>
+              <Select placeholder="Selecciona un grupo" allowClear>
+                {teacherClassGroups.map(group => (
+                  <Option key={group.id} value={group.id}>
+                    {group.name}
+                  </Option>
+                ))}
               </Select>
             </Form.Item>
 
@@ -690,7 +640,7 @@ const TeacherCalendarPage: React.FC = () => {
           </Form>
         </Modal>
       )}
-    </div>
+    </Page>
   );
 };
 

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import DOMPurify from 'dompurify';
 import {
   Modal,
   Button,
@@ -61,7 +62,7 @@ const LessonsResourceViewer: React.FC<LessonsResourcePreviewProps> = ({
       'FILE': '#1890ff',
       'YOUTUBE_LINK': '#ff4d4f',
       'WEB_LINK': '#52c41a',
-      'INTERNAL_DOC': '#722ed1',
+      'INTERNAL_DOC': '#6D9F83',
       'PRESENTATION': '#fa8c16',
       'TSX_ARTIFACT': '#13c2c2'
     };
@@ -282,7 +283,7 @@ const LessonsResourceViewer: React.FC<LessonsResourcePreviewProps> = ({
           <div className="space-y-4">
             <Card>
               <div
-                dangerouslySetInnerHTML={{ __html: resource.htmlContent || '' }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(resource.htmlContent || '') }}
                 className="prose max-w-none"
               />
             </Card>
@@ -533,7 +534,7 @@ const LessonsResourceViewer: React.FC<LessonsResourcePreviewProps> = ({
                         <Text strong>Dependencias: </Text>
                         <Space wrap>
                           {resource.dependencies.map((dep, index) => (
-                            <Tag key={index} color="purple">{dep}</Tag>
+                            <Tag key={index} color="green">{dep}</Tag>
                           ))}
                         </Space>
                       </div>

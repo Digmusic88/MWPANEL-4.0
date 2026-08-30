@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Etapa 1: Builder
-FROM node:18-alpine AS builder
+FROM node:22-alpine AS builder
 
 LABEL maintainer="MW Panel Team"
 LABEL version="2.0"
@@ -28,7 +28,7 @@ COPY tsconfig*.json ./
 COPY nest-cli.json ./
 
 # Instalar todas las dependencias (producción + desarrollo para build)
-RUN npm install && npm cache clean --force
+RUN npm ci && npm cache clean --force
 
 # Copiar código fuente
 COPY src/ ./src/
@@ -41,7 +41,7 @@ RUN npm prune --production && npm cache clean --force
 
 # =============================================================================
 # Etapa 2: Runtime
-FROM node:18-alpine AS runtime
+FROM node:22-alpine AS runtime
 
 # Instalar dependencias del sistema para runtime
 RUN apk add --no-cache \
@@ -55,7 +55,7 @@ RUN apk add --no-cache \
 
 # Crear usuario no-root
 RUN addgroup -g 1001 -S nodejs && \
-    adduser -S nestjs -u 1001
+    adduser -S nestjs -u 1001 -G nodejs
 
 # Crear directorios necesarios
 RUN mkdir -p /app/dist /app/uploads /app/logs /app/time-machine-backups/{hourly,daily,weekly,monthly,logs} /app/scripts && \
@@ -69,8 +69,8 @@ COPY --from=builder --chown=nestjs:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=nestjs:nodejs /app/dist ./dist
 COPY --from=builder --chown=nestjs:nodejs /app/package*.json ./
 
-# Copiar archivos adicionales necesarios
-COPY --chown=nestjs:nodejs ./uploads ./uploads/
+# Los uploads son datos persistentes y se montan como volumen en producción.
+# Nunca se incluyen dentro de una capa de la imagen.
 COPY --chown=nestjs:nodejs ./scripts/*.sh /app/scripts/
 COPY --chown=nestjs:nodejs ./logo-MWSchool.png /app/logo-MWSchool.png
 RUN chmod +x /app/scripts/*.sh

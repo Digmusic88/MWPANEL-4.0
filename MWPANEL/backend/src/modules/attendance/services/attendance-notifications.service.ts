@@ -17,6 +17,7 @@ import { EmailPriority } from '../../communications/entities/email-notification.
 import { AttendanceRequest, AttendanceRequestType, AttendanceRequestStatus } from '../entities/attendance-request.entity';
 import { User } from '../../users/entities/user.entity';
 import { Student } from '../../students/entities/student.entity';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 @Injectable()
 export class AttendanceNotificationsService {
@@ -215,7 +216,7 @@ export class AttendanceNotificationsService {
       reason: request.reason,
       expectedArrivalTime: request.expectedArrivalTime || null,
       expectedDepartureTime: request.expectedDepartureTime || null,
-      platformUrl: process.env.PLATFORM_URL || 'https://plataforma.mundoworld.school',
+      platformUrl: PUBLIC_PLATFORM_URL,
       schoolName: 'Mundo World School',
     };
   }
@@ -265,7 +266,7 @@ export class AttendanceNotificationsService {
       teacherRole: 'Profesor/a',
       reviewNote: request.reviewNote || null,
       isApproved: request.status === AttendanceRequestStatus.APPROVED,
-      platformUrl: process.env.PLATFORM_URL || 'https://plataforma.mundoworld.school',
+      platformUrl: PUBLIC_PLATFORM_URL,
       schoolName: 'Mundo World School',
     };
   }

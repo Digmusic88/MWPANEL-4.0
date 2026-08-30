@@ -8,6 +8,9 @@ test('mapea tablas conocidas a su topic', () => {
   assert.equal(topicForTable('schedule_slots'), 'schedule_slots');
   assert.equal(topicForTable('payments'), 'payments');
   assert.equal(topicForTable('charges'), 'payments'); // charges refresca la matriz de pagos
+  assert.equal(topicForTable('meeting_item_assignees'), 'meetings');
+  assert.equal(topicForTable('web_intake_submissions'), 'intake_notifications');
+  assert.equal(topicForTable('web_intake_submission_students'), 'intake_notifications');
 });
 
 test('devuelve null para tablas sin interes de UI', () => {

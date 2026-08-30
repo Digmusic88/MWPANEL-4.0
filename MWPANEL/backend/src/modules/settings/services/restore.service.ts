@@ -10,6 +10,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
+import { SettingsService } from '../settings.service';
 
 const execAsync = promisify(exec);
 
@@ -47,15 +48,22 @@ export class RestoreService {
   private readonly logger = new Logger(RestoreService.name);
   private readonly backupDir = '/opt/mw-panel/backups';
   private readonly tempDir = '/tmp/mw-panel-restore';
+  private readonly restoreTokens = new Map<string, { userId: string; expiresAt: number }>();
+  private readonly restoreSessions = new Map<string, {
+    status: 'starting' | 'active' | 'completed' | 'failed';
+    progress: number;
+    step: string;
+    message: string;
+    startedAt: Date;
+    finishedAt?: Date;
+  }>();
   
   private readonly restoreSteps: RestoreStep[] = [
     { name: 'validation', description: 'Validando archivo de backup', weight: 10 },
     { name: 'pre_backup', description: 'Creando backup de seguridad', weight: 20 },
-    { name: 'preparation', description: 'Preparando sistema para restauración', weight: 5 },
-    { name: 'stop_services', description: 'Deteniendo servicios', weight: 10 },
-    { name: 'restore_database', description: 'Restaurando base de datos', weight: 40 },
-    { name: 'start_services', description: 'Reiniciando servicios', weight: 10 },
-    { name: 'verification', description: 'Verificando integridad de datos', weight: 5 }
+    { name: 'preparation', description: 'Activando modo mantenimiento', weight: 10 },
+    { name: 'restore_database', description: 'Restaurando base de datos', weight: 50 },
+    { name: 'verification', description: 'Verificando integridad de datos', weight: 10 }
   ];
 
   constructor(
@@ -63,6 +71,7 @@ export class RestoreService {
     private readonly backupRepository: Repository<BackupRecord>,
     private readonly googleDriveService: GoogleDriveService,
     private readonly progressGateway: RestoreProgressGateway,
+    private readonly settingsService: SettingsService,
   ) {
     this.initializeTempDir();
   }
@@ -83,6 +92,10 @@ export class RestoreService {
 
     try {
       this.logger.log(`Starting restore process for session ${sessionId}`);
+      this.restoreSessions.set(sessionId, {
+        status: 'starting', progress: 0, step: 'starting',
+        message: 'Iniciando restauración', startedAt: new Date(),
+      });
       
       // Emit initial status
       this.progressGateway.emitStatus(sessionId, {
@@ -92,36 +105,37 @@ export class RestoreService {
       });
 
       // Step 1: Validation (10%)
-      currentProgress = await this.executeStep(
+      let stepResult = await this.executeStep(
         sessionId, 
         'validation', 
         currentProgress, 
         async () => {
           const backupFile = await this.validateAndPrepareBackup(options);
           logs.push(`Backup file validated: ${backupFile}`);
-          return { backupFile };
+          return backupFile;
         }
       );
-
-      const { backupFile } = currentProgress as any;
+      currentProgress = stepResult.progress;
+      const backupFile = stepResult.result as string;
 
       // Step 2: Pre-backup creation (20%)
       let preBackupFile: string | undefined;
       if (options.createPreRestoreBackup !== false) {
-        currentProgress = await this.executeStep(
+        stepResult = await this.executeStep(
           sessionId,
           'pre_backup',
           currentProgress,
           async () => {
             preBackupFile = await this.createPreRestoreBackup(sessionId);
             logs.push(`Pre-restore backup created: ${preBackupFile}`);
-            return { preBackupFile };
+            return preBackupFile;
           }
         );
+        currentProgress = stepResult.progress;
       }
 
       // Step 3: Preparation (5%)
-      currentProgress = await this.executeStep(
+      stepResult = await this.executeStep(
         sessionId,
         'preparation',
         currentProgress,
@@ -131,21 +145,11 @@ export class RestoreService {
           return {};
         }
       );
+      currentProgress = stepResult.progress;
 
-      // Step 4: Stop services (10%)
-      currentProgress = await this.executeStep(
-        sessionId,
-        'stop_services',
-        currentProgress,
-        async () => {
-          await this.stopServices(sessionId);
-          logs.push('Services stopped successfully');
-          return {};
-        }
-      );
-
-      // Step 5: Restore database (40%)
-      currentProgress = await this.executeStep(
+      // Restaurar manteniendo el backend vivo en modo mantenimiento. Detener el
+      // propio contenedor abortaba el proceso a mitad de ejecución.
+      stepResult = await this.executeStep(
         sessionId,
         'restore_database',
         currentProgress,
@@ -155,21 +159,9 @@ export class RestoreService {
           return {};
         }
       );
+      currentProgress = stepResult.progress;
 
-      // Step 6: Start services (10%)
-      currentProgress = await this.executeStep(
-        sessionId,
-        'start_services',
-        currentProgress,
-        async () => {
-          await this.startServices(sessionId);
-          logs.push('Services restarted successfully');
-          return {};
-        }
-      );
-
-      // Step 7: Verification (5%)
-      currentProgress = await this.executeStep(
+      stepResult = await this.executeStep(
         sessionId,
         'verification',
         currentProgress,
@@ -181,6 +173,8 @@ export class RestoreService {
           return {};
         }
       );
+      currentProgress = stepResult.progress;
+      await this.settingsService.setBoolean('system_maintenanceMode', false);
 
       // Complete
       const duration = Date.now() - startTime;
@@ -195,6 +189,10 @@ export class RestoreService {
       };
 
       this.progressGateway.emitCompletion(sessionId, result);
+      this.restoreSessions.set(sessionId, {
+        ...this.restoreSessions.get(sessionId)!, status: 'completed', progress: 100,
+        step: 'completed', message: result.message, finishedAt: new Date(),
+      });
       this.logger.log(`Restore completed successfully for session ${sessionId} in ${duration}ms`);
 
       // Record restore operation
@@ -220,13 +218,20 @@ export class RestoreService {
       });
 
       this.logger.error(`Restore failed for session ${sessionId}:`, error);
+      this.restoreSessions.set(sessionId, {
+        ...(this.restoreSessions.get(sessionId) || {
+          progress: currentProgress, step: 'failed', startedAt: new Date(),
+        }),
+        status: 'failed', message: error.message, finishedAt: new Date(),
+      });
 
-      // Try to restart services if they were stopped
       try {
-        await this.startServices(sessionId);
+        await this.settingsService.setBoolean('system_maintenanceMode', false);
       } catch (restartError) {
-        this.logger.error('Failed to restart services after restore error:', restartError);
+        this.logger.error('Failed to disable maintenance mode after restore error:', restartError);
       }
+
+      await this.recordRestoreOperation(options, result);
 
       return result;
     }
@@ -237,7 +242,7 @@ export class RestoreService {
     stepName: string,
     currentProgress: number,
     stepFunction: () => Promise<any>
-  ): Promise<any> {
+  ): Promise<{ progress: number; result: any }> {
     const step = this.restoreSteps.find(s => s.name === stepName);
     if (!step) throw new Error(`Unknown step: ${stepName}`);
 
@@ -250,6 +255,10 @@ export class RestoreService {
       step: stepName,
       totalSteps: this.restoreSteps.length,
       currentStep: stepIndex + 1
+    });
+    this.restoreSessions.set(sessionId, {
+      ...(this.restoreSessions.get(sessionId) || { startedAt: new Date() }),
+      status: 'active', progress: currentProgress, step: stepName, message: step.description,
     });
 
     const result = await stepFunction();
@@ -264,7 +273,7 @@ export class RestoreService {
       currentStep: stepIndex + 1
     });
 
-    return result || newProgress;
+    return { progress: newProgress, result };
   }
 
   private async validateAndPrepareBackup(options: RestoreOptions): Promise<string> {
@@ -285,18 +294,22 @@ export class RestoreService {
       backupFile = record.localPath;
       await fs.access(backupFile);
     } else if (options.driveFileId) {
-      // Download from Google Drive - NOT IMPLEMENTED YET
-      // TODO: Implement download method in GoogleDriveService if needed for restore functionality
-      throw new Error('Google Drive download functionality not yet implemented');
-      // const tempFile = path.join(this.tempDir, `restore_${uuidv4()}.sql.gz`);
-      // const success = await this.googleDriveService.downloadBackup(options.driveFileId, tempFile);
-      // if (!success) {
-      //   throw new Error('Failed to download backup from Google Drive');
-      // }
-      // backupFile = tempFile;
+      const tempFile = path.join(this.tempDir, `restore_${uuidv4()}.sql.gz`);
+      const success = await this.googleDriveService.downloadBackup(options.driveFileId, tempFile);
+      if (!success) {
+        throw new Error('No se pudo descargar la copia de seguridad desde Google Drive');
+      }
+      backupFile = tempFile;
     } else {
       throw new Error('No backup source specified');
     }
+
+    const resolvedBackup = path.resolve(backupFile);
+    const allowedRoots = [path.resolve(this.backupDir), path.resolve(this.tempDir)];
+    if (!allowedRoots.some((root) => resolvedBackup === root || resolvedBackup.startsWith(`${root}${path.sep}`))) {
+      throw new Error('La copia debe estar dentro de los directorios autorizados de backup');
+    }
+    backupFile = resolvedBackup;
 
     // Validate file
     const stats = await fs.stat(backupFile);
@@ -318,7 +331,7 @@ export class RestoreService {
     const backupFileName = `pre-restore-${timestamp}.sql.gz`;
     const backupPath = path.join(this.backupDir, backupFileName);
 
-    const command = `docker exec mw-panel-db pg_dump -U mwpanel -d mwpanel --verbose | gzip > "${backupPath}"`;
+    const command = `docker exec mw-panel-db-prod pg_dump -U mwpanel -d mwpanel --no-owner --no-privileges | gzip > "${backupPath}"`;
     
     await execAsync(command);
     
@@ -332,68 +345,38 @@ export class RestoreService {
   }
 
   private async prepareForRestore(sessionId: string): Promise<void> {
-    // Enable maintenance mode
-    // Note: This would require implementing maintenance mode in the system
+    await this.settingsService.setBoolean('system_maintenanceMode', true);
     this.logger.log(`Preparing system for restore - session ${sessionId}`);
-  }
-
-  private async stopServices(sessionId: string): Promise<void> {
-    // Stop only the backend service to prevent new connections
-    const command = 'docker-compose stop backend';
-    await execAsync(command, { cwd: '/opt/mw-panel' });
   }
 
   private async restoreDatabase(backupFile: string, sessionId: string, targetDb?: string): Promise<void> {
     const dbName = targetDb || 'mwpanel';
-    
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(dbName)) {
+      throw new Error('Nombre de base de datos no válido');
+    }
+
+    // El dump es SQL plano. Se restaura en una transacción sobre un esquema
+    // limpio para evitar duplicados y no dejar una restauración parcial.
+    const resetSchemasSql = 'DO $restore$ DECLARE schema_name text; BEGIN FOR schema_name IN SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE $q$pg_%$q$ AND nspname <> $q$information_schema$q$ LOOP EXECUTE format($q$DROP SCHEMA %I CASCADE$q$, schema_name); END LOOP; END $restore$; CREATE SCHEMA public;';
     let command: string;
-    
     if (backupFile.endsWith('.gz')) {
-      command = `gunzip -c "${backupFile}" | docker exec -i mw-panel-db psql -U mwpanel -d ${dbName}`;
+      command = `{ printf '%s\n' '${resetSchemasSql}'; gunzip -c "${backupFile}"; } | docker exec -i mw-panel-db-prod psql -v ON_ERROR_STOP=1 --single-transaction -U mwpanel -d ${dbName}`;
     } else {
-      command = `docker exec -i mw-panel-db psql -U mwpanel -d ${dbName} < "${backupFile}"`;
+      command = `{ printf '%s\n' '${resetSchemasSql}'; sed -n '1,$p' "${backupFile}"; } | docker exec -i mw-panel-db-prod psql -v ON_ERROR_STOP=1 --single-transaction -U mwpanel -d ${dbName}`;
     }
 
     await execAsync(command);
-  }
-
-  private async startServices(sessionId: string): Promise<void> {
-    // Restart all services
-    const command = 'docker-compose up -d';
-    await execAsync(command, { cwd: '/opt/mw-panel' });
-    
-    // Wait for services to be ready
-    await this.waitForServices();
-  }
-
-  private async waitForServices(): Promise<void> {
-    // Wait for database to be ready
-    let attempts = 0;
-    const maxAttempts = 30;
-    
-    while (attempts < maxAttempts) {
-      try {
-        await execAsync('docker exec mw-panel-db pg_isready -U mwpanel');
-        break;
-      } catch {
-        attempts++;
-        await new Promise(resolve => setTimeout(resolve, 2000));
-      }
-    }
-    
-    if (attempts >= maxAttempts) {
-      throw new Error('Database failed to start after restore');
-    }
   }
 
   private async verifyRestoration(sessionId: string): Promise<void> {
     // Basic verification - check if database is accessible and has data
     try {
       const result = await execAsync(
-        'docker exec mw-panel-db psql -U mwpanel -d mwpanel -c "SELECT COUNT(*) FROM users;"'
+        'docker exec mw-panel-db-prod psql -v ON_ERROR_STOP=1 -U mwpanel -d mwpanel -tAc "SELECT COUNT(*) FROM users;"'
       );
       
-      if (!result.stdout || result.stdout.trim() === '0') {
+      const userCount = Number(result.stdout.trim());
+      if (!Number.isFinite(userCount) || userCount < 1) {
         throw new Error('Database verification failed - no users found');
       }
     } catch (error) {
@@ -440,12 +423,21 @@ export class RestoreService {
 
   async generateRestoreToken(userId: string): Promise<string> {
     const token = crypto.randomBytes(32).toString('hex');
-    // Store token with expiration (implement caching service if needed)
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    this.restoreTokens.set(tokenHash, { userId, expiresAt: Date.now() + 5 * 60 * 1000 });
     return token;
   }
 
   async validateRestoreToken(token: string, userId: string): Promise<boolean> {
-    // Validate token (implement caching service if needed)
-    return token && token.length === 64; // Basic validation
+    if (!token || token.length !== 64) return false;
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const stored = this.restoreTokens.get(tokenHash);
+    if (!stored) return false;
+    this.restoreTokens.delete(tokenHash);
+    return stored.userId === userId && stored.expiresAt >= Date.now();
+  }
+
+  getRestoreStatus(sessionId: string) {
+    return this.restoreSessions.get(sessionId) || null;
   }
 }

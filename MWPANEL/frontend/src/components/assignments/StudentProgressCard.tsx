@@ -94,7 +94,7 @@ const priorityConfig = {
   'LOW': { color: '#52c41a', text: 'Baja' },
   'MEDIUM': { color: '#faad14', text: 'Media' },
   'HIGH': { color: '#ff4d4f', text: 'Alta' },
-  'URGENT': { color: '#722ed1', text: 'Urgente' }
+  'URGENT': { color: '#6D9F83', text: 'Urgente' }
 };
 
 export const StudentProgressCard: React.FC<StudentProgressCardProps> = ({
@@ -353,7 +353,7 @@ export const StudentProgressCard: React.FC<StudentProgressCardProps> = ({
           <Col xs={12} sm={6}>
             <Statistic
               title="Puntuación"
-              value={progress.score || '-'}
+              value={progress.score ?? '-'}
               prefix={<TrophyOutlined />}
               valueStyle={{ fontSize: '16px' }}
             />

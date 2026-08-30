@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Card,
   Form,
   Input,
   Button,
@@ -17,6 +16,7 @@ import {
   InfoCircleOutlined,
 } from '@ant-design/icons';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, SectionCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 
@@ -97,13 +97,12 @@ const SettingsPage: React.FC = () => {
   };
 
   return (
-    <div className="settings-page">
-      <div style={{ maxWidth: 600, margin: '0 auto' }}>
-        <Card>
+    <Page>
+      <PageHeader title="Configuración de Cuenta" icon={<LockOutlined />} />
+      <div style={{ maxWidth: 600, margin: '0 auto', width: '100%' }}>
+        <SectionCard>
           <Space direction="vertical" size="large" style={{ width: '100%' }}>
             <div style={{ textAlign: 'center' }}>
-              <LockOutlined style={{ fontSize: '48px', color: '#1890ff', marginBottom: 16 }} />
-              <Title level={3}>Configuración de Cuenta</Title>
               <Text type="secondary">
                 Gestiona la configuración de tu cuenta y seguridad
               </Text>
@@ -204,9 +203,9 @@ const SettingsPage: React.FC = () => {
               </Form>
             </div>
           </Space>
-        </Card>
+        </SectionCard>
       </div>
-    </div>
+    </Page>
   );
 };
 

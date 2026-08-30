@@ -13,28 +13,27 @@ describe('GradeConfiguration.createDefaultConfiguration', () => {
       {} as any,
     );
 
-  it('incluye EXAMS 40 / TASKS 30 / ACTIVITIES 30', () => {
+  it('incluye CUADERNO al 100%', () => {
     const wc = make().weightConfiguration!;
-    expect(wc[GradeComponent.EXAMS]).toMatchObject({
-      weight: 40,
+    expect(wc[GradeComponent.CUADERNO]).toMatchObject({
+      weight: 100,
       enabled: true,
-      scale: GradingScale.NUMERIC_0_100,
-    });
-    expect(wc[GradeComponent.TASKS]).toMatchObject({
-      weight: 30,
-      enabled: true,
-      scale: GradingScale.NUMERIC_0_100,
-    });
-    expect(wc[GradeComponent.ACTIVITIES]).toMatchObject({
-      weight: 30,
-      enabled: true,
+      minimumItems: 1,
       scale: GradingScale.NUMERIC_0_100,
     });
   });
 
-  it('NO incluye EVALUATIONS en el default', () => {
+  it('NO incluye EXAMS/TASKS/ACTIVITIES/EVALUATIONS (sustituidos por CUADERNO)', () => {
     const wc = make().weightConfiguration!;
+    expect(wc[GradeComponent.EXAMS]).toBeUndefined();
+    expect(wc[GradeComponent.TASKS]).toBeUndefined();
+    expect(wc[GradeComponent.ACTIVITIES]).toBeUndefined();
     expect(wc[GradeComponent.EVALUATIONS]).toBeUndefined();
+  });
+
+  it('NO incluye CRITERIA por defecto (se activa manualmente vía el modal)', () => {
+    const wc = make().weightConfiguration!;
+    expect(wc[GradeComponent.CRITERIA]).toBeUndefined();
   });
 
   it('los componentes habilitados suman 100', () => {
@@ -43,11 +42,6 @@ describe('GradeConfiguration.createDefaultConfiguration', () => {
       .filter((c: any) => c.enabled)
       .reduce((sum: number, c: any) => sum + c.weight, 0);
     expect(total).toBe(100);
-  });
-
-  it('EXAMS tiene minimumItems 1', () => {
-    const wc = make().weightConfiguration!;
-    expect(wc[GradeComponent.EXAMS]!.minimumItems).toBe(1);
   });
 
   it('mantiene escala 0-100 y umbral de aprobado', () => {

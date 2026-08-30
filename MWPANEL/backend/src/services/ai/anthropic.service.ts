@@ -51,9 +51,10 @@ export class AnthropicService {
 
   constructor(private readonly configService: ConfigService) {
     const apiKey = this.configService.get<string>('ANTHROPIC_API_KEY');
+    const model = this.configService.get<string>('AI_MODEL');
 
-    if (!apiKey || apiKey === 'your-anthropic-api-key-here') {
-      this.logger.warn('Anthropic API key not configured. AI features will be disabled.');
+    if (!apiKey || apiKey === 'your-anthropic-api-key-here' || !model) {
+      this.logger.warn('Anthropic API key/model not configured. AI features will be disabled.');
       return;
     }
 
@@ -61,7 +62,7 @@ export class AnthropicService {
       apiKey: apiKey,
     });
 
-    this.model = this.configService.get<string>('AI_MODEL', 'claude-opus-4-7');
+    this.model = model;
     this.maxTokens = this.configService.get<number>('AI_MAX_TOKENS', 4000);
 
     this.logger.log(`Anthropic service initialized with model: ${this.model}`);

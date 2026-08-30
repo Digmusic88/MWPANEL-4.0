@@ -15,7 +15,7 @@ export const useUnreadNotifications = (user) => {
         apiEndpoint = '/teacher-notifications';
         break;
       case UserRole.STUDENT:
-        apiEndpoint = '/students/notifications';
+        apiEndpoint = '/communications/notifications/unread-count';
         break;
       case UserRole.FAMILY:
         apiEndpoint = '/families/alerts';
@@ -29,7 +29,9 @@ export const useUnreadNotifications = (user) => {
         const response = await apiClient.get(apiEndpoint);
         const data = response.data;
         let unread = 0;
-        if (user.role === UserRole.TEACHER || user.role === UserRole.STUDENT) {
+        if (user.role === UserRole.STUDENT) {
+          unread = typeof data.count === 'number' ? data.count : 0;
+        } else if (user.role === UserRole.TEACHER) {
           unread = data.unviewedNotifications || 0;
         } else {
           unread = data.unviewedAlerts || 0;

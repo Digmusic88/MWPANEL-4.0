@@ -2,8 +2,8 @@ import { mapFieldsToInscription } from './inscription-field-map';
 
 const base = (): Record<string,string> => ({
   'NOMBRERow1': 'TestNombre',
-  'PRIMER APELLIDORow1': 'ApellidoUno',
-  'SEGUNDO APELLIDORow1': 'ApellidoDos',
+  'PRIMER APELLIDORow1': 'ApellidoUno ApellidoDos',
+  'SEGUNDO APELLIDORow1': '12345678z',
   'DÍALUGAR Y FECHA DE NACIMIENTO': '5',
   'MESLUGAR Y FECHA DE NACIMIENTO': '3',
   'AÑOLUGAR Y FECHA DE NACIMIENTO': '2018',
@@ -19,6 +19,7 @@ describe('mapFieldsToInscription', () => {
     const r = mapFieldsToInscription(base(), 'Opción1');
     expect(r.student.firstName).toBe('TestNombre');
     expect(r.student.lastName).toBe('ApellidoUno ApellidoDos');
+    expect(r.student.documentNumber).toBe('12345678Z');
     expect(r.student.birthDate).toBe('2018-03-05');
     expect(r.student.address).toBe('Calle Falsa 10');
     expect(r.student.medicalText).toContain('Ninguna');

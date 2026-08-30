@@ -4,6 +4,7 @@ import {
   Get,
   Body,
   Query,
+  Param,
   UseGuards,
   HttpException,
   HttpStatus,
@@ -33,7 +34,6 @@ interface RestoreInitiationResponse {
   success: boolean;
   sessionId: string;
   message: string;
-  estimatedDuration?: number;
 }
 
 @ApiTags('Restore')
@@ -124,13 +124,12 @@ export class RestoreController {
       };
 
       // Start restore process asynchronously
-      this.executeRestoreAsync(restoreOptions);
+      void this.restoreService.executeRestore(restoreOptions);
 
       return {
         success: true,
         sessionId,
-        message: 'Proceso de restauración iniciado',
-        estimatedDuration: this.estimateRestoreDuration(restoreOptions)
+        message: 'Proceso de restauración iniciado'
       };
 
     } catch (error) {
@@ -245,42 +244,12 @@ export class RestoreController {
   @Get('status/:sessionId')
   @ApiOperation({ summary: 'Obtener estado de restauración por sesión' })
   @ApiResponse({ status: 200, description: 'Estado obtenido exitosamente' })
-  async getRestoreStatus(@Query('sessionId') sessionId: string) {
-    try {
-      // This would typically check active sessions
-      // For now, return basic info
-      return {
-        sessionId,
-        status: 'active', // This should be retrieved from actual session store
-        message: 'Restauración en progreso'
-      };
-    } catch (error) {
-      throw new HttpException(
-        'Error al obtener estado de restauración',
-        HttpStatus.INTERNAL_SERVER_ERROR
-      );
+  async getRestoreStatus(@Param('sessionId') sessionId: string) {
+    const status = this.restoreService.getRestoreStatus(sessionId);
+    if (!status) {
+      throw new HttpException('Sesión de restauración no encontrada', HttpStatus.NOT_FOUND);
     }
-  }
-
-  @Post('cancel/:sessionId')
-  @ApiOperation({ summary: 'Cancelar restauración en progreso' })
-  @ApiResponse({ status: 200, description: 'Restauración cancelada exitosamente' })
-  async cancelRestore(@Query('sessionId') sessionId: string) {
-    try {
-      // Implementation would depend on how restore process is managed
-      // This is a placeholder for the cancellation logic
-      
-      return {
-        success: true,
-        sessionId,
-        message: 'Solicitud de cancelación enviada'
-      };
-    } catch (error) {
-      throw new HttpException(
-        'Error al cancelar restauración',
-        HttpStatus.INTERNAL_SERVER_ERROR
-      );
-    }
+    return { sessionId, ...status };
   }
 
   @Get('estimates')
@@ -310,34 +279,4 @@ export class RestoreController {
     }
   }
 
-  // Private helper methods
-
-  private async executeRestoreAsync(options: RestoreOptions): Promise<void> {
-    try {
-      await this.restoreService.executeRestore(options);
-    } catch (error) {
-      // Error handling is done within the restore service
-      // This just ensures the async operation doesn't crash the main thread
-      console.error('Async restore execution failed:', error);
-    }
-  }
-
-  private estimateRestoreDuration(options: RestoreOptions): number {
-    // Basic estimation logic - in a real implementation, this would be more sophisticated
-    let baseTime = 120; // 2 minutes base
-    
-    if (options.createPreRestoreBackup) {
-      baseTime += 30; // Additional 30 seconds for pre-backup
-    }
-    
-    if (!options.skipDataValidation) {
-      baseTime += 20; // Additional 20 seconds for validation
-    }
-    
-    if (options.driveFileId) {
-      baseTime += 30; // Additional 30 seconds for download
-    }
-    
-    return baseTime;
-  }
 }

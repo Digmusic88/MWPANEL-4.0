@@ -190,7 +190,7 @@ const PresentacionEditor: React.FC<PresentacionEditorProps> = ({
 
   const textColors = [
     '#000000', '#1890ff', '#52c41a', '#fa8c16', '#f5222d',
-    '#722ed1', '#13c2c2', '#eb2f96', '#fadb14', '#8c8c8c'
+    '#6D9F83', '#13c2c2', '#eb2f96', '#fadb14', '#8c8c8c'
   ];
 
   if (isPreviewMode) {

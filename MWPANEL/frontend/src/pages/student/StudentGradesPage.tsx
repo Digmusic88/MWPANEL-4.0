@@ -36,7 +36,9 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { formatNumber, formatPercentage } from '@utils/numberFormat';
 import AcademicYearSelector from '@components/common/AcademicYearSelector';
 import BetaSectionBanner from '@/components/common/BetaSectionBanner';
-import { lomloeConversion } from '@/utils/lomloe';
+import { lomloeConversion, lomloeNumericGrade } from '@/utils/lomloe';
+import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
+import type { StatTone } from '@/components/ui';
 import dayjs from 'dayjs';
 import 'dayjs/locale/es';
 
@@ -98,6 +100,13 @@ const StudentGradesPage: React.FC = () => {
     return '#ff4d4f';
   };
 
+  const getGradeTone = (grade: number): StatTone => {
+    if (grade >= 90) return 'green';
+    if (grade >= 70) return 'blue';
+    if (grade >= 50) return 'amber';
+    return 'red';
+  };
+
   const getGradeLabel = (grade: number): string =>
     lomloeConversion(grade, studentGrades?.student?.educationalLevel?.name);
 
@@ -151,6 +160,12 @@ const StudentGradesPage: React.FC = () => {
                 <Tag color={getGradeColor(subject.averageGrade)} style={{ fontSize: '14px', fontWeight: 'bold' }}>
                   {getGradeLabel(subject.averageGrade)}
                 </Tag>
+                <div style={{ marginTop: 6 }}>
+                  <Text strong>{Number(subject.averageGrade).toFixed(2)}/100</Text>
+                  <Text type="secondary">
+                    {' · '}LOMLOE {(subject.lomloeGrade ?? lomloeNumericGrade(subject.averageGrade) ?? 0).toFixed(2)}/10
+                  </Text>
+                </div>
               </div>
               <Row gutter={8} style={{ marginTop: 12 }}>
                 <Col span={12}>
@@ -233,10 +248,11 @@ const StudentGradesPage: React.FC = () => {
                   {isGraded ? (
                     <>
                       <Text style={{ fontSize: '18px', fontWeight: 'bold', color: getGradeColor((grade.grade / grade.maxGrade) * 100), display: 'block' }}>
-                        {Math.round((grade.grade / grade.maxGrade) * 100)}%
+                        {formatNumber(grade.grade)}/{formatNumber(grade.maxGrade)}
                       </Text>
                       <Text type="secondary" style={{ fontSize: '12px', display: 'block' }}>
-                        Nota
+                        Centro {(grade.centerGrade ?? percentage).toFixed(2)}/100
+                        {' · '}LOMLOE {(grade.lomloeGrade ?? lomloeNumericGrade(percentage) ?? 0).toFixed(2)}/10
                       </Text>
                     </>
                   ) : (
@@ -311,38 +327,29 @@ const StudentGradesPage: React.FC = () => {
     : recentGrades;
 
   return (
-    <div style={{ padding: isMobile ? '16px' : '24px' }}>
+    <Page>
       <BetaSectionBanner />
-      {/* Header */}
-      <Row justify="space-between" align="middle" style={{ marginBottom: 24 }}>
-        <Col>
-          <Title level={2}>
-            <TrophyOutlined style={{ marginRight: 8 }} />
-            Mis Calificaciones
-          </Title>
-          <Text type="secondary">
-            {studentGrades.academicPeriod.current} - {studentGrades.academicPeriod.year}
-          </Text>
-        </Col>
-        {studentGrades && (
-          <Col>
+      <PageHeader
+        icon={<TrophyOutlined />}
+        title="Mis Calificaciones"
+        subtitle={`${studentGrades.academicPeriod.current} - ${studentGrades.academicPeriod.year}`}
+        actions={
+          <Space>
             <AcademicYearSelector
               studentId={studentGrades.student.id}
               value={selectedYearId}
               onChange={setSelectedYearId}
             />
-          </Col>
-        )}
-        <Col>
-          <Button
-            type="primary"
-            icon={<DownloadOutlined />}
-            onClick={() => exportStudentGrades(studentGrades.student.id)}
-          >
-            Exportar PDF
-          </Button>
-        </Col>
-      </Row>
+            <Button
+              type="primary"
+              icon={<DownloadOutlined />}
+              onClick={() => exportStudentGrades(studentGrades.student.id)}
+            >
+              Exportar PDF
+            </Button>
+          </Space>
+        }
+      />
 
       {/* Student Info */}
       <Card style={{ marginBottom: 24 }}>
@@ -370,61 +377,58 @@ const StudentGradesPage: React.FC = () => {
       {/* Summary Statistics */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
         <Col xs={24} sm={12} lg={6}>
-          <Card style={{ borderTop: `4px solid ${typeof studentGrades.summary.overallAverage === 'number' ? getGradeColor(studentGrades.summary.overallAverage) : '#1890ff'}` }}>
-            <Statistic
-              title="Promedio General"
-              value={typeof studentGrades.summary.overallAverage === 'number' ? studentGrades.summary.overallAverage.toFixed(2) : 'N/A'}
-              prefix={<TrophyOutlined />}
-              valueStyle={{
-                color: typeof studentGrades.summary.overallAverage === 'number'
-                  ? getGradeColor(studentGrades.summary.overallAverage)
-                  : '#1890ff'
-              }}
-              suffix={typeof studentGrades.summary.overallAverage === 'number' ? '%' : ''}
-            />
-            {typeof studentGrades.summary.overallAverage === 'number' && (
-              <Progress
-                percent={studentGrades.summary.overallAverage}
-                status={getProgressStatus(studentGrades.summary.overallAverage)}
-                showInfo={false}
-              />
-            )}
-          </Card>
+          <StatCard
+            title="Promedio General"
+            value={
+              typeof studentGrades.summary.overallAverage === 'number'
+                ? `${studentGrades.summary.overallAverage.toFixed(2)}%`
+                : 'N/A'
+            }
+            icon={<TrophyOutlined />}
+            tone={
+              typeof studentGrades.summary.overallAverage === 'number'
+                ? getGradeTone(studentGrades.summary.overallAverage)
+                : 'blue'
+            }
+            subLabel={
+              typeof studentGrades.summary.overallAverage === 'number' && (
+                <Progress
+                  percent={studentGrades.summary.overallAverage}
+                  status={getProgressStatus(studentGrades.summary.overallAverage)}
+                  showInfo={false}
+                />
+              )
+            }
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card style={{ borderTop: '4px solid #1890ff' }}>
-            <Statistic
-              title="Asignaturas"
-              value={studentGrades.summary.totalSubjects}
-              prefix={<BookOutlined />}
-              valueStyle={{ color: '#1890ff' }}
-            />
-          </Card>
+          <StatCard
+            title="Asignaturas"
+            value={studentGrades.summary.totalSubjects}
+            icon={<BookOutlined />}
+            tone="blue"
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card style={{ borderTop: '4px solid #52c41a' }}>
-            <Statistic
-              title="Evaluaciones Completadas"
-              value={studentGrades.summary.totalGradedItems}
-              prefix={<CheckCircleOutlined />}
-              valueStyle={{ color: '#52c41a' }}
-            />
-          </Card>
+          <StatCard
+            title="Evaluaciones Completadas"
+            value={studentGrades.summary.totalGradedItems}
+            icon={<CheckCircleOutlined />}
+            tone="green"
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card style={{ borderTop: '4px solid #faad14' }}>
-            <Statistic
-              title="Tareas Pendientes"
-              value={studentGrades.summary.totalPendingTasks}
-              prefix={<ExclamationCircleOutlined />}
-              valueStyle={{ color: '#faad14' }}
-            />
-          </Card>
+          <StatCard
+            title="Tareas Pendientes"
+            value={studentGrades.summary.totalPendingTasks}
+            icon={<ExclamationCircleOutlined />}
+            tone="amber"
+          />
         </Col>
       </Row>
 
       {/* Subjects Grid */}
-      <Card
+      <SectionCard
         title="Calificaciones por Asignatura"
         style={{ marginBottom: 24 }}
         extra={
@@ -440,13 +444,13 @@ const StudentGradesPage: React.FC = () => {
             </Col>
           ))}
         </Row>
-      </Card>
+      </SectionCard>
 
       {/* Selected Subject Details */}
       {selectedSubjectData && (
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={8}>
-            <Card
+            <SectionCard
               title="Datos Globales de Asignatura"
               style={{
                 background: '#fafafa',
@@ -591,11 +595,11 @@ const StudentGradesPage: React.FC = () => {
                   </Col>
                 </Row>
               </div>
-            </Card>
+            </SectionCard>
           </Col>
 
           <Col xs={24} lg={16}>
-            <Card
+            <SectionCard
               title="Historial de Calificaciones"
               extra={
                 <Badge
@@ -614,18 +618,18 @@ const StudentGradesPage: React.FC = () => {
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                 />
               )}
-            </Card>
+            </SectionCard>
           </Col>
         </Row>
       )}
 
       {/* Recent Grades (when no subject selected) */}
       {!selectedSubject && recentGrades.length > 0 && (
-        <Card title="Calificaciones Recientes">
+        <SectionCard title="Calificaciones Recientes">
           <Timeline mode={isMobile ? 'left' : 'alternate'}>
             {recentGrades.slice(0, 5).map(grade => renderGradeDetail(grade))}
           </Timeline>
-        </Card>
+        </SectionCard>
       )}
 
       <style jsx>{`
@@ -649,7 +653,7 @@ const StudentGradesPage: React.FC = () => {
           box-shadow: none;
         }
       `}</style>
-    </div>
+    </Page>
   );
 };
 

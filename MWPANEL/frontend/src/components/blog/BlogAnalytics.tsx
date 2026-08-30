@@ -161,159 +161,63 @@ const BlogAnalytics: React.FC = () => {
   const fetchAnalyticsData = async () => {
     try {
       setLoading(true);
-      
-      // Mock analytics data specific to educational blog
-      const mockAnalyticsData: BlogAnalyticsData = {
-        totalViews: 15420,
-        uniqueVisitors: 8350,
-        avgTimeOnPage: 245, // seconds
-        bounceRate: 35.2, // percentage
-        
-        totalPosts: 127,
-        publishedThisMonth: 18,
-        avgPostsPerWeek: 4.2,
-        
-        mostViewedPosts: [
-          {
-            id: '1',
-            title: 'Nueva normativa de uniformes para el curso 2024-2025',
-            views: 1250,
-            category: 'Normativas',
-            publishedAt: new Date().toISOString(),
-          },
-          {
-            id: '2', 
-            title: 'Celebración del Día del Libro - Actividades programadas',
-            views: 980,
-            category: 'Eventos',
-            publishedAt: new Date().toISOString(),
-          },
-          {
-            id: '3',
-            title: 'Reunión de padres - Segundo trimestre',
-            views: 875,
-            category: 'Reuniones',
-            publishedAt: new Date().toISOString(),
-          },
-        ],
-        
-        totalComments: 342,
-        activeCommenters: 156,
-        avgCommentsPerPost: 2.7,
-        
+
+      const response = await apiClient.get('/blog/blog-statistics');
+      const stats = response.data || {};
+      setAnalyticsData({
+        totalViews: Number(stats.monthlyViews) || 0,
+        uniqueVisitors: 0,
+        avgTimeOnPage: 0,
+        bounceRate: 0,
+        totalPosts: Number(stats.totalPosts) || 0,
+        publishedThisMonth: Number(stats.postsThisMonth) || 0,
+        avgPostsPerWeek: (Number(stats.postsThisMonth) || 0) / 4,
+        mostViewedPosts: [],
+        totalComments: Number(stats.totalComments) || 0,
+        activeCommenters: 0,
+        avgCommentsPerPost: Number(stats.totalPosts) > 0
+          ? (Number(stats.totalComments) || 0) / Number(stats.totalPosts)
+          : 0,
         moderationMetrics: {
-          pending: 12,
-          approved: 318,
-          rejected: 24,
-          avgModerationTime: 4.2, // hours
+          pending: Number(stats.pendingComments) || 0,
+          approved: 0,
+          rejected: 0,
+          avgModerationTime: 0,
         },
-        
         audienceDistribution: {
-          families: { views: 8200, comments: 189, percentage: 53.2 },
-          students: { views: 2100, comments: 67, percentage: 13.6 },
-          staff: { views: 3800, comments: 78, percentage: 24.6 },
-          public: { views: 1320, comments: 8, percentage: 8.6 },
+          families: { views: 0, comments: 0, percentage: 0 },
+          students: { views: 0, comments: 0, percentage: 0 },
+          staff: { views: 0, comments: 0, percentage: 0 },
+          public: { views: 0, comments: 0, percentage: 0 },
         },
-        
-        categoriesPerformance: [
-          {
-            id: 'cat1',
-            name: 'Noticias Académicas',
-            color: '#579172',
-            posts: 35,
-            views: 5200,
-            engagement: 4.2,
-            averageRating: 4.6,
-          },
-          {
-            id: 'cat2',
-            name: 'Eventos y Celebraciones',
-            color: '#52c41a',
-            posts: 28,
-            views: 4100,
-            engagement: 5.1,
-            averageRating: 4.8,
-          },
-          {
-            id: 'cat3',
-            name: 'Comunicados Familiares',
-            color: '#fa8c16',
-            posts: 22,
-            views: 3400,
-            engagement: 3.8,
-            averageRating: 4.3,
-          },
-        ],
-        
+        categoriesPerformance: [],
         communicationEffectiveness: {
-          announcementsRead: 87.3, // percentage
-          familyEngagement: 62.1, // percentage
-          teacherParticipation: 78.4, // percentage
-          eventAnnouncements: 24,
+          announcementsRead: 0,
+          familyEngagement: 0,
+          teacherParticipation: 0,
+          eventAnnouncements: 0,
         },
-        
-        monthlyTrends: [
-          { month: 'Enero', posts: 12, views: 1800, comments: 45, engagement: 3.8 },
-          { month: 'Febrero', posts: 15, views: 2200, comments: 58, engagement: 4.1 },
-          { month: 'Marzo', posts: 18, views: 2700, comments: 72, engagement: 4.5 },
-          { month: 'Abril', posts: 14, views: 2100, comments: 51, engagement: 3.9 },
-          { month: 'Mayo', posts: 16, views: 2400, comments: 63, engagement: 4.2 },
-          { month: 'Junio', posts: 11, views: 1650, comments: 38, engagement: 3.6 },
-        ],
-        
-        topAuthors: [
-          {
-            id: 'auth1',
-            name: 'Dirección Académica',
-            role: 'admin',
-            posts: 28,
-            totalViews: 4200,
-            avgEngagement: 4.7,
-          },
-          {
-            id: 'auth2',
-            name: 'María García',
-            role: 'teacher',
-            posts: 22,
-            totalViews: 3100,
-            avgEngagement: 4.2,
-          },
-          {
-            id: 'auth3',
-            name: 'Carlos Ruiz',
-            role: 'teacher',
-            posts: 18,
-            totalViews: 2400,
-            avgEngagement: 3.8,
-          },
-        ],
-      };
-      
-      const mockEducationalMetrics: EducationalBlogMetrics = {
-        communicationReach: {
-          familiesReached: 156,
-          totalFamilies: 180,
-          percentage: 86.7,
-        },
-        
+        monthlyTrends: [],
+        topAuthors: [],
+      });
+      setEducationalMetrics({
+        communicationReach: { familiesReached: 0, totalFamilies: 0, percentage: 0 },
         educationalImpact: {
-          academicNews: { posts: 35, engagement: 4.2 },
-          events: { posts: 28, engagement: 5.1 },
-          achievements: { posts: 19, engagement: 4.8 },
-          resources: { posts: 15, engagement: 3.7 },
-          policies: { posts: 12, engagement: 3.9 },
+          academicNews: { posts: 0, engagement: 0 },
+          events: { posts: 0, engagement: 0 },
+          achievements: { posts: 0, engagement: 0 },
+          resources: { posts: 0, engagement: 0 },
+          policies: { posts: 0, engagement: 0 },
         },
-        
         seasonalTrends: {
-          firstTrimester: { posts: 42, engagement: 4.3 },
-          secondTrimester: { posts: 38, engagement: 4.1 },
-          thirdTrimester: { posts: 35, engagement: 4.0 },
-          summer: { posts: 12, engagement: 3.5 },
+          firstTrimester: { posts: 0, engagement: 0 },
+          secondTrimester: { posts: 0, engagement: 0 },
+          thirdTrimester: { posts: 0, engagement: 0 },
+          summer: { posts: 0, engagement: 0 },
         },
-      };
+      });
+      return;
       
-      setAnalyticsData(mockAnalyticsData);
-      setEducationalMetrics(mockEducationalMetrics);
       
     } catch (error) {
       console.error('Error fetching blog analytics:', error);
@@ -334,7 +238,7 @@ const BlogAnalytics: React.FC = () => {
       case 'families': return <UserOutlined style={{ color: '#fa8c16' }} />;
       case 'students': return <BookOutlined style={{ color: '#52c41a' }} />;
       case 'staff': return <TeamOutlined style={{ color: '#579172' }} />;
-      case 'public': return <GlobalOutlined style={{ color: '#722ed1' }} />;
+      case 'public': return <GlobalOutlined style={{ color: '#6D9F83' }} />;
       default: return <UserOutlined />;
     }
   };
@@ -544,7 +448,7 @@ const BlogAnalytics: React.FC = () => {
                       families: '#fa8c16',
                       students: '#52c41a',
                       staff: '#579172',
-                      public: '#722ed1',
+                      public: '#6D9F83',
                     }[audience]}
                     showInfo={false}
                   />
@@ -645,7 +549,7 @@ const BlogAnalytics: React.FC = () => {
               </Col>
               <Col xs={12} sm={6}>
                 <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: '24px', fontWeight: 600, color: '#722ed1' }}>
+                  <div style={{ fontSize: '24px', fontWeight: 600, color: '#6D9F83' }}>
                     {analyticsData.communicationEffectiveness.teacherParticipation}%
                   </div>
                   <Text type="secondary" style={{ fontSize: '12px' }}>Participación Profesores</Text>

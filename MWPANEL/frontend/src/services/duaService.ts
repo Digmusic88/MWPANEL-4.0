@@ -419,7 +419,10 @@ class DuaService {
    * Aprobar acomodación
    */
   async approveAccommodation(id: string, notes?: string): Promise<DuaAccommodation> {
-    const response = await apiClient.patch(`${this.baseUrl}/accommodations/${id}/approve`, { notes });
+    const response = await apiClient.patch(`${this.baseUrl}/accommodations/${id}/status`, {
+      status: 'APPROVED',
+      comments: notes || '',
+    });
     return response.data;
   }
 
@@ -467,7 +470,10 @@ class DuaService {
    * Rechazar acomodación
    */
   async rejectAccommodation(id: string, data: { reason: string; suggestions?: string[] }): Promise<DuaAccommodation> {
-    const response = await apiClient.post(`${this.baseUrl}/accommodations/${id}/reject`, data);
+    const response = await apiClient.patch(`${this.baseUrl}/accommodations/${id}/status`, {
+      status: 'REJECTED',
+      comments: data?.reason || '',
+    });
     return response.data;
   }
 

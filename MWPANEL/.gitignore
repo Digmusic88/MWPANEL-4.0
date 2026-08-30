@@ -1,65 +1,87 @@
-# Snapshot de código de MW Panel (producción /opt/mw-panel). Foto puntual, no sync.
-# NUNCA subir secretos ni artefactos.
-
-# Secretos
-.env
-.env.*
-!.env.example
-!.env.*.example
-!.env.template
-*.pem
-*.key
-*.crt
-*.p12
-*.pfx
-*credentials*.json
+mw-panel 2.zip
+mw-panel.zip
 .auth_response.json
-ssl/
 
-# Dependencias y builds
+# Dependencies and generated builds
 node_modules/
 dist/
-dist-*/
-frontend-dist/
 build/
-build-*/
-.next/
 coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
 
-# Datos y backups
-backups/
-local-backups/
-time-machine-backups/
-scheduled-backups/
-uploads/
-cambridge-mocks-data/
-*.sql
-*.sql.gz
-*.gz
-*.tar
-*.tgz
-*.tar.gz
-*.zip
-*.pdf
+# Generated build copies and historical local artifacts
+/dist-frontend/
+/frontend-dist/
+/frontend-dist.backup-*/
+/frontend/build-final/
+/frontend/build-temp/
+/frontend/build-calendar-fix/
+/frontend/dist-frontend/
+/frontend/frontend/
+/backend/dist-backup/
+/backend/reports/
+/frontend/build-*/
+/frontend/assets/
+/temp-backup/
+/mw-panel/
+/design_uploads/
+/nginx/letsencrypt/
+
+# Logs and temporary files
 *.log
+npm-debug.log*
+.DS_Store
+*.tmp
+*.temp
+*.backup-*
+/temp/
+/tmp/
 
-# Scripts ad-hoc de debug/test de la raíz (drift de producción, riesgo de secretos)
-test-*.js
-debug-*.js
-check-*.js
-verify-*.js
-*-debug.js
-test-*.html
-*token*.txt
-*.token
+# Runtime configuration, credentials and authentication captures
+.env
+**/.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
+!**/.env.*.example
+!**/.env.sample
+!**/.env.template
+google-credentials.json
+*credentials*.json
+.auth*.json
+.*_auth.json
+cookies.txt
+token.txt
+*_token.txt
+temp_token.txt
+test_response.json
 .token
-*_auth*.json
-.*auth*.json
-decode-jwt.js
-temp_migrations/
-test-*.sh
-debug-*.sh
-admin_token.txt
-**/test-*.sh
-**/*_token.txt
-simple-test-*.js
+ssl/
+*.crt
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Runtime data and recoverable backups
+backups/
+time-machine-backups/
+local-backups/
+uploads/
+*.sql.gz
+database-backup-*.sql
+pre-*.sql.gz
+*.audit.json
+*.rdb
+/pablo_grades_*.pdf
+/test_calificaciones.pdf
+/backend/manuals/*.pdf
+/docs/superpowers/
+
+# Operational diagnostics can contain short-lived sessions.
+/decode-jwt.js
+/test-*.js
+/test-*.sh

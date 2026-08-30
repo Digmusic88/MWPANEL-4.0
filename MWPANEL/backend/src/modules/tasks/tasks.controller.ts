@@ -113,6 +113,7 @@ import {
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
+import { randomUUID } from 'crypto';
 import { createReadStream } from 'fs';
 import { Response } from 'express';
 import { TasksService } from './tasks.service';
@@ -129,6 +130,7 @@ import {
   TaskStatisticsDto,
   StudentTaskStatisticsDto,
   AttachStudentNotesToSubmissionDto,
+  UpdateTaskVisibilityDto,
 } from './dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -146,7 +148,7 @@ const multerConfig = {
       cb(null, uploadPath);
     },
     filename: (req, file, cb) => {
-      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+      const uniqueSuffix = randomUUID();
       const fileExtension = extname(file.originalname);
       cb(null, `task-${uniqueSuffix}${fileExtension}`);
     },
@@ -458,7 +460,7 @@ export class TasksController {
         cb(null, uploadPath);
       },
       filename: (req, file, cb) => {
-        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+        const uniqueSuffix = randomUUID();
         const fileExtension = extname(file.originalname);
         cb(null, `submission-${uniqueSuffix}${fileExtension}`);
       },
@@ -755,7 +757,21 @@ export class TasksController {
     return this.tasksService.update(id, updateData, req.user.sub);
   }
 
-  @Delete(':id/delete')  
+  @Patch(':id/visibility')
+  @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Cambiar visibilidad a familias (solo Test Yourself)' })
+  @ApiResponse({ status: 200, description: 'Visibilidad actualizada', type: Task })
+  @ApiResponse({ status: 400, description: 'La tarea no es Test Yourself' })
+  @ApiResponse({ status: 403, description: 'Sin permisos para editar esta tarea' })
+  async updateVisibility(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateTaskVisibilityDto,
+    @Request() req,
+  ): Promise<Task> {
+    return this.tasksService.setVisibility(id, dto.visibleToFamilies, req.user.sub);
+  }
+
+  @Delete(':id/delete')
   @Roles(UserRole.TEACHER)
   @ApiOperation({ summary: 'Eliminar tarea' })
   @ApiResponse({ status: 200, description: 'Tarea eliminada exitosamente' })
@@ -821,30 +837,6 @@ export class TasksController {
   @ApiResponse({ status: 200, description: 'Evaluación de rúbrica encontrada (o null si no existe)' })
   async getTaskRubricAssessment(@Param('submissionId', ParseUUIDPipe) submissionId: string): Promise<any> {
     return this.tasksService.getTaskRubricAssessment(submissionId);
-  }
-
-  @Get('workaround-test-yourself-sections')
-  @Roles(UserRole.TEACHER)
-  @ApiOperation({ summary: 'WORKAROUND: Get Test Yourself sections' })
-  async getTestYourselfSectionsWorkaround(@Request() req): Promise<any> {
-    const teacher = await this.tasksService.getTeacherByUserId(req.user?.sub);
-    if (!teacher) {
-      throw new BadRequestException('Profesor no encontrado');
-    }
-    const teacherId = teacher.id;
-    
-    try {
-      // For now, return the hardcoded section we created
-      return [{
-        id: '11111111-1111-1111-1111-111111111111',
-        name: 'Lengua Castellana',
-        description: 'Sección de pruebas de lengua',
-        teacherId: teacherId,
-        tasks: []
-      }];
-    } catch (error) {
-      return [];
-    }
   }
 
   @Get('task-by-id/:id')

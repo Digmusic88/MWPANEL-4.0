@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Card,
   Row,
   Col,
   Typography,
@@ -10,7 +9,6 @@ import {
   Tag,
   Space,
   Alert,
-  Statistic,
   Button,
   Select,
   message,
@@ -33,8 +31,9 @@ import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 import { familyMeetingsService, meetingsService } from '../../services/meetingsService';
 import { MeetingBooking, BookingStatus } from '../../types/meetings';
+import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 
 interface Student {
@@ -43,6 +42,7 @@ interface Student {
   lastName: string;
   classGroup: string;
   academicYear: string;
+  averageGrade?: number | null; // media canónica base 100 (de /families/dashboard/my-family)
 }
 
 interface FamilyEvent {
@@ -99,7 +99,7 @@ const FamilyCalendarPageSimple: React.FC = () => {
       setLoading(true);
       
       const requests = [
-        apiClient.get('/families/my-children').catch(() => ({ data: [] })),
+        apiClient.get('/families/dashboard/my-family').catch(() => ({ data: { students: [] } })),
         apiClient.get('/calendar').catch(() => ({ data: [] })),
         apiClient.get('/tasks/family/tasks?limit=50').catch(() => ({ data: { tasks: [] } })),
         apiClient.get('/families/alerts').catch(() => ({ data: { alerts: [] } })),
@@ -108,12 +108,13 @@ const FamilyCalendarPageSimple: React.FC = () => {
 
       const [studentsResponse, eventsResponse, tasksResponse, notificationsResponse, meetingsResponse] = await Promise.all(requests);
 
-      const mappedStudents = (studentsResponse.data || []).map((student: any) => ({
+      const mappedStudents = (studentsResponse.data?.students || []).map((student: any) => ({
         id: student.id,
         firstName: student.user?.profile?.firstName || '',
         lastName: student.user?.profile?.lastName || '',
         classGroup: student.classGroups?.[0]?.name || 'Sin grupo',
         academicYear: new Date().getFullYear().toString(),
+        averageGrade: student.stats?.averageGrade ?? null,
       }));
 
       const mappedAssignments = mappedStudents.map((student: any) => ({
@@ -168,14 +169,12 @@ const FamilyCalendarPageSimple: React.FC = () => {
   };
 
   const getStudentAverage = (studentId: string) => {
-    const studentData = studentAssignments.find(sa => sa.studentId === studentId);
-    if (!studentData) return 0;
-    
-    const graded = studentData.assignments.filter(a => a.status === 'graded' && a.grade && a.maxPoints);
-    if (graded.length === 0) return 0;
-    
-    const total = graded.reduce((sum, a) => sum + (a.grade! / a.maxPoints!) * 100, 0);
-    return Math.round((total / graded.length) * 10) / 10;
+    // Media canónica base 100 (misma fuente que MyChildren/FamilyDashboard),
+    // en vez de recalcular desde /tasks (que daba 0 si las tareas no traían nota).
+    const student = students.find(s => s.id === studentId);
+    const avg = student?.averageGrade;
+    if (avg === null || avg === undefined) return 0;
+    return Math.round(avg * 10) / 10;
   };
 
   const getPendingTasksCount = () => {
@@ -240,96 +239,82 @@ const FamilyCalendarPageSimple: React.FC = () => {
     );
   };
 
+  const childSelector = (
+    <Space align="center">
+      <Text strong>Mostrar eventos de:</Text>
+      <Select
+        value={calendarFilterStudentId}
+        onChange={setCalendarFilterStudentId}
+        style={{ width: 200 }}
+        size="large"
+      >
+        <Option value="all">Todos los hijos</Option>
+        {students.map(student => (
+          <Option key={student.id} value={student.id}>
+            {student.firstName} {student.lastName}
+          </Option>
+        ))}
+      </Select>
+    </Space>
+  );
+
   return (
-    <div style={{ padding: '24px' }}>
-      {/* Header */}
-      <div className="mb-6">
-        <Title level={2}>
-          <HomeOutlined className="mr-2" />
-          Calendario Familiar
-        </Title>
-        <Text type="secondary">
-          Mantente informado sobre las actividades y progreso académico de tus hijos
-        </Text>
-        
-        <div style={{ marginTop: 16 }}>
-          <Space align="center">
-            <Text strong>Mostrar eventos de:</Text>
-            <Select
-              value={calendarFilterStudentId}
-              onChange={setCalendarFilterStudentId}
-              style={{ width: 200 }}
-              size="large"
-            >
-              <Option value="all">Todos los hijos</Option>
-              {students.map(student => (
-                <Option key={student.id} value={student.id}>
-                  {student.firstName} {student.lastName}
-                </Option>
-              ))}
-            </Select>
-          </Space>
-        </div>
-      </div>
+    <Page>
+      <PageHeader
+        title="Calendario Familiar"
+        subtitle="Mantente informado sobre las actividades y progreso académico de tus hijos"
+        icon={<HomeOutlined />}
+        actions={childSelector}
+      />
 
       {/* Quick Stats */}
       <Row gutter={[16, 16]} className="mb-6">
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Tareas Pendientes"
-              value={getPendingTasksCount()}
-              prefix={<BookOutlined />}
-              valueStyle={{ color: '#faad14' }}
-            />
-          </Card>
+          <StatCard
+            title="Tareas Pendientes"
+            value={getPendingTasksCount()}
+            icon={<BookOutlined />}
+            tone="amber"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Próximos Eventos"
-              value={getUpcomingEventsCount()}
-              prefix={<ClockCircleOutlined />}
-              valueStyle={{ color: '#1890ff' }}
-            />
-          </Card>
+          <StatCard
+            title="Próximos Eventos"
+            value={getUpcomingEventsCount()}
+            icon={<ClockCircleOutlined />}
+            tone="blue"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Notificaciones"
-              value={getUnreadNotifications().length}
-              prefix={<BellOutlined />}
-              valueStyle={{ color: '#f5222d' }}
-            />
-          </Card>
+          <StatCard
+            title="Notificaciones"
+            value={getUnreadNotifications().length}
+            icon={<BellOutlined />}
+            tone="red"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Mis Hijos"
-              value={students.length}
-              prefix={<UserOutlined />}
-              valueStyle={{ color: '#52c41a' }}
-            />
-          </Card>
+          <StatCard
+            title="Mis Hijos"
+            value={students.length}
+            icon={<UserOutlined />}
+            tone="green"
+          />
         </Col>
       </Row>
 
       {/* Main Calendar - Full Width */}
       <Row gutter={[24, 24]} className="mb-6">
         <Col xs={24} lg={16}>
-          <Card 
-            title={
-              <Space>
-                <CalendarOutlined />
-                Calendario de Eventos Familiares
-                {calendarFilterStudentId !== 'all' && (
-                  <Tag color="blue">
-                    {students.find(s => s.id === calendarFilterStudentId)?.firstName || 'Filtrado'}
-                  </Tag>
-                )}
-              </Space>
+          <SectionCard
+            title="Calendario de Eventos Familiares"
+            icon={<CalendarOutlined />}
+            extra={
+              calendarFilterStudentId !== 'all' && (
+                <Tag color="blue">
+                  {students.find(s => s.id === calendarFilterStudentId)?.firstName || 'Filtrado'}
+                </Tag>
+              )
             }
           >
             <div style={{ minHeight: '500px' }}>
@@ -337,24 +322,17 @@ const FamilyCalendarPageSimple: React.FC = () => {
                 fullscreen={true}
                 cellRender={renderCalendarCell}
                 onSelect={(date) => {
-                  console.log('Fecha seleccionada:', date.format('DD/MM/YYYY'));
                 }}
               />
             </div>
-          </Card>
+          </SectionCard>
         </Col>
-        
+
         <Col xs={24} lg={8}>
-          <Card 
-            title={
-              <Space>
-                <CalendarOutlined />
-                Próximas Reuniones
-                {meetings.length > 0 && (
-                  <Tag color="blue">{meetings.length} reunión(es)</Tag>
-                )}
-              </Space>
-            }
+          <SectionCard
+            title="Próximas Reuniones"
+            icon={<CalendarOutlined />}
+            extra={meetings.length > 0 && <Tag color="blue">{meetings.length} reunión(es)</Tag>}
             style={{ height: '500px' }}
           >
             {meetings.length === 0 ? (
@@ -404,14 +382,14 @@ const FamilyCalendarPageSimple: React.FC = () => {
                 }}
               />
             )}
-          </Card>
+          </SectionCard>
         </Col>
       </Row>
 
       {/* Widgets en 3 columnas abajo */}
       <Row gutter={[24, 24]}>
         <Col xs={24} lg={8}>
-          <Card title="Progreso de Estudiantes" size="small">
+          <SectionCard title="Progreso de Estudiantes" size="small">
             <List
               size="small"
               dataSource={students}
@@ -422,14 +400,13 @@ const FamilyCalendarPageSimple: React.FC = () => {
                     title={`${student.firstName} ${student.lastName}`}
                     description={
                       <Space direction="vertical" size={0}>
-                        <Tag color="blue">{student.classGroup}</Tag>
                         <Progress
                           percent={getStudentProgress(student.id)}
                           size="small"
                           format={(percent) => `${percent}%`}
                         />
                         <Text style={{ fontSize: '12px' }}>
-                          Promedio: {getStudentAverage(student.id)}/10
+                          Promedio: {getStudentAverage(student.id)}/100
                         </Text>
                       </Space>
                     }
@@ -437,12 +414,12 @@ const FamilyCalendarPageSimple: React.FC = () => {
                 </List.Item>
               )}
             />
-          </Card>
+          </SectionCard>
         </Col>
 
         <Col xs={24} lg={8}>
-          <Card 
-            title="Notificaciones" 
+          <SectionCard
+            title="Notificaciones"
             size="small"
             extra={<Badge count={getUnreadNotifications().length} />}
           >
@@ -476,11 +453,11 @@ const FamilyCalendarPageSimple: React.FC = () => {
               )}
               locale={{ emptyText: 'No hay notificaciones' }}
             />
-          </Card>
+          </SectionCard>
         </Col>
 
         <Col xs={24} lg={8}>
-          <Card title="Resumen de Actividades" size="small">
+          <SectionCard title="Resumen de Actividades" size="small">
             <Space direction="vertical" style={{ width: '100%' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <Text>Total estudiantes:</Text>
@@ -499,10 +476,10 @@ const FamilyCalendarPageSimple: React.FC = () => {
                 <Tag color="red">{getUnreadNotifications().length}</Tag>
               </div>
             </Space>
-          </Card>
+          </SectionCard>
         </Col>
       </Row>
-    </div>
+    </Page>
   );
 };
 

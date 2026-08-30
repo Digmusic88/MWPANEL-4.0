@@ -30,7 +30,6 @@ export class CacheService implements OnModuleInit {
   constructor(private configService: ConfigService) {}
 
   async onModuleInit() {
-    console.log('🔧 CacheService: Initializing Redis connection...');
     await this.initializeRedis();
   }
 
@@ -76,7 +75,8 @@ export class CacheService implements OnModuleInit {
         password: redisPassword,
         maxRetriesPerRequest: 3,
         connectTimeout: 10000,
-        lazyConnect: false,
+        // Connect explicitly below, after listeners have been registered.
+        lazyConnect: true,
         keepAlive: 30000,
         family: 4, // Use IPv4
         enableReadyCheck: true,
@@ -430,38 +430,31 @@ export class CacheService implements OnModuleInit {
       const start = Date.now();
 
       return new Promise((resolve) => {
-        console.log('🔧 CacheService: Using fallback native socket to redis:6379');
         const socket = new net.Socket();
         
         socket.setTimeout(5000);
 
         socket.on('connect', () => {
-          console.log('🔧 CacheService: Connected to Redis, sending PING');
           socket.write('PING\r\n');
         });
 
         socket.on('data', (data) => {
           const response = data.toString();
-          console.log('🔧 CacheService: Received response from Redis:', response);
           if (response.includes('PONG')) {
             const latency = Date.now() - start;
-            console.log(`🔧 CacheService: Redis health check successful, latency: ${latency}ms`);
             socket.destroy();
             resolve({ status: 'healthy', latency });
           } else {
-            console.log('🔧 CacheService: Invalid response from Redis:', response);
             socket.destroy();
             resolve({ status: 'unhealthy', error: 'Invalid response from Redis' });
           }
         });
 
         socket.on('error', (error) => {
-          console.log('🔧 CacheService: Socket error:', error.message);
           resolve({ status: 'unhealthy', error: error.message });
         });
 
         socket.on('timeout', () => {
-          console.log('🔧 CacheService: Socket timeout');
           socket.destroy();
           resolve({ status: 'unhealthy', error: 'Connection timeout' });
         });
@@ -469,7 +462,6 @@ export class CacheService implements OnModuleInit {
         socket.connect(6379, 'redis');
       });
     } catch (error) {
-      console.log('🔧 CacheService: Exception in native socket health check:', error.message);
       return { status: 'unhealthy', error: error.message };
     }
   }

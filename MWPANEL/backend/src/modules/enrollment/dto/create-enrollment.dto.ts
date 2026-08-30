@@ -74,9 +74,10 @@ export class FamilyContactDto {
   @MinLength(6)
   password: string;
 
-  @ApiProperty()
+  @ApiProperty({ required: false })
+  @IsOptional()
   @IsString()
-  phone: string;
+  phone?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()

@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Tooltip, message as antMessage } from 'antd';
-import { AudioOutlined, DeleteOutlined, CheckOutlined } from '@ant-design/icons';
+import {
+  AudioOutlined,
+  DeleteOutlined,
+  CheckOutlined,
+  LoadingOutlined,
+} from '@ant-design/icons';
 import { useAudioRecorder } from '../../hooks/useAudioRecorder';
 
 // ─── CSS animations (injected once into <head>) ───────────────────────────────
@@ -24,8 +29,8 @@ const VOICE_CSS = `
   100% { transform: scale(1);    }
 }
 .vr-mic-idle {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: none;
   background: transparent;
@@ -42,6 +47,10 @@ const VOICE_CSS = `
 .vr-mic-idle:active:not(:disabled) {
   animation: vrMicPop 0.18s ease-out;
 }
+.vr-mic-idle:focus-visible {
+  outline: 3px solid rgba(87, 145, 114, 0.34);
+  outline-offset: 2px;
+}
 .vr-mic-idle:disabled {
   cursor: not-allowed;
 }
@@ -57,6 +66,15 @@ const VOICE_CSS = `
   animation: vrSlideIn 0.22s ease-out;
   min-width: 0;
   overflow: hidden;
+  min-height: 52px;
+}
+.vr-recording-bar .vr-cancel-button,
+.vr-recording-bar .vr-send-button {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 11px;
 }
 .vr-pulse-dot {
   width: 10px;
@@ -65,6 +83,15 @@ const VOICE_CSS = `
   background-color: #ef4444;
   flex-shrink: 0;
   animation: vrPulseDot 0.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vr-mic-idle,
+  .vr-recording-bar,
+  .vr-pulse-dot,
+  .vr-recording-bar [style*="vrBarAnim"] {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 `;
 
@@ -88,6 +115,7 @@ const BAR_CONFIG = Array.from({ length: NUM_BARS }, (_, i) => ({
 
 const Waveform: React.FC = React.memo(() => (
   <div
+    aria-hidden='true'
     style={{
       display: 'flex',
       alignItems: 'center',
@@ -120,18 +148,29 @@ Waveform.displayName = 'Waveform';
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const fmtDuration = (s: number) =>
-  `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
+  `${Math.floor(s / 60)
+    .toString()
+    .padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
 
 function buildFile(blob: Blob, mimeType: string): File {
-  const ext = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : 'webm';
-  return new File([blob], `nota-de-voz-${Date.now()}.${ext}`, { type: mimeType });
+  const ext = mimeType.includes('ogg')
+    ? 'ogg'
+    : mimeType.includes('mp4')
+      ? 'm4a'
+      : 'webm';
+  return new File([blob], `nota-de-voz-${Date.now()}.${ext}`, {
+    type: mimeType,
+  });
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export interface VoiceRecorderButtonProps {
   /** Called with the recorded File and its duration in seconds */
-  onSend: (file: File, duration: number) => void;
+  onSend: (
+    file: File,
+    duration: number
+  ) => void | boolean | Promise<void | boolean>;
   /** Notifies parent when recording starts / stops */
   onStateChange?: (isRecording: boolean) => void;
   disabled?: boolean;
@@ -142,7 +181,9 @@ const VoiceRecorderButton: React.FC<VoiceRecorderButtonProps> = ({
   onStateChange,
   disabled = false,
 }) => {
-  useEffect(() => { ensureStyles(); }, []);
+  useEffect(() => {
+    ensureStyles();
+  }, []);
 
   const {
     state,
@@ -158,18 +199,57 @@ const VoiceRecorderButton: React.FC<VoiceRecorderButtonProps> = ({
   // Keep stable refs so callbacks don't need to be re-created on every render
   const durationRef = useRef(0);
   const onSendRef = useRef(onSend);
+  const onStateChangeRef = useRef(onStateChange);
   const stopRef = useRef(stopAndGetBlob);
   const cancelRef = useRef(cancelRecording);
+  const uploadingRef = useRef(false);
+  const startingRef = useRef(false);
+  const finalizingRef = useRef(false);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [pendingRecording, setPendingRecording] = useState<{
+    file: File;
+    duration: number;
+  } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [finalizing, setFinalizing] = useState(false);
 
-  useEffect(() => { durationRef.current = duration; }, [duration]);
-  useEffect(() => { onSendRef.current = onSend; }, [onSend]);
-  useEffect(() => { stopRef.current = stopAndGetBlob; }, [stopAndGetBlob]);
-  useEffect(() => { cancelRef.current = cancelRecording; }, [cancelRecording]);
+  useEffect(() => {
+    durationRef.current = duration;
+  }, [duration]);
+  useEffect(() => {
+    onSendRef.current = onSend;
+  }, [onSend]);
+  useEffect(() => {
+    onStateChangeRef.current = onStateChange;
+  }, [onStateChange]);
+  useEffect(() => {
+    stopRef.current = stopAndGetBlob;
+  }, [stopAndGetBlob]);
+  useEffect(() => {
+    cancelRef.current = cancelRecording;
+  }, [cancelRecording]);
 
   // Notify parent of state changes
   useEffect(() => {
-    onStateChange?.(state === 'recording' || state === 'locked');
-  }, [state, onStateChange]);
+    onStateChange?.(
+      starting ||
+        finalizing ||
+        state === 'recording' ||
+        state === 'locked' ||
+        Boolean(pendingRecording)
+    );
+  }, [finalizing, onStateChange, pendingRecording, starting, state]);
+
+  useEffect(() => {
+    if (state === 'locked' && !finalizing) {
+      requestAnimationFrame(() => cancelButtonRef.current?.focus());
+    }
+    if (state === 'idle') {
+      finalizingRef.current = false;
+      setFinalizing(false);
+    }
+  }, [finalizing, state]);
 
   // Surface hook errors as Ant notifications
   useEffect(() => {
@@ -183,33 +263,97 @@ const VoiceRecorderButton: React.FC<VoiceRecorderButtonProps> = ({
   const [showHint, setShowHint] = useState(false);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => () => {
-    if (hintTimer.current) clearTimeout(hintTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (hintTimer.current) clearTimeout(hintTimer.current);
+      onStateChangeRef.current?.(false);
+    },
+    []
+  );
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
   const handleStart = useCallback(async () => {
-    if (disabled || state !== 'idle') return;
-    const ok = await startRecording();
-    if (ok) {
-      lockRecording();           // auto-lock → no need to hold button
-      setShowHint(true);
-      hintTimer.current = setTimeout(() => setShowHint(false), 3000);
+    if (disabled || state !== 'idle' || pendingRecording || startingRef.current)
+      return;
+    startingRef.current = true;
+    setStarting(true);
+    try {
+      const ok = await startRecording();
+      if (ok) {
+        lockRecording(); // auto-lock → no need to hold button
+        setShowHint(true);
+        hintTimer.current = setTimeout(() => setShowHint(false), 3000);
+      }
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
     }
-  }, [disabled, state, startRecording, lockRecording]);
+  }, [disabled, state, pendingRecording, startRecording, lockRecording]);
+
+  const deliverRecording = useCallback(
+    async (recording: { file: File; duration: number }) => {
+      if (uploadingRef.current) return;
+      uploadingRef.current = true;
+      setUploading(true);
+      try {
+        const sent = await onSendRef.current(
+          recording.file,
+          recording.duration
+        );
+        if (sent !== false) {
+          setPendingRecording(null);
+        } else {
+          antMessage.warning(
+            'No se pudo enviar. La nota de voz se conserva para reintentar.'
+          );
+        }
+      } catch (sendError) {
+        console.error('Error uploading voice note:', sendError);
+        antMessage.warning(
+          'No se pudo enviar. La nota de voz se conserva para reintentar.'
+        );
+      } finally {
+        uploadingRef.current = false;
+        setUploading(false);
+      }
+    },
+    []
+  );
 
   const handleSend = useCallback(async () => {
-    if (hintTimer.current) { clearTimeout(hintTimer.current); hintTimer.current = null; }
-    setShowHint(false);
-    const result = await stopRef.current();
-    if (result && result.blob.size > 100) {
-      onSendRef.current(buildFile(result.blob, result.mimeType), durationRef.current);
+    if (finalizingRef.current) return;
+    finalizingRef.current = true;
+    setFinalizing(true);
+    if (hintTimer.current) {
+      clearTimeout(hintTimer.current);
+      hintTimer.current = null;
     }
-  }, []);
+    setShowHint(false);
+    try {
+      const result = await stopRef.current();
+      if (result && result.blob.size > 100) {
+        const recording = {
+          file: buildFile(result.blob, result.mimeType),
+          duration: durationRef.current,
+        };
+        setPendingRecording(recording);
+        await deliverRecording(recording);
+      }
+    } finally {
+      finalizingRef.current = false;
+      setFinalizing(false);
+    }
+  }, [deliverRecording]);
 
   const handleCancel = useCallback(() => {
-    if (hintTimer.current) { clearTimeout(hintTimer.current); hintTimer.current = null; }
+    if (finalizingRef.current) return;
+    finalizingRef.current = true;
+    setFinalizing(true);
+    if (hintTimer.current) {
+      clearTimeout(hintTimer.current);
+      hintTimer.current = null;
+    }
     setShowHint(false);
     cancelRef.current();
   }, []);
@@ -218,24 +362,90 @@ const VoiceRecorderButton: React.FC<VoiceRecorderButtonProps> = ({
 
   const isActive = state === 'locked' || state === 'recording';
 
+  if (pendingRecording) {
+    return (
+      <div
+        className='vr-recording-bar'
+        role='status'
+        aria-live='polite'
+        aria-label='Nota de voz preparada'
+      >
+        <Button
+          ref={cancelButtonRef}
+          type='text'
+          danger
+          icon={<DeleteOutlined />}
+          onClick={() => setPendingRecording(null)}
+          className='vr-cancel-button'
+          disabled={uploading}
+          aria-label='Descartar nota de voz'
+          title='Descartar nota de voz'
+        />
+        <AudioOutlined
+          style={{ color: '#579172', fontSize: 20, flexShrink: 0 }}
+          aria-hidden='true'
+        />
+        <span style={{ flex: 1, minWidth: 0, color: '#475569', fontSize: 12 }}>
+          {uploading
+            ? 'Enviando nota de voz…'
+            : `Nota de voz · ${fmtDuration(pendingRecording.duration)}`}
+        </span>
+        <Button
+          type='primary'
+          icon={<CheckOutlined />}
+          onClick={() => {
+            void deliverRecording(pendingRecording);
+          }}
+          className='vr-send-button'
+          loading={uploading}
+          disabled={disabled}
+          style={{ backgroundColor: '#3f7559', borderColor: '#3f7559' }}
+          aria-label={
+            uploading
+              ? 'Enviando nota de voz'
+              : 'Reintentar envío de la nota de voz'
+          }
+          title='Reintentar envío'
+        />
+      </div>
+    );
+  }
+
   if (isActive) {
     return (
-      <div className="vr-recording-bar">
+      <div
+        className='vr-recording-bar'
+        role='region'
+        aria-label='Grabando nota de voz'
+      >
         {/* Cancel */}
         <Button
-          type="text"
+          ref={cancelButtonRef}
+          type='text'
           danger
-          size="small"
+          size='small'
           icon={<DeleteOutlined />}
           onClick={handleCancel}
-          style={{ flexShrink: 0, padding: '0 6px' }}
-          title="Cancelar grabación"
+          className='vr-cancel-button'
+          style={{ flexShrink: 0 }}
+          title='Cancelar grabación'
+          aria-label='Cancelar grabación'
+          disabled={finalizing}
         />
 
         {/* Pulse dot + timer */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-          <div className="vr-pulse-dot" />
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            flexShrink: 0,
+          }}
+        >
+          <div className='vr-pulse-dot' />
           <span
+            role='timer'
+            aria-label={`Duración ${fmtDuration(duration)}`}
             style={{
               fontFamily: 'monospace',
               fontSize: '13px',
@@ -256,7 +466,7 @@ const VoiceRecorderButton: React.FC<VoiceRecorderButtonProps> = ({
         <span
           style={{
             fontSize: '11px',
-            color: '#9ca3af',
+            color: '#6b7280',
             flexShrink: 0,
             opacity: showHint ? 1 : 0,
             transition: 'opacity 0.6s ease',
@@ -265,22 +475,25 @@ const VoiceRecorderButton: React.FC<VoiceRecorderButtonProps> = ({
             pointerEvents: 'none',
           }}
         >
-          ← cancelar
+          Grabando…
         </span>
 
         {/* Send */}
         <Button
-          type="primary"
-          size="small"
+          type='primary'
+          size='small'
           icon={<CheckOutlined />}
           onClick={handleSend}
+          className='vr-send-button'
           style={{
-            backgroundColor: '#579172',
-            borderColor: '#579172',
+            backgroundColor: '#3f7559',
+            borderColor: '#3f7559',
             flexShrink: 0,
-            padding: '0 8px',
           }}
-          title="Enviar nota de voz"
+          title='Enviar nota de voz'
+          aria-label='Enviar nota de voz'
+          loading={finalizing}
+          disabled={finalizing}
         />
       </div>
     );
@@ -288,20 +501,27 @@ const VoiceRecorderButton: React.FC<VoiceRecorderButtonProps> = ({
 
   // IDLE — mic button
   return (
-    <Tooltip title="Grabar nota de voz" placement="top">
+    <Tooltip title='Grabar nota de voz' placement='top'>
       <button
-        className="vr-mic-idle"
-        type="button"
-        disabled={disabled}
+        className='vr-mic-idle'
+        type='button'
+        disabled={disabled || starting}
         onClick={handleStart}
-        aria-label="Grabar nota de voz"
+        aria-label={
+          starting ? 'Solicitando acceso al micrófono' : 'Grabar nota de voz'
+        }
+        aria-busy={starting}
       >
-        <AudioOutlined
-          style={{
-            fontSize: '18px',
-            color: disabled ? '#d1d5db' : '#579172',
-          }}
-        />
+        {starting ? (
+          <LoadingOutlined spin aria-hidden='true' />
+        ) : (
+          <AudioOutlined
+            style={{
+              fontSize: '18px',
+              color: disabled ? '#d1d5db' : '#579172',
+            }}
+          />
+        )}
       </button>
     </Tooltip>
   );

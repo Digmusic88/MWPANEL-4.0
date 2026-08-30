@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Not, IsNull } from 'typeorm';
+import { Repository, Not, IsNull, Brackets } from 'typeorm';
 import { Student } from '../students/entities/student.entity';
 import { Teacher } from '../teachers/entities/teacher.entity';
 import { TaskSubmission } from '../tasks/entities/task-submission.entity';
@@ -15,6 +15,7 @@ import { FamilyStudent } from '../users/entities/family.entity';
 import { StudentGradesResponseDto, ClassGradesResponseDto, SubjectGradeDto, GradeDetailDto } from './dto/student-grades.dto';
 import { UserRole } from '../users/entities/user.entity';
 import * as dayjs from 'dayjs';
+import { toLomloeNumericGrade } from '../../common/utils/grade-scale';
 
 export interface AvailableYearDto {
   id: string;
@@ -440,6 +441,35 @@ export class GradesService {
   }
 
   /**
+   * QueryBuilder de SubjectAssignment que incluye una asignación para el alumno bajo la
+   * semántica de override aditivo: membresía explícita si existe; si no, grupo base.
+   */
+  private qbAssignmentsIncludingStudent(studentId: string, classGroupIds: string[], academicYearId?: string) {
+    const qb = this.subjectAssignmentRepository.createQueryBuilder('a');
+    if (academicYearId) qb.andWhere('a.academicYearId = :ay', { ay: academicYearId });
+    qb.andWhere(new Brackets(w => {
+      w.where(
+        'EXISTS (SELECT 1 FROM subject_assignment_students sas WHERE sas."subjectAssignmentId" = a.id AND sas."studentId" = :sid)',
+      ).orWhere(new Brackets(w2 => {
+        w2.where('NOT EXISTS (SELECT 1 FROM subject_assignment_students sas2 WHERE sas2."subjectAssignmentId" = a.id)');
+        if (classGroupIds.length) {
+          w2.andWhere('a.classGroupId IN (:...cgids)', { cgids: classGroupIds });
+          w2.andWhere(
+            'NOT EXISTS (SELECT 1 FROM subject_assignment_students sx ' +
+            'JOIN subject_assignments ax ON ax.id = sx."subjectAssignmentId" ' +
+            'WHERE sx."studentId" = :sid AND ax."subjectId" = a."subjectId" ' +
+            'AND ax."academicYearId" = a."academicYearId")',
+          );
+        } else {
+          w2.andWhere('1 = 0');
+        }
+      }));
+    }));
+    qb.setParameter('sid', studentId);
+    return qb;
+  }
+
+  /**
    * Devuelve las asignaciones de asignatura de un alumno (por sus classGroups),
    * opcionalmente filtradas por año académico, con la relación `subject` cargada.
    * Público: consumido por otros módulos (SP-D, informe automático detallado).
@@ -453,28 +483,19 @@ export class GradesService {
       relations: ['classGroups'],
     });
     const classGroupIds = (student?.classGroups || []).map(cg => cg.id);
-    if (classGroupIds.length === 0) {
-      return [];
-    }
-    const where: any[] = classGroupIds.map(id => academicYearId
-      ? ({ classGroup: { id }, academicYearId })
-      : ({ classGroup: { id } }));
-    return this.subjectAssignmentRepository.find({ where, relations: ['subject'] });
+    return this.qbAssignmentsIncludingStudent(studentId, classGroupIds, academicYearId)
+      .leftJoinAndSelect('a.subject', 'subject')
+      .getMany();
   }
 
   private async getStudentSubjectAssignments(student: Student): Promise<SubjectAssignment[]> {
     const classGroupIds = student.classGroups.map(cg => cg.id);
-
-    if (classGroupIds.length === 0) {
-      return [];
-    }
-
-    const assignments = await this.subjectAssignmentRepository.find({
-      where: classGroupIds.map(id => ({ classGroup: { id } })),
-      relations: ['subject', 'teacher.user.profile'],
-    });
-
-    return assignments;
+    return this.qbAssignmentsIncludingStudent(student.id, classGroupIds)
+      .leftJoinAndSelect('a.subject', 'subject')
+      .leftJoinAndSelect('a.teacher', 'teacher')
+      .leftJoinAndSelect('teacher.user', 'teacherUser')
+      .leftJoinAndSelect('teacherUser.profile', 'teacherProfile')
+      .getMany();
   }
 
   /**
@@ -491,21 +512,15 @@ export class GradesService {
     const assignmentIds = new Set<string>();
     const assignments: SubjectAssignment[] = [];
 
-    // Method 1: Get from class groups (standard way)
-    const classGroupIds = student.classGroups?.map(cg => cg.id) || [];
-    if (classGroupIds.length > 0) {
-      const classAssignments = await this.subjectAssignmentRepository.find({
-        where: classGroupIds.map(id => ({ classGroup: { id } })),
-        relations: ['subject', 'teacher.user.profile'],
-      });
+    // Method 1: Get from class groups (standard way) — honra override aditivo
+    const classAssignments = await this.getStudentSubjectAssignments(student);
 
-      classAssignments.forEach(assignment => {
-        if (!assignmentIds.has(assignment.id)) {
-          assignmentIds.add(assignment.id);
-          assignments.push(assignment);
-        }
-      });
-    }
+    classAssignments.forEach(assignment => {
+      if (!assignmentIds.has(assignment.id)) {
+        assignmentIds.add(assignment.id);
+        assignments.push(assignment);
+      }
+    });
 
     // Method 2: Get from task submissions (robust fallback)
     const taskAssignmentIds = taskSubmissions
@@ -707,6 +722,7 @@ export class GradesService {
         teacherLastName,
         totalEvaluations,
         averageGrade: safeAverageGrade, // Number or null, never string
+        lomloeGrade: toLomloeNumericGrade(safeAverageGrade),
         taskAverage: safeTaskAverage,
         activityAverage: safeActivityAverage,
         competencyAverage: safeCompetencyAverage,
@@ -726,30 +742,17 @@ export class GradesService {
       return null;
     }
 
-    // Convert string grades to numbers and filter valid grades
-    const validGrades = examGrades
-      .map(grade => {
-        // Convert string to number if needed (database stores as string)
-        const numericValue = typeof grade.numericGrade === 'string'
-          ? parseFloat(grade.numericGrade)
-          : grade.numericGrade;
-
-        return { ...grade, numericValue };
-      })
-      .filter(grade => {
-        const isValid = typeof grade.numericValue === 'number' && !isNaN(grade.numericValue);
-        return isValid;
-      });
+    const validGrades = examGrades.filter(grade =>
+      !!grade.emojiGrade ||
+      (grade.rubricScores?.length ?? 0) > 0 ||
+      (grade.numericGrade !== null && grade.numericGrade !== undefined && Number.isFinite(Number(grade.numericGrade))),
+    );
 
     if (validGrades.length === 0) {
       return null;
     }
 
-    // Calculate average as percentage (proportional to each task's maxPoints)
-    const sum = validGrades.reduce((acc, grade) => {
-      const maxPoints = Number(grade.task?.maxPoints) || 100;
-      return acc + (grade.numericValue / maxPoints) * 100;
-    }, 0);
+    const sum = validGrades.reduce((acc, grade) => acc + grade.getGradePercentage(), 0);
     const average = sum / validGrades.length;
 
     return Math.round(average * 10) / 10; // Round to 1 decimal place
@@ -898,7 +901,13 @@ export class GradesService {
           type: 'task',
           title: ts.task.title,
           grade: gradeNumber,
-          maxGrade: ts.task.maxPoints || 10,
+          maxGrade: ts.task.maxPoints || 100,
+          centerGrade: gradeNumber === null
+            ? null
+            : Math.round((gradeNumber / (Number(ts.task.maxPoints) || 100)) * 10000) / 100,
+          lomloeGrade: gradeNumber === null
+            ? null
+            : toLomloeNumericGrade((gradeNumber / (Number(ts.task.maxPoints) || 100)) * 100),
           weight: 1,
           gradedAt: ts.gradedAt || ts.submittedAt || ts.task.createdAt,
           feedback: ts.teacherFeedback,
@@ -915,7 +924,7 @@ export class GradesService {
       .slice(0, 8) // Get more activities to show both assessed and unassessed
       .forEach(aa => {
         let gradeValue = null;
-        if (aa.value) {
+        if (aa.value !== null && aa.value !== undefined) {
           if (aa.activity.valuationType === 'score' && !isNaN(parseFloat(aa.value))) {
             gradeValue = parseFloat(aa.value);
           }
@@ -927,6 +936,12 @@ export class GradesService {
           title: aa.activity.name,
           grade: gradeValue,
           maxGrade: aa.activity.maxScore || 10,
+          centerGrade: gradeValue === null
+            ? null
+            : Math.round((gradeValue / (Number(aa.activity.maxScore) || 10)) * 10000) / 100,
+          lomloeGrade: gradeValue === null
+            ? null
+            : toLomloeNumericGrade((gradeValue / (Number(aa.activity.maxScore) || 10)) * 100),
           gradedAt: aa.assessedAt || aa.activity.createdAt,
           feedback: aa.comment,
           subject: aa.activity.subjectAssignment?.subject ? {
@@ -953,8 +968,14 @@ export class GradesService {
           id: eg.id,
           type: 'exam',
           title: eg.task.title,
-          grade: examGradeNumber, // Converted to number, normalized to 0-100 scale
-          maxGrade: 100, // All exam grades are normalized to 100
+          grade: examGradeNumber, // Nota original, en la escala elegida por el profesor
+          maxGrade: eg.getOriginalScaleMaximum(),
+          centerGrade: examGradeNumber === null
+            ? null
+            : eg.getGradePercentage(),
+          lomloeGrade: examGradeNumber === null
+            ? null
+            : eg.getLomloeGrade(),
           gradedAt: eg.gradedAt,
           feedback: eg.comments,
           subject: eg.task.subjectAssignment?.subject ? {
@@ -1027,7 +1048,7 @@ export class GradesService {
     const averages = [taskAvg, activityAvg, examAvg].filter(a => a !== null);
     const overallAverage = averages.length > 0
       ? averages.reduce((sum, avg) => sum + avg, 0) / averages.length
-      : 0;
+      : null;
 
     const lastDates = [
       ...taskSubmissions.filter(ts => ts.submittedAt).map(ts => ts.submittedAt),
@@ -1040,8 +1061,8 @@ export class GradesService {
       : null;
 
     return {
-      taskAverage: taskAvg !== null ? taskAvg : 0,
-      activityAverage: activityAvg !== null ? activityAvg : 0,
+      taskAverage: taskAvg,
+      activityAverage: activityAvg,
       testYourselfAverage: examAvg,
       overallAverage,
       gradedTasks: taskSubmissions.filter(ts => ts.isGraded && ts.task?.isTestYourself !== true).length,
@@ -1051,14 +1072,17 @@ export class GradesService {
   }
 
   private calculateClassStatistics(studentsWithGrades: any[]) {
-    const grades = studentsWithGrades.map(s => s.grades.overallAverage).filter(g => typeof g === 'number' && g > 0);
+    const grades = studentsWithGrades
+      .map(s => s.grades.overallAverage)
+      .filter(g => typeof g === 'number' && Number.isFinite(g) && g >= 0);
     
     if (grades.length === 0) {
       return {
-        classAverage: 0,
-        highestGrade: 0,
-        lowestGrade: 0,
-        passingRate: 0,
+        classAverage: null,
+        highestGrade: null,
+        lowestGrade: null,
+        passingRate: null,
+        gradedStudents: 0,
       };
     }
 
@@ -1072,6 +1096,7 @@ export class GradesService {
       highestGrade,
       lowestGrade,
       passingRate,
+      gradedStudents: grades.length,
     };
   }
 
@@ -1180,7 +1205,7 @@ export class GradesService {
         code: row.subject_code,
       },
       studentCount: parseInt(row.student_count) || 0,
-      classAverage: 8.5, // Default average for now
+      classAverage: null,
     }));
   }
 
@@ -1218,7 +1243,7 @@ export class GradesService {
     levelId?: string;
     courseId?: string;
     classGroupId?: string;
-  }) {
+  }, adminUserId: string) {
     let query = this.classGroupRepository
       .createQueryBuilder('classGroup')
       .leftJoinAndSelect('classGroup.students', 'students')
@@ -1236,27 +1261,33 @@ export class GradesService {
     }
 
     const classGroups = await query.getMany();
+    const gradeByStudent = new Map<string, Promise<number | null>>();
+    const getOverallAverage = (student: Student): Promise<number | null> => {
+      let pending = gradeByStudent.get(student.id);
+      if (!pending) {
+        pending = this.getStudentGrades(student.id, adminUserId, UserRole.ADMIN)
+          .then(summary => {
+            const value = summary.summary.overallAverage;
+            return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+              ? value
+              : null;
+          });
+        gradeByStudent.set(student.id, pending);
+      }
+      return pending;
+    };
 
     const overview = await Promise.all(
       classGroups.map(async (classGroup) => {
         const students = classGroup.students || [];
         
         // Get average grades for all students in this class
-        const studentGrades = await Promise.all(
-          students.map(async (student) => {
-            const summary = await this.getStudentGrades(
-              student.id,
-              student.id, // Using student ID as a placeholder for admin access
-              UserRole.ADMIN,
-            );
-            return summary.summary.overallAverage;
-          })
-        );
+        const studentGrades = await Promise.all(students.map(getOverallAverage));
 
-        const validGrades = studentGrades.filter(g => typeof g === 'number' && g > 0) as number[];
+        const validGrades = studentGrades.filter((grade): grade is number => grade !== null);
         const classAverage = validGrades.length > 0
           ? validGrades.reduce((sum, g) => sum + g, 0) / validGrades.length
-          : 0;
+          : null;
 
         return {
           classGroup: {
@@ -1269,19 +1300,24 @@ export class GradesService {
           classAverage,
           passingRate: validGrades.length > 0
             ? (validGrades.filter(g => g >= 50).length / validGrades.length) * 100
-            : 0,
+            : null,
+          gradedStudents: validGrades.length,
         };
       })
     );
+
+    const uniqueSchoolGrades = (await Promise.all(gradeByStudent.values()))
+      .filter((grade): grade is number => grade !== null);
 
     return {
       overview,
       totals: {
         totalClasses: overview.length,
-        totalStudents: overview.reduce((sum, o) => sum + o.studentCount, 0),
-        schoolAverage: overview.length > 0
-          ? overview.reduce((sum, o) => sum + o.classAverage, 0) / overview.length
-          : 0,
+        totalStudents: gradeByStudent.size,
+        gradedStudents: uniqueSchoolGrades.length,
+        schoolAverage: uniqueSchoolGrades.length > 0
+          ? uniqueSchoolGrades.reduce((sum, grade) => sum + grade, 0) / uniqueSchoolGrades.length
+          : null,
       },
     };
   }
@@ -1360,10 +1396,10 @@ export class GradesService {
                 studentName: `${studentGrades.student.firstName} ${studentGrades.student.lastName}`,
                 enrollmentNumber: studentGrades.student.enrollmentNumber,
                 // Use the same calculated data from student panel
-                averageGrade: subjectGrade?.averageGrade || null,
-                taskAverage: subjectGrade?.taskAverage || null,
-                activityAverage: subjectGrade?.activityAverage || null,
-                competencyAverage: subjectGrade?.competencyAverage || null,
+                averageGrade: subjectGrade?.averageGrade ?? null,
+                taskAverage: subjectGrade?.taskAverage ?? null,
+                activityAverage: subjectGrade?.activityAverage ?? null,
+                competencyAverage: subjectGrade?.competencyAverage ?? null,
                 gradedTasks: subjectGrade?.gradedTasks || 0,
                 pendingTasks: subjectGrade?.pendingTasks || 0,
                 activityAssessments: subjectGrade?.activityAssessments || 0,
@@ -1717,7 +1753,7 @@ export class GradesService {
     yPosition += 50;
     
     // Summary cards layout
-    const overallAverage = (summary.overallAverage && typeof summary.overallAverage === 'number') 
+    const overallAverage = (typeof summary.overallAverage === 'number' && Number.isFinite(summary.overallAverage))
       ? summary.overallAverage.toFixed(2) 
       : 'N/A';
     
@@ -2014,7 +2050,7 @@ export class GradesService {
         : 'Fecha no disponible';
         
       const gradeText = (item.grade !== null && item.grade !== undefined && typeof item.grade === 'number') 
-        ? `${item.grade.toFixed(2)}/${item.maxGrade || 10}` 
+        ? `${item.grade.toFixed(2)}/${item.maxGrade || 100}`
         : 'Sin calificar';
       
       // Activity item with background
@@ -2151,21 +2187,28 @@ export class GradesService {
         order: { assessedAt: 'DESC' },
       });
 
-      gradeDetails = assessments.map(assessment => ({
-        id: assessment.id,
-        taskTitle: assessment.activity.name,
-        taskType: 'Actividad',
-        grade: assessment.value ? parseFloat(assessment.value) : 0,
-        maxGrade: assessment.activity.maxScore || 10,
-        percentage: assessment.value ? (parseFloat(assessment.value) / (assessment.activity.maxScore || 10)) * 100 : 0,
-        gradedAt: assessment.assessedAt,
-        isManual: false,
-        canEdit: true,
-        feedback: assessment.comment || null,
-        rubricBased: !!assessment.activity.rubricId,
-        subject: assessment.activity.subjectAssignment?.subject?.name || 'Sin asignatura',
-        classGroup: assessment.activity.subjectAssignment?.classGroup?.name || 'Sin grupo',
-      }));
+      gradeDetails = assessments.map(assessment => {
+        const parsedGrade = assessment.value === null || assessment.value === undefined
+          ? null
+          : Number(assessment.value);
+        const grade = parsedGrade !== null && Number.isFinite(parsedGrade) ? parsedGrade : null;
+        const maxGrade = Number(assessment.activity.maxScore) || 10;
+        return {
+          id: assessment.id,
+          taskTitle: assessment.activity.name,
+          taskType: 'Actividad',
+          grade,
+          maxGrade,
+          percentage: grade === null ? null : (grade / maxGrade) * 100,
+          gradedAt: assessment.assessedAt,
+          isManual: false,
+          canEdit: true,
+          feedback: assessment.comment || null,
+          rubricBased: !!assessment.activity.rubricId,
+          subject: assessment.activity.subjectAssignment?.subject?.name || 'Sin asignatura',
+          classGroup: assessment.activity.subjectAssignment?.classGroup?.name || 'Sin grupo',
+        };
+      });
 
     } else if (gradeType === 'test-yourself') {
       // Get exam grades (Test Yourself)
@@ -2180,21 +2223,35 @@ export class GradesService {
         order: { gradedAt: 'DESC' },
       });
 
-      gradeDetails = examGrades.map(examGrade => ({
-        id: examGrade.id,
-        taskTitle: examGrade.task.title,
-        taskType: 'Test Yourself',
-        grade: examGrade.numericGrade,
-        maxGrade: examGrade.task.maxPoints || 100,
-        percentage: (Number(examGrade.numericGrade) / (Number(examGrade.task.maxPoints) || 100)) * 100,
-        gradedAt: examGrade.gradedAt,
-        isManual: false,
-        canEdit: true,
-        feedback: examGrade.comments || null,
-        rubricBased: !!examGrade.task.rubricId,
-        subject: examGrade.task.subjectAssignment?.subject?.name || 'Sin asignatura',
-        classGroup: examGrade.task.subjectAssignment?.classGroup?.name || 'Sin grupo',
-      }));
+      gradeDetails = examGrades
+        .filter(examGrade =>
+          !!examGrade.emojiGrade ||
+          (examGrade.rubricScores?.length ?? 0) > 0 ||
+          (examGrade.numericGrade !== null && examGrade.numericGrade !== undefined && Number.isFinite(Number(examGrade.numericGrade))),
+        )
+        .map(examGrade => {
+          const centerGrade = examGrade.getGradePercentage();
+          return {
+            id: examGrade.id,
+            taskTitle: examGrade.task.title,
+            taskType: 'Test Yourself',
+            grade: examGrade.numericGrade,
+            maxGrade: examGrade.getOriginalScaleMaximum(),
+            centerGrade,
+            lomloeGrade: examGrade.getLomloeGrade(),
+            percentage: centerGrade,
+            evaluationType: examGrade.getEvaluationType(),
+            emojiGrade: examGrade.emojiGrade ?? null,
+            letterGrade: examGrade.letterGrade ?? null,
+            gradedAt: examGrade.gradedAt,
+            isManual: false,
+            canEdit: true,
+            feedback: examGrade.comments || null,
+            rubricBased: !!examGrade.task.rubricId,
+            subject: examGrade.task.subjectAssignment?.subject?.name || 'Sin asignatura',
+            classGroup: examGrade.task.subjectAssignment?.classGroup?.name || 'Sin grupo',
+          };
+        });
     }
 
     return {
@@ -2206,8 +2263,10 @@ export class GradesService {
       gradeType,
       gradeDetails,
       totalGrades: gradeDetails.length,
-      averageGrade: gradeDetails.length > 0
-        ? gradeDetails.reduce((acc, detail) => acc + detail.percentage, 0) / gradeDetails.length
+      averageGrade: gradeDetails.some(detail => Number.isFinite(detail.percentage))
+        ? gradeDetails
+            .filter(detail => Number.isFinite(detail.percentage))
+            .reduce((acc, detail, _index, rows) => acc + detail.percentage / rows.length, 0)
         : null,
     };
   }
@@ -2262,7 +2321,7 @@ export class GradesService {
     });
     const activityMap = new Map<string, any>();
     for (const a of activityAssessments) {
-      if (!a.activity || a.activity.valuationType !== 'score' || a.activity.isArchived) continue;
+      if (!a.activity || a.activity.valuationType !== 'score' || a.activity.isArchived || a.activity.isActive === false) continue;
       if (!activityMap.has(a.activity.id)) {
         activityMap.set(a.activity.id, {
           id: a.activity.id,
@@ -2270,6 +2329,8 @@ export class GradesService {
           name: a.activity.name,
           maxScore: Number(a.activity.maxScore) || 10,
           weight: a.activity.weight ?? null,
+          categoryId: a.activity.categoryId ?? null,
+          sortOrder: a.activity.sortOrder ?? 0,
           editable: true,
           visibleToFamilies: !!a.activity.visibleToFamilies,
           assignedDate: a.activity.assignedDate,
@@ -2300,6 +2361,8 @@ export class GradesService {
           name: ts.task.title,
           maxScore: ts.task.rubricId ? 100 : (Number(ts.task.maxPoints) || 100),
           weight: ts.task.weight ?? null,
+          categoryId: ts.task.categoryId ?? null,
+          sortOrder: ts.task.sortOrder ?? 0,
           editable: false,
           visibleToFamilies: ['published', 'closed'].includes(ts.task.status),
           assignedDate: ts.task.createdAt,
@@ -2316,22 +2379,69 @@ export class GradesService {
     }
     taskMap.forEach((c) => columns.push(c));
 
-    // 3) Test Yourself — solo lectura en el cuaderno
+    // 3) Test Yourself — editable en el cuaderno (numérico o por rúbrica)
     const examGrades = await this.examGradeRepository.find({
       where: { task: { subjectAssignmentId } },
       relations: ['task'],
     });
+    const testColumns = GradesService.buildTestColumnsFromExamGrades(examGrades);
+    testColumns.forEach((c) => columns.push(c));
+
+    // Ordenar columnas: dentro de cada categoría (que es lo único que el cuaderno
+    // renderiza como una tabla propia), por sortOrder (drag-and-drop de items),
+    // con fecha de asignación como desempate para ítems aún en el sortOrder por
+    // defecto (0). Entre categorías distintas el orden relativo no importa, así
+    // que se preserva el de inserción (Array.sort es estable desde ES2019).
+    columns.sort((a, b) => {
+      if (a.categoryId !== b.categoryId) return 0;
+      const so = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      if (so !== 0) return so;
+      const da = a.assignedDate ? new Date(a.assignedDate).getTime() : 0;
+      const db = b.assignedDate ? new Date(b.assignedDate).getTime() : 0;
+      return da - db;
+    });
+
+    return {
+      assignment: {
+        id: assignment.id,
+        subject: { id: assignment.subject?.id, name: assignment.subject?.name, code: assignment.subject?.code },
+        classGroup: { id: assignment.classGroup?.id, name: assignment.classGroup?.name },
+        academicYear: {
+          id: assignment.academicYear?.id,
+          name: assignment.academicYear?.name,
+          startDate: assignment.academicYear?.startDate ?? null,
+          endDate: assignment.academicYear?.endDate ?? null,
+        },
+      },
+      students,
+      columns,
+    };
+  }
+
+  /**
+   * Construye las columnas 'test' (Test Yourself) a partir de los ExamGrade de
+   * una asignatura. Ahora EDITABLE (antes solo lectura) y expone rubricId para
+   * que el frontend decida InputNumber vs Drawer de rúbrica en la celda.
+   */
+  static buildTestColumnsFromExamGrades(examGrades: any[]): any[] {
     const examMap = new Map<string, any>();
     for (const eg of examGrades) {
-      if (!eg.task) continue;
+      if (!eg.task || eg.task.isActive === false) continue;
       if (!examMap.has(eg.task.id)) {
+        const originalMax = typeof eg.getOriginalScaleMaximum === 'function'
+          ? eg.getOriginalScaleMaximum()
+          : Number(eg.metadata?.maxPoints ?? eg.task.maxPoints ?? eg.gradeScale) || 100;
         examMap.set(eg.task.id, {
           id: eg.task.id,
           source: 'test',
           name: eg.task.title,
-          maxScore: Number(eg.task.maxPoints) || 100,
+          // El profesor sigue viendo la escala original; el roll-up normaliza después.
+          maxScore: originalMax,
           weight: eg.task.weight ?? null,
-          editable: false,
+          categoryId: eg.task.categoryId ?? null,
+          rubricId: eg.task.rubricId ?? null,
+          sortOrder: eg.task.sortOrder ?? 0,
+          editable: true,
           visibleToFamilies: eg.task.isTestYourself ? !!eg.task.visibleToFamilies : true,
           assignedDate: eg.gradedAt,
           grades: {},
@@ -2343,24 +2453,8 @@ export class GradesService {
       col.grades[eg.studentId] = (v === null || v === undefined || isNaN(v)) ? null : v;
       col.individualWeights[eg.studentId] = eg.weight ?? null;
     }
-    examMap.forEach((c) => columns.push(c));
-
-    // Ordenar columnas por fecha de asignación
-    columns.sort((a, b) => {
-      const da = a.assignedDate ? new Date(a.assignedDate).getTime() : 0;
-      const db = b.assignedDate ? new Date(b.assignedDate).getTime() : 0;
-      return da - db;
-    });
-
-    return {
-      assignment: {
-        id: assignment.id,
-        subject: { id: assignment.subject?.id, name: assignment.subject?.name, code: assignment.subject?.code },
-        classGroup: { id: assignment.classGroup?.id, name: assignment.classGroup?.name },
-        academicYear: { id: assignment.academicYear?.id, name: assignment.academicYear?.name },
-      },
-      students,
-      columns,
-    };
+    const result: any[] = [];
+    examMap.forEach((c) => result.push(c));
+    return result;
   }
 }

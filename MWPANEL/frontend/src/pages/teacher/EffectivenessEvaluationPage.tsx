@@ -16,12 +16,10 @@ import {
   Space,
   Spin,
   Alert,
-  Table,
   Tag,
   message,
   Modal,
   Progress,
-  Statistic,
   Row,
   Col,
   Empty,
@@ -44,6 +42,7 @@ import { motion } from 'framer-motion';
 import EffectivenessEvaluationForm from '../../components/dua/EffectivenessEvaluationForm';
 import { duaService } from '../../services/duaService';
 import { DuaPageHeader } from '../../components/dua/DuaPageHeader';
+import { Page, StatCard, DataTable, SectionCard } from '@/components/ui';
 import dayjs from 'dayjs';
 
 const { Text, Paragraph } = Typography;
@@ -210,6 +209,12 @@ const EffectivenessEvaluationPage: React.FC = () => {
     return 'Baja';
   };
 
+  const getRatingTone = (rating: number): 'green' | 'amber' | 'red' => {
+    if (rating >= 4) return 'green';
+    if (rating >= 3) return 'amber';
+    return 'red';
+  };
+
   const columns = [
     {
       title: 'Estudiante',
@@ -357,25 +362,27 @@ const EffectivenessEvaluationPage: React.FC = () => {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
       >
-        <Card>
-          <DuaPageHeader
-            title={selectedRecord ? 'Editar Evaluación de Efectividad' : 'Nueva Evaluación de Efectividad'}
-            actions={
-              <Button
-                icon={<ArrowLeftOutlined />}
-                onClick={handleFormCancel}
-              >
-                Volver
-              </Button>
-            }
-          />
+        <Page>
+          <Card>
+            <DuaPageHeader
+              title={selectedRecord ? 'Editar Evaluación de Efectividad' : 'Nueva Evaluación de Efectividad'}
+              actions={
+                <Button
+                  icon={<ArrowLeftOutlined />}
+                  onClick={handleFormCancel}
+                >
+                  Volver
+                </Button>
+              }
+            />
 
-          <EffectivenessEvaluationForm
-            initialData={selectedRecord}
-            onSubmit={handleFormSubmit}
-            onCancel={handleFormCancel}
-          />
-        </Card>
+            <EffectivenessEvaluationForm
+              initialData={selectedRecord}
+              onSubmit={handleFormSubmit}
+              onCancel={handleFormCancel}
+            />
+          </Card>
+        </Page>
       </motion.div>
     );
   }
@@ -386,104 +393,96 @@ const EffectivenessEvaluationPage: React.FC = () => {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
     >
-      <DuaPageHeader
-        title="Evaluaciones de Efectividad"
-        subtitle="Gestiona y revisa la efectividad de las acomodaciones DUA implementadas"
-        actions={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={handleCreateEvaluation}
-          >
-            Nueva Evaluación
-          </Button>
-        }
-      />
+      <Page>
+        <DuaPageHeader
+          title="Evaluaciones de Efectividad"
+          subtitle="Gestiona y revisa la efectividad de las acomodaciones DUA implementadas"
+          actions={
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={handleCreateEvaluation}
+            >
+              Nueva Evaluación
+            </Button>
+          }
+        />
 
-      {/* Estadísticas */}
-      {statistics && (
-        <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-          <Col xs={24} sm={8}>
-            <Card>
-              <Statistic
+        {/* Estadísticas */}
+        {statistics && (
+          <Row gutter={[16, 16]}>
+            <Col xs={24} sm={8}>
+              <StatCard
                 title="Total Evaluaciones"
                 value={statistics.totalRecords || 0}
-                prefix={<FileTextOutlined />}
+                icon={<FileTextOutlined />}
+                tone="blue"
               />
-            </Card>
-          </Col>
-          <Col xs={24} sm={8}>
-            <Card>
-              <Statistic
+            </Col>
+            <Col xs={24} sm={8}>
+              <StatCard
                 title="Efectividad Promedio"
-                value={statistics.averageRating || 0}
-                precision={1}
-                suffix="/ 5.0"
-                prefix={<StarOutlined />}
-                valueStyle={{ color: getRatingColor(statistics.averageRating || 0) }}
+                value={`${(statistics.averageRating || 0).toFixed(1)} / 5.0`}
+                icon={<StarOutlined />}
+                tone={getRatingTone(statistics.averageRating || 0)}
               />
-            </Card>
-          </Col>
-          <Col xs={24} sm={8}>
-            <Card>
-              <Statistic
+            </Col>
+            <Col xs={24} sm={8}>
+              <StatCard
                 title="Evaluaciones Este Mes"
                 value={statistics.thisMonthCount || 0}
-                prefix={<CalendarOutlined />}
+                icon={<CalendarOutlined />}
+                tone="green"
               />
-            </Card>
-          </Col>
-        </Row>
-      )}
+            </Col>
+          </Row>
+        )}
 
-      {/* Tabla de evaluaciones */}
-      <Card>
-        <div style={{ marginBottom: 16 }}>
-          <Space>
-            <BarChartOutlined />
-            <Text strong>Lista de Evaluaciones</Text>
-            {records.length > 0 && (
-              <Badge count={records.length} showZero style={{ backgroundColor: '#2E7D52' }} />
-            )}
-          </Space>
-        </div>
-
-        <Table
-          columns={columns}
-          dataSource={records}
-          loading={loading}
-          rowKey="id"
-          pagination={{
-            pageSize: 10,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total, range) =>
-              `${range[0]}-${range[1]} de ${total} evaluaciones`,
-          }}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  <Space direction="vertical" align="center">
-                    <Text type="secondary">No hay evaluaciones de efectividad registradas</Text>
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                      Las evaluaciones aparecen después de implementar acomodaciones DUA
-                    </Text>
-                    <Button
-                      type="primary"
-                      icon={<PlusOutlined />}
-                      onClick={handleCreateEvaluation}
-                    >
-                      Crear Primera Evaluación
-                    </Button>
-                  </Space>
-                }
-              />
-            ),
-          }}
-        />
-      </Card>
+        {/* Tabla de evaluaciones */}
+        <SectionCard
+          title="Lista de Evaluaciones"
+          icon={<BarChartOutlined />}
+          extra={records.length > 0 && (
+            <Badge count={records.length} showZero style={{ backgroundColor: '#2E7D52' }} />
+          )}
+        >
+          <DataTable
+            columns={columns}
+            dataSource={records}
+            loading={loading}
+            rowKey="id"
+            pagination={{
+              pageSize: 10,
+              showSizeChanger: true,
+              showQuickJumper: true,
+              showTotal: (total, range) =>
+                `${range[0]}-${range[1]} de ${total} evaluaciones`,
+            }}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={
+                    <Space direction="vertical" align="center">
+                      <Text type="secondary">No hay evaluaciones de efectividad registradas</Text>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        Las evaluaciones aparecen después de implementar acomodaciones DUA
+                      </Text>
+                      <Button
+                        type="primary"
+                        icon={<PlusOutlined />}
+                        onClick={handleCreateEvaluation}
+                      >
+                        Crear Primera Evaluación
+                      </Button>
+                    </Space>
+                  }
+                />
+              ),
+            }}
+          />
+        </SectionCard>
+      </Page>
     </motion.div>
   );
 };

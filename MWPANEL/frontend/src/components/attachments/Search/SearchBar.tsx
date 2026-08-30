@@ -174,7 +174,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               const newTags = activeFilters.tags?.filter(t => t !== tag);
               handleFilterChange('tags', newTags);
             }}
-            color="purple"
+            color="green"
           >
             {tag}
           </Tag>

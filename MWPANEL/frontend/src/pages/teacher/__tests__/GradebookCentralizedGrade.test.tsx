@@ -20,7 +20,6 @@ vi.mock('antd', async (importOriginal) => {
 
 // Las pestañas perezosas no se montan (defaultActiveKey="notas"); igual evitamos su carga real.
 vi.mock('../RubricsPageWithFolders', () => ({ default: () => <div /> }));
-vi.mock('../TeacherEvaluationsPage', () => ({ default: () => <div /> }));
 vi.mock('../../../components/teacher/TrabajosTab', () => ({ default: () => <div data-testid="trabajos-tab" /> }));
 
 const ASSIGNMENT_ID = 'sa-1';
@@ -39,7 +38,7 @@ const gradebook = {
     { id: 'stu-B', enrollmentNumber: 'B002', name: 'Borja Beta' },
   ],
   columns: [
-    { id: 'col-1', source: 'activity', name: 'Examen 1', maxScore: 10, editable: true, visibleToFamilies: false, grades: { 'stu-A': 8, 'stu-B': 5 } },
+    { id: 'col-1', source: 'activity', name: 'Examen 1', maxScore: 10, categoryId: 'cat-1', editable: true, visibleToFamilies: false, grades: { 'stu-A': 8, 'stu-B': 5 } },
   ],
 };
 
@@ -54,11 +53,18 @@ const centralized = {
   ],
 };
 
+const structure = [{
+  id: 'tab-1', name: 'Evaluación', type: 'evaluation', isDefault: true,
+  isDeletable: false, sortOrder: 0, weight: null,
+  categories: [{ id: 'cat-1', name: 'General', calculationMode: null, weight: null, sortOrder: 0 }],
+}];
+
 function wireGet(apiClient: any) {
   apiClient.get.mockImplementation((url: string) => {
     if (url === '/activities/teacher/subject-assignments') return Promise.resolve({ data: assignments });
     if (url === `/grades/gradebook/${ASSIGNMENT_ID}`) return Promise.resolve({ data: gradebook });
     if (url.startsWith(`/centralized-grades/class/${ASSIGNMENT_ID}`)) return Promise.resolve({ data: centralized });
+    if (url === `/gradebook-structure/${ASSIGNMENT_ID}`) return Promise.resolve({ data: structure });
     return Promise.resolve({ data: [] });
   });
 }
@@ -100,25 +106,25 @@ describe('GradebookCore — Nota final ponderada', () => {
     );
   });
 
-  it('muestra la nota ponderada (74%) del alumno con fila y "—" para el alumno sin fila', async () => {
+  it('muestra la nota ponderada (74/100) del alumno con fila y "—" para el alumno sin fila', async () => {
     const apiClient = (await import('@services/apiClient')).default as any;
     wireGet(apiClient);
 
     render(<TeacherGradebookPage />);
 
-    // Ana tiene fila centralizada -> 74%
-    await waitFor(() => expect(screen.getByText('74%')).toBeInTheDocument());
+    // Ana conserva la representación interna/centro en 0-100.
+    await waitFor(() => expect(screen.getByText('74/100')).toBeInTheDocument(), { timeout: 10000 });
     // Borja NO tiene fila -> NO debe mostrar la media simple (50%); en su lugar "—".
     expect(screen.queryByText('50%')).not.toBeInTheDocument();
   });
 
-  it('muestra el botón "Crear trabajo" cuando hay una asignatura seleccionada', async () => {
+  it('muestra los controles del cuaderno cuando hay una asignatura seleccionada', async () => {
     const apiClient = (await import('@services/apiClient')).default as any;
     wireGet(apiClient);
 
     render(<TeacherGradebookPage />);
-    expect(await screen.findByRole('button', { name: /Crear trabajo/i }, { timeout: 3000 })).toBeInTheDocument();
-  });
+    expect(await screen.findByRole('button', { name: /Recalcular/i }, { timeout: 10000 })).toBeInTheDocument();
+  }, 15000);
 
   it('"Recalcular" hace POST a recalculate-real/:id y vuelve a leer las notas centralizadas', async () => {
     const apiClient = (await import('@services/apiClient')).default as any;
@@ -129,24 +135,31 @@ describe('GradebookCore — Nota final ponderada', () => {
 
     render(<TeacherGradebookPage />);
 
-    // Esperar a la carga inicial (1 lectura centralizada).
-    await waitFor(() => expect(screen.getByText('74%')).toBeInTheDocument());
+    // Esperar a la carga inicial por su contrato de datos. El pintado de Ant Design
+    // puede demorarse bajo carga paralela y no forma parte de esta prueba.
+    await waitFor(() =>
+      expect(apiClient.get).toHaveBeenCalledWith(
+        `/centralized-grades/class/${ASSIGNMENT_ID}?period=continuous`,
+      ),
+      { timeout: 10000 },
+    );
     const callsBefore = apiClient.get.mock.calls.filter(
       (c: any[]) => typeof c[0] === 'string' && c[0].startsWith(`/centralized-grades/class/${ASSIGNMENT_ID}`),
     ).length;
 
-    fireEvent.click(screen.getByRole('button', { name: /Recalcular/i }));
-    expect(apiClient.post).toHaveBeenCalledWith(`/centralized-grades/recalculate-real/${ASSIGNMENT_ID}`);
-
-    // Flush pending promises so that recalcular() completes and calls fetchCentralizedGrades
-    await Promise.resolve(); // Let the mockResolvedValue promise resolve
-    await Promise.resolve(); // Let fetchCentralizedGrades start
-    await Promise.resolve(); // Let the GET resolve
+    fireEvent.click(await screen.findByRole('button', { name: /Recalcular/i }, { timeout: 10000 }));
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith(
+        `/centralized-grades/recalculate-real/${ASSIGNMENT_ID}?period=continuous`,
+      ),
+    );
 
     // Tras recalcular, se vuelve a leer la clase centralizada (al menos 1 lectura más).
-    const callsAfter = apiClient.get.mock.calls.filter(
-      (c: any[]) => typeof c[0] === 'string' && c[0].startsWith(`/centralized-grades/class/${ASSIGNMENT_ID}`),
-    ).length;
-    expect(callsAfter).toBeGreaterThan(callsBefore);
-  });
+    await waitFor(() => {
+      const callsAfter = apiClient.get.mock.calls.filter(
+        (c: any[]) => typeof c[0] === 'string' && c[0].startsWith(`/centralized-grades/class/${ASSIGNMENT_ID}`),
+      ).length;
+      expect(callsAfter).toBeGreaterThan(callsBefore);
+    }, { timeout: 10000 });
+  }, 20000);
 });

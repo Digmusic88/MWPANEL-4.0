@@ -30,6 +30,7 @@ import { User } from '../users/entities/user.entity';
 import { Notification, NotificationType, NotificationStatus as InAppNotificationStatus } from '../communications/entities/notification.entity';
 import { EmailService } from '../communications/services/email.service';
 import { EmailPriority } from '../communications/entities/email-notification.entity';
+import { PUBLIC_PLATFORM_URL } from '../../common/utils/platform-url';
 
 @Injectable()
 export class DailyHomeworkService {
@@ -495,8 +496,8 @@ export class DailyHomeworkService {
         Si tienes alguna duda, no dudes en contactar con el profesorado a través del sistema de mensajes.
       </p>
       <div style="text-align: center; margin-top: 24px;">
-        <a href="https://plataforma.mundoworld.school/family/daily-homework"
-           style="display: inline-block; background: #1890ff; color: white; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-size: 14px; font-weight: bold;">
+        <a href="${PUBLIC_PLATFORM_URL}/family/daily-homework"
+           style="display: inline-block; background: #6D9F83; color: white; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-size: 14px; font-weight: bold;">
           Ver historial de actividades
         </a>
       </div>

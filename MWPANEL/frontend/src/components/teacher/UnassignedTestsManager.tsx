@@ -101,7 +101,7 @@ const COLOR_OPTIONS = [
   '#52c41a', // Verde
   '#faad14', // Amarillo
   '#f5222d', // Rojo
-  '#722ed1', // Morado
+  '#6D9F83', // Morado
   '#fa541c', // Naranja
   '#13c2c2', // Cian
   '#eb2f96', // Rosa
@@ -119,22 +119,7 @@ export default function UnassignedTestsManager({ unassignedTasks, onTaskSelect }
     queryKey: ['test-yourself-sections'],
     queryFn: async () => {
       try {
-        console.log('🎯🎯🎯 FRONTEND UnassignedTestsManager: Starting API call to /tasks/test-yourself-sections');
         const response = await api.get('/tasks/test-yourself-sections');
-        console.log('🎯🎯🎯 FRONTEND UnassignedTestsManager: Raw API Response:', response);
-        console.log('🎯🎯🎯 FRONTEND UnassignedTestsManager: Response.data:', response.data);
-        console.log('🎯🎯🎯 FRONTEND UnassignedTestsManager: Sections count:', response.data?.length);
-        
-        if (Array.isArray(response.data)) {
-          response.data.forEach((section, index) => {
-            console.log(`🎯🎯🎯 FRONTEND UnassignedTestsManager: Section ${index + 1}:`, {
-              id: section.id,
-              name: section.name,
-              color: section.color,
-              assignmentsCount: section.assignments?.length || 0
-            });
-          });
-        }
         
         return response.data || [];
       } catch (error) {
@@ -217,7 +202,6 @@ export default function UnassignedTestsManager({ unassignedTasks, onTaskSelect }
       return response.data;
     },
     onSuccess: (data) => {
-      console.log('🎯 ASSIGNMENT SUCCESS:', data);
       message.success('Test Yourself asignado exitosamente');
       
       // Invalidate all related queries to refresh the UI
@@ -225,7 +209,6 @@ export default function UnassignedTestsManager({ unassignedTasks, onTaskSelect }
       queryClient.invalidateQueries({ queryKey: ['exam-tasks'] }); 
       queryClient.invalidateQueries({ queryKey: ['exam-grading'] });
       
-      console.log('🎯 All queries invalidated after assignment');
     },
     onError: (error: any) => {
       message.error(error.response?.data?.message || 'Error al asignar el Test Yourself');
@@ -267,7 +250,6 @@ export default function UnassignedTestsManager({ unassignedTasks, onTaskSelect }
   };
 
   const handleAssignTask = (taskId: string, sectionId: string) => {
-    console.log('🎯 ASSIGNING TASK:', { taskId, sectionId });
     assignTaskMutation.mutate({ taskId, sectionId });
   };
 

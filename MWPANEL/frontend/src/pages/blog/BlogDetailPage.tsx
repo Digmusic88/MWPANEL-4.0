@@ -35,6 +35,8 @@ import { es } from 'date-fns/locale';
 import apiClient from '@/services/apiClient';
 import { useAuthStore } from '@/store/authStore';
 import BlogComments from '@/components/blog/BlogComments';
+import BlogPageLayout from '@/components/blog/BlogPageLayout';
+import DOMPurify from 'dompurify';
 
 const { Title, Text, Paragraph } = Typography;
 const { Link: AnchorLink } = Anchor;
@@ -47,11 +49,12 @@ interface BlogPost {
   slug: string;
   featuredImage?: string;
   status: 'draft' | 'published';
-  publishedAt: string;
+  publishDate?: string;
   createdAt: string;
   updatedAt: string;
   readTime?: number;
-  viewCount?: number;
+  views?: number;
+  commentsEnabled?: boolean;
   author: {
     id: string;
     email: string;
@@ -87,7 +90,8 @@ interface RelatedPost {
   slug: string;
   excerpt: string;
   featuredImage?: string;
-  publishedAt: string;
+  publishDate?: string;
+  createdAt: string;
   author: {
     profile?: {
       firstName: string;
@@ -105,7 +109,6 @@ const BlogDetailPage: React.FC = () => {
   const [post, setPost] = useState<BlogPost | null>(null);
   const [relatedPosts, setRelatedPosts] = useState<RelatedPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [commentsEnabled, setCommentsEnabled] = useState(true);
 
   useEffect(() => {
     if (slug) {
@@ -133,9 +136,6 @@ const BlogDetailPage: React.FC = () => {
 
       setPost(postData);
       
-      // Incrementar contador de vistas
-      incrementViewCount(postData.id);
-      
       // Cargar posts relacionados
       fetchRelatedPosts(postData.category?.id, postData.id);
       
@@ -152,15 +152,6 @@ const BlogDetailPage: React.FC = () => {
     }
   };
 
-  const incrementViewCount = async (postId: string) => {
-    try {
-      await apiClient.patch(`/blog-posts/${postId}/view`);
-    } catch (error) {
-      // Silently fail - no es crítico
-      console.warn('Could not increment view count:', error);
-    }
-  };
-
   const fetchRelatedPosts = async (categoryId?: string, currentPostId?: string) => {
     try {
       const params = new URLSearchParams({
@@ -173,7 +164,7 @@ const BlogDetailPage: React.FC = () => {
       }
       
       const response = await apiClient.get(`/blog-posts?${params.toString()}`);
-      const posts = (response.data?.posts || []).filter(
+      const posts = (response.data?.data || []).filter(
         (p: RelatedPost) => p.id !== currentPostId
       );
       
@@ -198,7 +189,6 @@ const BlogDetailPage: React.FC = () => {
       try {
         await navigator.share({ title, url });
       } catch (error) {
-        console.log('Share cancelled');
       }
     } else {
       // Fallback - copiar al portapapeles
@@ -283,7 +273,7 @@ const BlogDetailPage: React.FC = () => {
                   ) : (
                     <div style={{
                       height: '120px',
-                      background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                      background: '#6D9F83',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -306,7 +296,7 @@ const BlogDetailPage: React.FC = () => {
                         {relatedPost.excerpt}
                       </Paragraph>
                       <Text type="secondary" style={{ fontSize: '11px' }}>
-                        {formatDistanceToNow(new Date(relatedPost.publishedAt), {
+                        {formatDistanceToNow(new Date(relatedPost.publishDate || relatedPost.createdAt), {
                           addSuffix: true,
                           locale: es,
                         })}
@@ -347,6 +337,7 @@ const BlogDetailPage: React.FC = () => {
   }
 
   return (
+    <BlogPageLayout>
     <div style={{ padding: '24px', maxWidth: '1000px', margin: '0 auto' }}>
       <BackTop />
       
@@ -397,7 +388,7 @@ const BlogDetailPage: React.FC = () => {
                 <Space size="small">
                   <CalendarOutlined />
                   <Text type="secondary">
-                    {format(new Date(post.publishedAt || post.createdAt), 'dd \'de\' MMMM \'de\' yyyy', { locale: es })}
+                    {format(new Date(post.publishDate || post.createdAt), 'dd \'de\' MMMM \'de\' yyyy', { locale: es })}
                   </Text>
                 </Space>
 
@@ -407,10 +398,10 @@ const BlogDetailPage: React.FC = () => {
                   </Text>
                 )}
 
-                {post.viewCount && (
+                {!!post.views && (
                   <Space size="small">
                     <EyeOutlined />
-                    <Text type="secondary">{post.viewCount} vistas</Text>
+                    <Text type="secondary">{post.views} vistas</Text>
                   </Space>
                 )}
               </Space>
@@ -451,7 +442,7 @@ const BlogDetailPage: React.FC = () => {
                 lineHeight: '1.8',
                 marginBottom: '24px'
               }}
-              dangerouslySetInnerHTML={{ __html: post.content }}
+              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(post.content) }}
             />
 
             {/* Tags */}
@@ -500,7 +491,7 @@ const BlogDetailPage: React.FC = () => {
           {/* Comentarios */}
           <BlogComments
             postId={post.id}
-            commentsEnabled={commentsEnabled}
+            commentsEnabled={post.commentsEnabled !== false}
             onCommentAdded={() => {
               // Opcional: refrescar estadísticas del post
             }}
@@ -548,6 +539,7 @@ const BlogDetailPage: React.FC = () => {
         </Col>
       </Row>
     </div>
+    </BlogPageLayout>
   );
 };
 

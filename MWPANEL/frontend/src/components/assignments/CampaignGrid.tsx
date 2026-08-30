@@ -103,8 +103,8 @@ const statusOptions = [
   { label: 'Activa', value: CampaignStatus.ACTIVE, color: 'success' },
   { label: 'Pausada', value: CampaignStatus.PAUSED, color: 'warning' },
   { label: 'Completada', value: CampaignStatus.COMPLETED, color: 'success' },
+  { label: 'Expirada', value: CampaignStatus.EXPIRED, color: 'default' },
   { label: 'Cancelada', value: CampaignStatus.CANCELLED, color: 'error' },
-  { label: 'Archivada', value: CampaignStatus.ARCHIVED, color: 'default' }
 ];
 
 const typeOptions = [
@@ -117,10 +117,10 @@ const typeOptions = [
 const sortOptions = [
   { label: 'Fecha creación (desc)', value: 'createdAt', order: 'DESC' },
   { label: 'Fecha creación (asc)', value: 'createdAt', order: 'ASC' },
-  { label: 'Título (A-Z)', value: 'title', order: 'ASC' },
-  { label: 'Título (Z-A)', value: 'title', order: 'DESC' },
+  { label: 'Título (A-Z)', value: 'name', order: 'ASC' },
+  { label: 'Título (Z-A)', value: 'name', order: 'DESC' },
   { label: 'Estado', value: 'status', order: 'ASC' },
-  { label: 'Tipo', value: 'type', order: 'ASC' }
+  { label: 'Tipo', value: 'campaignType', order: 'ASC' }
 ];
 
 export const CampaignGrid: React.FC<CampaignGridProps> = ({
@@ -232,10 +232,7 @@ export const CampaignGrid: React.FC<CampaignGridProps> = ({
     <Menu onClick={({ key }) => handleBulkAction(key)}>
       <Menu.Item key="activate">Activar seleccionadas</Menu.Item>
       <Menu.Item key="pause">Pausar seleccionadas</Menu.Item>
-      <Menu.Item key="archive">Archivar seleccionadas</Menu.Item>
-      <Menu.Divider />
-      <Menu.Item key="export">Exportar seleccionadas</Menu.Item>
-      <Menu.Item key="duplicate">Duplicar seleccionadas</Menu.Item>
+      <Menu.Item key="cancel" danger>Cancelar seleccionadas</Menu.Item>
       <Menu.Divider />
       <Menu.Item key="delete" danger>Eliminar seleccionadas</Menu.Item>
     </Menu>

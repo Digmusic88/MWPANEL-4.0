@@ -2,19 +2,21 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
-// Generate dynamic timestamp for cache busting
-const timestamp = process.env.TIMESTAMP || `DAYJS-FIX-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`
-
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // Never ship diagnostic payloads (profiles, API responses, auth state) in
+  // the browser console. Errors and warnings remain available for support.
+  esbuild: {
+    pure: ['console.log', 'console.debug', 'console.info'],
+  },
   build: {
     outDir: './dist',
     rollupOptions: {
       output: {
-        entryFileNames: `[name]-${timestamp}.js`,
-        chunkFileNames: `[name]-${timestamp}.js`,
-        assetFileNames: `[name]-${timestamp}.[ext]`,
+        entryFileNames: 'assets/[name]-[hash].js',
+        chunkFileNames: 'assets/[name]-[hash].js',
+        assetFileNames: 'assets/[name]-[hash][extname]',
         manualChunks: {
           vendor: ['react', 'react-dom'],
           antd: ['antd', '@ant-design/icons'],
@@ -24,7 +26,7 @@ export default defineConfig({
       }
     },
     sourcemap: false,
-    minify: false, // Disabled for debugging
+    minify: 'esbuild',
     target: 'es2015',
     chunkSizeWarningLimit: 1000
   },

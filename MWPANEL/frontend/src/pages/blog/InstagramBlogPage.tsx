@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import DashboardLayout from '../../components/layout/DashboardLayout';
+import BlogPageLayout from '../../components/blog/BlogPageLayout';
 import InstagramFeed from '../../components/blog/InstagramFeed';
 import BlogTimeline from '../../components/blog/BlogTimeline';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -105,7 +105,7 @@ const InstagramBlogPage: React.FC = () => {
   }, [navigate]);
 
   return (
-    <DashboardLayout>
+    <BlogPageLayout>
       <div className="blog-page-container">
         <div className="blog-page-header">
           <h1 className="blog-page-title">Blog del Centro</h1>
@@ -149,7 +149,7 @@ const InstagramBlogPage: React.FC = () => {
           )}
         </div>
       </div>
-    </DashboardLayout>
+    </BlogPageLayout>
   );
 };
 

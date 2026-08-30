@@ -25,6 +25,7 @@ import {
   UserOutlined as DeleteIcon,
 } from '@ant-design/icons';
 import apiClient from '../../services/apiClient';
+import { toAlertSummary } from '../../utils/persistentNotifications';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/es';
@@ -106,7 +107,7 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
           apiEndpoint = '/teacher-notifications';
           break;
         case UserRole.STUDENT:
-          apiEndpoint = '/students/notifications';
+          apiEndpoint = '/communications/notifications';
           break;
         case UserRole.FAMILY:
         default:
@@ -119,7 +120,9 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
         const response = await apiClient.get(apiEndpoint);
         
         // Transform teacher/student notifications to family alert format for compatibility
-        if (user?.role === UserRole.TEACHER || user?.role === UserRole.STUDENT) {
+        if (user?.role === UserRole.STUDENT) {
+          setAlerts(toAlertSummary(response.data));
+        } else if (user?.role === UserRole.TEACHER) {
           const teacherNotifications = response.data;
           const transformedAlerts: AlertSummary = {
             totalAlerts: teacherNotifications.totalNotifications,
@@ -143,8 +146,6 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
           setAlerts(response.data);
         }
       } catch (apiError: any) {
-        console.log('API not available, setting empty alerts:', apiError.response?.status);
-        
         // If API fails, set empty alerts instead of showing fake notifications
         const emptyAlerts: AlertSummary = {
           totalAlerts: 0,
@@ -164,7 +165,7 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user?.role]);
 
   // Mark alert as viewed
   const markAsViewed = async (alertId: string) => {
@@ -175,7 +176,7 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
           endpoint = `/teacher-notifications/${alertId}/view`;
           break;
         case UserRole.STUDENT:
-          endpoint = `/student-notifications/${alertId}/view`;
+          endpoint = `/communications/notifications/${alertId}`;
           break;
         case UserRole.FAMILY:
         default:
@@ -183,17 +184,13 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
           break;
       }
       
-      console.log('📤 Manual mark as viewed - API call:', {
-        alertId,
-        endpoint,
-        userRole: user?.role
-      });
-      
-      const response = await apiClient.post(endpoint);
-      console.log('✅ Manual mark as viewed - API response:', response.data);
+      if (user?.role === UserRole.STUDENT) {
+        await apiClient.patch(endpoint, { status: 'read' });
+      } else {
+        await apiClient.post(endpoint);
+      }
       
       await fetchAlerts(); // Refresh alerts
-      console.log('🔄 fetchAlerts completed after manual mark');
       message.success('Notificación marcada como vista');
     } catch (error: any) {
       console.error('❌ Error marking alert as viewed:', error);
@@ -206,7 +203,6 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
         
         // Handle specific error cases
         if (error.response.status === 404) {
-          console.warn('⚠️ Notification not found, possibly a demo notification that no longer exists');
           // Refresh alerts to remove stale notifications from UI
           await fetchAlerts();
           message.warning('Notificación no encontrada. Actualizando lista...');
@@ -226,7 +222,7 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
           endpoint = '/teacher-notifications/view-all';
           break;
         case UserRole.STUDENT:
-          endpoint = '/student-notifications/view-all';
+          endpoint = '/communications/notifications/mark-all-read';
           break;
         case UserRole.FAMILY:
         default:
@@ -256,7 +252,6 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
       if (user?.role === UserRole.TEACHER) {
         // Teacher notifications are not deletable - they are view-only status notifications
         // Instead of trying to delete, just mark as viewed and refresh
-        console.log('🔔 Teacher notification - marking as viewed instead of deleting:', notificationId);
         await markAsViewed(notificationId);
         message.success('Notificación marcada como vista');
         return;
@@ -357,18 +352,9 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
 
   // Handle alert click
   const handleAlertClick = async (alert: FamilyAlert) => {
-    console.log('🖱️ Alert clicked:', {
-      alertId: alert.id,
-      isViewed: alert.isViewed,
-      title: alert.title
-    });
-    
     // Mark as viewed immediately when clicked
     if (!alert.isViewed) {
-      console.log('🔄 Marking clicked alert as viewed...');
       await markAsViewed(alert.id);
-    } else {
-      console.log('ℹ️ Alert already viewed, skipping mark as viewed');
     }
     
     // Open modal for detailed view
@@ -510,7 +496,7 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
             >
               <ExclamationCircleOutlined style={{ color: '#ff7a00', fontSize: 16 }} />
               <div style={{ flex: 1 }}>
-                <Text style={{ fontSize: '12px', fontWeight: 600, color: '#7c3aed', display: 'block' }}>
+                <Text style={{ fontSize: '12px', fontWeight: 600, color: '#47735C', display: 'block' }}>
                   {familyTaskBadges.returnedCount} tarea{familyTaskBadges.returnedCount > 1 ? 's' : ''} para revisar
                 </Text>
                 <Text type="secondary" style={{ fontSize: '11px' }}>
@@ -715,20 +701,16 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
 
   // Modern notification bell with safe Dropdown implementation
   const handleOpenChange = async (open: boolean) => {
-    console.log('🔔 Dropdown opened:', open);
     setDropdownVisible(open);
     if (open) {
-      console.log('📋 Current alerts state:', alerts);
       
       // Ensure alerts are loaded first
       if (!alerts) {
-        console.log('📥 No alerts loaded, fetching...');
         await fetchAlerts();
       }
       
       // ELIMINADO: Auto-marcado de notificaciones al abrir dropdown
       // Las notificaciones solo se marcarán como leídas al hacer clic en cada una individualmente
-      console.log('ℹ️ Dropdown abierto - esperando clic individual en notificaciones para marcar como leídas');
     }
   };
 
@@ -781,7 +763,7 @@ const NotificationBell: React.FC<NotificationBellProps> = ({
                 position: 'absolute',
                 top: '4px',
                 right: '4px',
-                background: 'linear-gradient(135deg, #ff4757 0%, #ff3838 100%)',
+                background: '#C43030',
                 color: 'white',
                 borderRadius: '50%',
                 minWidth: size === 'small' ? '16px' : '18px',

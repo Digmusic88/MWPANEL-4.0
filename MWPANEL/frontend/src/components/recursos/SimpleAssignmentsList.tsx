@@ -56,6 +56,7 @@ import { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 
 import { useAuth } from '../../hooks/useAuth';
+import apiClient from '../../services/apiClient';
 
 const { Title, Text } = Typography;
 const { Search } = Input;
@@ -139,25 +140,17 @@ export const SimpleAssignmentsList: React.FC<SimpleAssignmentsListProps> = ({
         params.append('endDate', filters.dateRange[1].toISOString());
       }
 
-      const response = await fetch(`/api/resource-assignments?${params.toString()}`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
-        }
+      const response = await apiClient.get('/resource-assignments', {
+        params: Object.fromEntries(params.entries()),
       });
+      const data = Array.isArray(response.data) ? response.data : [];
 
-      if (response.ok) {
-        const data = await response.json();
-        
-        // Procesar datos para obtener estado
-        const processedAssignments = data.map((assignment: any) => ({
-          ...assignment,
-          status: getAssignmentStatus(assignment)
-        }));
-        
-        setAssignments(processedAssignments);
-      } else {
-        message.error('Error al cargar las asignaciones');
-      }
+      const processedAssignments = data.map((assignment: any) => ({
+        ...assignment,
+        status: getAssignmentStatus(assignment)
+      }));
+
+      setAssignments(processedAssignments);
     } catch (error) {
       console.error('Error loading assignments:', error);
       message.error('Error al cargar las asignaciones');
@@ -189,19 +182,9 @@ export const SimpleAssignmentsList: React.FC<SimpleAssignmentsListProps> = ({
       okType: 'danger',
       onOk: async () => {
         try {
-          const response = await fetch(`/api/resource-assignments/${assignment.id}`, {
-            method: 'DELETE',
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('access_token')}`
-            }
-          });
-
-          if (response.ok) {
-            message.success('Asignación eliminada correctamente');
-            loadAssignments();
-          } else {
-            message.error('Error al eliminar la asignación');
-          }
+          await apiClient.delete(`/resource-assignments/${assignment.id}`);
+          message.success('Asignación eliminada correctamente');
+          loadAssignments();
         } catch (error) {
           message.error('Error al eliminar la asignación');
         }
@@ -212,20 +195,9 @@ export const SimpleAssignmentsList: React.FC<SimpleAssignmentsListProps> = ({
   // Función para marcar como completado (para estudiantes)
   const handleMarkCompleted = async (assignment: SimpleAssignment) => {
     try {
-      const response = await fetch(`/api/resource-assignments/${assignment.id}/complete`, {
-        method: 'PATCH',
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`,
-          'Content-Type': 'application/json'
-        }
-      });
-
-      if (response.ok) {
-        message.success('Marcado como completado');
-        loadAssignments();
-      } else {
-        message.error('Error al marcar como completado');
-      }
+      await apiClient.patch(`/resource-assignments/${assignment.id}/complete`);
+      message.success('Marcado como completado');
+      loadAssignments();
     } catch (error) {
       message.error('Error al marcar como completado');
     }

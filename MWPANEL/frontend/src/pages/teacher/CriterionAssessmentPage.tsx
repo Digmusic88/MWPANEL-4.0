@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Card, Select, Space, Typography, Spin, Alert, message, Segmented } from 'antd';
+import { Card, Select, Space, Spin, Alert, message, Segmented } from 'antd';
 import { SaberGrid } from '@/components/criterion-assessment/SaberGrid';
 import { CompetencyValuationPanel } from '@/components/criterion-assessment/CompetencyValuationPanel';
 import { Valuation } from '@/types/criterionAssessment';
@@ -8,8 +8,7 @@ import apiClient from '@/services/apiClient';
 import { criterionAssessmentService } from '@/services/criterionAssessmentService';
 import { basicKnowledgeAssessmentService } from '@/services/basicKnowledgeAssessmentService';
 import { CriterionHelp } from '@/components/criterion-assessment/CriterionHelp';
-
-const { Title } = Typography;
+import { Page, PageHeader } from '@/components/ui';
 
 // Roll-up cliente (espejo del backend) para feedback en vivo del criterio derivado.
 const STATE_VALUE: Record<ThreeState, number> = { NOT_ACHIEVED: 0, IN_PROGRESS: 1, ACHIEVED: 2 };
@@ -22,7 +21,7 @@ const rollUp = (states: number[]): ThreeState | null => {
 
 const CriterionAssessmentPage: React.FC = () => {
   const [assignments, setAssignments] = useState<{ id: string; label: string }[]>([]);
-  const [periods, setPeriods] = useState<{ id: string; name: string; type?: string }[]>([]);
+  const [periods, setPeriods] = useState<{ id: string; name: string; type?: string; academicYear?: { isCurrent?: boolean } }[]>([]);
   const [saId, setSaId] = useState<string>();
   const [periodId, setPeriodId] = useState<string>();
   const [grid, setGrid] = useState<SaberGridResponse | null>(null);
@@ -41,7 +40,15 @@ const CriterionAssessmentPage: React.FC = () => {
         id: a.id, label: `${a.subject?.name ?? ''} · ${a.classGroups?.[0]?.name ?? a.classGroup?.name ?? ''}`,
       }))))
       .catch(() => message.error('No se pudieron cargar tus asignaturas'));
-    apiClient.get('/evaluations/periods').then((r) => setPeriods(r.data || [])).catch(() => {});
+    // Solo los 3 trimestres del año académico actual: el endpoint devuelve TODOS los periodos
+    // de TODOS los años (duplica 1º/2º/3º trimestre entre años y mezcla continua/final), y elegir
+    // uno de otro año da 400 ("el periodo no pertenece al año académico de la asignatura").
+    apiClient.get('/evaluations/periods').then((r) => {
+      const trimestres = (r.data || []).filter((p: any) =>
+        ['trimester_1', 'trimester_2', 'trimester_3'].includes(p.type) && p.academicYear?.isCurrent === true,
+      );
+      setPeriods(trimestres);
+    }).catch(() => {});
   }, []);
 
   const loadGrid = async (sa: string, p: string) => {
@@ -111,8 +118,8 @@ const CriterionAssessmentPage: React.FC = () => {
   }, [saId, gradePeriod]);
 
   return (
-    <div style={{ padding: 16 }}>
-      <Title level={3}>Evaluación por Criterios</Title>
+    <Page>
+      <PageHeader title="Evaluación por Criterios" />
       <CriterionHelp />
       <Card style={{ marginBottom: 16 }}>
         <Space wrap>
@@ -161,7 +168,7 @@ const CriterionAssessmentPage: React.FC = () => {
       )}
       {valuationLoading && <Spin style={{ marginTop: 16 }} />}
       {!valuationLoading && valuation && <CompetencyValuationPanel valuation={valuation} />}
-    </div>
+    </Page>
   );
 };
 

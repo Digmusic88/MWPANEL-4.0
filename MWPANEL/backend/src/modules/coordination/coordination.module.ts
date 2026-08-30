@@ -17,6 +17,5 @@ import { UsersModule } from '../users/users.module';
 })
 export class CoordinationModule {
   constructor() {
-    console.log('🔧 CoordinationModule initialized with database entities');
   }
 }

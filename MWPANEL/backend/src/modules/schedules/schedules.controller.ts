@@ -9,9 +9,12 @@ import {
   UseGuards,
   Query,
   Request,
+  ParseUUIDPipe,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { SchedulesService } from './schedules.service';
+import { FamilyAccessService } from '../../common/family-access/family-access.service';
 import { CreateClassroomDto } from './dto/create-classroom.dto';
 import { UpdateClassroomDto } from './dto/update-classroom.dto';
 import { CreateTimeSlotDto } from './dto/create-time-slot.dto';
@@ -28,7 +31,10 @@ import { UserRole } from '../users/entities/user.entity';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('schedules')
 export class SchedulesController {
-  constructor(private readonly schedulesService: SchedulesService) {}
+  constructor(
+    private readonly schedulesService: SchedulesService,
+    private readonly familyAccess: FamilyAccessService,
+  ) {}
 
   // ==================== CLASSROOMS ====================
 
@@ -45,20 +51,6 @@ export class SchedulesController {
   @ApiResponse({ status: 201, description: 'Aula creada exitosamente' })
   @Roles(UserRole.ADMIN)
   createClassroom(@Body() createClassroomDto: CreateClassroomDto) {
-    console.log('🏫 [CONTROLLER] Creating classroom with DTO:', JSON.stringify(createClassroomDto, null, 2));
-    console.log('🏫 [CONTROLLER] DTO type details:', {
-      name: typeof createClassroomDto.name,
-      code: typeof createClassroomDto.code,
-      capacity: typeof createClassroomDto.capacity,
-      type: typeof createClassroomDto.type,
-      typeValue: createClassroomDto.type,
-      equipment: typeof createClassroomDto.equipment,
-      building: typeof createClassroomDto.building,
-      floor: typeof createClassroomDto.floor,
-      description: typeof createClassroomDto.description,
-      isActive: typeof createClassroomDto.isActive,
-      preferredEducationalLevelId: typeof createClassroomDto.preferredEducationalLevelId
-    });
     return this.schedulesService.createClassroom(createClassroomDto);
   }
 
@@ -163,7 +155,7 @@ export class SchedulesController {
   @Get('sessions/by-class-group/:classGroupId')
   @ApiOperation({ summary: 'Obtener horario por grupo de clase' })
   @ApiResponse({ status: 200, description: 'Horario del grupo obtenido exitosamente' })
-  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   findScheduleSessionsByClassGroup(@Param('classGroupId') classGroupId: string) {
     return this.schedulesService.findScheduleSessionsByClassGroup(classGroupId);
   }
@@ -202,6 +194,27 @@ export class SchedulesController {
     return this.schedulesService.removeScheduleSession(id);
   }
 
+  // ==================== GRID DATA (rejilla editable) ====================
+
+  @Get('grid/by-class-group/:classGroupId')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Datos de rejilla (eje de franjas + sesiones) por grupo' })
+  getScheduleGridByClassGroup(
+    @Param('classGroupId') classGroupId: string,
+    @Query('academicYearId', new ParseUUIDPipe()) academicYearId: string,
+  ) {
+    return this.schedulesService.getScheduleGridByClassGroup(classGroupId, academicYearId);
+  }
+
+  @Get('grid/rooms')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Datos de rejilla por aula (aulas + franjas + sesiones del año)' })
+  getScheduleGridRooms(
+    @Query('academicYearId', new ParseUUIDPipe()) academicYearId: string,
+  ) {
+    return this.schedulesService.getScheduleGridRooms(academicYearId);
+  }
+
   // ==================== TEACHER SPECIFIC ENDPOINTS ====================
 
   @Get('teacher/current')
@@ -209,7 +222,8 @@ export class SchedulesController {
   @ApiResponse({ status: 200, description: 'Horario del profesor obtenido exitosamente' })
   @Roles(UserRole.TEACHER)
   findCurrentTeacherSchedule(@Request() request: any) {
-    return this.schedulesService.findScheduleSessionsByTeacher(request.user?.id);
+    const userId = request.user?.sub || request.user?.userId || request.user?.id;
+    return this.schedulesService.findScheduleSessionsByTeacherUser(userId);
   }
 
   // ==================== STUDENT SPECIFIC ENDPOINTS ====================
@@ -219,6 +233,38 @@ export class SchedulesController {
   @ApiResponse({ status: 200, description: 'Horario del estudiante obtenido exitosamente' })
   @Roles(UserRole.STUDENT)
   findCurrentStudentSchedule(@Request() request: any) {
-    return this.schedulesService.findScheduleSessionsForStudent(request.user?.id);
+    const userId = request.user?.sub || request.user?.userId || request.user?.id;
+    return this.schedulesService.findScheduleSessionsForStudent(userId);
+  }
+
+  // ==================== WEEKLY HOURS (B3) ====================
+
+  @Get('student/current/weekly-hours')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Horas semanales del alumno actual, por asignatura' })
+  getCurrentStudentWeeklyHours(@Query('academicYearId') academicYearId: string | undefined, @Request() req: any) {
+    const userId = req.user?.sub || req.user?.userId || req.user?.id;
+    return this.schedulesService.getWeeklyHoursForUser(userId, academicYearId);
+  }
+
+  @Get('student/:studentId/weekly-hours')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY)
+  @ApiOperation({ summary: 'Horas semanales de un alumno, por asignatura (RGPD-scoped)' })
+  async getStudentWeeklyHours(
+    @Param('studentId', new ParseUUIDPipe()) studentId: string,
+    @Query('academicYearId') academicYearId: string | undefined,
+    @Request() req: any,
+  ) {
+    const user = req.user;
+    if (user?.role === UserRole.TEACHER) {
+      if (!(await this.schedulesService.canTeacherAccessStudent(user.id, studentId))) {
+        throw new ForbiddenException('Sin acceso a este alumno');
+      }
+    } else if (user?.role === UserRole.FAMILY) {
+      if (!(await this.familyAccess.canFamilyAccessStudent(user.id, studentId))) {
+        throw new ForbiddenException('Sin acceso a este alumno');
+      }
+    }
+    return this.schedulesService.getStudentWeeklyHours(studentId, academicYearId);
   }
 }

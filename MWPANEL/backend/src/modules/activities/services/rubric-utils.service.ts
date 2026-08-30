@@ -35,8 +35,6 @@ export class RubricUtilsService {
    * Parsea una tabla en formato Markdown con competencias asociadas
    */
   parseMarkdownTableWithCompetencies(markdownData: string): { criteria: CreateRubricCriterionDto[], levels: CreateRubricLevelDto[], cells: CreateRubricCellDto[] } {
-    console.log('🚨🚨🚨 COMPETENCIES PARSING METHOD CALLED - VERSION 3.0 🚨🚨🚨');
-    console.log('🚨🚨🚨 RAW MARKDOWN DATA:', markdownData);
     const lines = markdownData.trim().split('\n').map(line => line.trim());
     
     // Filtrar líneas vacías y separadores
@@ -55,9 +53,6 @@ export class RubricUtilsService {
     // | Competencia | Criterios | Peso (%) | Nivel1 | Nivel2 | ... |
     const headerCells = this.parseTableRow(dataLines[0]);
     
-    console.log('🔥 CRITICAL DEBUG - headerCells:', headerCells);
-    console.log('🔥 CRITICAL DEBUG - headerCells.length:', headerCells.length);
-    
     // FORCE COMPETENCIES FORMAT: Always skip first 3 columns
     // Expected: ["Competencia", "Criterios", "Peso (%)", "Nulo (0)", "Mejorable (2.5)", ...]
     if (headerCells.length < 4) {
@@ -65,23 +60,16 @@ export class RubricUtilsService {
     }
     
     // FORCE: Extract only levels, skip headers
-    const levelNames = headerCells.slice(3); // ALWAYS skip first 3 columns for competencies
-    
-    console.log('🔥 CRITICAL DEBUG - extracted levelNames (after slice(3)):', levelNames);
-    console.log('🔥 CRITICAL DEBUG - levelNames.length:', levelNames.length);
+    const levelNames = headerCells.slice(3);
 
     if (levelNames.length === 0) {
       throw new Error('Se requiere al menos un nivel de desempeño. Formato esperado: | Competencia | Criterios | Peso (%) | Nivel1 | Nivel2 | ... |');
     }
-
-    console.log('🔥 CREATING LEVELS FOR COMPETENCIES with enhanced score extraction...');
     
     // Crear niveles
     const colors = this.generateLevelColors(levelNames.length);
     const levels: CreateRubricLevelDto[] = levelNames.map((name, index) => {
       const trimmedName = name.trim();
-      
-      console.log(`🔥 PROCESSING LEVEL ${index}: "${trimmedName}"`);
       
       // Extract score from parentheses - MORE AGGRESSIVE REGEX
       let scoreValue = index; // Start from 0 for "Nulo (0)"
@@ -98,7 +86,6 @@ export class RubricUtilsService {
         const scoreMatch = trimmedName.match(pattern);
         if (scoreMatch) {
           const extractedScore = parseFloat(scoreMatch[1]);
-          console.log(`🔥 FOUND SCORE with pattern ${pattern.source}: "${scoreMatch[1]}" -> ${extractedScore}`);
           if (!isNaN(extractedScore)) {
             scoreValue = extractedScore;
             found = true;
@@ -108,9 +95,7 @@ export class RubricUtilsService {
       }
       
       if (!found) {
-        console.log(`🔥 NO SCORE FOUND in "${trimmedName}", using index: ${scoreValue}`);
       } else {
-        console.log(`🔥 FINAL SCORE for "${trimmedName}": ${scoreValue}`);
       }
 
       return {
@@ -135,18 +120,13 @@ export class RubricUtilsService {
       }
 
       const rawCompetency = row[0].trim(); // Primera columna según header
-      const rawCriterionName = row[1].trim(); // Segunda columna según header
-      
-      // DEBUG: Log para verificar la interpretación de columnas
-      console.log(`[DEBUG] Markdown Row ${i}: rawCompetency="${rawCompetency}", rawCriterionName="${rawCriterionName}"`);
+      const rawCriterionName = row[1].trim();
       
       // SMART FIX: Auto-detectar si los datos están intercambiados
       // Si la "competencia" es muy larga y el "criterio" es muy corto (siglas), intercambiar
       const isDataSwapped = rawCriterionName.length <= 10 && rawCompetency.length > 20;
       const competency = isDataSwapped ? rawCriterionName : rawCompetency;
       const criterionName = isDataSwapped ? rawCompetency : rawCriterionName;
-      
-      console.log(`[DEBUG] Final interpretation: competency="${competency}", criterionName="${criterionName}"`);
 
       // Extraer peso de la columna "Peso (%)" (columna índice 2)
       let weight = defaultWeight;
@@ -154,10 +134,8 @@ export class RubricUtilsService {
         const weightStr = row[2].replace('%', '').trim();
         const parsedWeight = parseFloat(weightStr);
         if (!isNaN(parsedWeight)) {
-          weight = parsedWeight / 100; // Convertir porcentaje a decimal
-          console.log(`[DEBUG] Extracted weight from column 2: "${row[2]}" -> ${weight} (${parsedWeight}%)`);
+          weight = parsedWeight / 100;
         } else {
-          console.log(`[DEBUG] Could not parse weight "${row[2]}", using default: ${weight}`);
         }
       }
 
@@ -192,7 +170,6 @@ export class RubricUtilsService {
    * Parsea una tabla en formato Markdown y la convierte en datos de rúbrica
    */
   parseMarkdownTable(markdownData: string): { criteria: CreateRubricCriterionDto[], levels: CreateRubricLevelDto[], cells: CreateRubricCellDto[] } {
-    console.log('⚠️⚠️⚠️ REGULAR PARSING METHOD CALLED - This should NOT be called for competencies ⚠️⚠️⚠️');
     const lines = markdownData.trim().split('\n').map(line => line.trim());
     
     // Filtrar líneas vacías y separadores
@@ -239,20 +216,15 @@ export class RubricUtilsService {
       const trimmedName = name.trim();
       
       // Extraer valor de puntuación si está entre paréntesis (ej: "Excelente (10)" -> 10)
-      let scoreValue = index + 1; // Valor por defecto incremental
-      
-      console.log(`[DEBUG] Processing level: "${trimmedName}", index: ${index}, default scoreValue: ${scoreValue}`);
+      let scoreValue = index + 1;
       
       const scoreMatch = trimmedName.match(/\(([0-9]+\.?[0-9]*)\)/);
       if (scoreMatch) {
         const extractedScore = parseFloat(scoreMatch[1]);
-        console.log(`[DEBUG] Found score in parentheses: "${scoreMatch[1]}" -> ${extractedScore}`);
         if (!isNaN(extractedScore)) {
           scoreValue = extractedScore;
-          console.log(`[DEBUG] Using extracted scoreValue: ${scoreValue}`);
         }
       } else {
-        console.log(`[DEBUG] No score found in parentheses, using default: ${scoreValue}`);
       }
 
       return {
@@ -351,20 +323,15 @@ export class RubricUtilsService {
       const trimmedName = name.trim();
       
       // Extraer valor de puntuación si está entre paréntesis (ej: "Excelente (10)" -> 10)
-      let scoreValue = index + 1; // Valor por defecto incremental
-      
-      console.log(`[DEBUG] Processing level: "${trimmedName}", index: ${index}, default scoreValue: ${scoreValue}`);
+      let scoreValue = index + 1;
       
       const scoreMatch = trimmedName.match(/\(([0-9]+\.?[0-9]*)\)/);
       if (scoreMatch) {
         const extractedScore = parseFloat(scoreMatch[1]);
-        console.log(`[DEBUG] Found score in parentheses: "${scoreMatch[1]}" -> ${extractedScore}`);
         if (!isNaN(extractedScore)) {
           scoreValue = extractedScore;
-          console.log(`[DEBUG] Using extracted scoreValue: ${scoreValue}`);
         }
       } else {
-        console.log(`[DEBUG] No score found in parentheses, using default: ${scoreValue}`);
       }
 
       return {
@@ -389,18 +356,13 @@ export class RubricUtilsService {
       }
 
       const rawCompetency = row[0].trim(); // Primera columna según header
-      const rawCriterionName = row[1].trim(); // Segunda columna según header
-      
-      // DEBUG: Log para verificar la interpretación de columnas
-      console.log(`[DEBUG] CSV Row ${i}: rawCompetency="${rawCompetency}", rawCriterionName="${rawCriterionName}"`);
+      const rawCriterionName = row[1].trim();
       
       // SMART FIX: Auto-detectar si los datos están intercambiados
       // Si la "competencia" es muy larga y el "criterio" es muy corto (siglas), intercambiar
       const isDataSwapped = rawCriterionName.length <= 10 && rawCompetency.length > 20;
       const competency = isDataSwapped ? rawCriterionName : rawCompetency;
       const criterionName = isDataSwapped ? rawCompetency : rawCriterionName;
-      
-      console.log(`[DEBUG] CSV Final interpretation: competency="${competency}", criterionName="${criterionName}"`);
       
       // Extraer peso
       let weight = defaultWeight;
@@ -476,20 +438,15 @@ export class RubricUtilsService {
       const trimmedName = name.trim();
       
       // Extraer valor de puntuación si está entre paréntesis (ej: "Excelente (10)" -> 10)
-      let scoreValue = index + 1; // Valor por defecto incremental
-      
-      console.log(`[DEBUG] Processing level: "${trimmedName}", index: ${index}, default scoreValue: ${scoreValue}`);
+      let scoreValue = index + 1;
       
       const scoreMatch = trimmedName.match(/\(([0-9]+\.?[0-9]*)\)/);
       if (scoreMatch) {
         const extractedScore = parseFloat(scoreMatch[1]);
-        console.log(`[DEBUG] Found score in parentheses: "${scoreMatch[1]}" -> ${extractedScore}`);
         if (!isNaN(extractedScore)) {
           scoreValue = extractedScore;
-          console.log(`[DEBUG] Using extracted scoreValue: ${scoreValue}`);
         }
       } else {
-        console.log(`[DEBUG] No score found in parentheses, using default: ${scoreValue}`);
       }
 
       return {
@@ -605,7 +562,6 @@ export class RubricUtilsService {
     } else {
       // Fallback: if allLevels not provided, assume traditional 4-level scale
       maxPossibleLevelValue = Math.max(...criterionAssessments.map(ca => ca.selectedLevel.scoreValue));
-      console.warn('[RUBRIC CALC] allLevels parameter not provided, using fallback calculation');
     }
     
     for (const assessment of criterionAssessments) {

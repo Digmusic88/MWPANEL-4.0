@@ -18,11 +18,13 @@ import { Response } from 'express';
 import { TeachersService } from './teachers.service';
 import { CreateTeacherDto } from './dto/create-teacher.dto';
 import { UpdateTeacherDto } from './dto/update-teacher.dto';
+import { UpdateTeacherSettingsDto } from './dto/update-teacher-settings.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
 import { CredentialsPDFService } from '../users/services/credentials-pdf.service';
+import { TeacherSettingsService } from './services/teacher-settings.service';
 
 @ApiTags('Profesores')
 @Controller('teachers')
@@ -31,61 +33,8 @@ export class TeachersController {
   constructor(
     private readonly teachersService: TeachersService,
     private readonly credentialsPDFService: CredentialsPDFService,
+    private readonly teacherSettingsService: TeacherSettingsService,
   ) {}
-
-  @Get('test-stats')
-  @Roles(UserRole.TEACHER)
-  @ApiOperation({ summary: 'TEST - Estadísticas del profesor' })
-  @ApiResponse({ status: 200, description: 'Test endpoint working' })
-  async getMyStatistics(@Request() req: any) {
-    const userId = req.user?.sub || req.user?.userId || req.user?.id;
-    console.log('🧪 TEST getMyStatistics called for userId:', userId);
-    return {
-      message: "TEST ENDPOINT WORKING",
-      totalClasses: 3,
-      totalStudents: 25,
-      totalSubjects: 5,
-      weeklyHours: 20,
-      specialties: ["Educación Primaria"],
-      employeeNumber: "EMP001",
-      department: "Departamento de Primaria",
-      position: "Profesor",
-      isActive: true,
-      lastActivity: new Date()
-    };
-  }
-
-  @Get('test-schedules')
-  @Roles(UserRole.TEACHER)
-  @ApiOperation({ summary: 'TEST - Horarios del profesor' })
-  @ApiResponse({ status: 200, description: 'Test schedules endpoint working' })
-  async getMySchedules(@Request() req: any) {
-    const userId = req.user?.sub || req.user?.userId || req.user?.id;
-    console.log('🧪 TEST getMySchedules called for userId:', userId);
-    return [
-      {
-        message: "TEST SCHEDULES ENDPOINT WORKING",
-        id: 'schedule-1',
-        subject: 'Matemáticas',
-        classGroup: 'Grupo A',
-        dayOfWeek: 'Lunes',
-        timeSlot: '08:00-09:00',
-        classroom: 'Aula 101',
-        duration: 60,
-        isActive: true
-      },
-      {
-        id: 'schedule-2',
-        subject: 'Lengua Española',
-        classGroup: 'Grupo A',
-        dayOfWeek: 'Martes',
-        timeSlot: '09:00-10:00',
-        classroom: 'Aula 102',
-        duration: 60,
-        isActive: true
-      }
-    ];
-  }
 
   @Get('credentials/download')
   @Roles(UserRole.ADMIN)
@@ -144,6 +93,16 @@ export class TeachersController {
     }
   }
 
+  @Get('dashboard/overview')
+  @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Obtener overview unificado del dashboard del profesor (KPIs, pendientes, evaluaciones recientes)' })
+  @ApiResponse({ status: 200, description: 'Overview del dashboard del profesor' })
+  @ApiResponse({ status: 404, description: 'Profesor no encontrado' })
+  getOverview(@Request() req: any) {
+    const userId = req.user?.sub || req.user?.userId || req.user?.id;
+    return this.teachersService.getTeacherOverview(userId);
+  }
+
   @Get('dashboard/my-dashboard')
   @Roles(UserRole.TEACHER)
   @ApiOperation({ summary: 'Obtener datos del dashboard del profesor actual' })
@@ -160,20 +119,8 @@ export class TeachersController {
   @ApiResponse({ status: 200, description: 'Datos del profesor' })
   @ApiResponse({ status: 404, description: 'Profesor no encontrado' })
   async getMe(@Request() req: any) {
-    console.log('🎯 GET /teachers/me called!');
     const userId = req.user?.sub || req.user?.userId || req.user?.id;
-    console.log('🔑 User ID from token:', userId);
     const teacher = await this.teachersService.findByUserId(userId);
-    console.log('🏫 Teacher found:', !!teacher);
-    
-    // Log para debugging
-    console.log('👩‍🏫 Teacher data:', {
-      id: teacher.id,
-      employeeNumber: teacher.employeeNumber,
-      subjectAssignmentsCount: teacher.subjectAssignments?.length || 0,
-      tutoredClassesCount: teacher.tutoredClasses?.length || 0,
-      subjectsCount: teacher.subjects?.length || 0
-    });
     
     // Calcular estadísticas reales basadas en los datos del profesor
     const totalClasses = teacher.tutoredClasses?.length || 0;
@@ -196,49 +143,32 @@ export class TeachersController {
       lastActivity: teacher.user?.lastLoginAt || null
     };
     
-    // Generar horarios basados en las asignaciones reales o datos de ejemplo
-    let schedules = [];
-    
-    if (teacher.subjectAssignments && teacher.subjectAssignments.length > 0) {
-      schedules = teacher.subjectAssignments.map((assignment, index) => {
-        const days = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
-        const timeSlots = ['08:00-09:00', '09:00-10:00', '10:30-11:30', '11:30-12:30', '12:30-13:30'];
-        
-        return {
-          id: `schedule-${assignment.id || index}`,
-          subject: assignment.subject?.name || 'Sin asignatura',
-          classGroup: assignment.classGroup?.name || 'Sin grupo',
-          dayOfWeek: days[index % days.length],
-          timeSlot: timeSlots[index % timeSlots.length],
-          classroom: `Aula ${100 + index}`,
-          duration: 60,
-          isActive: true
-        };
-      });
-    } else {
-      // No hay asignaciones reales - mostrar array vacío
-      schedules = [];
-    }
-    
-    // Log detallado para debugging del profesor
-    console.log('🔍 Raw teacher data:', {
-      subjectAssignments: teacher.subjectAssignments,
-      subjectAssignmentsLength: teacher.subjectAssignments?.length,
-      subjectAssignmentsIds: teacher.subjectAssignments?.map(sa => sa.id),
-      subjects: teacher.subjects,
-      subjectsLength: teacher.subjects?.length,
-      tutoredClasses: teacher.tutoredClasses,
-      tutoredClassesLength: teacher.tutoredClasses?.length
-    });
-    
-    // NO agregar datos de ejemplo - usar solo datos reales
-    // El profesor debe tener asignaciones reales en la base de datos
-    
     return {
       ...teacher,
       statistics,
-      schedules
     };
+  }
+
+  @Get('me/settings')
+  @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Obtener las preferencias/configuración del profesor logueado' })
+  @ApiResponse({ status: 200, description: 'Preferencias del profesor (con valores por defecto si no ha guardado ninguna)' })
+  @ApiResponse({ status: 404, description: 'Profesor no encontrado' })
+  async getMySettings(@Request() req: any) {
+    const userId = req.user?.sub || req.user?.userId || req.user?.id;
+    const teacher = await this.teachersService.findByUserId(userId);
+    return this.teacherSettingsService.getSettings(teacher.id);
+  }
+
+  @Patch('me/settings')
+  @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Actualizar (merge parcial) las preferencias/configuración del profesor logueado' })
+  @ApiResponse({ status: 200, description: 'Preferencias del profesor actualizadas' })
+  @ApiResponse({ status: 404, description: 'Profesor no encontrado' })
+  async updateMySettings(@Request() req: any, @Body() updateTeacherSettingsDto: UpdateTeacherSettingsDto) {
+    const userId = req.user?.sub || req.user?.userId || req.user?.id;
+    const teacher = await this.teachersService.findByUserId(userId);
+    return this.teacherSettingsService.updateSettings(teacher.id, updateTeacherSettingsDto);
   }
 
   @Post()

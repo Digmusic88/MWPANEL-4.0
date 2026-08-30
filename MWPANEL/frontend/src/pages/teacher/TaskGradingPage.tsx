@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Card,
   Form,
   Input,
   InputNumber,
@@ -29,8 +28,9 @@ import {
 } from '@ant-design/icons';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
+import { Page, PageHeader, SectionCard } from '@/components/ui';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 const { TextArea } = Input;
 
 interface TaskSubmission {
@@ -202,34 +202,29 @@ const TaskGradingPage: React.FC = () => {
     );
   }
 
-  const maxPoints = submission.task.maxPoints || 10;
+  const maxPoints = submission.task.maxPoints || 100;
   const isLateSubmission = submission.isLate;
   const latePenalty = submission.task.latePenalty || 0;
 
   return (
-    <div className="max-w-4xl mx-auto">
-      {/* Header */}
-      <div className="mb-6">
-        <Button 
-          icon={<ArrowLeftOutlined />} 
-          onClick={() => safeNavigate('/teacher/tasks-dashboard')}
-          className="mb-4"
-        >
-          Volver al Dashboard
-        </Button>
-        
-        <Title level={2}>
-          Calificar Entrega
-        </Title>
-        <Text type="secondary">
-          {submission.task.title}
-        </Text>
-      </div>
+    <Page maxWidth={1000}>
+      <PageHeader
+        title="Calificar Entrega"
+        subtitle={submission.task.title}
+        actions={
+          <Button
+            icon={<ArrowLeftOutlined />}
+            onClick={() => safeNavigate('/teacher/tasks-dashboard')}
+          >
+            Volver al Dashboard
+          </Button>
+        }
+      />
 
       <Row gutter={[24, 24]}>
         {/* Student and Task Info */}
         <Col xs={24} lg={8}>
-          <Card title="Información del Estudiante">
+          <SectionCard title="Información del Estudiante">
             <Space direction="vertical" className="w-full">
               <div className="flex items-center gap-3">
                 <Avatar size="large" icon={<UserOutlined />} />
@@ -268,10 +263,10 @@ const TaskGradingPage: React.FC = () => {
                 />
               )}
             </Space>
-          </Card>
+          </SectionCard>
 
           {/* Task Details */}
-          <Card title="Detalles de la Tarea" className="mt-4">
+          <SectionCard title="Detalles de la Tarea" className="mt-4">
             <Space direction="vertical" className="w-full">
               <div>
                 <Text strong>Puntuación máxima:</Text>
@@ -292,14 +287,14 @@ const TaskGradingPage: React.FC = () => {
                 </div>
               )}
             </Space>
-          </Card>
+          </SectionCard>
         </Col>
 
         {/* Grading Form */}
         <Col xs={24} lg={16}>
           {/* Attachments */}
           {submission.attachments && submission.attachments.length > 0 && (
-            <Card title="Archivos Entregados" className="mb-4">
+            <SectionCard title="Archivos Entregados" className="mb-4">
               <List
                 dataSource={submission.attachments}
                 renderItem={(attachment) => (
@@ -334,11 +329,11 @@ const TaskGradingPage: React.FC = () => {
                   </List.Item>
                 )}
               />
-            </Card>
+            </SectionCard>
           )}
 
           {/* Grading Form */}
-          <Card title="Calificación">
+          <SectionCard title="Calificación">
             <Form
               form={form}
               layout="vertical"
@@ -412,10 +407,10 @@ const TaskGradingPage: React.FC = () => {
                 </Space>
               </Form.Item>
             </Form>
-          </Card>
+          </SectionCard>
         </Col>
       </Row>
-    </div>
+    </Page>
   );
 };
 

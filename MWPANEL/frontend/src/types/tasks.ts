@@ -270,7 +270,7 @@ export const SUBMISSION_STATUS_COLORS = {
   [SubmissionStatus.SUBMITTED]: '#1890ff',
   [SubmissionStatus.LATE]: '#faad14',
   [SubmissionStatus.GRADED]: '#52c41a',
-  [SubmissionStatus.RETURNED]: '#722ed1',
+  [SubmissionStatus.RETURNED]: '#6D9F83',
   [SubmissionStatus.RESUBMITTED]: '#13c2c2',
 };
 

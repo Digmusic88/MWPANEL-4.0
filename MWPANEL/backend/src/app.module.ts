@@ -22,6 +22,7 @@ import { EvaluationsModule } from './modules/evaluations/evaluations.module';
 import { CompetenciesModule } from './modules/competencies/competencies.module';
 import { CriterionAssessmentModule } from './modules/criterion-assessment/criterion-assessment.module';
 import { CriterionKnowledgeModule } from './modules/criterion-knowledge/criterion-knowledge.module';
+import { RubricCriterionKnowledgeModule } from './modules/rubric-criterion-knowledge/rubric-criterion-knowledge.module';
 import { CurriculumGenerationModule } from './modules/curriculum-generation/curriculum-generation.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { CommunicationsModule } from './modules/communications/communications.module';
@@ -38,13 +39,13 @@ import { EducationalResourcesModule } from './modules/educational-resources/educ
 import { ResourceAssignmentsModule } from './modules/resource-assignments/resource-assignments.module';
 import { SemanticEvaluationModule } from './modules/semantic-evaluation/semantic-evaluation.module';
 import { DuaModule } from './modules/dua/dua.module';
+import { StudentExtraDataModule } from './modules/student-extra-data/student-extra-data.module';
 import { TutoringModule } from './modules/tutoring/tutoring.module';
 import { FacialRecognitionModule } from './modules/facial-recognition/facial-recognition.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { LessonsModule } from './modules/lessons/lessons.module';
 import { StudentNotesModule } from './modules/student-notes/student-notes.module';
 import { HealthController } from './health.controller';
-import { SimpleBackupController } from './simple-backup.controller';
 import { HuggingFaceAIService } from './services/huggingface-ai.service';
 import { HuggingFaceMCPService } from './services/ai/huggingface-mcp.service';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -63,16 +64,23 @@ import loggerConfig from './config/logger.config';
 import rateLimitConfig from './config/rate-limit.config';
 import cacheConfig from './config/cache.config';
 import prometheusConfig from './config/prometheus.config';
+import { validateEnvironment } from './config/env.validation';
 import { MeetingsModule } from './modules/meetings/meetings.module';
 import { BlogModule } from './modules/blog/blog.module';
 import { CacheModule as CacheApiModule } from './modules/cache/cache.module';
-import { LogbookModule } from './modules/logbook/logbook.module';
 import { StudentReportsModule } from './modules/student-reports/student-reports.module';
 import { StaffModule } from './modules/staff/staff.module';
 import { TeacherStudentAccessModule } from './modules/teacher-student-access/teacher-student-access.module';
 import { StudentReportGeneratorModule } from './modules/student-report-generator/student-report-generator.module';
 import { TeacherAcademiaModule } from './modules/teacher-academia/teacher-academia.module';
 import { StudentCurriculumModule } from './modules/student-curriculum/student-curriculum.module';
+import { GradebookSettingsModule } from './modules/gradebook-settings/gradebook-settings.module';
+import { GradebookStructureModule } from './modules/gradebook-structure/gradebook-structure.module';
+import { SubjectTasksModule } from './modules/subject-tasks/subject-tasks.module';
+import { SaberesSeedModule } from './modules/saberes-seed/saberes-seed.module';
+import { SubjectNotebookModule } from './modules/subject-notebook/subject-notebook.module';
+import { MonitoringModule } from './modules/monitoring/monitoring.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
 
 @Module({
   imports: [
@@ -81,6 +89,7 @@ import { StudentCurriculumModule } from './modules/student-curriculum/student-cu
       isGlobal: true,
       load: [appConfig, databaseConfig, googleConfig, loggerConfig, rateLimitConfig, cacheConfig, prometheusConfig],
       envFilePath: '.env',
+      validate: validateEnvironment,
     }),
 
     // Winston Logger
@@ -145,6 +154,7 @@ import { StudentCurriculumModule } from './modules/student-curriculum/student-cu
     CompetenciesModule,
     CriterionAssessmentModule,
     CriterionKnowledgeModule,
+    RubricCriterionKnowledgeModule,
     CurriculumGenerationModule,
     DashboardModule,
     CommunicationsModule,
@@ -161,6 +171,7 @@ import { StudentCurriculumModule } from './modules/student-curriculum/student-cu
     ResourceAssignmentsModule,
     SemanticEvaluationModule,
     DuaModule,
+    StudentExtraDataModule,
     TutoringModule,
     FacialRecognitionModule,
     AdminModule,
@@ -169,17 +180,22 @@ import { StudentCurriculumModule } from './modules/student-curriculum/student-cu
     MeetingsModule,
     BlogModule,
     CacheApiModule,
-    LogbookModule,
     StudentReportsModule,
     StaffModule,
     TeacherStudentAccessModule,
     StudentReportGeneratorModule,
     TeacherAcademiaModule,
     StudentCurriculumModule,
+    GradebookSettingsModule,
+    GradebookStructureModule,
+    SubjectTasksModule,
+    SaberesSeedModule,
+    SubjectNotebookModule,
+    MonitoringModule,
+    IntegrationsModule,
   ],
   controllers: [
     HealthController,
-    SimpleBackupController,
   ],
   providers: [
     LoggerService,

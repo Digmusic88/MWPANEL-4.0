@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, BadRequestException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { BlogMedia, MediaType, MediaProvider } from '../entities';
+import { BlogPostStatus, BlogPostVisibility } from '../entities/blog-post.entity';
 import { CreateBlogMediaDto, UpdateBlogMediaDto } from '../dto';
 import { User } from '../../users/entities/user.entity';
 import { BlogGoogleDriveService } from './blog-google-drive.service';
@@ -36,7 +37,6 @@ export class BlogMediaService {
     metadata?: any
   ): Promise<BlogMedia> {
     try {
-      console.log(`🔄 [BlogMediaService] Starting upload for ${fileName} (${(fileBuffer.length / 1024 / 1024).toFixed(2)} MB)`);
       
       // Subir archivo a Google Drive
       const driveResult = await this.blogGoogleDriveService.uploadBlogMedia(
@@ -47,7 +47,6 @@ export class BlogMediaService {
         uploader.id
       );
       
-      console.log(`✅ [BlogMediaService] Google Drive upload completed for ${fileName}`);
 
       // Crear registro en base de datos
       const media = this.mediaRepository.create({
@@ -98,7 +97,6 @@ export class BlogMediaService {
     fileName: string;
   }> {
     try {
-      console.log(`🔄 [BlogMediaService] Creating resumable upload session for ${fileName} (${(fileSize / 1024 / 1024).toFixed(2)} MB)`);
       
       const session = await this.blogGoogleDriveService.createResumableUploadSession(
         fileName,
@@ -111,7 +109,6 @@ export class BlogMediaService {
       const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB chunks
       const totalChunks = Math.ceil(fileSize / CHUNK_SIZE);
       
-      console.log(`✅ [BlogMediaService] Resumable upload session created: ${session.sessionId} (${totalChunks} chunks)`);
 
       return {
         sessionId: session.sessionId,
@@ -154,7 +151,6 @@ export class BlogMediaService {
       );
 
       if (result.completed && result.fileId) {
-        console.log(`🎉 [BlogMediaService] Upload completed! Creating database record for file: ${result.fileId}`);
       }
 
       return result;
@@ -179,7 +175,6 @@ export class BlogMediaService {
     metadata?: any
   ): Promise<BlogMedia> {
     try {
-      console.log(`🔄 [BlogMediaService] Completing resumable upload for ${fileName}`);
 
       // Generar URLs para el archivo
       const downloadLink = `https://drive.google.com/uc?export=download&id=${fileId}`;
@@ -215,7 +210,6 @@ export class BlogMediaService {
       });
 
       const savedMedia = await this.mediaRepository.save(media);
-      console.log(`✅ [BlogMediaService] Database record created for resumable upload: ${savedMedia.id}`);
 
       return savedMedia;
     } catch (error) {
@@ -265,22 +259,22 @@ export class BlogMediaService {
    * Obtiene multimedia visible para familias (solo contenido público o relacionado con sus hijos)
    */
   async findMediaForFamily(familyUser: User): Promise<BlogMedia[]> {
-    console.log(`🔍 Finding media for family user: ${familyUser.email}`);
-    
-    // Para esta implementación inicial, devolvemos todo el contenido activo
-    // En el futuro se puede filtrar basado en las clases de los hijos
-    const queryBuilder = this.mediaRepository
-      .createQueryBuilder('media')
-      .leftJoinAndSelect('media.uploadedBy', 'uploader')
-      .leftJoinAndSelect('media.post', 'post')
-      .where('media.isActive = :isActive', { isActive: true });
-
-    const media = await queryBuilder
+    const queryBuilder = await this.createFamilyVisibleMediaQuery(familyUser);
+    return queryBuilder
       .orderBy('media.sortOrder', 'ASC')
       .addOrderBy('media.createdAt', 'DESC')
       .getMany();
+  }
 
-    console.log(`✅ Found ${media.length} media items for family user`);
+  async findOneForFamily(id: string, familyUser: User): Promise<BlogMedia> {
+    const media = await (await this.createFamilyVisibleMediaQuery(familyUser))
+      .andWhere('media.id = :mediaId', { mediaId: id })
+      .getOne();
+
+    if (!media) {
+      throw new NotFoundException('Media not found');
+    }
+
     return media;
   }
 
@@ -297,6 +291,66 @@ export class BlogMediaService {
     return media;
   }
 
+  async findOnePublished(id: string): Promise<BlogMedia> {
+    const media = await this.mediaRepository
+      .createQueryBuilder('media')
+      .innerJoinAndSelect('media.post', 'post')
+      .where('media.id = :id', { id })
+      .andWhere('media.isActive = :isActive', { isActive: true })
+      .andWhere('post.status = :status', { status: BlogPostStatus.PUBLISHED })
+      .getOne();
+
+    if (!media) {
+      throw new NotFoundException('Media not found');
+    }
+
+    return media;
+  }
+
+  private async createFamilyVisibleMediaQuery(familyUser: User) {
+    const classRows = await this.mediaRepository.manager.query(
+      `SELECT DISTINCT cg.id
+       FROM class_groups cg
+       INNER JOIN class_students cs ON cs."classId" = cg.id
+       INNER JOIN students s ON s.id = cs."studentId"
+       INNER JOIN family_students fs ON fs."studentId" = s.id
+       INNER JOIN families f ON f.id = fs."familyId"
+       WHERE f."primaryContactId" = $1 OR f."secondaryContactId" = $1`,
+      [familyUser.id],
+    );
+    const classGroupIds = classRows.map((row: { id: string }) => row.id);
+
+    const queryBuilder = this.mediaRepository
+      .createQueryBuilder('media')
+      .innerJoin('media.post', 'post')
+      .where('media.isActive = :isActive', { isActive: true })
+      .andWhere('post.status = :publishedStatus', { publishedStatus: BlogPostStatus.PUBLISHED });
+
+    if (classGroupIds.length === 0) {
+      return queryBuilder.andWhere('post.visibility IN (:...familyVisibilities)', {
+        familyVisibilities: [BlogPostVisibility.PUBLIC, BlogPostVisibility.FAMILIES_ONLY],
+      });
+    }
+
+    return queryBuilder.andWhere(
+      `(
+        post.visibility = :publicVisibility OR
+        post.visibility = :familyVisibility OR
+        (post.visibility = :classVisibility AND (
+          post."visibilitySettings" IS NULL OR
+          post."visibilitySettings"->>'classGroups' IS NULL OR
+          post."visibilitySettings"->'classGroups' ?| ARRAY[:...classGroupIds]
+        ))
+      )`,
+      {
+        publicVisibility: BlogPostVisibility.PUBLIC,
+        familyVisibility: BlogPostVisibility.FAMILIES_ONLY,
+        classVisibility: BlogPostVisibility.CLASS_SPECIFIC,
+        classGroupIds,
+      },
+    );
+  }
+
   async update(id: string, updateMediaDto: UpdateBlogMediaDto): Promise<BlogMedia> {
     const media = await this.findOne(id);
 
@@ -311,10 +365,7 @@ export class BlogMediaService {
    * del propio vídeo y Drive devuelve el thumbnail auto-generado.
    */
   async getVideoThumbnailBytes(mediaId: string): Promise<{ buffer: Buffer; contentType: string }> {
-    const media = await this.mediaRepository.findOne({ where: { id: mediaId } });
-    if (!media) {
-      throw new NotFoundException('Media no encontrado');
-    }
+    const media = await this.findOnePublished(mediaId);
     if (media.type !== MediaType.VIDEO) {
       throw new BadRequestException('Solo aplicable a media de tipo VIDEO');
     }

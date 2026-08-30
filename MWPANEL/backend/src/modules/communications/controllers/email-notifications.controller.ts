@@ -30,7 +30,6 @@ import { EmailTemplateType } from '../entities/email-template.entity';
 import { EmailService } from '../services/email.service';
 import { EmailAutomation, EmailEventType, EmailRecipientType } from '../entities/email-automation.entity';
 import { User } from '../../users/entities/user.entity';
-import { NotificationService } from '../services/notification.service';
 
 export interface SendTestEmailDto {
   to: string;
@@ -71,7 +70,6 @@ export class EmailNotificationsController {
     @InjectRepository(User)
     private userRepository: Repository<User>,
     private emailService: EmailService,
-    private notificationService: NotificationService,
   ) {}
 
   @Get('history')
@@ -266,9 +264,6 @@ export class EmailNotificationsController {
       recipientUser = req.user;
     }
     
-    console.log('DEBUG - recipientUser:', recipientUser);
-    console.log('DEBUG - recipientUser.id:', recipientUser?.id);
-
     const testData = {
       userName: 'Usuario de Prueba',
       userEmail: sendTestDto.to,
@@ -323,50 +318,6 @@ export class EmailNotificationsController {
   async retryFailedEmails(): Promise<{ message: string }> {
     await this.emailService.retryFailedEmails();
     return { message: 'Reintentos de correos fallidos iniciados' };
-  }
-
-  @Post('test-system-notification')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Probar notificación del sistema' })
-  @ApiResponse({ status: 200, description: 'Notificación de prueba enviada' })
-  async testSystemNotification(
-    @Body() body: {
-      type: 'grade_created' | 'assignment_created' | 'message_sent' | 'event_created';
-      recipientEmail: string;
-    },
-    @Request() req,
-  ): Promise<{ message: string }> {
-    const testData = {
-      studentId: 'test-student-id',
-      gradeName: 'Matemáticas - Examen de Prueba',
-      gradeValue: '9.0',
-      subjectName: 'Matemáticas',
-      teacherName: 'Prof. García',
-      assignmentTitle: 'Tarea de Prueba',
-      dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-      messageContent: 'Este es un mensaje de prueba del sistema de notificaciones.',
-      eventTitle: 'Evento de Prueba',
-      eventDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-      eventLocation: 'Aula Virtual',
-    };
-
-    // Simular evento del sistema
-    switch (body.type) {
-      case 'grade_created':
-        await this.notificationService.notifyGradeCreated('test-student-id', testData, req.user.id);
-        break;
-      case 'assignment_created':
-        await this.notificationService.notifyAssignmentCreated(testData, req.user.id);
-        break;
-      case 'message_sent':
-        await this.notificationService.notifyMessageSent('test-recipient-id', testData, req.user.id);
-        break;
-      case 'event_created':
-        await this.notificationService.notifyEventCreated(testData, req.user.id);
-        break;
-    }
-
-    return { message: `Notificación de prueba ${body.type} enviada correctamente` };
   }
 
   /**

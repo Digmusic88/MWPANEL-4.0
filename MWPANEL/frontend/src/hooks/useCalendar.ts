@@ -172,7 +172,7 @@ export const useCalendar = () => {
     } catch (err: any) {
       const errorMessage = err.response?.data?.message || 'Error al cargar eventos próximos';
       message.error(errorMessage);
-      return [];
+      throw err;
     }
   };
 
@@ -184,7 +184,7 @@ export const useCalendar = () => {
     } catch (err: any) {
       const errorMessage = err.response?.data?.message || 'Error al cargar eventos por tipo';
       message.error(errorMessage);
-      return [];
+      throw err;
     }
   };
 
@@ -196,7 +196,7 @@ export const useCalendar = () => {
     } catch (err: any) {
       const errorMessage = err.response?.data?.message || 'Error al cargar eventos del estudiante';
       message.error(errorMessage);
-      return [];
+      throw err;
     }
   };
 
@@ -298,9 +298,9 @@ export const useCalendar = () => {
       'evaluation': '#f5222d',         // Rojo
       'test_yourself': '#faad14',      // Amarillo
       'general_event': '#1890ff',      // Azul
-      'holiday': '#722ed1',            // Púrpura
+      'holiday': '#6D9F83',            // Púrpura
       'meeting': '#13c2c2',            // Cian
-      'excursion': '#eb2f96',          // Magenta
+      'excursion': '#7A9E8B',          // Verde salvia
       'festival': '#fa8c16',           // Naranja
       'deadline': '#ff4d4f',           // Rojo claro
       'reminder': '#096dd9',           // Azul oscuro

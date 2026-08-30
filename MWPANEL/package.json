@@ -3,18 +3,18 @@
   "version": "2.0.0",
   "description": "MW Panel 2.0 - Sistema integral de gestión académica",
   "scripts": {
-    "install:all": "npm install && cd backend && npm install && cd ../frontend && npm install",
+    "install:all": "npm ci --workspaces --include-workspace-root",
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
     "dev:backend": "cd backend && npm run start:dev",
     "dev:frontend": "cd frontend && npm run dev",
     "build": "npm run build:backend && npm run build:frontend",
     "build:backend": "cd backend && npm run build",
     "build:frontend": "cd frontend && npm run build",
-    "test": "./test-all.sh",
-    "test:backend": "cd backend && npm test",
-    "test:frontend": "cd frontend && npm test",
-    "test:e2e": "./test-all.sh --e2e",
-    "test:coverage": "./test-all.sh && echo 'Coverage reports generated in test-coverage/'",
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "npm --prefix backend test -- --runInBand",
+    "test:frontend": "npm --prefix frontend test -- --run",
+    "test:e2e": "npm --prefix frontend run test:e2e",
+    "test:coverage": "npm --prefix backend run test:cov && npm --prefix frontend run test:coverage -- --run",
     "lint": "npm run lint:backend && npm run lint:frontend",
     "lint:backend": "cd backend && npm run lint",
     "lint:frontend": "cd frontend && npm run lint",
@@ -24,11 +24,10 @@
     "format": "npm run format:backend && npm run format:frontend",
     "format:backend": "cd backend && npm run format",
     "format:frontend": "cd frontend && npm run format",
-    "start:prod": "./start-production-build.sh",
     "docker:dev": "docker-compose -f docker-compose.dev.yml up",
-    "docker:prod": "docker-compose -f docker-compose.prod.yml up -d",
-    "backup": "./backup.sh",
-    "restore": "./restore.sh"
+    "docker:prod:config": "docker compose -f docker-compose.prod.yml config",
+    "backup": "./scripts/backup.sh",
+    "restore": "./scripts/restore.sh"
   },
   "repository": {
     "type": "git",
@@ -58,6 +57,13 @@
     "frontend"
   ],
   "dependencies": {
+    "path-to-regexp": "8.4.2",
     "pg": "^8.16.3"
+  },
+  "overrides": {
+    "lodash": "4.18.1",
+    "@ant-design/pro-layout": {
+      "path-to-regexp": "8.4.2"
+    }
   }
 }

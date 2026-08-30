@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Param, UseGuards, Logger } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Delete, Param, UseGuards, Logger } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../common/guards/roles.guard';
@@ -35,9 +35,9 @@ export class TimeMachineController {
           config: {
             retentionPolicy: {
               hourly: '24 backups (last 24 hours)',
-              daily: '7 backups (last 7 days)', 
-              weekly: '7 backups (last 7 weeks)',
-              monthly: '7 backups (last 7 months)'
+              daily: '4 backups (last 4 days)',
+              weekly: '4 backups (last 4 weeks)',
+              monthly: '3 backups (last 3 months)'
             },
             schedule: {
               hourly: '0 * * * * (every hour)',
@@ -50,10 +50,7 @@ export class TimeMachineController {
       };
     } catch (error) {
       this.logger.error(`❌ Error getting Time Machine status: ${error.message}`);
-      return {
-        success: false,
-        error: error.message
-      };
+      throw error;
     }
   }
 
@@ -69,7 +66,8 @@ export class TimeMachineController {
         success: true,
         data: {
           backups: backups,
-          summary: {
+          stats: {
+            total: backups.length,
             totalBackups: backups.length,
             byType: {
               hourly: backups.filter(b => b.type === 'hourly').length,
@@ -82,10 +80,7 @@ export class TimeMachineController {
       };
     } catch (error) {
       this.logger.error(`❌ Error listing Time Machine backups: ${error.message}`);
-      return {
-        success: false,
-        error: error.message
-      };
+      throw error;
     }
   }
 
@@ -94,6 +89,7 @@ export class TimeMachineController {
   @ApiResponse({ status: 200, description: 'Backups by type retrieved successfully' })
   async listBackupsByType(@Param('type') type: 'hourly' | 'daily' | 'weekly' | 'monthly') {
     try {
+      this.assertType(type);
       this.logger.log(`📋 Listing ${type} Time Machine backups...`);
       const backups = await this.timeMachineService.listBackups(type);
       
@@ -107,10 +103,7 @@ export class TimeMachineController {
       };
     } catch (error) {
       this.logger.error(`❌ Error listing ${type} Time Machine backups: ${error.message}`);
-      return {
-        success: false,
-        error: error.message
-      };
+      throw error;
     }
   }
 
@@ -119,6 +112,7 @@ export class TimeMachineController {
   @ApiResponse({ status: 201, description: 'Backup created successfully' })
   async createManualBackup(@Param('type') type: 'hourly' | 'daily' | 'weekly' | 'monthly') {
     try {
+      this.assertType(type);
       this.logger.log(`🔧 Creating manual ${type} Time Machine backup...`);
       const result = await this.schedulerService.triggerTimeMachineBackup(type);
       
@@ -128,21 +122,16 @@ export class TimeMachineController {
           message: result.message,
           data: {
             type: type,
-            timestamp: new Date().toISOString()
+            timestamp: result.backup?.filename,
+            backup: result.backup,
           }
         };
       } else {
-        return {
-          success: false,
-          error: result.message
-        };
+        throw new Error(result.message);
       }
     } catch (error) {
       this.logger.error(`❌ Error creating manual ${type} backup: ${error.message}`);
-      return {
-        success: false,
-        error: error.message
-      };
+      throw error;
     }
   }
 
@@ -154,6 +143,7 @@ export class TimeMachineController {
     @Param('timestamp') timestamp: string
   ) {
     try {
+      this.assertType(type);
       this.logger.log(`🗑️ Deleting ${type} Time Machine backup: ${timestamp}`);
       await this.timeMachineService.deleteBackup(type, timestamp);
       
@@ -163,10 +153,7 @@ export class TimeMachineController {
       };
     } catch (error) {
       this.logger.error(`❌ Error deleting ${type} backup ${timestamp}: ${error.message}`);
-      return {
-        success: false,
-        error: error.message
-      };
+      throw error;
     }
   }
 
@@ -191,10 +178,26 @@ export class TimeMachineController {
       };
     } catch (error) {
       this.logger.error(`❌ Error creating test backup: ${error.message}`);
-      return {
-        success: false,
-        error: error.message
-      };
+      throw error;
+    }
+  }
+
+  @Post('verify/:type/:timestamp')
+  @ApiOperation({ summary: 'Verify the integrity of a Time Machine backup' })
+  async verifyBackup(
+    @Param('type') type: 'hourly' | 'daily' | 'weekly' | 'monthly',
+    @Param('timestamp') timestamp: string,
+  ) {
+    this.assertType(type);
+    return {
+      success: true,
+      data: await this.timeMachineService.verifyBackup(type, timestamp),
+    };
+  }
+
+  private assertType(type: string): asserts type is 'hourly' | 'daily' | 'weekly' | 'monthly' {
+    if (!['hourly', 'daily', 'weekly', 'monthly'].includes(type)) {
+      throw new BadRequestException('Tipo de backup no válido');
     }
   }
 }

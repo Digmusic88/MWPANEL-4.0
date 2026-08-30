@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Card,
   Row,
   Col,
   Typography,
@@ -10,7 +9,6 @@ import {
   Tag,
   Space,
   Alert,
-  Statistic,
   Progress,
   Button,
   Select,
@@ -33,8 +31,9 @@ import {
 import CalendarWidget from '@components/calendar/CalendarWidget';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
+import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TabPane } = Tabs;
 
@@ -110,7 +109,7 @@ const StudentCalendarPage: React.FC = () => {
   const [exams, setExams] = useState<Exam[]>([]);
   const [studentEvents, setStudentEvents] = useState<StudentEvent[]>([]);
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
-  const [overallAverage, setOverallAverage] = useState<number>(0);
+  const [overallAverage, setOverallAverage] = useState<number | null>(null);
 
   useEffect(() => {
     fetchStudentData();
@@ -165,15 +164,15 @@ const StudentCalendarPage: React.FC = () => {
           subject: task.subjectAssignment?.subject?.name || 'Sin asignatura',
           dueDate: task.dueDate,
           status,
-          grade: submission?.finalGrade || undefined,
-          maxPoints: task.maxPoints || 100,
+          grade: submission?.finalGrade ?? undefined,
+          maxPoints: task.maxPoints ?? 100,
           type: task.taskType === 'exam' ? 'exam' : task.taskType === 'project' ? 'project' : 'task',
         };
       });
 
       setStudentSchedule(scheduleData);
       setAssignments(transformedAssignments);
-      setOverallAverage(gradesData?.summary?.overallAverage || 0);
+      setOverallAverage(gradesData?.summary?.overallAverage ?? null);
       setExams([]); // Remove evaluations endpoint as it doesn't exist
       setStudentEvents(calendarData);
     } catch (error: any) {
@@ -192,8 +191,8 @@ const StudentCalendarPage: React.FC = () => {
       dueDate: task.dueDate,
       taskType: task.type === 'exam' ? 'exam' : 'assignment',
       status: task.status === 'graded' ? 'graded' : 'not_submitted',
-      finalGrade: task.grade || null,
-      maxPoints: task.maxPoints || 100,
+      finalGrade: task.grade ?? null,
+      maxPoints: task.maxPoints ?? 100,
       subjectAssignment: {
         subject: {
           name: task.subject || 'Materia',
@@ -251,7 +250,7 @@ const StudentCalendarPage: React.FC = () => {
 
   const getGradeAverage = () => {
     // Usar el promedio del endpoint oficial de calificaciones
-    return overallAverage || 0;
+    return overallAverage;
   };
 
   const getCompletionRate = () => {
@@ -270,61 +269,48 @@ const StudentCalendarPage: React.FC = () => {
   const uniqueSubjects = Array.from(new Set(safeAssignments.map(a => a.subject)));
 
   return (
-    <div style={{ padding: '24px' }}>
+    <Page>
       {/* Header */}
-      <div className="mb-6">
-        <Title level={2}>
-          <CalendarOutlined className="mr-2" />
-          Mi Calendario Académico
-        </Title>
-        <Text type="secondary">
-          Mantente al día con tus clases, tareas y evaluaciones
-        </Text>
-      </div>
+      <PageHeader
+        title="Mi Calendario Académico"
+        subtitle="Mantente al día con tus clases, tareas y evaluaciones"
+        icon={<CalendarOutlined />}
+      />
 
       {/* Quick Stats */}
       <Row gutter={[16, 16]} className="mb-6">
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Clases Hoy"
-              value={getTodaysClasses().length}
-              prefix={<BookOutlined />}
-              valueStyle={{ color: '#1890ff' }}
-            />
-          </Card>
+          <StatCard
+            title="Clases Hoy"
+            value={getTodaysClasses().length}
+            icon={<BookOutlined />}
+            tone="blue"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Tareas Pendientes"
-              value={getPendingAssignments().length}
-              prefix={<ClockCircleOutlined />}
-              valueStyle={{ color: '#faad14' }}
-            />
-          </Card>
+          <StatCard
+            title="Tareas Pendientes"
+            value={getPendingAssignments().length}
+            icon={<ClockCircleOutlined />}
+            tone="amber"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Próximos Exámenes"
-              value={getUpcomingExams().length}
-              prefix={<ExclamationCircleOutlined />}
-              valueStyle={{ color: '#f5222d' }}
-            />
-          </Card>
+          <StatCard
+            title="Próximos Exámenes"
+            value={getUpcomingExams().length}
+            icon={<ExclamationCircleOutlined />}
+            tone="red"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Promedio General"
-              value={getGradeAverage()}
-              precision={1}
-              suffix="/100"
-              prefix={<TrophyOutlined />}
-              valueStyle={{ color: '#52c41a' }}
-            />
-          </Card>
+          <StatCard
+            title="Promedio General"
+            value={getGradeAverage() === null ? 'Sin datos' : getGradeAverage()!.toFixed(1)}
+            icon={<TrophyOutlined />}
+            tone="green"
+            subLabel="/100"
+          />
         </Col>
       </Row>
 
@@ -363,7 +349,7 @@ const StudentCalendarPage: React.FC = () => {
       <Row gutter={[24, 24]}>
         {/* Main Calendar */}
         <Col xs={24} lg={16}>
-          <Card title="Calendario de Eventos y Tareas">
+          <SectionCard title="Calendario de Eventos y Tareas">
             <CalendarWidget
               userRole="student"
               height={600}
@@ -372,15 +358,15 @@ const StudentCalendarPage: React.FC = () => {
               includeTasks={true}
               studentTasks={getTasksForCalendar()}
             />
-          </Card>
+          </SectionCard>
         </Col>
 
         {/* Sidebar */}
         <Col xs={24} lg={8}>
           <Space direction="vertical" size="large" style={{ width: '100%' }}>
             {/* Today's Schedule */}
-            <Card 
-              title="Horario de Hoy" 
+            <SectionCard
+              title="Horario de Hoy"
               size="small"
               extra={<Badge count={getTodaysClasses().length} />}
             >
@@ -408,11 +394,11 @@ const StudentCalendarPage: React.FC = () => {
                 )}
                 locale={{ emptyText: 'No hay clases hoy' }}
               />
-            </Card>
+            </SectionCard>
 
             {/* Pending Assignments */}
-            <Card 
-              title="Tareas Pendientes" 
+            <SectionCard
+              title="Tareas Pendientes"
               size="small"
               extra={
                 <Space>
@@ -473,10 +459,10 @@ const StudentCalendarPage: React.FC = () => {
                   </Button>
                 </div>
               )}
-            </Card>
+            </SectionCard>
 
             {/* Upcoming Exams */}
-            <Card title="Próximos Exámenes" size="small">
+            <SectionCard title="Próximos Exámenes" size="small">
               <List
                 size="small"
                 dataSource={getUpcomingExams().slice(0, 3)}
@@ -504,10 +490,10 @@ const StudentCalendarPage: React.FC = () => {
                 )}
                 locale={{ emptyText: 'No hay exámenes próximos' }}
               />
-            </Card>
+            </SectionCard>
 
             {/* Recent Grades */}
-            <Card title="Calificaciones Recientes" size="small">
+            <SectionCard title="Calificaciones Recientes" size="small">
               <List
                 size="small"
                 dataSource={(Array.isArray(assignments) ? assignments : [])
@@ -533,10 +519,10 @@ const StudentCalendarPage: React.FC = () => {
                 )}
                 locale={{ emptyText: 'No hay calificaciones recientes' }}
               />
-            </Card>
+            </SectionCard>
 
             {/* Completion Progress */}
-            <Card title="Progreso del Periodo" size="small">
+            <SectionCard title="Progreso del Periodo" size="small">
               <Space direction="vertical" style={{ width: '100%' }}>
                 <div>
                   <Text>Tareas Calificadas</Text>
@@ -554,19 +540,19 @@ const StudentCalendarPage: React.FC = () => {
                 <div>
                   <Text>Promedio Actual</Text>
                   <Progress
-                    percent={getGradeAverage()}
+                    percent={getGradeAverage() ?? 0}
                     strokeColor="#1890ff"
                     trailColor="#f0f0f0"
-                    format={() => `${getGradeAverage()}/100`}
+                    format={() => getGradeAverage() === null ? 'Sin datos' : `${getGradeAverage()}/100`}
                     status="active"
                   />
                 </div>
               </Space>
-            </Card>
+            </SectionCard>
           </Space>
         </Col>
       </Row>
-    </div>
+    </Page>
   );
 };
 

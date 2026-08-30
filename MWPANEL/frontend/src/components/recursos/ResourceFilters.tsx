@@ -45,17 +45,7 @@ const ResourceFilters: React.FC<ResourceFiltersProps> = ({
   // Fetch subjects and educational levels from educational resources API  
   const { data: resourceMetadata, isLoading: metadataLoading, error: metadataError } = useQuery({
     queryKey: ['resource-metadata-all'],
-    queryFn: async () => {
-      console.log('🔍 FRONTEND: Fetching resource metadata...');
-      const result = await educationalResourcesService.getResourceMetadata();
-      console.log('📊 FRONTEND: Resource metadata received:', {
-        subjects: result?.subjects?.length || 0,
-        levels: result?.levels?.length || 0,
-        subjectsPreview: result?.subjects?.slice(0, 3),
-        levelsPreview: result?.levels
-      });
-      return result;
-    },
+    queryFn: () => educationalResourcesService.getResourceMetadata(),
     enabled: isAuthenticated && !isLoading,
     staleTime: 5 * 60 * 1000, // 5 minutes
     retry: 2,
@@ -99,27 +89,12 @@ const ResourceFilters: React.FC<ResourceFiltersProps> = ({
     retry: 1,
   });
 
-  // Use resource types from metadata or fallback to static data if API fails
-  const fallbackMetadata = [
-    { value: 'PDF', label: 'PDF' },
-    { value: 'VIDEO', label: 'Video' },
-    { value: 'IMAGE', label: 'Imagen' },
-    { value: 'INTERACTIVE_HTML', label: 'HTML Interactivo' },
-    { value: 'DOCUMENT', label: 'Documento' },
-    { value: 'PRESENTATION', label: 'Presentación' },
-    { value: 'SPREADSHEET', label: 'Hoja de Cálculo' },
-    { value: 'AUDIO', label: 'Audio' },
-  ];
-
-  const metadata = resourceMetadata?.types || metadataResponse?.data || fallbackMetadata;
+  const metadata = resourceMetadata?.types || metadataResponse?.data || [];
 
   // Ensure metadata is always an array
   const safeMetadata = metadata && Array.isArray(metadata) ? metadata : [];
   
   // Debug logging - temporarily disabled
-  // console.log('ResourceFilters - isAuthenticated:', isAuthenticated);
-  // console.log('ResourceFilters - metadata:', metadata);
-  // console.log('ResourceFilters - safeMetadata:', safeMetadata);
 
   // Show loading only if still loading initial authentication
   if (isLoading) {
@@ -236,6 +211,8 @@ const ResourceFilters: React.FC<ResourceFiltersProps> = ({
             <Form.Item name="type" style={{ marginBottom: 0 }}>
               <Select
                 placeholder="Tipo de recurso"
+                showSearch
+                optionFilterProp="children"
                 allowClear
                 style={{ width: 180 }}
                 loading={typesLoading}
@@ -251,6 +228,8 @@ const ResourceFilters: React.FC<ResourceFiltersProps> = ({
             <Form.Item name="educationalLevelId" style={{ marginBottom: 0 }}>
               <Select
                 placeholder="Nivel educativo"
+                showSearch
+                optionFilterProp="children"
                 allowClear
                 style={{ width: 180 }}
                 onChange={(value) => {
@@ -269,6 +248,8 @@ const ResourceFilters: React.FC<ResourceFiltersProps> = ({
             <Form.Item name="gradeLevel" style={{ marginBottom: 0 }}>
               <Select
                 placeholder="Curso"
+                showSearch
+                optionFilterProp="children"
                 allowClear
                 style={{ width: 150 }}
                 disabled={!selectedEducationLevel}
@@ -284,12 +265,14 @@ const ResourceFilters: React.FC<ResourceFiltersProps> = ({
             <Form.Item name="subjectId" style={{ marginBottom: 0 }}>
               <Select
                 placeholder="Asignatura"
+                showSearch
+                optionFilterProp="children"
                 allowClear
                 style={{ width: 200 }}
               >
                 {subjects?.map((subject) => (
                   <Select.Option key={subject.id} value={subject.id}>
-                    {subject.name}
+                    {subject.displayName || subject.name}
                   </Select.Option>
                 ))}
               </Select>

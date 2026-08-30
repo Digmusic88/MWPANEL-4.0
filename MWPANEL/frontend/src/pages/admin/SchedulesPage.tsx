@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useAcademicYear } from '../../contexts/AcademicYearContext';
 import {
   Card,
-  Table,
   Button,
   Space,
   Modal,
@@ -35,6 +34,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, DataTable } from '@/components/ui';
 import {
   Classroom,
   TimeSlot,
@@ -637,10 +637,11 @@ const SchedulesPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <Title level={2}>Gestión de Horarios</Title>
-      </div>
+    <Page>
+      <PageHeader
+        title="Gestión de Horarios"
+        subtitle="Aulas, franjas horarias y sesiones de horario del centro"
+      />
 
       <Card>
         <Tabs 
@@ -679,7 +680,7 @@ const SchedulesPage: React.FC = () => {
           }
         >
           <TabPane tab={<span><HomeOutlined />Aulas</span>} key="classrooms">
-            <Table
+            <DataTable
               columns={classroomColumns}
               dataSource={classrooms}
               rowKey="id"
@@ -693,9 +694,9 @@ const SchedulesPage: React.FC = () => {
               }}
             />
           </TabPane>
-          
+
           <TabPane tab={<span><ClockCircleOutlined />Franjas Horarias</span>} key="timeSlots">
-            <Table
+            <DataTable
               columns={timeSlotColumns}
               dataSource={timeSlots}
               rowKey="id"
@@ -711,7 +712,7 @@ const SchedulesPage: React.FC = () => {
           </TabPane>
 
           <TabPane tab={<span><CalendarOutlined />Horarios</span>} key="sessions">
-            <Table
+            <DataTable
               columns={sessionColumns}
               dataSource={scheduleSessions}
               rowKey="id"
@@ -1183,7 +1184,7 @@ const SchedulesPage: React.FC = () => {
           </div>
         )}
       </Drawer>
-    </div>
+    </Page>
   );
 };
 

@@ -5,17 +5,14 @@ import {
   Col,
   Typography,
   Select,
-  Table,
   Tag,
   Progress,
-  Statistic,
   Button,
   Space,
   Empty,
   Spin,
   Alert,
   Segmented,
-  Input,
   Tooltip,
   Badge,
   Avatar,
@@ -34,8 +31,6 @@ import {
   DashboardOutlined,
   BankOutlined,
   UserOutlined,
-  RiseOutlined,
-  FallOutlined,
   ExportOutlined,
   FileExcelOutlined,
   FilePdfOutlined,
@@ -52,10 +47,11 @@ import { Column, Line } from '@ant-design/plots'; // Removed Pie to fix shape er
 import UnifiedGradingManager from '../../components/grades/UnifiedGradingManager';
 import UnifiedGradesViewer from '../../components/grades/UnifiedGradesViewer';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Page, PageHeader, StatCard, DataTable, FilterBar } from '@/components/ui';
+import type { StatTone } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
-const { Search } = Input;
 const { TabPane } = Tabs;
 
 interface SchoolOverview {
@@ -67,13 +63,15 @@ interface SchoolOverview {
       course?: string;
     };
     studentCount: number;
-    classAverage: number;
-    passingRate: number;
+    gradedStudents: number;
+    classAverage: number | null;
+    passingRate: number | null;
   }>;
   totals: {
     totalClasses: number;
     totalStudents: number;
-    schoolAverage: number;
+    gradedStudents: number;
+    schoolAverage: number | null;
   };
 }
 
@@ -115,19 +113,18 @@ const AdminGradesPage: React.FC = () => {
     return '#ff4d4f';
   };
 
+  const getGradeTone = (grade: number): StatTone => {
+    if (grade >= 90) return 'green';
+    if (grade >= 70) return 'blue';
+    if (grade >= 50) return 'amber';
+    return 'red';
+  };
+
   const getGradeLabel = (grade: number): string => {
     if (grade >= 90) return 'Excelente';
     if (grade >= 70) return 'Notable';
     if (grade >= 50) return 'Aprobado';
     return 'Suspenso';
-  };
-
-  const exportData = (format: 'excel' | 'pdf') => {
-    // In real implementation, this would generate the file
-    const message = format === 'excel' 
-      ? 'Exportando a Excel...' 
-      : 'Generando informe PDF...';
-    console.log(message);
   };
 
   // Prepare data for charts
@@ -153,7 +150,7 @@ const AdminGradesPage: React.FC = () => {
         else distribution['Suspenso']++;
       });
 
-    const total = schoolOverview.overview.length;
+    const total = schoolOverview.overview.filter(item => typeof item.classAverage === 'number').length;
     return Object.entries(distribution)
       .filter(([, value]) => value > 0)
       .map(([type, value]) => ({
@@ -174,29 +171,21 @@ const AdminGradesPage: React.FC = () => {
         typeof classData.classAverage === 'number' &&
         !isNaN(classData.classAverage)
       )
-      .sort((a, b) => (b.classAverage || 0) - (a.classAverage || 0))
+      .sort((a, b) => b.classAverage! - a.classAverage!)
       .slice(0, 10)
       .map(classData => ({
         class: classData.classGroup.name,
-        average: Number(classData.classAverage) || 0,
+        average: classData.classAverage!,
         students: classData.studentCount || 0,
       }));
   };
 
   const prepareTrendData = () => {
-    // This would normally use historical data
-    const months = ['Sep', 'Oct', 'Nov', 'Dic', 'Ene', 'Feb'];
-    const baseAverage = schoolOverview?.totals?.schoolAverage || 0;
-    
-    return months.map((month, index) => {
-      const variation = (Math.random() - 0.5) * 0.5; // Smaller variation
-      const average = Math.max(0, Math.min(10, baseAverage + variation));
-      
-      return {
-        month,
-        average: Number(average.toFixed(2)),
-      };
-    });
+    // No existe en el backend un endpoint de histórico mensual de calificaciones
+    // (solo se dispone del promedio actual vía /grades/admin/overview). En vez de
+    // fabricar una tendencia con Math.random(), se devuelve vacío para mostrar
+    // el estado "sin datos" ya contemplado en la UI.
+    return [];
   };
 
   const columns: ColumnsType<any> = [
@@ -243,7 +232,7 @@ const AdminGradesPage: React.FC = () => {
       key: 'classAverage',
       width: 120,
       align: 'center',
-      render: (avg: number) => (
+      render: (avg: number | null) => avg === null ? <Text type="secondary">Sin datos</Text> : (
         <Space>
           <Progress
             type="circle"
@@ -257,7 +246,7 @@ const AdminGradesPage: React.FC = () => {
           </Tag>
         </Space>
       ),
-      sorter: (a, b) => a.classAverage - b.classAverage,
+      sorter: (a, b) => (a.classAverage ?? -1) - (b.classAverage ?? -1),
       defaultSortOrder: 'descend',
     },
     {
@@ -266,7 +255,7 @@ const AdminGradesPage: React.FC = () => {
       key: 'passingRate',
       width: 120,
       align: 'center',
-      render: (rate: number) => (
+      render: (rate: number | null) => rate === null ? <Text type="secondary">Sin datos</Text> : (
         <Progress
           percent={rate}
           size="small"
@@ -274,23 +263,21 @@ const AdminGradesPage: React.FC = () => {
           format={(percent) => `${percent}%`}
         />
       ),
-      sorter: (a, b) => a.passingRate - b.passingRate,
+      sorter: (a, b) => (a.passingRate ?? -1) - (b.passingRate ?? -1),
     },
     {
       title: 'Tendencia',
       key: 'trend',
       width: 100,
       align: 'center',
-      render: () => {
-        const trend = Math.random() > 0.5 ? 'up' : Math.random() > 0.5 ? 'down' : 'stable';
-        return trend === 'up' ? (
-          <RiseOutlined style={{ color: '#52c41a', fontSize: '18px' }} />
-        ) : trend === 'down' ? (
-          <FallOutlined style={{ color: '#ff4d4f', fontSize: '18px' }} />
-        ) : (
+      render: () => (
+        // No hay histórico de calificaciones por clase en el backend para calcular
+        // una tendencia real; se muestra un estado neutro en vez de un valor
+        // aleatorio (antes generado con Math.random()).
+        <Tooltip title="Sin datos históricos suficientes para calcular tendencia">
           <Text type="secondary">--</Text>
-        );
-      },
+        </Tooltip>
+      ),
     },
     {
       title: 'Acciones',
@@ -309,8 +296,8 @@ const AdminGradesPage: React.FC = () => {
               }}
             />
           </Tooltip>
-          <Tooltip title="Exportar">
-            <Button type="text" icon={<ExportOutlined />} />
+          <Tooltip title="No disponible: exportación por clase aún no implementada">
+            <Button type="text" icon={<ExportOutlined />} disabled />
           </Tooltip>
         </Space>
       ),
@@ -328,36 +315,22 @@ const AdminGradesPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: isMobile ? '16px' : '24px' }}>
-      {/* Header */}
-      <Row justify="space-between" align="middle" style={{ marginBottom: 24 }}>
-        <Col>
-          <Title level={2}>
-            <DashboardOutlined style={{ marginRight: 8 }} />
-            Panel de Calificaciones
-          </Title>
-          <Text type="secondary">
-            Sistema completo de gestión de calificaciones
-          </Text>
-        </Col>
-        <Col>
+    <Page>
+      <PageHeader
+        icon={<DashboardOutlined />}
+        title="Panel de Calificaciones"
+        subtitle="Sistema completo de gestión de calificaciones"
+        actions={
           <Space>
-            <Button
-              icon={<FileExcelOutlined />}
-              onClick={() => exportData('excel')}
-            >
-              Excel
-            </Button>
-            <Button
-              type="primary"
-              icon={<FilePdfOutlined />}
-              onClick={() => exportData('pdf')}
-            >
-              Informe PDF
-            </Button>
+            <Tooltip title="La exportación global estará disponible cuando exista un informe consolidado real">
+              <Button icon={<FileExcelOutlined />} disabled>Excel</Button>
+            </Tooltip>
+            <Tooltip title="La exportación global estará disponible cuando exista un informe consolidado real">
+              <Button icon={<FilePdfOutlined />} disabled>Informe PDF</Button>
+            </Tooltip>
           </Space>
-        </Col>
-      </Row>
+        }
+      />
 
       {/* Tabs System */}
       <Tabs 
@@ -404,7 +377,7 @@ const AdminGradesPage: React.FC = () => {
             />
           </Col>
           <Col xs={24} lg={16}>
-            <Space wrap style={{ width: '100%' }}>
+            <FilterBar>
               <Select
                 style={{ width: 200 }}
                 placeholder="Nivel educativo"
@@ -468,7 +441,7 @@ const AdminGradesPage: React.FC = () => {
                     </Option>
                   ))}
               </Select>
-            </Space>
+            </FilterBar>
           </Col>
         </Row>
       </Card>
@@ -478,41 +451,39 @@ const AdminGradesPage: React.FC = () => {
           {/* Summary Statistics */}
           <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
             <Col xs={24} sm={8}>
-              <Card>
-                <Statistic
-                  title="Promedio General"
-                  value={schoolOverview.totals.schoolAverage}
-                  precision={2}
-                  prefix={<TrophyOutlined />}
-                  suffix="/ 100"
-                  valueStyle={{ color: getGradeColor(schoolOverview.totals.schoolAverage) }}
-                />
-                <Progress
-                  percent={schoolOverview.totals.schoolAverage}
-                  status={schoolOverview.totals.schoolAverage >= 50 ? 'normal' : 'exception'}
-                  showInfo={false}
-                />
-              </Card>
+              <StatCard
+                title="Promedio General"
+                value={schoolOverview.totals.schoolAverage === null
+                  ? 'Sin datos'
+                  : `${schoolOverview.totals.schoolAverage.toFixed(2)} / 100`}
+                icon={<TrophyOutlined />}
+                tone={schoolOverview.totals.schoolAverage === null
+                  ? 'teal'
+                  : getGradeTone(schoolOverview.totals.schoolAverage)}
+                subLabel={schoolOverview.totals.schoolAverage === null ? undefined :
+                  <Progress
+                    percent={schoolOverview.totals.schoolAverage}
+                    status={schoolOverview.totals.schoolAverage >= 50 ? 'normal' : 'exception'}
+                    showInfo={false}
+                  />
+                }
+              />
             </Col>
             <Col xs={24} sm={8}>
-              <Card>
-                <Statistic
-                  title="Total Clases"
-                  value={schoolOverview.totals.totalClasses}
-                  prefix={<TeamOutlined />}
-                  valueStyle={{ color: '#1890ff' }}
-                />
-              </Card>
+              <StatCard
+                title="Total Clases"
+                value={schoolOverview.totals.totalClasses}
+                icon={<TeamOutlined />}
+                tone="blue"
+              />
             </Col>
             <Col xs={24} sm={8}>
-              <Card>
-                <Statistic
-                  title="Total Estudiantes"
-                  value={schoolOverview.totals.totalStudents}
-                  prefix={<UserOutlined />}
-                  valueStyle={{ color: '#722ed1' }}
-                />
-              </Card>
+              <StatCard
+                title="Total Estudiantes"
+                value={schoolOverview.totals.totalStudents}
+                icon={<UserOutlined />}
+                tone="green"
+              />
             </Col>
           </Row>
 
@@ -559,7 +530,7 @@ const AdminGradesPage: React.FC = () => {
                       }
                       
                       return (
-                        <div className="w-full h-64 flex flex-col items-center justify-center bg-gradient-to-br from-purple-50 to-pink-50 rounded-lg border border-gray-200">
+                        <div className="w-full h-64 flex flex-col items-center justify-center bg-[#F4F8F5] rounded-lg border border-[#DCE7D9]">
                           <div className="text-center">
                             <div className="text-4xl mb-3">📊</div>
                             <div className="text-gray-700 font-semibold text-lg mb-2">Distribución de Rendimiento</div>
@@ -613,7 +584,7 @@ const AdminGradesPage: React.FC = () => {
                           }}
                           yAxis={{
                             min: 0,
-                            max: 10,
+                            max: 100,
                             tickCount: 6,
                             grid: {
                               line: {
@@ -636,7 +607,7 @@ const AdminGradesPage: React.FC = () => {
                             average: {
                               alias: 'Promedio',
                               min: 0,
-                              max: 10,
+                              max: 100,
                             },
                           }}
                         />
@@ -683,7 +654,7 @@ const AdminGradesPage: React.FC = () => {
                           }}
                           yAxis={{
                             min: 0,
-                            max: 10,
+                            max: 100,
                             tickCount: 6,
                             grid: {
                               line: {
@@ -720,27 +691,22 @@ const AdminGradesPage: React.FC = () => {
                         const levelClasses = schoolOverview.overview.filter(
                           c => c.classGroup.level === level.name
                         );
-                        const levelAvg = levelClasses.length > 0
-                          ? levelClasses.reduce((sum, c) => sum + c.classAverage, 0) / levelClasses.length
-                          : 0;
+                        const gradedInLevel = levelClasses.reduce((sum, item) => sum + item.gradedStudents, 0);
+                        const levelAvg = gradedInLevel > 0
+                          ? levelClasses.reduce(
+                              (sum, item) => sum + (item.classAverage ?? 0) * item.gradedStudents,
+                              0,
+                            ) / gradedInLevel
+                          : null;
                         
                         return (
                           <List.Item>
-                            <Card size="small">
-                              <Statistic
-                                title={level.name}
-                                value={levelAvg}
-                                precision={2}
-                                valueStyle={{
-                                  fontSize: '20px',
-                                  color: getGradeColor(levelAvg),
-                                }}
-                                suffix="/ 100"
-                              />
-                              <Text type="secondary">
-                                {levelClasses.length} clases
-                              </Text>
-                            </Card>
+                            <StatCard
+                              title={level.name}
+                              value={levelAvg === null ? 'Sin datos' : `${levelAvg.toFixed(2)} / 100`}
+                              tone={levelAvg === null ? 'teal' : getGradeTone(levelAvg)}
+                              subLabel={`${levelClasses.length} clases`}
+                            />
                           </List.Item>
                         );
                       }}
@@ -768,9 +734,20 @@ const AdminGradesPage: React.FC = () => {
                     
                     if (levelClasses.length === 0) return null;
 
-                    const levelAverage = levelClasses.reduce((sum, cls) => sum + cls.classAverage, 0) / levelClasses.length;
+                    const gradedStudents = levelClasses.reduce((sum, cls) => sum + cls.gradedStudents, 0);
+                    const levelAverage = gradedStudents > 0
+                      ? levelClasses.reduce(
+                          (sum, cls) => sum + (cls.classAverage ?? 0) * cls.gradedStudents,
+                          0,
+                        ) / gradedStudents
+                      : null;
                     const totalStudents = levelClasses.reduce((sum, cls) => sum + cls.studentCount, 0);
-                    const passingRate = levelClasses.reduce((sum, cls) => sum + cls.passingRate, 0) / levelClasses.length;
+                    const passingRate = gradedStudents > 0
+                      ? levelClasses.reduce(
+                          (sum, cls) => sum + (cls.passingRate ?? 0) * cls.gradedStudents,
+                          0,
+                        ) / gradedStudents
+                      : null;
 
                     return (
                       <Card 
@@ -781,20 +758,20 @@ const AdminGradesPage: React.FC = () => {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <span>{level.name}</span>
                             <div>
-                              <Tag color={getGradeColor(levelAverage)}>
-                                Promedio: {levelAverage.toFixed(1)} / 100
+                              <Tag color={levelAverage === null ? 'default' : getGradeColor(levelAverage)}>
+                                {levelAverage === null ? 'Promedio: sin datos' : `Promedio: ${levelAverage.toFixed(1)} / 100`}
                               </Tag>
                               <Tag color="blue">
                                 {totalStudents} estudiantes
                               </Tag>
-                              <Tag color={passingRate >= 70 ? 'green' : passingRate >= 50 ? 'orange' : 'red'}>
-                                {passingRate.toFixed(1)}% aprobación
+                              <Tag color={passingRate === null ? 'default' : passingRate >= 70 ? 'green' : passingRate >= 50 ? 'orange' : 'red'}>
+                                {passingRate === null ? 'Aprobación: sin datos' : `${passingRate.toFixed(1)}% aprobación`}
                               </Tag>
                             </div>
                           </div>
                         }
                       >
-                        <Table
+                        <DataTable
                           columns={columns}
                           dataSource={levelClasses.map((item, index) => ({
                             key: `${level.id}-${index}`,
@@ -819,19 +796,15 @@ const AdminGradesPage: React.FC = () => {
                 exit={{ opacity: 0, y: -20 }}
                 transition={{ duration: 0.3, ease: "easeInOut" }}
               >
-                <Card
-                  title="Calificaciones por Clase"
-                  extra={
-                    <Search
-                      placeholder="Buscar clase..."
-                      allowClear
-                      style={{ width: 250 }}
-                      onSearch={setSearchText}
-                      onChange={(e) => setSearchText(e.target.value)}
-                    />
-                  }
-                >
-                  <Table
+                <Card title="Calificaciones por Clase">
+                  <FilterBar
+                    search={{
+                      value: searchText,
+                      onChange: setSearchText,
+                      placeholder: 'Buscar clase...',
+                    }}
+                  />
+                  <DataTable
                     columns={columns}
                     dataSource={schoolOverview.overview.map((item, index) => ({
                       key: index,
@@ -887,7 +860,7 @@ const AdminGradesPage: React.FC = () => {
           </Tabs>
         </TabPane>
       </Tabs>
-    </div>
+    </Page>
   );
 };
 

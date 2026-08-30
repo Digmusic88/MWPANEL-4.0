@@ -11,8 +11,8 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { apiUrl } from '../../config/api';
 import {
-  Card,
   List,
   Avatar,
   Typography,
@@ -21,8 +21,6 @@ import {
   Tag,
   Input,
   Select,
-  Row,
-  Col,
   Empty,
   Spin,
   message,
@@ -41,7 +39,6 @@ import {
   DownloadOutlined,
   EyeOutlined,
   FilterOutlined,
-  SearchOutlined,
   MessageOutlined,
   UserOutlined,
   BookOutlined,
@@ -57,12 +54,12 @@ import apiClient from '../../services/apiClient';
 import VoicePlayer from '../../components/student-notes/VoicePlayer';
 import PresentationViewer from '../../components/student-notes/PresentationViewer';
 import SharedNoteViewModal from '../../components/student-notes/SharedNoteViewModal';
+import { Page, PageHeader, FilterBar, SectionCard } from '@/components/ui';
 
 dayjs.extend(relativeTime);
 dayjs.locale('es');
 
-const { Title, Text, Paragraph } = Typography;
-const { Search } = Input;
+const { Text, Paragraph } = Typography;
 const { Option } = Select;
 
 interface SharedNote {
@@ -275,7 +272,7 @@ const SharedNotesPage: React.FC = () => {
         return;
       }
 
-      const response = await fetch(`https://plataforma.mundoworld.school/api/student-notes/shared/${noteId}/stream`, {
+      const response = await fetch(apiUrl(`/student-notes/shared/${noteId}/stream`), {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -382,7 +379,7 @@ const SharedNotesPage: React.FC = () => {
       case 'presentation':
         return <VideoCameraOutlined style={{ color: '#fa8c16' }} />;
       case 'file':
-        return <FileTextOutlined style={{ color: '#722ed1' }} />;
+        return <FileTextOutlined style={{ color: '#6D9F83' }} />;
       default:
         return <FileTextOutlined style={{ color: '#666' }} />;
     }
@@ -428,79 +425,64 @@ const SharedNotesPage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: '24px' }}>
-      <Card>
-        <div style={{ marginBottom: '24px' }}>
-          <Title level={2}>
-            <FileTextOutlined style={{ marginRight: '8px', color: '#1890ff' }} />
-            Apuntes Compartidos Conmigo
-          </Title>
-          <Paragraph type="secondary">
-            Visualiza y gestiona los apuntes que los estudiantes han compartido contigo
-          </Paragraph>
-        </div>
+    <Page>
+      <PageHeader
+        title="Apuntes Compartidos Conmigo"
+        subtitle="Visualiza y gestiona los apuntes que los estudiantes han compartido contigo"
+        icon={<FileTextOutlined />}
+      />
 
+      <SectionCard>
         {/* Filters */}
-        <Card size="small" style={{ marginBottom: '24px', backgroundColor: '#fafafa' }}>
-          <Row gutter={[16, 16]} align="middle">
-            <Col xs={24} sm={12} md={6}>
-              <Search
-                placeholder="Buscar apuntes..."
-                value={filters.search}
-                onChange={(e) => setFilters(prev => ({ ...prev, search: e.target.value }))}
-                style={{ width: '100%' }}
-                prefix={<SearchOutlined />}
-              />
-            </Col>
-            <Col xs={24} sm={12} md={6}>
-              <Select
-                placeholder="Tipo de apunte"
-                value={filters.noteType}
-                onChange={(value) => setFilters(prev => ({ ...prev, noteType: value }))}
-                style={{ width: '100%' }}
-                allowClear
-              >
-                <Option value="text">Texto</Option>
-                <Option value="voice">Audio</Option>
-                <Option value="drawing">Dibujo</Option>
-                <Option value="presentation">Presentación</Option>
-                <Option value="file">Archivo</Option>
-              </Select>
-            </Col>
-            <Col xs={24} sm={12} md={6}>
-              <Select
-                placeholder="Estudiante"
-                value={filters.studentId}
-                onChange={(value) => setFilters(prev => ({ ...prev, studentId: value }))}
-                style={{ width: '100%' }}
-                allowClear
-                showSearch
-                optionFilterProp="children"
-              >
-                {students.map((student) => (
-                  <Option key={student.id} value={student.id}>
-                    {student.firstName} {student.lastName}
-                  </Option>
-                ))}
-              </Select>
-            </Col>
-            <Col xs={24} sm={12} md={6}>
-              <Select
-                placeholder="Materia"
-                value={filters.subjectId}
-                onChange={(value) => setFilters(prev => ({ ...prev, subjectId: value }))}
-                style={{ width: '100%' }}
-                allowClear
-              >
-                {subjects.map((subject) => (
-                  <Option key={subject.id} value={subject.id}>
-                    {subject.name}
-                  </Option>
-                ))}
-              </Select>
-            </Col>
-          </Row>
-        </Card>
+        <FilterBar
+          search={{
+            value: filters.search,
+            onChange: (value) => setFilters(prev => ({ ...prev, search: value })),
+            placeholder: 'Buscar apuntes...',
+          }}
+        >
+          <Select
+            placeholder="Tipo de apunte"
+            value={filters.noteType}
+            onChange={(value) => setFilters(prev => ({ ...prev, noteType: value }))}
+            style={{ width: 180 }}
+            allowClear
+          >
+            <Option value="text">Texto</Option>
+            <Option value="voice">Audio</Option>
+            <Option value="drawing">Dibujo</Option>
+            <Option value="presentation">Presentación</Option>
+            <Option value="file">Archivo</Option>
+          </Select>
+          <Select
+            placeholder="Estudiante"
+            value={filters.studentId}
+            onChange={(value) => setFilters(prev => ({ ...prev, studentId: value }))}
+            style={{ width: 200 }}
+            allowClear
+            showSearch
+            optionFilterProp="children"
+          >
+            {students.map((student) => (
+              <Option key={student.id} value={student.id}>
+                {student.firstName} {student.lastName}
+              </Option>
+            ))}
+          </Select>
+          <Select
+            placeholder="Materia"
+            value={filters.subjectId}
+            onChange={(value) => setFilters(prev => ({ ...prev, subjectId: value }))}
+            style={{ width: 200 }}
+            allowClear
+          >
+            {subjects.map((subject) => (
+              <Option key={subject.id} value={subject.id}>
+                {subject.name}
+              </Option>
+            ))}
+          </Select>
+        </FilterBar>
 
         {/* Notes List */}
         <Spin spinning={loading}>
@@ -617,8 +599,7 @@ const SharedNotesPage: React.FC = () => {
             />
           )}
         </Spin>
-      </Card>
-
+      </SectionCard>
 
       {/* Modal de Comentarios */}
       <Modal
@@ -695,7 +676,7 @@ const SharedNotesPage: React.FC = () => {
         }}
         type="received"
       />
-    </div>
+    </Page>
   );
 };
 

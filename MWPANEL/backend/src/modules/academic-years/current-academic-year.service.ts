@@ -25,6 +25,11 @@ export class CurrentAcademicYearService {
     return this.cachedId;
   }
 
+  async getCurrentName(): Promise<string | null> {
+    const year = await this.repo.findOne({ where: { isCurrent: true } });
+    return year?.name ?? null;
+  }
+
   async getArchivedIds(): Promise<Set<string>> {
     const now = Date.now();
     if (this.cachedArchived && now - this.cachedArchivedAt < TTL_MS) {

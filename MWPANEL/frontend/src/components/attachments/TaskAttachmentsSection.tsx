@@ -45,7 +45,7 @@ export const TaskAttachmentsSection: React.FC<TaskAttachmentsSectionProps> = ({
   // Get task statistics
   const { data: taskStats } = useQuery({
     queryKey: ['taskStats', taskId],
-    queryFn: () => Promise.resolve({ totalFiles: 0, totalSize: 0, filesByType: {}, recentActivity: [] }),
+    queryFn: () => taskAttachmentsApiService.getTaskStats(taskId),
     enabled: !!taskId,
   });
 
@@ -145,7 +145,7 @@ export const TaskAttachmentsSection: React.FC<TaskAttachmentsSectionProps> = ({
                 <Text type="secondary">Espacio usado</Text>
               </div>
               <div className="text-center">
-                <div className="text-2xl font-bold text-purple-600">
+                <div className="text-2xl font-bold text-emerald-700">
                   {Object.keys(taskStats?.filesByType || {}).length}
                 </div>
                 <Text type="secondary">Tipos de archivo</Text>

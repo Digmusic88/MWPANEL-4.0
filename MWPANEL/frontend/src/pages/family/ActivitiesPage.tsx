@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react'
 import {
-  Card,
   List,
   Typography,
   Space,
@@ -11,7 +10,6 @@ import {
   Spin,
   Row,
   Col,
-  Statistic,
   Progress,
   message,
   Radio,
@@ -39,8 +37,9 @@ import dayjs from 'dayjs'
 import apiClient from '@services/apiClient'
 import RubricFamilyViewer from '@components/rubrics/RubricFamilyViewer'
 import AcademicYearSelector from '@components/common/AcademicYearSelector'
+import { Page, PageHeader, StatCard, FilterBar, SectionCard } from '@/components/ui'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 const { Option } = Select
 const { Panel } = Collapse
 
@@ -144,7 +143,7 @@ interface ActivityStats {
   happyCount: number
   neutralCount: number
   sadCount: number
-  averageScore: number
+  averageScore: number | null
   thisWeekActivities: number
   lastActivityDate?: string
 }
@@ -170,7 +169,7 @@ interface ViewState {
   selectedSubject: string | null
 }
 
-const ActivitiesPage: React.FC = () => {
+const ActivitiesPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [activities, setActivities] = useState<ActivityAssessment[]>([])
   const [students, setStudents] = useState<Student[]>([])
   const [selectedStudent, setSelectedStudent] = useState<string>()
@@ -246,11 +245,15 @@ const ActivitiesPage: React.FC = () => {
     
     // Calcular promedio de puntuaciones numéricas
     const scoreActivities = currentStudentActivities.filter(a => 
-      a.activity.valuationType === 'score' && a.value && !isNaN(parseFloat(a.value))
+      a.activity.valuationType === 'score'
+      && a.value !== null
+      && a.value !== undefined
+      && a.value !== ''
+      && !isNaN(Number(a.value))
     )
     const averageScore = scoreActivities.length > 0 
-      ? scoreActivities.reduce((sum, a) => sum + parseFloat(a.value), 0) / scoreActivities.length
-      : 0
+      ? scoreActivities.reduce((sum, a) => sum + Number(a.value), 0) / scoreActivities.length
+      : null
 
     // Actividades de esta semana
     const oneWeekAgo = dayjs().subtract(7, 'days')
@@ -304,7 +307,7 @@ const ActivitiesPage: React.FC = () => {
               happy: 0,
               neutral: 0,
               sad: 0,
-              averageScore: 0
+              averageScore: undefined
             }
           }
         }
@@ -324,10 +327,14 @@ const ActivitiesPage: React.FC = () => {
         
         // Calcular promedio de puntuaciones numéricas
         const scoreActivities = activities.filter(a => 
-          a.activity.valuationType === 'score' && a.value && !isNaN(parseFloat(a.value))
+          a.activity.valuationType === 'score'
+          && a.value !== null
+          && a.value !== undefined
+          && a.value !== ''
+          && !isNaN(Number(a.value))
         )
         const averageScore = scoreActivities.length > 0 
-          ? scoreActivities.reduce((sum, a) => sum + parseFloat(a.value), 0) / scoreActivities.length
+          ? scoreActivities.reduce((sum, a) => sum + Number(a.value), 0) / scoreActivities.length
           : undefined
 
         return {
@@ -402,191 +409,156 @@ const ActivitiesPage: React.FC = () => {
     !selectedStudent || a.student.id === selectedStudent
   )
 
-  return (
-    <div className="activities-page">
-      <Row gutter={[16, 16]} className="mb-6">
-        {/* Header con selector de estudiante */}
-        <Col span={24}>
-          <Card>
-            <Row gutter={16} align="middle">
-              <Col xs={24} md={12}>
-                <Space>
-                  <BookOutlined style={{ fontSize: '24px', color: '#1890ff' }} />
-                  <div>
-                    <Title level={4} style={{ margin: 0 }}>Actividades Diarias</Title>
-                    <Text type="secondary">Seguimiento del progreso académico diario</Text>
-                  </div>
-                </Space>
-              </Col>
-              <Col xs={24} md={12}>
-                <Space direction="vertical" className="w-full">
-                  {students.length > 1 && (
-                    <Select
-                      style={{ width: '100%' }}
-                      placeholder="Seleccionar hijo/a"
-                      value={selectedStudent}
-                      onChange={setSelectedStudent}
-                    >
-                      {students.map(student => (
-                        <Option key={student.id} value={student.id}>
-                          <Space>
-                            <Avatar icon={<UserOutlined />} />
-                            {student.user.profile.firstName} {student.user.profile.lastName}
-                          </Space>
-                        </Option>
-                      ))}
-                    </Select>
-                  )}
-                  <AcademicYearSelector value={selectedYearId} onChange={setSelectedYearId} />
-                  <Radio.Group
-                    value={viewState.mode} 
-                    onChange={(e) => setViewState({ mode: e.target.value, selectedSubject: null })}
-                    buttonStyle="solid"
-                    className="w-full"
-                  >
-                    <Radio.Button value="subjects" className="w-1/2 text-center">
-                      <AppstoreOutlined /> Por Asignaturas
-                    </Radio.Button>
-                    <Radio.Button value="list" className="w-1/2 text-center">
-                      <UnorderedListOutlined /> Lista Completa
-                    </Radio.Button>
-                  </Radio.Group>
-                </Space>
-              </Col>
-            </Row>
-          </Card>
-        </Col>
+  const inner = (
+    <>
+      {!embedded && (
+        <PageHeader
+          title="Actividades Diarias"
+          subtitle="Seguimiento del progreso académico diario"
+          icon={<BookOutlined />}
+        />
+      )}
 
-        {/* Estadísticas */}
-        {stats && selectedStudentName && (
-          <>
-            <Col xs={24} sm={6}>
-              <Card>
-                <Statistic
-                  title="Total Actividades"
-                  value={stats.totalActivities}
-                  prefix={<BookOutlined />}
-                  valueStyle={{ color: '#1890ff' }}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={6}>
-              <Card>
-                <Statistic
-                  title="Esta Semana"
-                  value={stats.thisWeekActivities}
-                  prefix={<CalendarOutlined />}
-                  valueStyle={{ color: '#52c41a' }}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={6}>
-              <Card>
-                <Statistic
-                  title="Valoraciones Positivas"
-                  value={stats.happyCount}
-                  prefix={<SmileOutlined />}
-                  valueStyle={{ color: '#52c41a' }}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={6}>
-              <Card>
-                <Statistic
-                  title={stats.averageScore > 0 ? 'Promedio Puntuación' : 'Estado de Actividades'}
-                  value={stats.averageScore > 0 ? stats.averageScore.toFixed(1) : 'En progreso'}
-                  prefix={<TrophyOutlined />}
-                  valueStyle={{ color: '#722ed1' }}
-                />
-              </Card>
-            </Col>
-          </>
-        )}
-      </Row>
+      <SectionCard>
+        <FilterBar>
+          {students.length > 1 && (
+            <Select
+              style={{ width: 260 }}
+              placeholder="Seleccionar hijo/a"
+              value={selectedStudent}
+              onChange={setSelectedStudent}
+            >
+              {students.map(student => (
+                <Option key={student.id} value={student.id}>
+                  <Space>
+                    <Avatar icon={<UserOutlined />} />
+                    {student.user.profile.firstName} {student.user.profile.lastName}
+                  </Space>
+                </Option>
+              ))}
+            </Select>
+          )}
+          <AcademicYearSelector value={selectedYearId} onChange={setSelectedYearId} />
+          <Radio.Group
+            value={viewState.mode}
+            onChange={(e) => setViewState({ mode: e.target.value, selectedSubject: null })}
+            buttonStyle="solid"
+          >
+            <Radio.Button value="subjects">
+              <AppstoreOutlined /> Por Asignaturas
+            </Radio.Button>
+            <Radio.Button value="list">
+              <UnorderedListOutlined /> Lista Completa
+            </Radio.Button>
+          </Radio.Group>
+        </FilterBar>
+      </SectionCard>
 
-      {/* Distribución de valoraciones */}
-      {stats && (stats.happyCount + stats.neutralCount + stats.sadCount) > 0 && (
-        <Row gutter={16} className="mb-6">
-          <Col span={24}>
-            <Card title="Distribución de Valoraciones">
-              <Row gutter={16}>
-                <Col xs={24} sm={8}>
-                  <div className="text-center">
-                    <div className="mb-2">
-                      <SmileOutlined style={{ fontSize: '32px', color: '#52c41a' }} />
-                    </div>
-                    <Statistic
-                      title="Excelente"
-                      value={stats.happyCount}
-                      valueStyle={{ color: '#52c41a' }}
-                    />
-                    <Progress 
-                      percent={Math.round((stats.happyCount / stats.totalActivities) * 100)}
-                      strokeColor="#52c41a"
-                      showInfo={false}
-                      size="small"
-                    />
-                  </div>
-                </Col>
-                <Col xs={24} sm={8}>
-                  <div className="text-center">
-                    <div className="mb-2">
-                      <MehOutlined style={{ fontSize: '32px', color: '#faad14' }} />
-                    </div>
-                    <Statistic
-                      title="Incompleta"
-                      value={stats.neutralCount}
-                      valueStyle={{ color: '#faad14' }}
-                    />
-                    <Progress 
-                      percent={Math.round((stats.neutralCount / stats.totalActivities) * 100)}
-                      strokeColor="#faad14"
-                      showInfo={false}
-                      size="small"
-                    />
-                  </div>
-                </Col>
-                <Col xs={24} sm={8}>
-                  <div className="text-center">
-                    <div className="mb-2">
-                      <FrownOutlined style={{ fontSize: '32px', color: '#ff4d4f' }} />
-                    </div>
-                    <Statistic
-                      title="No entregada"
-                      value={stats.sadCount}
-                      valueStyle={{ color: '#ff4d4f' }}
-                    />
-                    <Progress 
-                      percent={Math.round((stats.sadCount / stats.totalActivities) * 100)}
-                      strokeColor="#ff4d4f"
-                      showInfo={false}
-                      size="small"
-                    />
-                  </div>
-                </Col>
-              </Row>
-            </Card>
+      {/* Estadísticas */}
+      {stats && selectedStudentName && (
+        <Row gutter={[16, 16]}>
+          <Col xs={24} sm={6}>
+            <StatCard
+              title="Total Actividades"
+              value={stats.totalActivities}
+              icon={<BookOutlined />}
+              tone="blue"
+            />
+          </Col>
+          <Col xs={24} sm={6}>
+            <StatCard
+              title="Esta Semana"
+              value={stats.thisWeekActivities}
+              icon={<CalendarOutlined />}
+              tone="green"
+            />
+          </Col>
+          <Col xs={24} sm={6}>
+            <StatCard
+              title="Valoraciones Positivas"
+              value={stats.happyCount}
+              icon={<SmileOutlined />}
+              tone="green"
+            />
+          </Col>
+          <Col xs={24} sm={6}>
+            <StatCard
+              title={stats.averageScore !== null ? 'Promedio Puntuación' : 'Estado de Actividades'}
+              value={stats.averageScore !== null ? stats.averageScore.toFixed(1) : 'Sin calificaciones'}
+              icon={<TrophyOutlined />}
+              tone="green"
+            />
           </Col>
         </Row>
       )}
 
+      {/* Distribución de valoraciones */}
+      {stats && (stats.happyCount + stats.neutralCount + stats.sadCount) > 0 && (
+        <SectionCard title="Distribución de Valoraciones">
+          <Row gutter={16}>
+            <Col xs={24} sm={8}>
+              <StatCard
+                title="Excelente"
+                value={stats.happyCount}
+                icon={<SmileOutlined />}
+                tone="green"
+                subLabel={
+                  <Progress
+                    percent={Math.round((stats.happyCount / stats.totalActivities) * 100)}
+                    strokeColor="#52c41a"
+                    showInfo={false}
+                    size="small"
+                  />
+                }
+              />
+            </Col>
+            <Col xs={24} sm={8}>
+              <StatCard
+                title="Incompleta"
+                value={stats.neutralCount}
+                icon={<MehOutlined />}
+                tone="amber"
+                subLabel={
+                  <Progress
+                    percent={Math.round((stats.neutralCount / stats.totalActivities) * 100)}
+                    strokeColor="#faad14"
+                    showInfo={false}
+                    size="small"
+                  />
+                }
+              />
+            </Col>
+            <Col xs={24} sm={8}>
+              <StatCard
+                title="No entregada"
+                value={stats.sadCount}
+                icon={<FrownOutlined />}
+                tone="red"
+                subLabel={
+                  <Progress
+                    percent={Math.round((stats.sadCount / stats.totalActivities) * 100)}
+                    strokeColor="#ff4d4f"
+                    showInfo={false}
+                    size="small"
+                  />
+                }
+              />
+            </Col>
+          </Row>
+        </SectionCard>
+      )}
+
       {/* Vista por asignaturas */}
       {viewState.mode === 'subjects' && (
-        <Row gutter={16}>
-          <Col span={24}>
-            <Card 
-              title={
-                <Space>
-                  <AppstoreOutlined />
-                  Actividades por Asignatura
-                  {selectedStudentName && (
-                    <Tag color="blue">
-                      {selectedStudentName.firstName} {selectedStudentName.lastName}
-                    </Tag>
-                  )}
-                </Space>
-              }
-            >
+        <SectionCard
+          icon={<AppstoreOutlined />}
+          title="Actividades por Asignatura"
+          extra={selectedStudentName && (
+            <Tag color="blue">
+              {selectedStudentName.firstName} {selectedStudentName.lastName}
+            </Tag>
+          )}
+        >
               {loadingSubjects ? (
                 <div className="text-center py-8">
                   <Spin size="large" />
@@ -608,7 +580,7 @@ const ActivitiesPage: React.FC = () => {
                               <Text strong>{subjectGroup.subjectName}</Text>
                               <br />
                               <Text type="secondary" className="text-xs">
-                                {subjectGroup.subjectCode} • {subjectGroup.classGroupName}
+                                {subjectGroup.subjectCode}
                               </Text>
                             </div>
                           </Space>
@@ -729,48 +701,40 @@ const ActivitiesPage: React.FC = () => {
                   ))}
                 </Collapse>
               ) : (
-                <Empty 
+                <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description="No hay actividades por asignaturas"
                 />
               )}
-            </Card>
-          </Col>
-        </Row>
+        </SectionCard>
       )}
 
       {/* Vista lista completa */}
       {viewState.mode === 'list' && (
-        <Row gutter={16}>
-          <Col span={24}>
-            <Card 
-              title={
-                <Space>
-                  <ClockCircleOutlined />
-                  Actividades Recientes
-                  {selectedStudentName && (
-                    <Tag color="blue">
-                      {selectedStudentName.firstName} {selectedStudentName.lastName}
-                    </Tag>
-                  )}
-                </Space>
-              }
-              extra={
-                <Space>
-                  <Text type="secondary">Mostrar:</Text>
-                  <Select
-                    size="small"
-                    value={limit}
-                    onChange={setLimit}
-                    style={{ width: 100 }}
-                  >
-                    <Option value={10}>10</Option>
-                    <Option value={20}>20</Option>
-                    <Option value={50}>50</Option>
-                  </Select>
-                </Space>
-              }
-            >
+        <SectionCard
+          icon={<ClockCircleOutlined />}
+          title="Actividades Recientes"
+          extra={
+            <Space>
+              {selectedStudentName && (
+                <Tag color="blue">
+                  {selectedStudentName.firstName} {selectedStudentName.lastName}
+                </Tag>
+              )}
+              <Text type="secondary">Mostrar:</Text>
+              <Select
+                size="small"
+                value={limit}
+                onChange={setLimit}
+                style={{ width: 100 }}
+              >
+                <Option value={10}>10</Option>
+                <Option value={20}>20</Option>
+                <Option value={50}>50</Option>
+              </Select>
+            </Space>
+          }
+        >
             {loading ? (
               <div className="text-center py-8">
                 <Spin size="large" />
@@ -857,9 +821,6 @@ const ActivitiesPage: React.FC = () => {
                               <Text type="secondary" className="text-sm">
                                 {assessment.activity.subjectAssignment.subject.name}
                               </Text>
-                              <Text type="secondary" className="text-xs">
-                                • {assessment.activity.subjectAssignment.classGroup.name}
-                              </Text>
                             </div>
                           )}
                           <Row gutter={16}>
@@ -884,7 +845,7 @@ const ActivitiesPage: React.FC = () => {
                           <Row gutter={16}>
                             <Col xs={24} sm={12}>
                               <Space size="small">
-                                <CheckCircleOutlined style={{ color: '#722ed1' }} />
+                                <CheckCircleOutlined style={{ color: '#6D9F83' }} />
                                 <Text type="secondary">
                                   Valorado: {dayjs(assessment.assessedAt).format('DD/MM/YYYY HH:mm')}
                                 </Text>
@@ -938,9 +899,7 @@ const ActivitiesPage: React.FC = () => {
                 }
               />
             )}
-            </Card>
-          </Col>
-        </Row>
+        </SectionCard>
       )}
 
       {/* Modal de Rúbrica */}
@@ -973,8 +932,9 @@ const ActivitiesPage: React.FC = () => {
           />
         )}
       </Modal>
-    </div>
+    </>
   )
+  return embedded ? inner : <Page>{inner}</Page>
 }
 
 export default ActivitiesPage

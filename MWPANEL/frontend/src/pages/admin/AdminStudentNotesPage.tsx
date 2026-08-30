@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { apiUrl } from '../../config/api';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Typography,
@@ -6,12 +7,10 @@ import {
   Space,
   Tabs,
   Card,
-  Table,
   Modal,
   message,
   Row,
   Col,
-  Statistic,
   Select,
   Input,
   DatePicker,
@@ -57,8 +56,9 @@ import dayjs from 'dayjs';
 import jsPDF from 'jspdf';
 import apiClient from '../../services/apiClient';
 import { useAuth } from '../../hooks/useAuth';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { TabPane } = Tabs;
 const { RangePicker } = DatePicker;
 const { Option } = Select;
@@ -464,6 +464,21 @@ const AdminStudentNotesPage: React.FC = () => {
     },
   });
 
+  // Limpieza forzada de comparticiones expiradas
+  const forceCleanupMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiClient.post('/student-notes/admin/cleanup/force');
+      return response.data;
+    },
+    onSuccess: (data: any) => {
+      message.success(data?.message || 'Limpieza ejecutada exitosamente');
+      queryClient.invalidateQueries({ queryKey: ['admin-student-notes-dashboard'] });
+    },
+    onError: (error: any) => {
+      message.error(`Error al ejecutar la limpieza: ${error.response?.data?.message || error.message}`);
+    },
+  });
+
   // Mutaciones de Moderación
   const takeModerationActionMutation = useMutation({
     mutationFn: async ({ reportId, action, notifyAuthor }: {
@@ -697,17 +712,10 @@ const AdminStudentNotesPage: React.FC = () => {
     }
     
     try {
-      console.log('🔄 Fetching authenticated file for note:', noteId);
-      const response = await fetch(`https://plataforma.mundoworld.school/api/student-notes/${noteId}/stream`, {
+      const response = await fetch(apiUrl(`/student-notes/${noteId}/stream`), {
         headers: {
           'Authorization': `Bearer ${token}`
         }
-      });
-      
-      console.log('📄 Response status:', response.status, response.statusText);
-      console.log('📄 Response headers:', {
-        'content-type': response.headers.get('content-type'),
-        'content-disposition': response.headers.get('content-disposition')
       });
       
       if (!response.ok) {
@@ -722,7 +730,6 @@ const AdminStudentNotesPage: React.FC = () => {
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       
-      console.log('✅ Blob URL created successfully:', { url, contentType, fileName });
       return { url, contentType, fileName };
     } catch (error) {
       console.error('❌ Error creating blob URL:', error);
@@ -739,12 +746,10 @@ const AdminStudentNotesPage: React.FC = () => {
     const [fileName, setFileName] = useState<string | null>(null);
 
     useEffect(() => {
-      console.log('🎬 AuthenticatedMedia mounting for note:', { id: note.id, type, driveFileId: note.driveFileId });
       
       if (note.driveFileId) {
         createAuthenticatedBlobUrl(note.id)
           .then((result) => {
-            console.log('🎬 AuthenticatedMedia result:', result);
             setBlobUrl(result.url);
             setContentType(result.contentType || null);
             setFileName(result.fileName || null);
@@ -778,11 +783,6 @@ const AdminStudentNotesPage: React.FC = () => {
       return (
         <div style={{ padding: 16, textAlign: 'center', color: '#999' }}>
           <div>Archivo no disponible</div>
-          <div style={{ fontSize: '12px', marginTop: 4 }}>
-            Debug: driveFileId={note.driveFileId ? 'presente' : 'ausente'}, 
-            error={error ? 'sí' : 'no'}, 
-            blobUrl={blobUrl ? 'presente' : 'ausente'}
-          </div>
         </div>
       );
     }
@@ -1068,7 +1068,7 @@ const AdminStudentNotesPage: React.FC = () => {
                     type="link" 
                     size="small"
                     onClick={() => {
-                      window.open(`https://plataforma.mundoworld.school/api/student-notes/${note.id}/stream`, '_blank');
+                      window.open(apiUrl(`/student-notes/${note.id}/stream`), '_blank');
                     }}
                   >
                     Ver archivo
@@ -1185,79 +1185,71 @@ const AdminStudentNotesPage: React.FC = () => {
       <div>
         <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
           <Col xs={24} sm={12} md={8} lg={6}>
-            <Card>
-              <Statistic
-                title="Total de Apuntes"
-                value={overview.totalNotes}
-                prefix={<BookOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Total de Apuntes"
+              value={overview.totalNotes}
+              icon={<BookOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} md={8} lg={6}>
-            <Card>
-              <Statistic
-                title="Usuarios Activos"
-                value={overview.totalUsers}
-                prefix={<UserOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Usuarios Activos"
+              value={overview.totalUsers}
+              icon={<UserOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} md={8} lg={6}>
-            <Card>
-              <Statistic
-                title="Apuntes Hoy"
-                value={overview.activeNotesToday}
-                prefix={<CalendarOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Apuntes Hoy"
+              value={overview.activeNotesToday}
+              icon={<CalendarOutlined />}
+              tone="teal"
+            />
           </Col>
           <Col xs={24} sm={12} md={8} lg={6}>
-            <Card>
-              <Statistic
-                title="Con Archivos"
-                value={overview.notesWithAttachments}
-                prefix={<Badge dot />}
-              />
-            </Card>
+            <StatCard
+              title="Con Archivos"
+              value={overview.notesWithAttachments}
+              icon={<PaperClipOutlined />}
+              tone="amber"
+            />
           </Col>
         </Row>
 
         <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
           <Col xs={24} sm={12} md={8} lg={6}>
-            <Card>
-              <Statistic
-                title="Favoritos"
-                value={overview.favoriteNotesCount}
-                prefix={<HeartOutlined style={{ color: '#ff4d4f' }} />}
-              />
-            </Card>
+            <StatCard
+              title="Favoritos"
+              value={overview.favoriteNotesCount}
+              icon={<HeartOutlined />}
+              tone="red"
+            />
           </Col>
           <Col xs={24} sm={12} md={8} lg={6}>
-            <Card>
-              <Statistic
-                title="Compartidos Total"
-                value={overview.totalShared}
-                prefix={<ShareAltOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Compartidos Total"
+              value={overview.totalShared}
+              icon={<ShareAltOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} md={8} lg={6}>
-            <Card>
-              <Statistic
-                title="Compartidos Activos"
-                value={overview.activeShares}
-                prefix={<ShareAltOutlined style={{ color: '#52c41a' }} />}
-              />
-            </Card>
+            <StatCard
+              title="Compartidos Activos"
+              value={overview.activeShares}
+              icon={<ShareAltOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} md={8} lg={6}>
-            <Card>
-              <Statistic
-                title="Usuarios Únicos"
-                value={overview.uniqueSharedWith}
-                prefix={<UserOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Usuarios Únicos"
+              value={overview.uniqueSharedWith}
+              icon={<UserOutlined />}
+              tone="green"
+            />
           </Col>
         </Row>
 
@@ -1376,18 +1368,20 @@ const AdminStudentNotesPage: React.FC = () => {
 
         {/* Notes Table */}
         <Card>
-          <Table
+          <DataTable
             columns={columns}
             dataSource={notesData?.data?.data}
             rowKey="id"
             loading={notesLoading}
+            showMobileCards={false}
+            emptyTitle="No hay apuntes"
             pagination={{
               current: notesFilters.page,
               pageSize: notesFilters.limit,
               total: notesData?.data?.total || 0,
               showSizeChanger: true,
               showQuickJumper: true,
-              showTotal: (total, range) => 
+              showTotal: (total, range) =>
                 `${range[0]}-${range[1]} de ${total} apuntes`,
               onChange: (page, pageSize) => {
                 setNotesFilters(prev => ({
@@ -1532,34 +1526,35 @@ const AdminStudentNotesPage: React.FC = () => {
         <Card title={`Analytics - ${analytics.period}`} style={{ marginBottom: 16 }}>
           <Row gutter={[16, 16]}>
             <Col xs={24} md={6}>
-              <Statistic
+              <StatCard
                 title="Promedio de Vistas"
-                value={analytics.engagement.averageViews}
-                precision={1}
-                prefix={<EyeOutlined />}
+                value={Number(analytics.engagement.averageViews).toFixed(1)}
+                icon={<EyeOutlined />}
+                tone="blue"
               />
             </Col>
             <Col xs={24} md={6}>
-              <Statistic
+              <StatCard
                 title="Tasa de Favoritos"
-                value={analytics.engagement.favoriteRate}
-                precision={1}
-                suffix="%"
-                prefix={<HeartOutlined />}
+                value={`${Number(analytics.engagement.favoriteRate).toFixed(1)}%`}
+                icon={<HeartOutlined />}
+                tone="red"
               />
             </Col>
             <Col xs={24} md={6}>
-              <Statistic
+              <StatCard
                 title="Máximo de Vistas"
                 value={analytics.engagement.maxViews}
-                prefix={<BarChartOutlined />}
+                icon={<BarChartOutlined />}
+                tone="green"
               />
             </Col>
             <Col xs={24} md={6}>
-              <Statistic
+              <StatCard
                 title="Total del Período"
                 value={analytics.engagement.totalNotes}
-                prefix={<BookOutlined />}
+                icon={<BookOutlined />}
+                tone="teal"
               />
             </Col>
           </Row>
@@ -1646,40 +1641,36 @@ const AdminStudentNotesPage: React.FC = () => {
         {/* Estadísticas de Moderación */}
         <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Total Reportes"
-                value={moderationStats?.totalReports || 0}
-                prefix={<SecurityScanOutlined style={{ color: '#1890ff' }} />}
-              />
-            </Card>
+            <StatCard
+              title="Total Reportes"
+              value={moderationStats?.totalReports || 0}
+              icon={<SecurityScanOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Pendientes"
-                value={moderationStats?.pendingReports || 0}
-                prefix={<WarningOutlined style={{ color: '#faad14' }} />}
-              />
-            </Card>
+            <StatCard
+              title="Pendientes"
+              value={moderationStats?.pendingReports || 0}
+              icon={<WarningOutlined />}
+              tone="amber"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Resueltos"
-                value={moderationStats?.resolvedReports || 0}
-                prefix={<CheckCircleOutlined style={{ color: '#52c41a' }} />}
-              />
-            </Card>
+            <StatCard
+              title="Resueltos"
+              value={moderationStats?.resolvedReports || 0}
+              icon={<CheckCircleOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Tiempo Promedio (hrs)"
-                value={moderationStats?.averageResolutionTime || 0}
-                prefix={<CalendarOutlined style={{ color: '#722ed1' }} />}
-              />
-            </Card>
+            <StatCard
+              title="Tiempo Promedio (hrs)"
+              value={moderationStats?.averageResolutionTime || 0}
+              icon={<CalendarOutlined />}
+              tone="green"
+            />
           </Col>
         </Row>
 
@@ -1794,7 +1785,9 @@ const AdminStudentNotesPage: React.FC = () => {
 
         {/* Lista de Reportes */}
         <Card title="📋 Lista de Reportes de Moderación">
-          <Table
+          <DataTable
+            showMobileCards={false}
+            emptyTitle="No hay reportes de moderación"
             columns={[
               {
                 title: 'Prioridad',
@@ -2057,14 +2050,20 @@ const AdminStudentNotesPage: React.FC = () => {
             >
               Guardar Configuración
             </Button>
-            <Button 
-              icon={<DeleteOutlined />}
-              onClick={() => {
-                message.info('Función de limpieza masiva próximamente');
-              }}
+            <Popconfirm
+              title="Limpieza masiva de comparticiones expiradas"
+              description="Se eliminarán las comparticiones de apuntes ya caducadas. ¿Continuar?"
+              onConfirm={() => forceCleanupMutation.mutate()}
+              okText="Sí, limpiar"
+              cancelText="Cancelar"
             >
-              Limpieza Masiva
-            </Button>
+              <Button
+                icon={<DeleteOutlined />}
+                loading={forceCleanupMutation.isPending}
+              >
+                Limpieza Masiva
+              </Button>
+            </Popconfirm>
             <Button 
               icon={<DownloadOutlined />}
               onClick={() => {
@@ -2093,12 +2092,13 @@ const AdminStudentNotesPage: React.FC = () => {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
     >
-      <div style={{ padding: '24px' }}>
-        <Title level={2}>
-          <BookOutlined /> Administración de Apuntes de Estudiantes
-        </Title>
+      <Page>
+        <PageHeader
+          icon={<BookOutlined />}
+          title="Administración de Apuntes de Estudiantes"
+        />
 
-        <Tabs 
+        <Tabs
           activeKey={activeTab} 
           onChange={(key) => setActiveTab(key as any)}
           items={[
@@ -2572,7 +2572,7 @@ const AdminStudentNotesPage: React.FC = () => {
             </div>
           )}
         </Modal>
-      </div>
+      </Page>
     </motion.div>
   );
 };

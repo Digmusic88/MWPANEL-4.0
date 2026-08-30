@@ -131,8 +131,10 @@ export class TaskSubmission {
   }
 
   get gradePercentage(): number {
-    if (!this.finalGrade || !this.task?.maxPoints) return 0;
-    const percentage = (this.finalGrade / this.task.maxPoints) * 100;
+    const grade = Number(this.finalGrade);
+    const maxPoints = this.task?.rubricId ? 100 : Number(this.task?.maxPoints);
+    if (!Number.isFinite(grade) || !Number.isFinite(maxPoints) || maxPoints <= 0) return 0;
+    const percentage = (grade / maxPoints) * 100;
     return Math.round(percentage * 10) / 10;
   }
 }

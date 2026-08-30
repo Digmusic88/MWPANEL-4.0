@@ -593,7 +593,9 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
             date: dayjs(task.dueDate).format('YYYY-MM-DD'),
             startTime: dayjs(task.dueDate).format('HH:mm'),
             priority: 'medium' as const,
-            status: task.finalGrade ? 'completed' as const : 'scheduled' as const,
+            status: task.finalGrade !== null && task.finalGrade !== undefined
+              ? 'completed' as const
+              : 'scheduled' as const,
             metadata: {
               subjectName: task.subjectAssignment?.subject?.name,
               assignmentType: task.taskType,
@@ -617,12 +619,9 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
           setEvents([]); // Clear events instead of showing mock data
           // Don't return early - let finally block handle loading state
         } else {
-          console.warn('Failed to load real events, falling back to mock events:', apiError);
-          
-          // Fallback to mock events if API fails
-          const mockEvents = generateMockEvents(userRole, selectedDate);
-          
-          // Agregar tareas si está habilitado y hay tareas disponibles
+          console.warn('No se pudieron cargar los eventos reales:', apiError);
+
+          // Las tareas recibidas por props siguen siendo datos reales y pueden mostrarse.
           if (includeTasks && studentTasks && studentTasks.length > 0) {
             const taskEvents = studentTasks.map((task, index) => ({
               id: `task-${task.id || index}`,
@@ -634,17 +633,20 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
               date: dayjs(task.dueDate).format('YYYY-MM-DD'),
               startTime: dayjs(task.dueDate).format('HH:mm'),
               priority: 'medium' as const,
-              status: task.finalGrade ? 'completed' as const : 'scheduled' as const,
+              status: task.finalGrade !== null && task.finalGrade !== undefined
+                ? 'completed' as const
+                : 'scheduled' as const,
               metadata: {
                 subjectName: task.subjectAssignment?.subject?.name,
                 assignmentType: task.taskType,
               }
             }));
             
-            setEvents([...mockEvents, ...taskEvents]);
+            setEvents(taskEvents);
           } else {
-            setEvents(mockEvents);
+            setEvents([]);
           }
+          message.warning('No se pudieron cargar los eventos del calendario. Inténtalo de nuevo.');
         }
       }
       
@@ -657,217 +659,11 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
     }
   };
 
-  const generateMockEvents = (role: string, date: Dayjs): CalendarEvent[] => {
-    const currentMonth = date.month();
-    const currentYear = date.year();
-    const daysInMonth = date.daysInMonth();
-    
-    const baseEvents: CalendarEvent[] = [];
-    
-    // Eventos comunes
-    baseEvents.push(
-      {
-        id: '1',
-        title: 'Inicio de trimestre',
-        type: 'event',
-        date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-01`).format('YYYY-MM-DD'),
-        priority: 'high',
-        status: 'scheduled',
-        description: 'Inicio del segundo trimestre académico',
-      },
-      {
-        id: '2',
-        title: 'Reunión de profesores',
-        type: 'meeting',
-        date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-15`).format('YYYY-MM-DD'),
-        startTime: '16:00',
-        endTime: '18:00',
-        priority: 'medium',
-        status: 'scheduled',
-        location: 'Sala de profesores',
-      }
-    );
-
-    // Eventos específicos por rol
-    switch (role) {
-      case 'admin':
-        baseEvents.push(
-          {
-            id: 'admin-1',
-            title: 'Revisión sistema',
-            type: 'maintenance',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-10`).format('YYYY-MM-DD'),
-            startTime: '22:00',
-            endTime: '02:00',
-            priority: 'high',
-            status: 'scheduled',
-            description: 'Mantenimiento programado del sistema',
-          },
-          {
-            id: 'admin-2',
-            title: 'Junta directiva',
-            type: 'meeting',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-20`).format('YYYY-MM-DD'),
-            startTime: '10:00',
-            endTime: '12:00',
-            priority: 'high',
-            status: 'scheduled',
-            location: 'Sala de juntas',
-          },
-          {
-            id: 'admin-3',
-            title: 'Evaluación trimestral',
-            type: 'event',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-25`).format('YYYY-MM-DD'),
-            priority: 'medium',
-            status: 'scheduled',
-            description: 'Revisión de resultados del trimestre',
-          }
-        );
-        break;
-
-      case 'teacher':
-        baseEvents.push(
-          {
-            id: 'teacher-1',
-            title: 'Matemáticas - 3º A',
-            type: 'class',
-            date: dayjs().format('YYYY-MM-DD'),
-            startTime: '09:00',
-            endTime: '10:00',
-            priority: 'medium',
-            status: 'scheduled',
-            location: 'Aula 301',
-            metadata: {
-              subjectName: 'Matemáticas',
-              className: '3º A',
-            },
-          },
-          {
-            id: 'teacher-2',
-            title: 'Test Yourself Lengua - 2º B',
-            type: 'exam',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-18`).format('YYYY-MM-DD'),
-            startTime: '11:00',
-            endTime: '12:00',
-            priority: 'high',
-            status: 'scheduled',
-            location: 'Aula 201',
-            metadata: {
-              subjectName: 'Lengua Castellana',
-              className: '2º B',
-            },
-          },
-          {
-            id: 'teacher-3',
-            title: 'Entrega evaluaciones',
-            type: 'assignment',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-22`).format('YYYY-MM-DD'),
-            priority: 'high',
-            status: 'scheduled',
-            description: 'Fecha límite para entregar evaluaciones del trimestre',
-          }
-        );
-        break;
-
-      case 'student':
-        baseEvents.push(
-          {
-            id: 'student-1',
-            title: 'Entrega proyecto Ciencias',
-            type: 'assignment',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-12`).format('YYYY-MM-DD'),
-            priority: 'high',
-            status: 'scheduled',
-            description: 'Proyecto final de Ciencias Naturales',
-            metadata: {
-              subjectName: 'Ciencias Naturales',
-              teacherName: 'Prof. García',
-            },
-          },
-          {
-            id: 'student-2',
-            title: 'Test Yourself Historia',
-            type: 'exam',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-16`).format('YYYY-MM-DD'),
-            startTime: '10:00',
-            endTime: '11:30',
-            priority: 'high',
-            status: 'scheduled',
-            location: 'Aula 102',
-            metadata: {
-              subjectName: 'Historia',
-              teacherName: 'Prof. Rodríguez',
-            },
-          },
-          {
-            id: 'student-3',
-            title: 'Excursión museo',
-            type: 'event',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-28`).format('YYYY-MM-DD'),
-            startTime: '09:00',
-            endTime: '15:00',
-            priority: 'medium',
-            status: 'scheduled',
-            location: 'Museo de Ciencias',
-            description: 'Visita educativa al museo con 4º ESO',
-          }
-        );
-        break;
-
-      case 'family':
-        baseEvents.push(
-          {
-            id: 'family-1',
-            title: 'Reunión padres 3º A',
-            type: 'meeting',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-14`).format('YYYY-MM-DD'),
-            startTime: '17:00',
-            endTime: '18:30',
-            priority: 'high',
-            status: 'scheduled',
-            location: 'Aula 301',
-            metadata: {
-              className: '3º A',
-              teacherName: 'Prof. Martínez',
-            },
-          },
-          {
-            id: 'family-2',
-            title: 'Entrega notas Juan',
-            type: 'reminder',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-21`).format('YYYY-MM-DD'),
-            priority: 'medium',
-            status: 'scheduled',
-            description: 'Consultar las calificaciones del segundo trimestre',
-            metadata: {
-              studentName: 'Juan Pérez',
-            },
-          },
-          {
-            id: 'family-3',
-            title: 'Festival fin de curso',
-            type: 'event',
-            date: dayjs(`${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-30`).format('YYYY-MM-DD'),
-            startTime: '18:00',
-            endTime: '21:00',
-            priority: 'low',
-            status: 'scheduled',
-            location: 'Patio principal',
-            description: 'Celebración de fin de curso con actuaciones',
-          }
-        );
-        break;
-    }
-
-    return baseEvents;
-  };
-
   const getEventTypeIcon = (type: string) => {
     switch (type) {
       case 'class': return <BookOutlined style={{ color: '#1890ff' }} />;
       case 'exam': return <FileTextOutlined style={{ color: '#ff4d4f' }} />;
-      case 'meeting': return <TeamOutlined style={{ color: '#722ed1' }} />;
+      case 'meeting': return <TeamOutlined style={{ color: '#6D9F83' }} />;
       case 'event': return <CalendarOutlined style={{ color: '#52c41a' }} />;
       case 'assignment': return <EditOutlined style={{ color: '#faad14' }} />;
       case 'holiday': return <CalendarOutlined style={{ color: '#eb2f96' }} />;

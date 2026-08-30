@@ -15,6 +15,7 @@ import {
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/es';
+import DOMPurify from 'dompurify';
 
 dayjs.extend(relativeTime);
 dayjs.locale('es');
@@ -32,11 +33,6 @@ interface BlogMedia {
 const getProxiedMediaUrl = (media: BlogMedia): string => {
   // For videos, prefer using the driveFileId with iframe embedding (handled in renderMedia)
   // For images, use proxy
-
-  // If we have a driveFileId, use the backend proxy with a special endpoint
-  if (media.driveFileId) {
-    return `/api/blog-media/proxy-drive/${media.driveFileId}`;
-  }
 
   // If we have a media ID (database record), use the backend proxy
   if (media.id) {
@@ -59,9 +55,7 @@ const getProxiedMediaUrl = (media: BlogMedia): string => {
       fileId = match ? match[1] : null;
     }
 
-    if (fileId) {
-      return `/api/blog-media/proxy-drive/${fileId}`;
-    }
+    if (fileId) return media.url;
   }
 
   // Fallback to original URL for non-Google Drive media
@@ -444,8 +438,9 @@ const InstagramPost: React.FC<InstagramPostProps> = ({
         <div className="flex items-center gap-4">
           <button
             className="flex items-center gap-2 px-3 py-1.5 rounded-full"
-            style={{ backgroundColor: '#f0f5f2', color: '#579172' }}
             style={{
+              backgroundColor: '#f0f5f2',
+              color: '#579172',
               boxShadow: 'none',
               border: 'none',
               outline: 'none',
@@ -473,7 +468,7 @@ const InstagramPost: React.FC<InstagramPostProps> = ({
         >
           {expandedContent || (excerpt || content).length <= 150 ? (
             <div
-              dangerouslySetInnerHTML={{ __html: content }}
+              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(content) }}
               style={{
                 lineHeight: '1.6',
               }}
@@ -482,7 +477,7 @@ const InstagramPost: React.FC<InstagramPostProps> = ({
           ) : (
             <>
               <div
-                dangerouslySetInnerHTML={{ __html: (excerpt || content).slice(0, 150) }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize((excerpt || content).slice(0, 150)) }}
                 style={{
                   lineHeight: '1.6',
                 }}

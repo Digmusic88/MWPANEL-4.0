@@ -115,8 +115,6 @@ const AdminAttendanceDashboard: React.FC = () => {
       const students = studentsResponse.data || []
       const classGroups = classGroupsResponse.data || []
       
-      console.log('Fetched students:', students.length)
-      console.log('Fetched class groups:', classGroups.length)
       
       // Filter students by educational level if selected
       let filteredStudents = students
@@ -126,7 +124,6 @@ const AdminAttendanceDashboard: React.FC = () => {
         )
       }
       
-      console.log('Filtered students:', filteredStudents.length)
       
       // Fetch individual student attendance stats for students that have attendance records
       const studentStatsPromises = filteredStudents.map(async (student) => {
@@ -150,12 +147,10 @@ const AdminAttendanceDashboard: React.FC = () => {
           
           // Log only students with actual attendance data
           if (result.totalDays > 0) {
-            console.log(`Student with attendance: ${result.studentName}`, result)
           }
           
           return result
         } catch (error) {
-          console.log(`No attendance data for student: ${student.user?.profile?.firstName} ${student.user?.profile?.lastName}`)
           return {
             studentId: student.id,
             studentName: `${student.user?.profile?.firstName || ''} ${student.user?.profile?.lastName || ''}`.trim(),
@@ -174,7 +169,6 @@ const AdminAttendanceDashboard: React.FC = () => {
       
       // Filter to only students with actual attendance data for calculations
       const studentsWithAttendance = studentStats.filter(student => student.totalDays > 0)
-      console.log('Students with attendance data:', studentsWithAttendance.length)
       
       // Fetch class group attendance stats for ALL class groups
       const classStatsPromises = classGroups.map(async (classGroup) => {
@@ -184,7 +178,6 @@ const AdminAttendanceDashboard: React.FC = () => {
           )
           const groupData = response.data || []
           
-          console.log(`Group ${classGroup.name} attendance data:`, groupData.length, 'students with data:', groupData)
           
           // Calculate aggregated stats from group data
           const totalPresent = groupData.reduce((sum, student) => sum + (student.present || 0), 0)
@@ -213,7 +206,6 @@ const AdminAttendanceDashboard: React.FC = () => {
             justifiedCount: totalJustified
           }
         } catch (error) {
-          console.log(`Error fetching attendance data for group ${classGroup.name}:`, error.response?.status, error.message)
           return {
             classId: classGroup.id,
             className: classGroup.name,
@@ -257,7 +249,6 @@ const AdminAttendanceDashboard: React.FC = () => {
         averageAttendanceRate: Math.round(avgAttendanceRate * 100) / 100
       }
       
-      console.log('Overview data calculated:', overviewData)
       
       setOverview(overviewData)
       setClassStats(classStatsData)
@@ -276,7 +267,6 @@ const AdminAttendanceDashboard: React.FC = () => {
         }))
         .sort((a, b) => a.attendanceRate - b.attendanceRate)
       
-      console.log('Attendance alerts:', alerts)
       
       setAttendanceAlerts(alerts as StudentAttendanceAlert[])
 
@@ -530,12 +520,12 @@ const AdminAttendanceDashboard: React.FC = () => {
             </Card>
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card style={{ borderTop: '4px solid #722ed1' }}>
+            <Card style={{ borderTop: '4px solid #6D9F83' }}>
               <Statistic
                 title="Total Registros"
                 value={overview.totalRecords}
                 prefix={<CalendarOutlined />}
-                valueStyle={{ color: '#722ed1' }}
+                valueStyle={{ color: '#6D9F83' }}
               />
             </Card>
           </Col>

@@ -15,7 +15,6 @@ import {
   Typography,
   Space,
   Button,
-  Statistic,
   Progress,
   Select,
   DatePicker,
@@ -70,6 +69,7 @@ import { useAuth } from '../../hooks/useAuth';
 import ExportModal, { ExportParams } from '../../components/dua/ExportModal';
 import { duaExportService } from '../../services/duaExportService';
 import { DuaPageHeader } from '../../components/dua/DuaPageHeader';
+import { Page, StatCard, SectionCard } from '@/components/ui';
 
 const { Title, Text, Paragraph } = Typography;
 const { Step } = Steps;
@@ -136,7 +136,6 @@ const DuaReportsPage: React.FC = () => {
   // Update todo status
   useEffect(() => {
     // Mark the route creation task as in progress when component loads
-    console.log('DuaReportsPage loaded successfully');
   }, []);
 
   const reportTypes = [
@@ -287,7 +286,7 @@ const DuaReportsPage: React.FC = () => {
               </Paragraph>
             </Col>
             <Col xs={24} lg={12}>
-              <Card title="Período de Análisis" size="small">
+              <SectionCard title="Período de Análisis" size="small">
                 <Form.Item label="Rango de fechas">
                   <RangePicker
                     value={reportConfig.dateRange}
@@ -303,10 +302,10 @@ const DuaReportsPage: React.FC = () => {
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
-              </Card>
+              </SectionCard>
             </Col>
             <Col xs={24} lg={12}>
-              <Card title="Formato de Exportación" size="small">
+              <SectionCard title="Formato de Exportación" size="small">
                 <Radio.Group
                   value={reportConfig.format}
                   onChange={(e) => setReportConfig(prev => ({ ...prev, format: e.target.value }))}
@@ -326,10 +325,10 @@ const DuaReportsPage: React.FC = () => {
                     </Radio>
                   </Space>
                 </Radio.Group>
-              </Card>
+              </SectionCard>
             </Col>
             <Col span={24}>
-              <Card title="Contenido a Incluir" size="small">
+              <SectionCard title="Contenido a Incluir" size="small">
                 <Row gutter={[16, 16]}>
                   <Col xs={12} md={6}>
                     <Space direction="vertical">
@@ -368,7 +367,7 @@ const DuaReportsPage: React.FC = () => {
                     </Space>
                   </Col>
                 </Row>
-              </Card>
+              </SectionCard>
             </Col>
           </Row>
         );
@@ -394,43 +393,45 @@ const DuaReportsPage: React.FC = () => {
                   />
                 </Col>
                 <Col xs={24} lg={16}>
-                  <Card title="Resumen del Informe" size="small">
+                  <SectionCard title="Resumen del Informe" size="small">
                     <Row gutter={[16, 16]}>
                       <Col xs={12} sm={6}>
-                        <Statistic
+                        <StatCard
                           title="Perfiles DUA"
                           value={previewData.stats.totalProfiles}
-                          prefix={<UserOutlined />}
+                          icon={<UserOutlined />}
+                          tone="blue"
                         />
                       </Col>
                       <Col xs={12} sm={6}>
-                        <Statistic
+                        <StatCard
                           title="Acomodaciones Totales"
                           value={previewData.stats.totalAccommodations}
-                          prefix={<BookOutlined />}
+                          icon={<BookOutlined />}
+                          tone="blue"
                         />
                       </Col>
                       <Col xs={12} sm={6}>
-                        <Statistic
+                        <StatCard
                           title="Acomodaciones Activas"
                           value={previewData.stats.activeAccommodations}
-                          prefix={<CheckCircleOutlined />}
+                          icon={<CheckCircleOutlined />}
+                          tone="blue"
                         />
                       </Col>
                       <Col xs={12} sm={6}>
-                        <Statistic
+                        <StatCard
                           title="Efectividad Promedio"
-                          value={previewData.stats.averageEffectiveness}
-                          precision={1}
-                          suffix="/5.0"
-                          prefix={<StarOutlined />}
+                          value={`${Number(previewData.stats.averageEffectiveness ?? 0).toFixed(1)}/5.0`}
+                          icon={<StarOutlined />}
+                          tone="blue"
                         />
                       </Col>
                     </Row>
-                  </Card>
+                  </SectionCard>
                 </Col>
                 <Col xs={24} lg={8}>
-                  <Card title="Detalles del Informe" size="small">
+                  <SectionCard title="Detalles del Informe" size="small">
                     <Space direction="vertical" style={{ width: '100%' }}>
                       <div>
                         <Text strong>Tipo:</Text> {reportTypes.find(t => t.key === reportConfig.type)?.title}
@@ -445,7 +446,7 @@ const DuaReportsPage: React.FC = () => {
                         <Text strong>Formato:</Text> {reportConfig.format.toUpperCase()}
                       </div>
                     </Space>
-                  </Card>
+                  </SectionCard>
                 </Col>
               </>
             )}
@@ -469,7 +470,7 @@ const DuaReportsPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: 16 }}>
+    <Page>
       <DuaPageHeader
         title="Informes DUA"
         subtitle="Genera informes detallados del sistema de Diseño Universal para el Aprendizaje"
@@ -568,7 +569,7 @@ const DuaReportsPage: React.FC = () => {
         onCancel={() => setExportModalVisible(false)}
         onExport={handleExportReport}
       />
-    </div>
+    </Page>
   );
 };
 

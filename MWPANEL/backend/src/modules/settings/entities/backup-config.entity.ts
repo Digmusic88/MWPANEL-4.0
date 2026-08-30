@@ -5,7 +5,7 @@ export class BackupConfig {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ default: true })
+  @Column({ default: false })
   enableAutoBackup: boolean;
 
   @Column({ 

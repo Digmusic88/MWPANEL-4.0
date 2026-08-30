@@ -1,48 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import axios from 'axios'
-
-// Student notes service using mock data
-
-// Initialize global error handlers
-import './utils/errorHandler'
-
-// Initialize clean race condition protection (error handlers only - no method overrides)  
-import { initializeCleanRaceConditionFix } from './utils/cleanRaceConditionFix'
-initializeCleanRaceConditionFix()
-
-// Global error suppression for {type, count} errors
-const originalConsoleError = console.error;
-console.error = function(...args) {
-  const message = args[0];
-  if (typeof message === 'string' && message.includes('Objects are not valid as a React child')) {
-    // Suppressed React child error
-    return; // Don't display the error
-  }
-  return originalConsoleError.apply(console, args);
-};
-
-// Override React.createElement to clean {type, count} objects
-const originalCreateElement = React.createElement;
-React.createElement = function(type: any, props: any, ...children: any[]) {
-  try {
-    const safeChildren = children.map((child) => {
-      if (child && typeof child === 'object' && !React.isValidElement(child) && !Array.isArray(child)) {
-        const keys = Object.keys(child);
-        if (keys.length === 2 && keys.includes('type') && keys.includes('count')) {
-          return String(child.count || 0);
-        }
-      }
-      return child;
-    });
-
-    return originalCreateElement.call(this, type, props, ...safeChildren);
-  } catch (error) {
-    console.error('Error in React.createElement override:', error);
-    return originalCreateElement.call(this, type, props, ...children);
-  }
-};
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider, App as AntApp } from 'antd'
@@ -83,7 +41,7 @@ const queryClient = new QueryClient({
 const theme = {
   token: {
     // Brand
-    colorPrimary:   '#579172',
+    colorPrimary:   '#6D9F83',
     colorSuccess:   '#2E7D52',
     colorWarning:   '#B45309',
     colorError:     '#C43030',
@@ -141,9 +99,9 @@ const theme = {
     },
     Menu: {
       itemBg:            'transparent',
-      itemSelectedBg:    '#EEF5FA',
+      itemSelectedBg:    '#EEF7F1',
       itemHoverBg:       '#F2EEE9',
-      itemSelectedColor: '#2C5F8A',
+      itemSelectedColor: '#47735C',
       itemColor:         '#6B6B7B',
       itemHoverColor:    '#1E1E30',
       itemHeight:        38,
@@ -203,9 +161,9 @@ const theme = {
       controlHeight:     34,
       controlHeightLG:   40,
       controlHeightSM:   28,
-      activeBorderColor: '#2C5F8A',
+      activeBorderColor: '#6D9F83',
       hoverBorderColor:  '#9B9BAB',
-      activeShadow:      '0 0 0 3px rgba(44, 95, 138, 0.14)',
+      activeShadow:      '0 0 0 3px rgba(109, 159, 131, 0.16)',
       paddingBlock:      7,
       paddingInline:     10,
       fontSize:          13,
@@ -217,8 +175,8 @@ const theme = {
       controlHeightSM:   28,
       optionFontSize:    13,
       optionPadding:     '5px 12px',
-      optionSelectedBg:  '#EEF5FA',
-      optionSelectedColor: '#2C5F8A',
+      optionSelectedBg:  '#EEF7F1',
+      optionSelectedColor: '#47735C',
       optionActiveBg:    '#F5F2ED',
     },
     DatePicker: {
@@ -226,9 +184,9 @@ const theme = {
       controlHeight:     34,
       controlHeightLG:   40,
       fontSize:          13,
-      activeBorderColor: '#2C5F8A',
-      activeShadow:      '0 0 0 3px rgba(44, 95, 138, 0.14)',
-      cellActiveWithRangeBg: '#EEF5FA',
+      activeBorderColor: '#6D9F83',
+      activeShadow:      '0 0 0 3px rgba(109, 159, 131, 0.16)',
+      cellActiveWithRangeBg: '#EEF7F1',
       cellHoverBg:       '#F5F2ED',
     },
     Modal: {
@@ -250,9 +208,9 @@ const theme = {
     },
     Tabs: {
       borderRadius:           6,
-      inkBarColor:            '#2C5F8A',
-      itemActiveColor:        '#2C5F8A',
-      itemSelectedColor:      '#2C5F8A',
+      inkBarColor:            '#6D9F83',
+      itemActiveColor:        '#47735C',
+      itemSelectedColor:      '#47735C',
       itemHoverColor:         '#1E1E30',
       itemColor:              '#6B6B7B',
       cardBg:                 '#F5F2ED',
@@ -313,7 +271,7 @@ const theme = {
     Pagination: {
       borderRadius:    4,
       fontSize:        13,
-      itemActiveBg:    '#EEF5FA',
+      itemActiveBg:    '#EEF7F1',
       itemLinkBg:      'transparent',
       itemSize:        28,
     },

@@ -1,15 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Card, 
-  Row, 
-  Col, 
-  Statistic, 
-  Button, 
-  Input, 
-  Select, 
-  DatePicker, 
+import {
+  Card,
+  Row,
+  Col,
+  Button,
+  Select,
+  DatePicker,
   Space,
-  Typography,
   message,
   Spin,
   Empty,
@@ -18,7 +15,6 @@ import {
 } from 'antd';
 import {
   PlusOutlined,
-  SearchOutlined,
   CalendarOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
@@ -34,8 +30,8 @@ import { coordinationSheetsApi, CoordinationSheet, CoordinationStats } from '../
 import CoordinationSheetList from '../../components/coordination/CoordinationSheetList';
 import CoordinationSheetModal from '../../components/coordination/CoordinationSheetModal';
 import { useAuthStore } from '../../store/authStore';
+import { Page, PageHeader, StatCard, FilterBar } from '@/components/ui';
 
-const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 
 const TeacherCoordinationPage: React.FC = () => {
@@ -195,46 +191,36 @@ const TeacherCoordinationPage: React.FC = () => {
   if (sheetsError && statsError) {
     console.warn('⚠️ TEACHER COORDINATION: Ambas APIs fallaron, mostrando interfaz limitada');
     return (
-      <div className="p-6">
-        <div className="mb-6">
-          <Title level={2} className="mb-2">
-            <FileTextOutlined className="mr-2" />
-            Reuniones Claustro
-          </Title>
-          <Alert
-            message="Servicio temporalmente no disponible"
-            description="El sistema de coordinación presenta problemas. Puedes navegar a otras secciones mientras se resuelve."
-            type="warning"
-            showIcon
-            className="mb-4"
-          />
-        </div>
-      </div>
+      <Page>
+        <PageHeader title="Reuniones Claustro" icon={<FileTextOutlined />} />
+        <Alert
+          message="Servicio temporalmente no disponible"
+          description="El sistema de coordinación presenta problemas. Puedes navegar a otras secciones mientras se resuelve."
+          type="warning"
+          showIcon
+        />
+      </Page>
     );
   }
 
   return (
-    <div className="p-6">
+    <Page>
       {/* Header */}
-      <div className="mb-6 flex justify-between items-center">
-        <div>
-          <Title level={2} className="mb-2">
-            <FileTextOutlined className="mr-2" />
-            Reuniones Claustro
-          </Title>
-          <Text type="secondary">
-            Consulta y gestiona los acuerdos de las reuniones de claustro
-          </Text>
-        </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={handleCreateSheet}
-          size="large"
-        >
-          Nueva Hoja de Coordinación
-        </Button>
-      </div>
+      <PageHeader
+        title="Reuniones Claustro"
+        subtitle="Consulta y gestiona los acuerdos de las reuniones de claustro"
+        icon={<FileTextOutlined />}
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={handleCreateSheet}
+            size="large"
+          >
+            Nueva Hoja de Coordinación
+          </Button>
+        }
+      />
 
       {/* Info Alert for Teachers */}
       <Alert
@@ -255,46 +241,38 @@ const TeacherCoordinationPage: React.FC = () => {
       ) : stats ? (
         <Row gutter={16} className="mb-6">
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Hojas Activas"
-                value={stats.active_sheets}
-                prefix={<FileTextOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-                suffix={`/ ${stats.total_sheets}`}
-              />
-            </Card>
+            <StatCard
+              title="Hojas Activas"
+              value={stats.active_sheets}
+              icon={<FileTextOutlined />}
+              tone="blue"
+              subLabel={`/ ${stats.total_sheets}`}
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Items Completados"
-                value={stats.completed_items}
-                prefix={<CheckCircleOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-                suffix={`/ ${stats.total_items}`}
-              />
-            </Card>
+            <StatCard
+              title="Items Completados"
+              value={stats.completed_items}
+              icon={<CheckCircleOutlined />}
+              tone="green"
+              subLabel={`/ ${stats.total_items}`}
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Items Pendientes"
-                value={stats.pending_items}
-                prefix={<ClockCircleOutlined />}
-                valueStyle={{ color: '#faad14' }}
-              />
-            </Card>
+            <StatCard
+              title="Items Pendientes"
+              value={stats.pending_items}
+              icon={<ClockCircleOutlined />}
+              tone="amber"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Items Vencidos"
-                value={stats.overdue_items}
-                prefix={<ExclamationCircleOutlined />}
-                valueStyle={{ color: '#ff4d4f' }}
-              />
-            </Card>
+            <StatCard
+              title="Items Vencidos"
+              value={stats.overdue_items}
+              icon={<ExclamationCircleOutlined />}
+              tone="red"
+            />
           </Col>
         </Row>
       ) : null}
@@ -317,55 +295,37 @@ const TeacherCoordinationPage: React.FC = () => {
 
       {/* Filters */}
       <Card className="mb-6">
-        <Row gutter={16} align="middle">
-          <Col xs={24} sm={8} md={6}>
-            <Input
-              placeholder="Buscar hojas..."
-              prefix={<SearchOutlined />}
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              allowClear
-            />
-          </Col>
-          <Col xs={24} sm={8} md={4}>
-            <Select
-              placeholder="Estado"
-              value={isActive}
-              onChange={setIsActive}
-              allowClear
-              style={{ width: '100%' }}
-            >
-              <Select.Option value={true}>Activa</Select.Option>
-              <Select.Option value={false}>Inactiva</Select.Option>
-            </Select>
-          </Col>
-          <Col xs={24} sm={8} md={4}>
-            <Select
-              placeholder="Permisos"
-              value={permissionLevel}
-              onChange={setPermissionLevel}
-              allowClear
-              style={{ width: '100%' }}
-            >
-              <Select.Option value="open">Abierto</Select.Option>
-              <Select.Option value="restricted">Restringido</Select.Option>
-              <Select.Option value="readonly">Solo lectura</Select.Option>
-            </Select>
-          </Col>
-          <Col xs={24} sm={12} md={6}>
-            <RangePicker
-              placeholder={['Fecha desde', 'Fecha hasta']}
-              value={dateRange}
-              onChange={setDateRange}
-              style={{ width: '100%' }}
-            />
-          </Col>
-          <Col xs={24} sm={12} md={4}>
-            <Button onClick={clearFilters} style={{ width: '100%' }}>
-              Limpiar Filtros
-            </Button>
-          </Col>
-        </Row>
+        <FilterBar
+          search={{ value: searchTerm, onChange: setSearchTerm, placeholder: 'Buscar hojas...' }}
+          onClear={clearFilters}
+        >
+          <Select
+            placeholder="Estado"
+            value={isActive}
+            onChange={setIsActive}
+            allowClear
+            style={{ width: 160 }}
+          >
+            <Select.Option value={true}>Activa</Select.Option>
+            <Select.Option value={false}>Inactiva</Select.Option>
+          </Select>
+          <Select
+            placeholder="Permisos"
+            value={permissionLevel}
+            onChange={setPermissionLevel}
+            allowClear
+            style={{ width: 180 }}
+          >
+            <Select.Option value="open">Abierto</Select.Option>
+            <Select.Option value="restricted">Restringido</Select.Option>
+            <Select.Option value="readonly">Solo lectura</Select.Option>
+          </Select>
+          <RangePicker
+            placeholder={['Fecha desde', 'Fecha hasta']}
+            value={dateRange}
+            onChange={setDateRange}
+          />
+        </FilterBar>
       </Card>
 
       {/* Sheets List */}
@@ -403,7 +363,7 @@ const TeacherCoordinationPage: React.FC = () => {
         onClose={handleModalClose}
         userRole="teacher"
       />
-    </div>
+    </Page>
   );
 };
 

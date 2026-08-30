@@ -10,7 +10,6 @@ import {
   message,
   Row,
   Col,
-  Statistic,
   List,
   Progress,
   Badge,
@@ -29,17 +28,21 @@ import {
   FileTextOutlined,
   TrophyOutlined,
   ClockCircleOutlined,
+  WarningOutlined,
 } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
 import apiClient from '@services/apiClient';
+import { studentExtraDataService, StudentFieldValueView } from '@services/studentExtraDataService';
 import { GenerateAutoReportButton } from '@/components/student-reports/auto/GenerateAutoReportButton';
 import AcademicYearSelector from '@components/common/AcademicYearSelector';
 import ExpedienteViewer from '@/components/academic-records/ExpedienteViewer';
+import WeeklyHoursPanel from '@/components/schedule/WeeklyHoursPanel';
 import BetaSectionBanner from '@/components/common/BetaSectionBanner';
 import { SyncExpedienteButton } from '@components/academic-records/SyncExpedienteButton';
 import LomloeCompetencyRadar from '@components/competencies/LomloeCompetencyRadar';
 import { useStudentLomloeCompetencies } from '@hooks/useStudentLomloeCompetencies';
 import StudentSubjectCurriculumPanel from '@components/student-curriculum/StudentSubjectCurriculumPanel';
+import { Page, PageHeader, StatCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { TabPane } = Tabs;
@@ -105,6 +108,8 @@ const TeacherStudentDetailPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState('info');
   const [selectedYearId, setSelectedYearId] = useState<string | undefined>(undefined);
   const [academicYears, setAcademicYears] = useState<Array<{ id: string; name: string }>>([]);
+  const [customFields, setCustomFields] = useState<StudentFieldValueView[]>([]);
+  const [needGroups, setNeedGroups] = useState<{ id: string; name: string }[]>([]);
 
   const lomloe = useStudentLomloeCompetencies(studentId);
   const selectedYearName = academicYears.find((y) => y.id === selectedYearId)?.name;
@@ -129,15 +134,17 @@ const TeacherStudentDetailPage: React.FC = () => {
       ]);
 
       // Map subjectGrades → local StudentGrade shape
-      const mappedGrades: StudentGrade[] = (gradesRes.data?.subjectGrades || []).map((item: any) => ({
-        id: item.subjectId || item.id || item.subjectName,
-        value: item.averageGrade || 0,
-        subject: {
-          name: item.subjectName || '',
-          code: item.subjectCode || '',
-        },
-        date: item.lastUpdated || '',
-      }));
+      const mappedGrades: StudentGrade[] = (gradesRes.data?.subjectGrades || [])
+        .filter((item: any) => Number.isFinite(Number(item.averageGrade)))
+        .map((item: any) => ({
+          id: item.subjectId || item.id || item.subjectName,
+          value: Number(item.averageGrade),
+          subject: {
+            name: item.subjectName || '',
+            code: item.subjectCode || '',
+          },
+          date: item.lastUpdated || '',
+        }));
 
       // Map recentRecords → local StudentAttendance shape (normalize uppercase status)
       const statusMap: Record<string, StudentAttendance['status']> = {
@@ -182,6 +189,25 @@ const TeacherStudentDetailPage: React.FC = () => {
   useEffect(() => {
     loadGradesAndAttendance();
   }, [loadGradesAndAttendance]);
+
+  const loadExtraData = useCallback(async () => {
+    if (!studentId) return;
+    try {
+      const [fieldsRes, groupsRes] = await Promise.all([
+        studentExtraDataService.getStudentFieldValues(studentId),
+        studentExtraDataService.getStudentNeedGroups(studentId),
+      ]);
+      setCustomFields(fieldsRes);
+      setNeedGroups(groupsRes);
+    } catch {
+      setCustomFields([]);
+      setNeedGroups([]);
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    loadExtraData();
+  }, [loadExtraData]);
 
   const fetchStudentDetails = async () => {
     try {
@@ -259,8 +285,8 @@ const TeacherStudentDetailPage: React.FC = () => {
     return Math.round((presentDays / attendance.length) * 100);
   };
 
-  const getAverageGrade = (): number => {
-    if (grades.length === 0) return 0;
+  const getAverageGrade = (): number | null => {
+    if (grades.length === 0) return null;
     const sum = grades.reduce((acc, grade) => acc + grade.value, 0);
     return Math.round((sum / grades.length) * 100) / 100;
   };
@@ -295,33 +321,31 @@ const TeacherStudentDetailPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: '24px' }}>
-      {/* Header */}
-      <div style={{ marginBottom: '24px' }}>
-        <Space align="center" style={{ marginBottom: '16px' }}>
+    <Page>
+      <PageHeader
+        title="Detalles del Estudiante"
+        actions={
           <Button
             icon={<ArrowLeftOutlined />}
             onClick={() => safeNavigate('/teacher/students')}
           >
             Volver
           </Button>
-          <Title level={2} style={{ margin: 0 }}>
-            Detalles del Estudiante
-          </Title>
+        }
+      />
+
+      {studentId && (
+        <Space align="center" wrap>
+          <AcademicYearSelector
+            studentId={studentId}
+            value={selectedYearId}
+            onChange={setSelectedYearId}
+          />
+          {selectedYearName && (
+            <SyncExpedienteButton studentId={studentId} academicYearName={selectedYearName} />
+          )}
         </Space>
-        {studentId && (
-          <Space align="center" wrap>
-            <AcademicYearSelector
-              studentId={studentId}
-              value={selectedYearId}
-              onChange={setSelectedYearId}
-            />
-            {selectedYearName && (
-              <SyncExpedienteButton studentId={studentId} academicYearName={selectedYearName} />
-            )}
-          </Space>
-        )}
-      </div>
+      )}
 
       {/* Student Overview */}
       <Row gutter={[16, 16]}>
@@ -374,37 +398,28 @@ const TeacherStudentDetailPage: React.FC = () => {
           {/* Statistics Cards */}
           <Row gutter={[16, 16]} style={{ marginBottom: '16px' }}>
             <Col xs={24} sm={8}>
-              <Card>
-                <Statistic
-                  title="Promedio General"
-                  value={getAverageGrade()}
-                  suffix="/100"
-                  prefix={<TrophyOutlined />}
-                  valueStyle={{ color: getAverageGrade() >= 70 ? '#52c41a' : getAverageGrade() >= 50 ? '#faad14' : '#f5222d' }}
-                />
-              </Card>
+              <StatCard
+                title="Promedio General"
+                value={getAverageGrade() === null ? 'Sin datos' : `${getAverageGrade()}/100`}
+                icon={<TrophyOutlined />}
+                tone={getAverageGrade() === null ? 'teal' : getAverageGrade()! >= 70 ? 'green' : getAverageGrade()! >= 50 ? 'amber' : 'red'}
+              />
             </Col>
             <Col xs={24} sm={8}>
-              <Card>
-                <Statistic
-                  title="Asistencia"
-                  value={getAttendanceRate()}
-                  suffix="%"
-                  prefix={<CalendarOutlined />}
-                  valueStyle={{ color: getAttendanceRate() >= 90 ? '#52c41a' : getAttendanceRate() >= 75 ? '#faad14' : '#f5222d' }}
-                />
-              </Card>
+              <StatCard
+                title="Asistencia"
+                value={`${getAttendanceRate()}%`}
+                icon={<CalendarOutlined />}
+                tone={getAttendanceRate() >= 90 ? 'green' : getAttendanceRate() >= 75 ? 'amber' : 'red'}
+              />
             </Col>
             <Col xs={24} sm={8}>
-              <Card>
-                <Statistic
-                  title="Edad"
-                  value={calculateAge(student.birthDate)}
-                  suffix="años"
-                  prefix={<ClockCircleOutlined />}
-                  valueStyle={{ color: '#1890ff' }}
-                />
-              </Card>
+              <StatCard
+                title="Edad"
+                value={`${calculateAge(student.birthDate)} años`}
+                icon={<ClockCircleOutlined />}
+                tone="blue"
+              />
             </Col>
           </Row>
 
@@ -448,6 +463,10 @@ const TeacherStudentDetailPage: React.FC = () => {
                     />
                   </Descriptions.Item>
                 </Descriptions>
+              </TabPane>
+
+              <TabPane tab="Horario semanal" key="weekly-hours">
+                {studentId && <WeeklyHoursPanel source={{ mode: 'student', studentId }} />}
               </TabPane>
 
               <TabPane tab="Calificaciones" key="grades">
@@ -573,11 +592,38 @@ const TeacherStudentDetailPage: React.FC = () => {
                   ? <StudentSubjectCurriculumPanel studentId={studentId} academicYearId={selectedYearId} />
                   : <Empty description="Selecciona un año académico" />}
               </TabPane>
+
+              <TabPane tab="Datos complementarios" key="custom-fields">
+                {customFields.length === 0 ? (
+                  <Empty description="El centro no ha definido campos personalizados" />
+                ) : (
+                  <Descriptions bordered column={1} size="small">
+                    {customFields.map((f) => (
+                      <Descriptions.Item
+                        key={f.fieldDefinitionId}
+                        label={f.isSensitive ? <span><WarningOutlined style={{ color: '#faad14', marginRight: 4 }} />{f.name}</span> : f.name}
+                      >
+                        {f.value ?? <span style={{ color: '#999' }}>Sin especificar</span>}
+                      </Descriptions.Item>
+                    ))}
+                  </Descriptions>
+                )}
+              </TabPane>
+
+              <TabPane tab="Subgrupos" key="need-groups">
+                {needGroups.length === 0 ? (
+                  <Empty description="Este alumno no pertenece a ningún subgrupo" />
+                ) : (
+                  <Space wrap>
+                    {needGroups.map((g) => <Tag key={g.id} color="blue">{g.name}</Tag>)}
+                  </Space>
+                )}
+              </TabPane>
             </Tabs>
           </Card>
         </Col>
       </Row>
-    </div>
+    </Page>
   );
 };
 

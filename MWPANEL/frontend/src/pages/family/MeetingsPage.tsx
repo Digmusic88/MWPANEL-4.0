@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   Card,
   Button,
-  Table,
   Modal,
   Form,
   Select,
@@ -23,7 +22,6 @@ import {
   Divider,
   Popconfirm,
   Steps,
-  Statistic,
   Avatar,
   Checkbox,
   Drawer,
@@ -42,6 +40,7 @@ import {
 import dayjs, { Dayjs } from 'dayjs';
 import { familyMeetingsService, meetingsService } from '../../services/meetingsService';
 import { apiClient } from '../../services/apiClient';
+import { Page, PageHeader, StatCard, DataTable, SectionCard } from '@/components/ui';
 import {
   MeetingPeriod,
   MeetingSlotForFamily,
@@ -132,15 +131,11 @@ export const FamilyMeetingsPage: React.FC = () => {
   // Cargar mis reservas
   const loadMyBookings = async () => {
     try {
-      console.log('📅 Loading family bookings...');
       const response = await familyMeetingsService.getMyBookings();
-      console.log('📊 Bookings response:', response);
       
       if (response?.bookings) {
         setMyBookings(response.bookings);
-        console.log('✅ Bookings loaded:', response.bookings.length);
       } else {
-        console.log('📝 No bookings found in response');
         setMyBookings([]);
       }
     } catch (error: any) {
@@ -163,26 +158,21 @@ export const FamilyMeetingsPage: React.FC = () => {
   // Cargar mis estudiantes
   const loadMyStudents = async () => {
     try {
-      console.log('🔍 Loading family students...');
       
       // Intentar el endpoint específico de meetings
       try {
         const response = await familyMeetingsService.getMyStudents();
-        console.log('📊 Meetings service response:', response);
         
         if (response.students && response.students.length > 0) {
-          console.log('✅ Students found via meetings service:', response.students.length);
           setMyStudents(response.students);
           return;
         } else {
-          console.log('📝 No students found in meetings service response');
         }
       } catch (error: any) {
         console.warn('⚠️ Meeting students endpoint failed:', error.response?.status, error.message);
         
         // Si es error 403 o 404, continuar con alternativas
         if (error.response?.status === 403 || error.response?.status === 404) {
-          console.log('🔄 Trying alternative endpoint due to permission/not found error...');
         } else {
           console.error('❌ Unexpected error from meetings service:', error);
         }
@@ -190,9 +180,7 @@ export const FamilyMeetingsPage: React.FC = () => {
 
       // Si no funciona, usar el endpoint general de dashboard familiar
       try {
-        console.log('🔄 Trying family dashboard endpoint...');
         const dashboardResponse = await apiClient.get('/families/dashboard/my-family');
-        console.log('📊 Dashboard response:', dashboardResponse.data);
         
         if (dashboardResponse.data?.students && dashboardResponse.data.students.length > 0) {
           const formattedStudents = dashboardResponse.data.students.map((student: any) => ({
@@ -206,18 +194,15 @@ export const FamilyMeetingsPage: React.FC = () => {
             tutors: [] // Simplificado por ahora
           }));
           
-          console.log('✅ Students found via dashboard:', formattedStudents.length);
           setMyStudents(formattedStudents);
           return;
         } else {
-          console.log('📝 No students found in dashboard response');
         }
       } catch (error: any) {
         console.warn('⚠️ Dashboard endpoint also failed:', error.response?.status, error.message);
       }
 
       // Si todo falla, dejar vacío pero no mostrar error (el sistema puede funcionar sin estudiantes)
-      console.log('📝 No students found for this family - will work as family-only meetings');
       setMyStudents([]);
       
     } catch (error: any) {
@@ -244,8 +229,6 @@ export const FamilyMeetingsPage: React.FC = () => {
     if (!selectedSlot) return;
 
     try {
-      console.log('📝 Form values received:', values);
-      console.log('👥 Available students:', myStudents);
 
       // Normalizar selectedStudents para que sea siempre un array
       let selectedStudents = values.selectedStudents || [];
@@ -255,7 +238,6 @@ export const FamilyMeetingsPage: React.FC = () => {
         selectedStudents = [selectedStudents];
       }
 
-      console.log('📋 Normalized selectedStudents:', selectedStudents);
 
       // Si no hay estudiantes disponibles, usar enfoque de familia sin estudiante específico
       if (myStudents.length === 0) {
@@ -265,7 +247,6 @@ export const FamilyMeetingsPage: React.FC = () => {
           notes: values.meetingDetails || values.notes || 'Reunión familiar general',
         };
 
-        console.log('🏠 Family booking without specific student:', bookingData);
         const response = await familyMeetingsService.bookSlot(bookingData);
         message.success('Reunión reservada exitosamente para la familia');
         
@@ -300,7 +281,6 @@ export const FamilyMeetingsPage: React.FC = () => {
         notes: values.meetingDetails || values.notes,
       };
 
-      console.log('👦 Student-specific booking:', bookingData);
       const response = await familyMeetingsService.bookSlot(bookingData);
       
       // Mensaje personalizado según número de estudiantes
@@ -864,16 +844,12 @@ export const FamilyMeetingsPage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: isMobile ? '12px' : '24px' }}>
-      <div style={{ marginBottom: isMobile ? '16px' : '24px' }}>
-        <Title level={isMobile ? 3 : 2}>
-          <CalendarOutlined style={{ marginRight: 8 }} />
-          {isMobile ? 'Reuniones' : 'Reuniones con Profesores'}
-        </Title>
-        <Text type="secondary" style={{ fontSize: isMobile ? '12px' : '14px' }}>
-          {isMobile ? 'Reserva reuniones' : 'Reserva reuniones con los profesores de tus hijos'}
-        </Text>
-      </div>
+    <Page>
+      <PageHeader
+        title="Reuniones con Profesores"
+        subtitle="Reserva reuniones con los profesores de tus hijos"
+        icon={<CalendarOutlined />}
+      />
 
       {/* Selectores de período y estudiante */}
       <Card
@@ -1006,7 +982,7 @@ export const FamilyMeetingsPage: React.FC = () => {
               icon: <ClockCircleOutlined />,
               children: (
                 <Card bodyStyle={{ padding: isMobile ? '8px' : '24px' }}>
-                  <Table
+                  <DataTable
                     columns={isMobile ? mobileSlotColumns : slotsColumns}
                     dataSource={availableSlots}
                     loading={loading}
@@ -1059,47 +1035,39 @@ export const FamilyMeetingsPage: React.FC = () => {
                   <div style={{ marginBottom: isMobile ? '8px' : '16px' }}>
                     <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]}>
                       <Col xs={12} sm={6}>
-                        <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '16px', textAlign: 'center' }}>
-                          <Statistic
-                            title={<span style={{ fontSize: isMobile ? '10px' : '14px' }}>Total</span>}
-                            value={myBookings.length}
-                            prefix={<BookOutlined />}
-                            valueStyle={{ color: '#1890ff', fontSize: isMobile ? '16px' : '20px' }}
-                          />
-                        </Card>
+                        <StatCard
+                          title="Total"
+                          value={myBookings.length}
+                          icon={<BookOutlined />}
+                          tone="blue"
+                        />
                       </Col>
                       <Col xs={12} sm={6}>
-                        <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '16px', textAlign: 'center' }}>
-                          <Statistic
-                            title={<span style={{ fontSize: isMobile ? '10px' : '14px' }}>Confirmadas</span>}
-                            value={myBookings.filter(b => b.status === BookingStatus.CONFIRMED).length}
-                            prefix={<CheckCircleOutlined />}
-                            valueStyle={{ color: '#52c41a', fontSize: isMobile ? '16px' : '20px' }}
-                          />
-                        </Card>
+                        <StatCard
+                          title="Confirmadas"
+                          value={myBookings.filter(b => b.status === BookingStatus.CONFIRMED).length}
+                          icon={<CheckCircleOutlined />}
+                          tone="green"
+                        />
                       </Col>
                       <Col xs={12} sm={6}>
-                        <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '16px', textAlign: 'center' }}>
-                          <Statistic
-                            title={<span style={{ fontSize: isMobile ? '10px' : '14px' }}>Próximas</span>}
-                            value={myBookings.filter(b =>
-                              dayjs(b.slot.startDatetime).isAfter(dayjs()) &&
-                              b.status === BookingStatus.CONFIRMED
-                            ).length}
-                            prefix={<ClockCircleOutlined />}
-                            valueStyle={{ color: '#faad14', fontSize: isMobile ? '16px' : '20px' }}
-                          />
-                        </Card>
+                        <StatCard
+                          title="Próximas"
+                          value={myBookings.filter(b =>
+                            dayjs(b.slot.startDatetime).isAfter(dayjs()) &&
+                            b.status === BookingStatus.CONFIRMED
+                          ).length}
+                          icon={<ClockCircleOutlined />}
+                          tone="amber"
+                        />
                       </Col>
                       <Col xs={12} sm={6}>
-                        <Card size="small" bodyStyle={{ padding: isMobile ? '8px' : '16px', textAlign: 'center' }}>
-                          <Statistic
-                            title={<span style={{ fontSize: isMobile ? '10px' : '14px' }}>Canceladas</span>}
-                            value={myBookings.filter(b => b.status === BookingStatus.CANCELLED).length}
-                            prefix={<ExclamationCircleOutlined />}
-                            valueStyle={{ color: '#ff4d4f', fontSize: isMobile ? '16px' : '20px' }}
-                          />
-                        </Card>
+                        <StatCard
+                          title="Canceladas"
+                          value={myBookings.filter(b => b.status === BookingStatus.CANCELLED).length}
+                          icon={<ExclamationCircleOutlined />}
+                          tone="red"
+                        />
                       </Col>
                     </Row>
                   </div>
@@ -1131,7 +1099,7 @@ export const FamilyMeetingsPage: React.FC = () => {
                         </div>
                       )}
 
-                      <Table
+                      <DataTable
                         columns={isMobile ? mobileBookingsColumns : bookingsColumns}
                         dataSource={myBookings}
                         rowKey="id"
@@ -1295,7 +1263,7 @@ export const FamilyMeetingsPage: React.FC = () => {
 
                                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isMobile ? '12px' : '14px' }}>
                                     <Text type="secondary">Total:</Text>
-                                    <Tag color="purple" style={{ fontSize: isMobile ? '10px' : '12px' }}>{studentBookings.length}</Tag>
+                                    <Tag color="green" style={{ fontSize: isMobile ? '10px' : '12px' }}>{studentBookings.length}</Tag>
                                   </div>
                                 </Space>
 
@@ -1694,7 +1662,7 @@ export const FamilyMeetingsPage: React.FC = () => {
           )}
         </Modal>
       )}
-    </div>
+    </Page>
   );
 };
 

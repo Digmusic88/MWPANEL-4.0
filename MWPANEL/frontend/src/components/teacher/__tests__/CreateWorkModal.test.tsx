@@ -2,7 +2,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import dayjs from 'dayjs';
-import CreateWorkModal, { buildWorkPayload, SubjectAssignmentLite } from '../CreateWorkModal';
+import CreateWorkModal, { buildWorkPayload, buildAiSuggestPayload, SubjectAssignmentLite } from '../CreateWorkModal';
 
 // apiClient is a DEFAULT export (axios instance)
 vi.mock('@services/apiClient', () => ({
@@ -87,6 +87,48 @@ describe('buildWorkPayload', () => {
     expect(sin.body.targetStudentIds).toBeUndefined();
     const con = buildWorkPayload('tarea', { ...base, taskType: 'assignment', targetStudentIds: ['st-1'] }, ASSIGNMENTS);
     expect(con.body.targetStudentIds).toEqual(['st-1']);
+  });
+
+  it('incluye priority/teachernotes/instructions en una Tarea (mapeando teacherNotes → teachernotes)', () => {
+    const { body } = buildWorkPayload('tarea', {
+      ...base,
+      taskType: 'homework',
+      priority: 'high',
+      teacherNotes: 'Nota privada para mí',
+      instructions: 'Lee el capítulo 3 antes de empezar',
+    }, ASSIGNMENTS);
+    expect(body.priority).toBe('high');
+    expect(body.teachernotes).toBe('Nota privada para mí');
+    expect(body.instructions).toBe('Lee el capítulo 3 antes de empezar');
+    expect((body as any).teacherNotes).toBeUndefined();
+  });
+
+  it('omite priority/teachernotes/instructions en una Actividad', () => {
+    const { body } = buildWorkPayload('actividad', {
+      ...base,
+      priority: 'high',
+      teacherNotes: 'Nota',
+      instructions: 'Instrucciones',
+    }, ASSIGNMENTS);
+    expect(body.priority).toBeUndefined();
+    expect(body.teachernotes).toBeUndefined();
+    expect(body.instructions).toBeUndefined();
+  });
+});
+
+describe('buildAiSuggestPayload', () => {
+  it('sin rubricText cuando valuationType no es rubric', () => {
+    const payload = buildAiSuggestPayload('sa-1', 'una descripción', undefined);
+    expect(payload).toEqual({ subjectAssignmentId: 'sa-1', description: 'una descripción' });
+  });
+
+  it('incluye rubricText cuando se provee', () => {
+    const payload = buildAiSuggestPayload('sa-1', 'una descripción', 'Rúbrica Y\nDesc Y\nCrit Y: Desc crit Y');
+    expect(payload).toEqual({
+      subjectAssignmentId: 'sa-1',
+      description: 'una descripción',
+      rubricText: 'Rúbrica Y\nDesc Y\nCrit Y: Desc crit Y',
+    });
   });
 });
 
@@ -193,4 +235,20 @@ describe('CreateWorkModal render', () => {
       expect(texts.some((t) => t.includes('Puntuación numérica'))).toBe(true);
     });
   }, 15000);
+});
+
+describe('CreateWorkModal con restrictToType', () => {
+  beforeEach(async () => {
+    const apiClient = (await import('@services/apiClient')).default as any;
+    apiClient.get.mockReset();
+    apiClient.post.mockReset();
+    apiClient.get.mockResolvedValue({ data: ASSIGNMENTS });
+  });
+
+  it('con restrictToType="tarea" no muestra el Segmented de tipo y el tipo queda fijo en Tarea', async () => {
+    render(<CreateWorkModal open onClose={vi.fn()} restrictToType="tarea" />);
+    await screen.findByText('Fecha de entrega');
+    expect(screen.queryByText('Actividad')).not.toBeInTheDocument();
+    expect(screen.queryByText('Test Yourself')).not.toBeInTheDocument();
+  });
 });

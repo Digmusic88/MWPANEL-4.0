@@ -28,61 +28,35 @@ export const studentNotesApi = {
 
   // Subir una nota con archivo adjunto
   async uploadFileNote(file: File, noteData: UploadNoteFileDto): Promise<StudentNote> {
-    console.error('🔥🔥🔥 UPLOAD START - File:', file);
-    console.error('🔥🔥🔥 UPLOAD START - Note Data:', noteData);
-    
     const formData = new FormData();
     formData.append('file', file);
     
     Object.entries(noteData).forEach(([key, value]) => {
-      console.error(`🔥 Processing field ${key}:`, value, 'Type:', typeof value);
-      
       if (value !== undefined && value !== null) {
         if (key === 'tags' && Array.isArray(value)) {
           // Solo agregar tags si el array no está vacío
           if (value.length > 0) {
             const tagsString = value.join(',');
             formData.append(key, tagsString);
-            console.error(`🔥 Added tags as string: "${tagsString}"`);
-          } else {
-            console.error(`🔥 Skipped tags (empty array)`);
           }
         } else if (key === 'metadata' && typeof value === 'object') {
           if (Object.keys(value).length > 0) {
             const metadataString = JSON.stringify(value);
             formData.append(key, metadataString);
-            console.error(`🔥 Added metadata as JSON: "${metadataString}"`);
           }
         } else {
           const stringValue = String(value);
           formData.append(key, stringValue);
-          console.error(`🔥 Added ${key} as string: "${stringValue}"`);
         }
-      } else {
-        console.error(`🔥 Skipped ${key} (undefined or null)`);
       }
     });
 
-    // Log FormData contents
-    console.error('🔥🔥🔥 FINAL FORMDATA CONTENTS:');
-    for (const [key, value] of formData.entries()) {
-      console.error(`🔥 FormData[${key}]:`, value);
-    }
-
-    try {
-      const response = await apiClient.post(`${STUDENT_NOTES_API_BASE}/upload`, formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      });
-      console.error('🔥🔥🔥 UPLOAD SUCCESS:', response.data);
-      return response.data;
-    } catch (error) {
-      console.error('🚨🚨🚨 UPLOAD ERROR:', error);
-      console.error('🚨 Error response:', error.response?.data);
-      console.error('🚨 Error status:', error.response?.status);
-      throw error;
-    }
+    const response = await apiClient.post(`${STUDENT_NOTES_API_BASE}/upload`, formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+    return response.data;
   },
 
   // Obtener todas las notas del estudiante
@@ -132,24 +106,33 @@ export const studentNotesApi = {
 
   // Descargar archivo adjunto
   async downloadFile(id: string, filename?: string): Promise<void> {
+    const downloadUrl = await studentNotesApi.getDownloadUrl(id);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    if (filename) link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  },
+
+  // Descargar el stream privado usando el interceptor JWT de apiClient.
+  async downloadStream(id: string, filename: string): Promise<void> {
+    const response = await apiClient.get(`${STUDENT_NOTES_API_BASE}/${id}/stream`, {
+      responseType: 'blob',
+    });
+    const blobUrl = URL.createObjectURL(response.data);
     try {
-      const downloadUrl = await studentNotesApi.getDownloadUrl(id);
-      
       const link = document.createElement('a');
-      link.href = downloadUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      
-      if (filename) {
-        link.download = filename;
-      }
-      
+      link.href = blobUrl;
+      link.download = filename;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-    } catch (error) {
-      console.error('Error downloading file:', error);
-      throw error;
+    } finally {
+      // Dar al navegador un ciclo para iniciar la descarga antes de revocar.
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
     }
   },
 

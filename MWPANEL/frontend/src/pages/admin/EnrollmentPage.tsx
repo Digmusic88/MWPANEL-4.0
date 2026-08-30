@@ -16,6 +16,7 @@ import {
   Divider,
   Spin,
   Modal,
+  Space,
 } from 'antd'
 import {
   UserOutlined,
@@ -36,6 +37,8 @@ import dayjs from 'dayjs'
 import apiClient from '@services/apiClient'
 import BulkImportModal from '@components/BulkImportModal'
 import SimplifiedBulkImportModal from '@components/SimplifiedBulkImportModal'
+import { Page, PageHeader } from '@/components/ui'
+import { sanitizeEnrollmentDraft } from '@/utils/enrollmentDraft'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -146,11 +149,8 @@ const EnrollmentPage: React.FC = () => {
   const fetchInitialData = async () => {
     setLoading(true)
     try {
-      console.log('🔄 Fetching initial data for enrollment...')
-      
       // Fetch educational levels from API (includes cycles and courses)
       const educationalLevelsResponse = await apiClient.get('/educational-levels')
-      console.log('📚 Educational levels loaded:', educationalLevelsResponse.data)
       setEducationalLevels(educationalLevelsResponse.data)
       
       // Process courses from educational levels response
@@ -189,12 +189,10 @@ const EnrollmentPage: React.FC = () => {
         return a.order - b.order;
       });
       
-      console.log('📖 Courses processed:', allCourses)
       setCourses(allCourses)
 
       // Fetch existing families
       const familiesResponse = await apiClient.get('/families')
-      console.log('👨‍👩‍👧‍👦 Families loaded:', familiesResponse.data)
       setExistingFamilies(familiesResponse.data)
       
     } catch (error) {
@@ -212,15 +210,13 @@ const EnrollmentPage: React.FC = () => {
   // Draft functions
   const saveDraft = () => {
     const currentValues = form.getFieldsValue()
-    console.log('💾 Saving draft with values:', currentValues)
     
     const draftData = {
-      ...currentValues,
+      ...sanitizeEnrollmentDraft(currentValues),
       currentStep,
       savedAt: new Date().toISOString()
     }
     
-    console.log('💾 Draft data to save:', draftData)
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draftData))
     setDraftSaved(true)
     setLastSavedTime(new Date())
@@ -234,7 +230,9 @@ const EnrollmentPage: React.FC = () => {
     try {
       const savedDraft = localStorage.getItem(DRAFT_KEY)
       if (savedDraft) {
-        const draftData = JSON.parse(savedDraft)
+        const draftData = sanitizeEnrollmentDraft(JSON.parse(savedDraft))
+        // Migra en el acto cualquier borrador antiguo que contuviera credenciales.
+        localStorage.setItem(DRAFT_KEY, JSON.stringify(draftData))
         
         // Convert date strings back to dayjs objects for DatePicker components
         const processedData = { ...draftData }
@@ -284,7 +282,8 @@ const EnrollmentPage: React.FC = () => {
     try {
       const savedDraft = localStorage.getItem(DRAFT_KEY)
       if (savedDraft) {
-        const parsedDraft = JSON.parse(savedDraft)
+        const parsedDraft = sanitizeEnrollmentDraft(JSON.parse(savedDraft))
+        localStorage.setItem(DRAFT_KEY, JSON.stringify(parsedDraft))
         setDraftData(parsedDraft)
         setShowDraftModal(true)
       }
@@ -395,7 +394,7 @@ const EnrollmentPage: React.FC = () => {
       
       // Auto-save draft when moving to next step
       const draftData = {
-        ...currentValues,
+        ...sanitizeEnrollmentDraft(currentValues),
         currentStep: currentStep + 1,
         savedAt: new Date().toISOString()
       }
@@ -428,25 +427,9 @@ const EnrollmentPage: React.FC = () => {
       // Get values directly - most reliable method
       const values = form.getFieldsValue()
       
-      console.log('Form values from getFieldsValue:', values)
-      console.log('studentEmail from form:', values.studentEmail)
-      console.log('primaryEmail from form:', values.primaryEmail)
-      
-      // Additional debug: check if form has data
-      console.log('Form internal state:', form.getInternalState?.())
-      console.log('Form touched fields:', form.isFieldsTouched?.())
-      console.log('Current step:', currentStep)
-      
       // Validation check: ensure critical fields are present
       if (!values.studentEmail || !values.studentFirstName || !values.studentLastName) {
-        console.error('CRITICAL ERROR: Missing required student fields', {
-          studentEmail: values.studentEmail,
-          studentFirstName: values.studentFirstName,
-          studentLastName: values.studentLastName
-        })
-        
         // Try to get values using form.getFieldValue individually as a fallback
-        console.log('FALLBACK: Trying individual field access...')
         const fallbackValues = {
           studentEmail: form.getFieldValue('studentEmail'),
           studentFirstName: form.getFieldValue('studentFirstName'),
@@ -464,10 +447,7 @@ const EnrollmentPage: React.FC = () => {
           relationshipToPrimary: form.getFieldValue('relationshipToPrimary')
         }
         
-        console.log('FALLBACK values:', fallbackValues)
-        
         if (fallbackValues.studentEmail && fallbackValues.studentFirstName && fallbackValues.studentLastName) {
-          console.log('FALLBACK SUCCESS: Using individual field values')
           Object.assign(values, fallbackValues)
         } else {
           message.error('Por favor, completa todos los campos obligatorios del estudiante')
@@ -523,15 +503,6 @@ const EnrollmentPage: React.FC = () => {
         }
       }
 
-      console.log('Sending enrollment data:', enrollmentData)
-      console.log('Student email specifically:', enrollmentData.student.email)
-      console.log('Primary contact email:', enrollmentData.family.primaryContact?.email)
-      console.log('Has secondary contact?:', values.hasSecondaryContact)
-      if (values.hasSecondaryContact) {
-        console.log('Secondary contact email:', enrollmentData.family.secondaryContact?.email)
-        console.log('Secondary contact data:', enrollmentData.family.secondaryContact)
-      }
-
       // Submit enrollment
       await apiClient.post('/enrollment', enrollmentData)
       
@@ -558,74 +529,53 @@ const EnrollmentPage: React.FC = () => {
   }
 
   return (
+    <Page>
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-start">
-        <div>
-          <Title level={2} className="!mb-2">
-            Formulario de Inscripción
-          </Title>
-          <Text type="secondary">
-            Registro completo de estudiante y familia en el sistema educativo
-          </Text>
-        </div>
-        
-        {/* Actions */}
-        <div className="flex flex-col items-end gap-2">
-          <div className="flex gap-2">
-            <Button 
-              icon={<TeamOutlined />} 
+      <PageHeader
+        title="Formulario de Inscripción"
+        subtitle="Registro completo de estudiante y familia en el sistema educativo"
+        actions={
+          <Space wrap>
+            <Button
+              icon={<TeamOutlined />}
               onClick={() => {
-                console.log('🎯 Simplified bulk import clicked');
                 setShowSimplifiedBulkImportModal(true);
               }}
               type="primary"
               size="large"
-              style={{ backgroundColor: '#1890ff' }}
             >
-              ✨ Subida Simplificada ✨
+              Subida simplificada
             </Button>
-            
-            <Button 
-              icon={<CloudUploadOutlined />} 
+
+            <Button
+              icon={<CloudUploadOutlined />}
               onClick={() => setShowBulkImportModal(true)}
               type="default"
               size="large"
             >
               Importación Masiva Completa
             </Button>
-            
-            <Button 
-              icon={<SaveOutlined />} 
+
+            <Button
+              icon={<SaveOutlined />}
               onClick={saveDraft}
               type={draftSaved ? "primary" : "default"}
             >
               {draftSaved ? "Guardado!" : "Guardar Borrador"}
             </Button>
-            
-            {/* Debug button */}
-            <Button 
-              onClick={() => {
-                const values = form.getFieldsValue()
-                console.log('DEBUG - Form values:', values)
-                console.log('DEBUG - FormData state:', formData)
-              }}
-              type="dashed"
-            >
-              Debug Form
-            </Button>
-            
+
             {hasDraft() && (
               <>
-                <Button 
-                  icon={<EyeOutlined />} 
+                <Button
+                  icon={<EyeOutlined />}
                   onClick={viewDraft}
                   type="default"
                 >
                   Ver Borrador
                 </Button>
-                <Button 
-                  icon={<DeleteOutlined />} 
+                <Button
+                  icon={<DeleteOutlined />}
                   onClick={clearDraft}
                   type="text"
                   danger
@@ -634,16 +584,16 @@ const EnrollmentPage: React.FC = () => {
                 </Button>
               </>
             )}
-          </div>
-          
-          {lastSavedTime && (
-            <Text type="secondary" className="text-xs flex items-center gap-1">
-              <ClockCircleOutlined />
-              Último guardado: {lastSavedTime.toLocaleTimeString()}
-            </Text>
-          )}
-        </div>
-      </div>
+
+            {lastSavedTime && (
+              <Text type="secondary" className="text-xs flex items-center gap-1">
+                <ClockCircleOutlined />
+                Último guardado: {lastSavedTime.toLocaleTimeString()}
+              </Text>
+            )}
+          </Space>
+        }
+      />
 
       {/* Steps */}
       <Card>
@@ -799,12 +749,12 @@ const EnrollmentPage: React.FC = () => {
                           { required: showManualEnrollment, message: 'El número de matrícula es requerido' },
                           { 
                             pattern: /^(MW|MT)-\d{4}-\d{4}$|^(MW|MT)\d+$/,
-                            message: 'Formato: MW-2025-0001 o MW123456' 
+                            message: `Formato: MW-${new Date().getFullYear()}-0001 o MW123456`
                           }
                         ]}
-                        extra="Formato recomendado: MW-2025-0001"
+                        extra={`Formato recomendado: MW-${new Date().getFullYear()}-0001`}
                       >
-                        <Input placeholder="MW-2025-0001" />
+                        <Input placeholder={`MW-${new Date().getFullYear()}-0001`} />
                       </Form.Item>
                     </Col>
                   )}
@@ -1389,7 +1339,6 @@ const EnrollmentPage: React.FC = () => {
         visible={showBulkImportModal}
         onClose={() => setShowBulkImportModal(false)}
         onSuccess={(result) => {
-          console.log('Bulk import successful:', result);
           message.success(`Importación completada: ${result.successfulImports} estudiantes inscritos`);
           setShowBulkImportModal(false);
           // Optionally refresh the page or navigate to students list
@@ -1404,7 +1353,6 @@ const EnrollmentPage: React.FC = () => {
         visible={showSimplifiedBulkImportModal}
         onClose={() => setShowSimplifiedBulkImportModal(false)}
         onSuccess={(result) => {
-          console.log('Simplified bulk import successful:', result);
           message.success(`Subida simplificada completada: ${result.successfulImports} usuarios creados`);
           setShowSimplifiedBulkImportModal(false);
           // Optionally refresh the page or navigate to students list
@@ -1414,6 +1362,7 @@ const EnrollmentPage: React.FC = () => {
         }}
       />
     </div>
+    </Page>
   )
 }
 

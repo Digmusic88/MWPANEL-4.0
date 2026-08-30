@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useAcademicYear } from '../../contexts/AcademicYearContext';
 import {
   Card,
-  Table,
   Button,
   Space,
   Modal,
@@ -32,6 +31,7 @@ import {
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, DataTable } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -654,10 +654,8 @@ const SubjectsPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <Title level={2}>Gestión de Asignaturas</Title>
-      </div>
+    <Page>
+      <PageHeader title="Gestión de Asignaturas" />
 
       <Card>
         <Tabs 
@@ -701,7 +699,7 @@ const SubjectsPage: React.FC = () => {
                 </span>
               }
             />
-            <Table
+            <DataTable
               columns={subjectColumns}
               dataSource={subjects}
               rowKey="id"
@@ -732,7 +730,7 @@ const SubjectsPage: React.FC = () => {
                 </span>
               }
             />
-            <Table
+            <DataTable
               columns={assignmentColumns}
               dataSource={assignments}
               rowKey="id"
@@ -1073,7 +1071,7 @@ const SubjectsPage: React.FC = () => {
           </div>
         )}
       </Drawer>
-    </div>
+    </Page>
   );
 };
 

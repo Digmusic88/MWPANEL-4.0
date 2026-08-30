@@ -1,11 +1,4 @@
-import { IsString, IsEmail, IsOptional, IsEnum, IsIn, IsDateString, IsBoolean } from 'class-validator';
-
-// Lista de valores válidos para relationship
-const VALID_RELATIONSHIPS = [
-  'father', 'mother', 'mom', 'dad', 'parent', 
-  'guardian', 'tutor legal', 'legal guardian', 'other',
-  'madre', 'padre', 'mamá', 'papá', 'progenitor', 'guardián', 'otro'
-] as const;
+import { IsString, IsEmail, IsOptional, IsDateString, IsBoolean } from 'class-validator';
 
 export class BulkEnrollmentRowDto {
   // Student Data
@@ -18,8 +11,9 @@ export class BulkEnrollmentRowDto {
   @IsEmail()
   studentEmail: string;
 
+  @IsOptional()
   @IsString()
-  studentPassword: string;
+  studentPassword?: string;
 
   @IsOptional()
   @IsDateString()
@@ -55,8 +49,9 @@ export class BulkEnrollmentRowDto {
   @IsEmail()
   primaryEmail: string;
 
+  @IsOptional()
   @IsString()
-  primaryPassword: string;
+  primaryPassword?: string;
 
   @IsString()
   primaryPhone: string;
@@ -176,8 +171,9 @@ export class SimplifiedBulkEnrollmentRowDto {
   @IsString()
   primaryFirstName: string;
 
+  @IsOptional()
   @IsString()
-  primaryLastName: string;
+  primaryLastName?: string;
 
   @IsEmail()
   primaryEmail: string;

@@ -1,5 +1,5 @@
 import { Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuards, Request } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -29,11 +29,30 @@ export class CoordinationController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Get all coordination sheets' })
   @ApiResponse({ status: 200, description: 'List of coordination sheets' })
-  async findAll(@Request() req) {
-    console.log(`[DEBUG] CoordinationController.findAll called for user ${req.user.id} (${req.user.role})`);
+  @ApiQuery({ name: 'search', required: false, description: 'Búsqueda en título/descripción' })
+  @ApiQuery({ name: 'is_active', required: false, type: Boolean })
+  @ApiQuery({ name: 'permission_level', required: false, enum: ['open', 'restricted', 'readonly'] })
+  @ApiQuery({ name: 'from_date', required: false, description: 'Fecha de reunión desde (YYYY-MM-DD)' })
+  @ApiQuery({ name: 'to_date', required: false, description: 'Fecha de reunión hasta (YYYY-MM-DD)' })
+  @ApiQuery({ name: 'created_by', required: false, description: 'Filtrar por creador (user id)' })
+  async findAll(
+    @Request() req,
+    @Query('search') search?: string,
+    @Query('is_active') isActive?: string,
+    @Query('permission_level') permissionLevel?: string,
+    @Query('from_date') fromDate?: string,
+    @Query('to_date') toDate?: string,
+    @Query('created_by') createdBy?: string,
+  ) {
     try {
-      const result = await this.coordinationService.findAll(req.user.id, req.user.role);
-      console.log(`[DEBUG] CoordinationController.findAll success, returning ${result.length} items`);
+      const result = await this.coordinationService.findAll(req.user.id, req.user.role, {
+        search,
+        isActive: isActive === undefined ? undefined : isActive === 'true',
+        permissionLevel,
+        fromDate,
+        toDate,
+        createdBy,
+      });
       return result;
     } catch (error) {
       console.error('[ERROR] CoordinationController.findAll failed:', error);

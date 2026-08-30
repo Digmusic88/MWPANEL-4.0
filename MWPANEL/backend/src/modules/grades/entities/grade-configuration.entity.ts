@@ -34,6 +34,7 @@ export enum GradeComponent {
   HOMEWORK = 'homework',             // Tareas para casa
   PRESENTATIONS = 'presentations',    // Presentaciones orales
   CRITERIA = 'criteria',              // Evaluación por criterios (LOMLOE)
+  CUADERNO = 'cuaderno',               // Media ponderada Pestaña/Columna/Ítem del Cuaderno (sustituye a TASKS/EXAMS/ACTIVITIES/EVALUATIONS)
 }
 
 export enum GradingScale {
@@ -270,26 +271,14 @@ export class GradeConfiguration {
       course,
       educationalLevel,
       weightConfiguration: {
-        // SP-D2a-bis: el centro califica vía Test Yourself (ExamGrade) → EXAMS es el peso principal.
-        [GradeComponent.EXAMS]: {
-          weight: 40,
+        [GradeComponent.CUADERNO]: {
+          weight: 100,
           enabled: true,
           minimumItems: 1,
           scale: GradingScale.NUMERIC_0_100,
         },
-        [GradeComponent.TASKS]: {
-          weight: 30,
-          enabled: true,
-          minimumItems: 1,
-          scale: GradingScale.NUMERIC_0_100,
-        },
-        [GradeComponent.ACTIVITIES]: {
-          weight: 30,
-          enabled: true,
-          minimumItems: 1,
-          scale: GradingScale.NUMERIC_0_100,
-        },
-        // EVALUATIONS (radar competencial 1-5) se retira del default (D3). Configs personalizadas no se tocan.
+        // CRITERIA se mantiene AUSENTE del default — se activa explícitamente
+        // vía el modal de pesos cuando el profesor usa modo LOMLOE 'derivar'.
       },
       defaultScale: GradingScale.NUMERIC_0_100,
       roundingPolicy: RoundingPolicy.ROUND_HALF_UP,
@@ -317,10 +306,10 @@ export class GradeConfiguration {
           minimumItems: 10,
           scale: GradingScale.EMOJI,
         },
-        [GradeComponent.PARTICIPATION]: {
+        [GradeComponent.EVALUATIONS]: {
           weight: 30,
           enabled: true,
-          minimumItems: 5,
+          minimumItems: 1,
           scale: GradingScale.EMOJI,
         },
       },
@@ -356,21 +345,21 @@ export class GradeConfiguration {
           minimumItems: 4,
           scale: GradingScale.NUMERIC_0_100,
         },
-        [GradeComponent.PROJECTS]: {
+        [GradeComponent.RUBRICS]: {
           weight: 20,
           enabled: true,
           minimumItems: 1,
           scale: GradingScale.RUBRIC_BASED,
         },
-        [GradeComponent.PARTICIPATION]: {
+        [GradeComponent.ACTIVITIES]: {
           weight: 5,
           enabled: true,
           minimumItems: 10,
           scale: GradingScale.NUMERIC_0_100,
         },
       },
-      enableAIAssessments: true,
-      aiAssessmentWeight: 0.05,
+      enableAIAssessments: false,
+      aiAssessmentWeight: 0,
       requireJustificationBelowPassing: true,
     };
   }

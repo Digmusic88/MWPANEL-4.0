@@ -1,24 +1,16 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ScheduleModule } from '@nestjs/schedule';
 import { SettingsController } from './settings.controller';
 import { LocalBackupController } from './local-backup.controller';
-// import { RestoreController } from './controllers/restore.controller';
-// import { SandboxController } from './controllers/sandbox.controller';
 import { PdfManagerController } from './controllers/pdf-manager.controller';
-import { NightlyRestartController } from './controllers/nightly-restart.controller';
+import { ManualController } from './controllers/manual.controller';
 import { TimeMachineController } from './controllers/time-machine.controller';
 import { TimezoneController } from './controllers/timezone.controller';
-// import { RateLimitController } from './controllers/rate-limit.controller';
-// import { MonitoringController } from './controllers/monitoring.controller';
 import { SettingsService } from './settings.service';
 import { ClosureService } from './closure/closure.service';
-// import { EducationalResourcesModule } from '../educational-resources/educational-resources.module';
-// Removed BackupService - using GoogleDriveService from educational-resources
-// import { RestoreService } from './services/restore.service';
-// import { SandboxService } from './services/sandbox.service';
 import { PdfManagerService } from './services/pdf-manager.service';
-import { NightlyRestartService } from './services/nightly-restart.service';
 import { TimeMachineBackupService } from './services/time-machine-backup.service';
 import { TimezoneService } from './services/timezone.service';
 import { RestoreProgressGateway } from './gateways/restore-progress.gateway';
@@ -35,11 +27,17 @@ import { Message } from '../communications/entities/message.entity';
 
 @Module({
   imports: [
+    ConfigModule,
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.get<string>('app.jwt.secret'),
+      }),
+    }),
     TypeOrmModule.forFeature([SystemSetting, BackupRecord, BackupConfig, TimezoneSetting, User, Activity, Message]),
-    ScheduleModule.forRoot(),
-    // EducationalResourcesModule // TEMPORARILY DISABLED to test backup issue
   ],
-  controllers: [LocalBackupController, SettingsController, PdfManagerController, NightlyRestartController, TimeMachineController, TimezoneController],
+  controllers: [LocalBackupController, SettingsController, PdfManagerController, ManualController, TimeMachineController, TimezoneController],
   providers: [
     SettingsService,
     ClosureService,
@@ -47,11 +45,10 @@ import { Message } from '../communications/entities/message.entity';
     LocalBackupService,
     BackupSchedulerService,
     PdfManagerService, 
-    NightlyRestartService, 
     TimeMachineBackupService,
     TimezoneService,
     RestoreProgressGateway
   ],
-  exports: [SettingsService, ClosureService, BackupConfigService, PdfManagerService, NightlyRestartService, TimezoneService],
+  exports: [SettingsService, ClosureService, BackupConfigService, PdfManagerService, TimezoneService],
 })
 export class SettingsModule {}

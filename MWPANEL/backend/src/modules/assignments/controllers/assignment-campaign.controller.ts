@@ -84,6 +84,16 @@ export class AssignmentCampaignController {
 
   // === ENDPOINTS DE CAMPAÑAS ===
 
+  @Get('options/available')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Obtener recursos y destinatarios disponibles para campañas' })
+  async getAvailableOptions(@Request() req: AuthenticatedRequest) {
+    return {
+      success: true,
+      data: await this.campaignService.getAvailableOptions(req.user.userId),
+    };
+  }
+
   /**
    * Crear nueva campaña de asignación
    */
@@ -791,7 +801,7 @@ export class AssignmentCampaignController {
   /**
    * Analytics de campañas
    */
-  @Get('analytics')
+  @Get('stats/analytics')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ 
     summary: 'Analytics de campañas',
@@ -830,18 +840,10 @@ export class AssignmentCampaignController {
   ) {
     this.logger.log(`Getting campaign analytics for user: ${req.user.userId}`);
 
-    // TODO: Implementar servicio de analytics
-    const result = {
-      overview: {
-        totalCampaigns: 0,
-        activeCampaigns: 0,
-        averageCompletionRate: 0,
-        totalParticipants: 0,
-      },
-      trends: {},
-      topPerformingCampaigns: [],
-      resourceEffectiveness: [],
-    };
+    const result = await this.campaignService.getCampaignAnalytics(
+      filters,
+      req.user.userId,
+    );
 
     return {
       success: true,
@@ -885,11 +887,7 @@ export class AssignmentCampaignController {
   ) {
     this.logger.log(`Bulk updating ${bulkUpdateDto.campaignIds.length} campaigns by user: ${req.user.userId}`);
 
-    // TODO: Implementar actualización masiva
-    const result = {
-      updated: 0,
-      errors: [],
-    };
+    const result = await this.campaignService.bulkUpdateCampaigns(bulkUpdateDto);
 
     return {
       success: true,

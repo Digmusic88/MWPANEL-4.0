@@ -39,16 +39,12 @@ export class AddOpenRouterSupport1753810000000 implements MigrationInterface {
         description: 'Modelo específico de Gemini a utilizar',
         type: 'string',
         category: 'ai_assistant',
-        value: 'gemini-1.5-flash',
-        defaultValue: 'gemini-1.5-flash',
+        value: '',
+        defaultValue: '',
         isEditable: true,
         requiresRestart: false,
         validationRules: JSON.stringify({
-          options: [
-            'gemini-1.5-flash',
-            'gemini-1.5-pro',
-            'gemini-1.0-pro'
-          ]
+          required: true
         }),
         sortOrder: 10
       }
@@ -79,17 +75,12 @@ export class AddOpenRouterSupport1753810000000 implements MigrationInterface {
         description: 'Modelo específico de OpenRouter a utilizar',
         type: 'string',
         category: 'ai_assistant',
-        value: 'openai/gpt-3.5-turbo',
-        defaultValue: 'openai/gpt-3.5-turbo',
+        value: '',
+        defaultValue: '',
         isEditable: true,
         requiresRestart: false,
         validationRules: JSON.stringify({
-          options: [
-            'openai/gpt-3.5-turbo',
-            'openai/gpt-4-turbo-preview',
-            'anthropic/claude-3-haiku',
-            'meta-llama/llama-2-70b-chat'
-          ]
+          required: true
         }),
         sortOrder: 12
       }

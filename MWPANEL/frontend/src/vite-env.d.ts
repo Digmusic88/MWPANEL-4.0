@@ -2,6 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_API_URL: string
+  readonly VITE_SECRETARIA_URL: string
   // Add other environment variables here
 }
 

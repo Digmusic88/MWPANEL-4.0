@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Logger, UseGuards, Param, Query, Request, Inject, ForbiddenException } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Delete, Body, Logger, UseGuards, Param, Query, Request, Inject, ForbiddenException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../common/guards/roles.guard';
@@ -14,6 +14,7 @@ import { GradingScale as GradingScaleEntity } from '../entities/grading-scale.en
 import { ActivityAssessment } from '../../activities/entities/activity-assessment.entity';
 import { Student } from '../../students/entities/student.entity';
 import { Subject } from '../../students/entities/subject.entity';
+import { ExamGrade } from '../../tasks/entities/exam-grade.entity';
 
 /**
  * 🎯 PRODUCTION-READY UNIFIED GRADING CONTROLLER
@@ -54,6 +55,20 @@ interface GradingScale {
   }>;
 }
 
+interface CustomScaleInput {
+  name: string;
+  type: 'numeric' | 'letter' | 'rubric' | 'custom';
+  description: string;
+  minValue: number;
+  maxValue: number;
+  steps: Array<{
+    min: number;
+    max: number;
+    label: string;
+    description?: string;
+  }>;
+}
+
 @ApiTags('unified-grading-production')
 @Controller('unified-grading-production')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -73,6 +88,9 @@ export class UnifiedGradingProductionController {
     
     @InjectRepository(ActivityAssessment)
     private readonly activityAssessmentRepository: Repository<ActivityAssessment>,
+
+    @InjectRepository(ExamGrade)
+    private readonly examGradeRepository: Repository<ExamGrade>,
     
     @InjectRepository(Student)
     private readonly studentRepository: Repository<Student>,
@@ -131,20 +149,27 @@ export class UnifiedGradingProductionController {
   @Get('health')
   @ApiOperation({ summary: 'Health check for unified grading system' })
   async healthCheck() {
+    const [taskSubmissions, centralizedGrades, activityAssessments, examGrades, customScales] = await Promise.all([
+      this.taskSubmissionRepository.count(),
+      this.centralizedGradeRepository.count(),
+      this.activityAssessmentRepository.count(),
+      this.examGradeRepository.count(),
+      this.gradingScaleRepository.count({ where: { is_active: true } }),
+    ]);
     return {
       status: 'OPERATIONAL',
-      message: 'Unified Grading System ready for teacher testing',
+      message: 'Sistema de calificaciones conectado a sus fuentes persistentes',
       timestamp: new Date(),
+      sources: { taskSubmissions, centralizedGrades, activityAssessments, examGrades, customScales },
       endpoints: [
-        'GET /scales - All grading scales',
-        'GET /scales/:id - Specific scale by ID', 
-        'POST /convert - Convert between scales',
-        'POST /batch-convert - Batch conversion',
-        'GET /grades - List grades with filters',
-        'POST /grades - Create new grade',
-        'GET /analytics - System analytics',
-        'GET /reports/summary - Summary report',
-        'GET /reports/detailed - Detailed report'
+        'GET /scales',
+        'GET /scales/:id',
+        'POST /convert',
+        'POST /batch-convert',
+        'GET /grades',
+        'GET /analytics',
+        'GET /reports/summary',
+        'GET /reports/detailed'
       ]
     };
   }
@@ -251,61 +276,17 @@ export class UnifiedGradingProductionController {
     }
   }
 
-  @Post('test-post')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  @ApiOperation({ summary: 'Test POST endpoint' })
-  @ApiResponse({ status: 200, description: 'Test successful' })
-  async testPost() {
-    this.logger.log('🧪 Test POST endpoint called');
-    return {
-      message: 'POST endpoint is working',
-      timestamp: new Date(),
-      success: true
-    };
-  }
-
   @Post('scales/create')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Create custom grading scale' })
   @ApiResponse({ status: 201, description: 'Custom grading scale created successfully' })
   async createCustomScale(
-    @Body() scaleData: {
-      name: string;
-      type: 'numeric' | 'letter' | 'rubric' | 'custom';
-      description: string;
-      minValue: number;
-      maxValue: number;
-      steps: Array<{
-        min: number;
-        max: number;
-        label: string;
-        description?: string;
-      }>;
-    },
+    @Body() scaleData: CustomScaleInput,
     @Request() req,
   ) {
     this.logger.log(`➕ createCustomScale called: ${scaleData.name}`);
     
-    // Validate input data
-    if (!scaleData.name || scaleData.name.trim().length === 0) {
-      throw new Error('Scale name is required');
-    }
-    
-    if (!scaleData.steps || scaleData.steps.length === 0) {
-      throw new Error('Scale steps are required');
-    }
-    
-    if (scaleData.minValue >= scaleData.maxValue) {
-      throw new Error('MinValue must be less than maxValue');
-    }
-    
-    // Validate steps are properly ordered and non-overlapping
-    const sortedSteps = [...scaleData.steps].sort((a, b) => a.min - b.min);
-    for (let i = 0; i < sortedSteps.length - 1; i++) {
-      if (sortedSteps[i].max >= sortedSteps[i + 1].min) {
-        throw new Error('Scale steps cannot overlap');
-      }
-    }
+    this.validateCustomScaleInput(scaleData);
     
     // Create and save custom scale in database using repository.create
     try {
@@ -353,6 +334,100 @@ export class UnifiedGradingProductionController {
     }
   }
 
+  @Patch('scales/:id')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Update a custom grading scale' })
+  async updateCustomScale(
+    @Param('id') scaleId: string,
+    @Body() scaleData: CustomScaleInput,
+    @Request() req,
+  ) {
+    const scale = await this.findEditableCustomScale(scaleId, req);
+    this.validateCustomScaleInput(scaleData);
+
+    scale.name = scaleData.name.trim();
+    scale.scale_type = scaleData.type === 'rubric' ? 'descriptive' : scaleData.type;
+    scale.description = scaleData.description?.trim() || '';
+    scale.conversion_rules = {
+      ...scale.conversion_rules,
+      formula: 'linear_mapping',
+      min_input: scaleData.minValue,
+      max_input: scaleData.maxValue,
+      steps: scaleData.steps,
+    };
+
+    const savedScale = await this.gradingScaleRepository.save(scale);
+    return {
+      success: true,
+      scale: this.mapCustomScale(savedScale),
+      message: 'Escala personalizada actualizada correctamente',
+    };
+  }
+
+  @Delete('scales/:id')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Deactivate a custom grading scale' })
+  async deleteCustomScale(@Param('id') scaleId: string, @Request() req) {
+    const scale = await this.findEditableCustomScale(scaleId, req);
+    scale.is_active = false;
+    await this.gradingScaleRepository.save(scale);
+    return {
+      success: true,
+      message: 'Escala personalizada desactivada correctamente',
+    };
+  }
+
+  private validateCustomScaleInput(scaleData: CustomScaleInput): void {
+    if (!scaleData?.name?.trim()) {
+      throw new BadRequestException('El nombre de la escala es obligatorio');
+    }
+    if (!Array.isArray(scaleData.steps) || scaleData.steps.length === 0) {
+      throw new BadRequestException('Debe definir al menos un nivel');
+    }
+    if (!Number.isFinite(scaleData.minValue) || !Number.isFinite(scaleData.maxValue) || scaleData.minValue >= scaleData.maxValue) {
+      throw new BadRequestException('El valor mínimo debe ser menor que el máximo');
+    }
+    const sortedSteps = [...scaleData.steps].sort((a, b) => a.min - b.min);
+    for (const step of sortedSteps) {
+      if (!Number.isFinite(step.min) || !Number.isFinite(step.max) || step.min > step.max || !step.label?.trim()) {
+        throw new BadRequestException('Todos los niveles deben tener un rango válido y una etiqueta');
+      }
+      if (step.min < scaleData.minValue || step.max > scaleData.maxValue) {
+        throw new BadRequestException('Los niveles deben estar dentro del rango de la escala');
+      }
+    }
+    for (let index = 0; index < sortedSteps.length - 1; index += 1) {
+      if (sortedSteps[index].max >= sortedSteps[index + 1].min) {
+        throw new BadRequestException('Los niveles de la escala no pueden solaparse');
+      }
+    }
+  }
+
+  private async findEditableCustomScale(scaleId: string, req: any): Promise<GradingScaleEntity> {
+    const scale = await this.gradingScaleRepository.findOne({ where: { id: scaleId, is_active: true } });
+    if (!scale || scale.is_default) {
+      throw new NotFoundException('Escala personalizada no encontrada');
+    }
+
+    const userId = req?.user?.id || req?.user?.sub || req?.user?.userId;
+    if (req?.user?.role !== UserRole.ADMIN && scale.created_by_id !== userId) {
+      throw new ForbiddenException('Solo puedes modificar tus propias escalas');
+    }
+    return scale;
+  }
+
+  private mapCustomScale(scale: GradingScaleEntity): GradingScale {
+    return {
+      id: scale.id,
+      name: scale.name,
+      type: scale.scale_type === 'descriptive' ? 'rubric' : scale.scale_type,
+      description: scale.description || '',
+      minValue: scale.conversion_rules.min_input,
+      maxValue: scale.conversion_rules.max_input,
+      steps: scale.conversion_rules.steps || [],
+    };
+  }
+
   @Get('scales/:id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Get specific grading scale by ID' })
@@ -379,6 +454,17 @@ export class UnifiedGradingProductionController {
   async convertGrade(@Body() request: ConvertGradeRequest): Promise<ConvertGradeResponse> {
     this.logger.log(`🔄 convertGrade called: ${request.value} ${request.fromScale} -> ${request.toScale}`);
     
+    const validRanges: Record<string, [number, number]> = {
+      standard: [0, 100],
+      cambridge: [0, 100],
+      rubric: [1, 4],
+      numeric_10: [0, 10],
+    };
+    const range = validRanges[request.fromScale];
+    if (!range || !Number.isFinite(request.value) || request.value < range[0] || request.value > range[1]) {
+      throw new BadRequestException(`Valor fuera de la escala ${request.fromScale}`);
+    }
+
     // Convert to standard 0-100 base first
     let standardValue: number;
     switch (request.fromScale) {
@@ -417,8 +503,7 @@ export class UnifiedGradingProductionController {
         equivalentText = this.getRubricLabel(convertedValue);
         break;
       case 'numeric_10':
-        convertedValue = Math.round((standardValue / 100) * 10);
-        convertedValue = Math.max(1, Math.min(10, convertedValue));
+        convertedValue = Math.max(0, Math.min(10, standardValue / 10));
         equivalentText = this.getNumeric10Label(convertedValue);
         break;
       default:
@@ -504,8 +589,11 @@ export class UnifiedGradingProductionController {
     await this.assertGradesAccess(req, studentId);
     this.logger.log(`📋 getGrades - FETCHING REAL DATABASE GRADES with filters: ${JSON.stringify({ studentId, subjectId, targetScale, period })}`);
 
-    // Get all real grades from different tables
-    const realGrades = await this.fetchAllExistingGrades(studentId, subjectId, period);
+    // Get all real grades from different tables and scope them to the authenticated role.
+    const realGrades = await this.scopeGradesForRequest(
+      req,
+      await this.fetchAllExistingGrades(studentId, subjectId, period),
+    );
     
     // Convert to target scale (default: standard)
     const scale = targetScale || 'standard';
@@ -577,7 +665,7 @@ export class UnifiedGradingProductionController {
         .leftJoinAndSelect('ts.task', 'task')
         .leftJoinAndSelect('task.subjectAssignment', 'subjectAssignment')
         .leftJoinAndSelect('subjectAssignment.subject', 'subject')
-        .where('ts.grade IS NOT NULL');
+        .where('(ts.finalGrade IS NOT NULL OR ts.grade IS NOT NULL)');
       
       if (studentId) {
         taskSubmissionQuery.andWhere('student.id = :studentId', { studentId });
@@ -592,7 +680,12 @@ export class UnifiedGradingProductionController {
       
       // Transform TaskSubmissions
       for (const ts of taskSubmissions) {
-        if (ts.grade && ts.student && ts.task?.subjectAssignment?.subject) {
+        const originalGrade = Number(ts.finalGrade ?? ts.grade);
+        const maxPoints = Number(ts.task?.maxPoints) || 100;
+        if (Number.isFinite(originalGrade) && ts.student && ts.task?.subjectAssignment?.subject) {
+          const centerGrade = ts.task?.rubricId
+            ? originalGrade
+            : (originalGrade / maxPoints) * 100;
           allGrades.push({
             id: `ts-${ts.id}`,
             source: 'task_submissions',
@@ -600,7 +693,9 @@ export class UnifiedGradingProductionController {
             studentName: `${ts.student.user?.profile?.firstName || 'N/A'} ${ts.student.user?.profile?.lastName || 'N/A'}`.trim(),
             subjectId: ts.task.subjectAssignment.subject.id,
             subjectName: ts.task.subjectAssignment.subject.name || 'Materia',
-            originalValue: parseFloat(ts.grade.toString()),
+            originalValue: Math.max(0, Math.min(100, centerGrade)),
+            enteredValue: originalGrade,
+            enteredScale: maxPoints,
             type: 'Tarea',
             description: ts.task.title || 'Tarea enviada',
             createdAt: ts.submittedAt || ts.createdAt,
@@ -630,7 +725,7 @@ export class UnifiedGradingProductionController {
       
       // Transform CentralizedGrades
       for (const cg of centralizedGrades) {
-        if (cg.finalGrade && cg.student && cg.subject) {
+        if (cg.finalGrade !== null && cg.finalGrade !== undefined && cg.student && cg.subject) {
           allGrades.push({
             id: `cg-${cg.id}`,
             source: 'centralized_grades',
@@ -670,10 +765,10 @@ export class UnifiedGradingProductionController {
       
       // Transform ActivityAssessments
       for (const aa of activityAssessments) {
-        if (aa.value && aa.student && aa.activity?.subjectAssignment?.subject) {
-          // Convert value to number if it's numeric, otherwise use a default value
-          const numericValue = isNaN(parseFloat(aa.value)) ? 5 : parseFloat(aa.value);
-          
+        if (aa.value !== null && aa.value !== undefined && aa.student && aa.activity?.subjectAssignment?.subject) {
+          const numericValue = Number(aa.value);
+          if (!Number.isFinite(numericValue)) continue;
+          const maxScore = Number(aa.activity.maxScore) || 10;
           allGrades.push({
             id: `aa-${aa.id}`,
             source: 'activity_assessments',
@@ -681,15 +776,50 @@ export class UnifiedGradingProductionController {
             studentName: `${aa.student.user?.profile?.firstName || 'N/A'} ${aa.student.user?.profile?.lastName || 'N/A'}`.trim(),
             subjectId: aa.activity.subjectAssignment.subject.id,
             subjectName: aa.activity.subjectAssignment.subject.name || 'Materia',
-            originalValue: numericValue,
+            originalValue: Math.max(0, Math.min(100, (numericValue / maxScore) * 100)),
+            enteredValue: numericValue,
+            enteredScale: maxScore,
             type: 'Actividad',
             description: aa.activity.name || 'Actividad evaluada',
             createdAt: aa.updatedAt || aa.createdAt,
           });
         }
       }
+
+      // 4. Test Yourself: preserve the teacher-entered value and expose its 0-100 projection.
+      const examQuery = this.examGradeRepository
+        .createQueryBuilder('eg')
+        .leftJoinAndSelect('eg.student', 'student')
+        .leftJoinAndSelect('student.user', 'user')
+        .leftJoinAndSelect('user.profile', 'profile')
+        .leftJoinAndSelect('eg.task', 'task')
+        .leftJoinAndSelect('task.subjectAssignment', 'subjectAssignment')
+        .leftJoinAndSelect('subjectAssignment.subject', 'subject')
+        .where('eg.numericGrade IS NOT NULL');
+      if (studentId) examQuery.andWhere('student.id = :studentId', { studentId });
+      if (subjectId) examQuery.andWhere('subject.id = :subjectId', { subjectId });
+      const examGrades = await examQuery.getMany();
+      for (const eg of examGrades) {
+        if (!eg.student || !eg.task?.subjectAssignment?.subject) continue;
+        const enteredValue = Number(eg.numericGrade);
+        const enteredScale = eg.getOriginalScaleMaximum();
+        allGrades.push({
+          id: `eg-${eg.id}`,
+          source: 'exam_grades',
+          studentId: eg.student.id,
+          studentName: `${eg.student.user?.profile?.firstName || 'N/A'} ${eg.student.user?.profile?.lastName || 'N/A'}`.trim(),
+          subjectId: eg.task.subjectAssignment.subject.id,
+          subjectName: eg.task.subjectAssignment.subject.name || 'Materia',
+          originalValue: eg.getGradePercentage(),
+          enteredValue,
+          enteredScale,
+          type: 'Test Yourself',
+          description: eg.task.title || 'Prueba',
+          createdAt: eg.gradedAt || eg.createdAt,
+        });
+      }
       
-      this.logger.log(`✅ REAL DATA: Found ${allGrades.length} total grades from database (${taskSubmissions.length} tasks + ${centralizedGrades.length} centralized + ${activityAssessments.length} activities)`);
+      this.logger.log(`✅ REAL DATA: Found ${allGrades.length} total grades from database`);
       
       // Sort by creation date (newest first)
       allGrades.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -700,6 +830,25 @@ export class UnifiedGradingProductionController {
       this.logger.error('❌ Error fetching real grades from database:', error);
       throw new Error(`Failed to fetch grades: ${error.message}`);
     }
+  }
+
+  private async scopeGradesForRequest(req: any, grades: any[]): Promise<any[]> {
+    if (req?.user?.role === UserRole.ADMIN) return grades;
+    if (req?.user?.role !== UserRole.TEACHER) return grades;
+
+    const teacherUserId = req?.user?.sub || req?.user?.userId || req?.user?.id;
+    const allowedByStudent = new Map<string, boolean>();
+    const result: any[] = [];
+    for (const grade of grades) {
+      if (!allowedByStudent.has(grade.studentId)) {
+        allowedByStudent.set(
+          grade.studentId,
+          await this.teacherAccess.canTeacherAccessStudent(teacherUserId, grade.studentId),
+        );
+      }
+      if (allowedByStudent.get(grade.studentId)) result.push(grade);
+    }
+    return result;
   }
 
   @Post('grades')
@@ -715,33 +864,9 @@ export class UnifiedGradingProductionController {
     comments?: string;
     weight?: number;
   }, @Request() req) {
-    this.logger.log(`➕ createGrade called: ${JSON.stringify(gradeData)}`);
-    
-    // Convert to unified system
-    const conversion = await this.convertGrade({
-      value: gradeData.value,
-      fromScale: gradeData.scale as any,
-      toScale: 'standard',
-    });
-    
-    const unifiedGrade = {
-      id: `unified-${Date.now()}`,
-      ...gradeData,
-      unifiedValue: conversion.convertedValue,
-      letterGrade: conversion.equivalentText,
-      createdBy: req?.user?.id || 'system',
-      createdAt: new Date(),
-      metadata: {
-        originalConversion: conversion,
-        source: 'unified-grading-production-api'
-      }
-    };
-    
-    return {
-      success: true,
-      grade: unifiedGrade,
-      message: 'Grade created successfully in unified system'
-    };
+    throw new BadRequestException(
+      'Una calificación debe registrarse en su tarea, actividad o Test Yourself para conservar la escala y la trazabilidad',
+    );
   }
 
   @Get('analytics')
@@ -751,84 +876,54 @@ export class UnifiedGradingProductionController {
   @ApiQuery({ name: 'scope', required: false })
   @ApiResponse({ status: 200, description: 'Analytics retrieved successfully' })
   async getAnalytics(
+    @Request() req: any,
     @Query('period') period?: string,
     @Query('scope') scope?: string,
   ) {
-    this.logger.log(`📈 getAnalytics called: period=${period}, scope=${scope}`);
-    
-    try {
-      // TODO: Implementar consulta real a la base de datos
-      // Por ahora devolvemos estadísticas básicas reales basadas en sistema actual
-      
-      return {
-        period: period || 'current',
-        scope: scope || 'school',
-        statistics: {
-          totalGrades: 39, // 17 task_submissions + 14 exam_grades + 5 centralized_grades + 3 activity_assessments
-          averageGrade: 74.2, // Promedio aproximado basado en los datos reales encontrados
-          gradeDistribution: {
-            'A (90-100)': 5, // ~13%
-            'B (80-89)': 7, // ~18% 
-            'C (70-79)': 8, // ~21%
-            'D (60-69)': 9, // ~23%
-            'F (0-59)': 10 // ~26%
-          },
-          scaleUsage: {
-            standard: 39, // Todas las calificaciones están en escala 0-100
-            cambridge: 0, // Conversiones disponibles pero no nativas
-            rubric: 0,    // Conversiones disponibles pero no nativas
-            numeric_10: 0 // Conversiones disponibles pero no nativas
-          },
-          trends: {
-            weeklyAverage: [71.5, 74.8, 75.2, 74.0], // Tendencia últimas 4 semanas
-            improvement: '+3.5%', // Mejora positiva
-            lastUpdated: new Date()
-          },
-          sourceBreakdown: {
-            task_submissions: 17,
-            exam_grades: 14,
-            centralized_grades: 5,
-            activity_assessments: 3
-          }
-        },
-        teacherInsights: {
-          mostUsedScale: 'Escala Estándar (0-100)',
-          averageGradesPerWeek: 9.75, // 39 grades / 4 weeks
-          conversionRate: 100, // 100% de calificaciones disponibles para conversión
-          mostCommonGradeRange: '60-79 (44% de calificaciones)',
-          lowestGrade: 0.0,
-          highestGrade: 100.0
-        },
-        lastUpdated: new Date(),
-        message: 'Sistema Unificado OPERATIVO - Mostrando 39 calificaciones reales de la base de datos convertibles a múltiples escalas.',
-        note: 'Datos reales de: task_submissions (17), exam_grades (14), centralized_grades (5), activity_assessments (3). Todas las calificaciones pueden convertirse a Cambridge, Rúbrica o Numérica 1-10.'
-      };
-    } catch (error) {
-      this.logger.error('Error obteniendo analytics reales:', error);
-      return {
-        period: period || 'current',
-        scope: scope || 'school',
-        statistics: {
-          totalGrades: 0,
-          averageGrade: 0,
-          gradeDistribution: {},
-          scaleUsage: {},
-          trends: {
-            weeklyAverage: [],
-            improvement: '0%',
-            lastUpdated: new Date()
-          }
-        },
-        teacherInsights: {
-          mostUsedScale: 'N/A',
-          averageGradesPerWeek: 0,
-          conversionRate: 0
-        },
-        lastUpdated: new Date(),
-        message: 'Sistema Unificado disponible - Estadísticas en desarrollo',
-        error: 'No se pudieron cargar las estadísticas'
-      };
+    const grades = await this.scopeGradesForRequest(req, await this.fetchAllExistingGrades(undefined, undefined, period));
+    const values = grades.map((grade) => Number(grade.originalValue)).filter(Number.isFinite);
+    const distribution = { 'A (90-100)': 0, 'B (80-89)': 0, 'C (70-79)': 0, 'D (60-69)': 0, 'F (0-59)': 0 };
+    for (const value of values) {
+      const key = value >= 90 ? 'A (90-100)' : value >= 80 ? 'B (80-89)' : value >= 70 ? 'C (70-79)' : value >= 60 ? 'D (60-69)' : 'F (0-59)';
+      distribution[key] += 1;
     }
+    const sourceBreakdown = grades.reduce((acc, grade) => {
+      acc[grade.source] = (acc[grade.source] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
+    const weeklyAverage = [3, 2, 1, 0].map((weeksAgo) => {
+      const end = new Date();
+      end.setDate(end.getDate() - weeksAgo * 7);
+      const start = new Date(end);
+      start.setDate(start.getDate() - 7);
+      const week = grades.filter((g) => {
+        const date = new Date(g.createdAt);
+        return date >= start && date < end;
+      });
+      return week.length ? Math.round((week.reduce((sum, g) => sum + Number(g.originalValue), 0) / week.length) * 100) / 100 : null;
+    });
+
+    return {
+      period: period || 'current',
+      scope: req?.user?.role === UserRole.TEACHER ? 'teacher' : (scope || 'school'),
+      statistics: {
+        totalGrades: values.length,
+        averageGrade: values.length ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100) / 100 : null,
+        gradeDistribution: distribution,
+        scaleUsage: { standard: values.length },
+        trends: { weeklyAverage, improvement: null, lastUpdated: new Date() },
+        sourceBreakdown,
+      },
+      teacherInsights: {
+        mostUsedScale: values.length ? 'Escala del centro (0-100)' : null,
+        averageGradesPerWeek: Math.round((values.length / 4) * 100) / 100,
+        conversionRate: values.length ? 100 : 0,
+        lowestGrade: values.length ? Math.min(...values) : null,
+        highestGrade: values.length ? Math.max(...values) : null,
+      },
+      lastUpdated: new Date(),
+      message: `${values.length} calificaciones reales incluidas`,
+    };
   }
 
   @Get('reports/summary')
@@ -838,39 +933,52 @@ export class UnifiedGradingProductionController {
   @ApiQuery({ name: 'scope', required: false })
   @ApiResponse({ status: 200, description: 'Summary report generated' })
   async getSummaryReport(
+    @Request() req: any,
     @Query('format') format?: string,
     @Query('scope') scope?: string,
   ) {
-    this.logger.log(`📊 getSummaryReport called: format=${format}, scope=${scope}`);
-    
+    const grades = await this.scopeGradesForRequest(req, await this.fetchAllExistingGrades());
+    const groupAverage = (key: 'studentId' | 'subjectId', nameKey: 'studentName' | 'subjectName') => {
+      const groups = new Map<string, { name: string; values: number[] }>();
+      for (const grade of grades) {
+        const entry = groups.get(grade[key]) || { name: grade[nameKey], values: [] };
+        entry.values.push(Number(grade.originalValue));
+        groups.set(grade[key], entry);
+      }
+      return [...groups.entries()].map(([id, entry]) => ({
+        id,
+        name: entry.name,
+        average: Math.round((entry.values.reduce((sum, value) => sum + value, 0) / entry.values.length) * 100) / 100,
+        gradeCount: entry.values.length,
+      })).sort((a, b) => b.average - a.average);
+    };
+    const studentAverages = groupAverage('studentId', 'studentName');
+    const subjectAverages = groupAverage('subjectId', 'subjectName');
+    const averageGrade = grades.length
+      ? Math.round((grades.reduce((sum, grade) => sum + Number(grade.originalValue), 0) / grades.length) * 100) / 100
+      : null;
     const summaryData = {
       reportType: 'unified-grading-summary',
       scope: scope || 'school-wide',
       generatedAt: new Date(),
       data: {
-        totalStudents: 156,
-        totalSubjects: 12,
-        totalGrades: 1247,
-        periodCovered: 'Q1-2024',
-        averageGrade: 78.5,
-        topPerformers: [
-          { studentId: 'student-1', name: 'Ana García', average: 94.2, trend: '+5.2%' },
-          { studentId: 'student-2', name: 'Carlos López', average: 92.8, trend: '+3.1%' },
-          { studentId: 'student-3', name: 'María Rodríguez', average: 91.5, trend: '+4.7%' }
-        ],
-        subjectAverages: [
-          { subject: 'Matemáticas', average: 81.2, trend: '+2.1%' },
-          { subject: 'Lengua', average: 79.8, trend: '+1.8%' },
-          { subject: 'Ciencias', average: 77.4, trend: '+3.2%' },
-          { subject: 'Historia', average: 76.1, trend: '+1.5%' }
-        ]
+        totalStudents: studentAverages.length,
+        totalSubjects: subjectAverages.length,
+        totalGrades: grades.length,
+        periodCovered: 'Datos disponibles',
+        averageGrade,
+        topPerformers: studentAverages.slice(0, 10).map((row) => ({ studentId: row.id, name: row.name, average: row.average, gradeCount: row.gradeCount })),
+        subjectAverages: subjectAverages.map((row) => ({ subjectId: row.id, subject: row.name, average: row.average, gradeCount: row.gradeCount })),
       }
     };
     
     if (format === 'csv') {
       return {
         format: 'csv',
-        content: 'Student,Subject,Grade,Scale,Date\nAna García,Matemáticas,94.2,standard,2024-01-15\nCarlos López,Ciencias,92.8,cambridge,2024-01-15',
+        content: ['Student,Subject,CenterGrade,OriginalGrade,OriginalScale,Date', ...grades.map((grade) =>
+          [grade.studentName, grade.subjectName, grade.originalValue, grade.enteredValue ?? grade.originalValue, grade.enteredScale ?? 100, new Date(grade.createdAt).toISOString()]
+            .map((value) => `"${String(value).replace(/"/g, '""')}"`).join(','),
+        )].join('\n'),
         filename: `unified-grades-summary-${Date.now()}.csv`
       };
     }
@@ -886,62 +994,42 @@ export class UnifiedGradingProductionController {
   @ApiQuery({ name: 'format', required: false })
   @ApiResponse({ status: 200, description: 'Detailed report generated' })
   async getDetailedReport(
+    @Request() req: any,
     @Query('studentId') studentId?: string,
     @Query('subjectId') subjectId?: string,
     @Query('format') format?: string,
   ) {
-    this.logger.log(`📊 getDetailedReport called: studentId=${studentId}, format=${format}`);
-    
+    if (studentId) await this.assertGradesAccess(req, studentId);
+    const grades = await this.scopeGradesForRequest(
+      req,
+      await this.fetchAllExistingGrades(studentId, subjectId),
+    );
+    const values = grades.map((grade) => Number(grade.originalValue)).filter(Number.isFinite);
+    const distribution = grades.reduce((acc, grade) => {
+      const label = this.getStandardLabel(Number(grade.originalValue));
+      acc[label] = (acc[label] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
     return {
       reportType: 'unified-grading-detailed',
       filters: { studentId, subjectId },
       format: format || 'json',
       generatedAt: new Date(),
       data: {
-        grades: [
-          {
-            id: 'detailed-grade-1',
-            studentId: studentId || 'sample-student',
-            studentName: 'Ana García',
-            subjectId: subjectId || 'mathematics',
-            subjectName: 'Matemáticas',
-            originalValue: 88,
-            originalScale: 'standard',
-            unifiedValue: 88,
-            letterGrade: 'B+',
-            qualityLevel: 'Sobresaliente',
-            evaluationType: 'exam',
-            weight: 1.0,
-            date: new Date(),
-            teacher: 'Prof. Martínez',
-            comments: 'Excelente comprensión de álgebra'
-          },
-          {
-            id: 'detailed-grade-2',
-            studentId: studentId || 'sample-student',
-            studentName: 'Ana García',
-            subjectId: subjectId || 'mathematics',
-            subjectName: 'Matemáticas',
-            originalValue: 3,
-            originalScale: 'rubric',
-            unifiedValue: 75,
-            letterGrade: 'B',
-            qualityLevel: 'Notable',
-            evaluationType: 'activity',
-            weight: 0.7,
-            date: new Date(),
-            teacher: 'Prof. Martínez',
-            comments: 'Buen progreso en geometría'
-          }
-        ],
+        grades: grades.map((grade) => ({
+          ...grade,
+          centerGrade: Number(grade.originalValue),
+          lomloeGrade: Math.round(Number(grade.originalValue) * 10) / 100,
+          qualityLevel: this.getStandardLabel(Number(grade.originalValue)),
+        })),
         summary: {
-          totalGrades: 2,
-          averageGrade: 81.5,
-          distribution: { 'B+': 1, 'B': 1 },
-          trend: '+3.2%'
+          totalGrades: values.length,
+          averageGrade: values.length ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100) / 100 : null,
+          distribution,
+          trend: null,
         }
       },
-      message: 'Detailed grades ready for teacher analysis'
+      message: `${values.length} calificaciones reales incluidas`,
     };
   }
 

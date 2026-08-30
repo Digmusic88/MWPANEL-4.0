@@ -36,6 +36,35 @@ export function lomloeConversion(
   return 'Sobresaliente';
 }
 
+/** Proyección numérica proporcional LOMLOE, separada de la nota del centro. */
+export function lomloeNumericGrade(
+  value: number | string | null | undefined,
+): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return null;
+  return Math.round(Math.max(0, Math.min(100, numeric)) * 10) / 100;
+}
+
+/** Conserva el valor original y obtiene las dos proyecciones usadas por el sistema. */
+export function normalizeOriginalGrade(value: number, max: number): {
+  originalValue: number;
+  originalMax: number;
+  centerGrade: number;
+  lomloeGrade: number;
+} {
+  if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0 || value < 0 || value > max) {
+    throw new RangeError('La calificación debe estar entre 0 y el máximo de su escala');
+  }
+  const centerGrade = Number(((value / max) * 100).toFixed(2));
+  return {
+    originalValue: value,
+    originalMax: max,
+    centerGrade,
+    lomloeGrade: Number((centerGrade / 10).toFixed(2)),
+  };
+}
+
 /**
  * Color de marca coherente para la calificación cualitativa LOMLOE (escala 0-100).
  * Independiente de la etapa (para bachillerato/infantil se usa el mismo criterio

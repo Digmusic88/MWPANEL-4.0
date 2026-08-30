@@ -1,4 +1,5 @@
 import { guessGender, genderToRelationship } from '../import/gender';
+import { normalizeStudentDocumentNumber } from '../students/student-document-number';
 
 export interface InscriptionGuardian { fullName: string; relationship: 'madre'|'padre'|'tutor'|'otro'; nif: string; phone: string; email: string; profession: string; isPrimary: boolean; }
 
@@ -7,7 +8,7 @@ const looksLikeDni = (s: string): boolean => /^[XYZ]?\d{7,8}[A-Za-z]$/.test((s |
 const normalizeDni = (s: string): string => (s || '').replace(/[\s-]/g, '').toUpperCase();
 export interface InscriptionBank { iban: string; holder: string; nif: string; bankName: string; }
 export interface InscriptionPreview {
-  student: { firstName: string; lastName: string; birthDate: string | null; birthPlace: string; email: string; phone: string; address: string; city: string; interests: string; notes: string; photoConsent: boolean | null; exitConsent: boolean | null; medicalText: string; };
+  student: { firstName: string; lastName: string; documentNumber?: string; birthDate: string | null; birthPlace: string; email: string; phone: string; address: string; city: string; interests: string; notes: string; photoConsent: boolean | null; exitConsent: boolean | null; medicalText: string; };
   guardians: InscriptionGuardian[];
   family: { displayName: string; siblings: string; notes: string; };
   bank: InscriptionBank | null;
@@ -36,7 +37,10 @@ export function mapFieldsToInscription(f: Record<string,string>, group4: string|
   const warnings: string[] = [];
 
   const firstName = g(f, 'NOMBRERow1');
-  const lastName = join(g(f, 'PRIMER APELLIDORow1'), g(f, 'SEGUNDO APELLIDORow1'));
+  // La plantilla rotula estas dos columnas como APELLIDOS y DNI/NIE/PASAPORTE,
+  // aunque el nombre interno del documento sea, erróneamente, "SEGUNDO APELLIDO".
+  const lastName = g(f, 'PRIMER APELLIDORow1');
+  const documentNumber = normalizeStudentDocumentNumber(g(f, 'SEGUNDO APELLIDORow1')) || '';
   const birthDate = composeBirthDate(f);
   if (!firstName || !lastName) warnings.push('Falta nombre o apellidos del alumno');
   if (!birthDate) warnings.push('Falta o es inválida la fecha de nacimiento');
@@ -127,7 +131,7 @@ export function mapFieldsToInscription(f: Record<string,string>, group4: string|
   }
 
   return {
-    student: { firstName, lastName, birthDate, birthPlace, email: studentEmail, phone: studentPhone, address, city: '', interests, notes: '', photoConsent, exitConsent, medicalText },
+    student: { firstName, lastName, documentNumber, birthDate, birthPlace, email: studentEmail, phone: studentPhone, address, city: '', interests, notes: '', photoConsent, exitConsent, medicalText },
     guardians,
     family: { displayName: lastName || firstName || 'Familia', siblings, notes: '' },
     bank,

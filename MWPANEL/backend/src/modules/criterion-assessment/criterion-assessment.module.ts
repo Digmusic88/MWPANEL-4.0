@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CriterionAssessment } from './entities/criterion-assessment.entity';
 import { CriterionScaleConfig } from './entities/criterion-scale-config.entity';
@@ -22,6 +22,11 @@ import { TaskSubmission } from '../tasks/entities/task-submission.entity';
 import { ExamGrade } from '../tasks/entities/exam-grade.entity';
 import { Activity } from '../activities/entities/activity.entity';
 import { ActivityAssessment } from '../activities/entities/activity-assessment.entity';
+import { TaskRubricAssessment } from '../tasks/entities/task-rubric-assessment.entity';
+import { TaskRubricAssessmentCriterion } from '../tasks/entities/task-rubric-assessment-criterion.entity';
+import { RubricAssessment } from '../activities/entities/rubric-assessment.entity';
+import { RubricAssessmentCriterion } from '../activities/entities/rubric-assessment-criterion.entity';
+import { Rubric } from '../activities/entities/rubric.entity';
 import { CriterionDerivationService } from './services/criterion-derivation.service';
 import { LomloeGradeModeService } from './services/lomloe-grade-mode.service';
 import { BasicKnowledgeAssessment } from './entities/basic-knowledge-assessment.entity';
@@ -33,16 +38,23 @@ import { BasicKnowledgeAssessmentController } from './basic-knowledge-assessment
 import { WorkBasicKnowledgeAssessmentService } from './services/work-basic-knowledge-assessment.service';
 import { CriterionRollupService } from './services/criterion-rollup.service';
 import { WorkBasicKnowledgeAssessmentController } from './work-basic-knowledge-assessment.controller';
+import { SaberAutoEvaluationService } from './services/saber-auto-evaluation.service';
+import { SaberBackfillService } from './services/saber-backfill.service';
+import { RubricCriterionKnowledgeModule } from '../rubric-criterion-knowledge/rubric-criterion-knowledge.module';
+import { AcademicAuditLog } from '../evaluations/entities/academic-audit-log.entity';
+import { Evaluation } from '../evaluations/entities/evaluation.entity';
+import { EvaluationGovernanceService } from '../evaluations/services/evaluation-governance.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([CriterionAssessment, CriterionScaleConfig, SubjectAssignment, Subject, SpecificCompetency, EvaluationCriterion, EvaluationPeriod, Task, TaskSubmission, ExamGrade, Activity, ActivityAssessment, SubjectLomloeGradeMode, BasicKnowledgeAssessment, CriterionBasicKnowledge, BasicKnowledge, WorkBasicKnowledgeAssessment]),
+    TypeOrmModule.forFeature([CriterionAssessment, CriterionScaleConfig, SubjectAssignment, Subject, SpecificCompetency, EvaluationCriterion, EvaluationPeriod, Evaluation, AcademicAuditLog, Task, TaskSubmission, ExamGrade, Activity, ActivityAssessment, SubjectLomloeGradeMode, BasicKnowledgeAssessment, CriterionBasicKnowledge, BasicKnowledge, WorkBasicKnowledgeAssessment, TaskRubricAssessment, TaskRubricAssessmentCriterion, RubricAssessment, RubricAssessmentCriterion, Rubric]),
     SettingsModule,
     TeacherAccessModule,
     FamilyAccessModule,
+    forwardRef(() => RubricCriterionKnowledgeModule),
   ],
-  providers: [CriterionNormalizationService, ApplicableCriteriaService, CriterionScaleConfigService, CriterionAssessmentService, CompetencyValuationService, CriterionDerivationService, LomloeGradeModeService, BasicKnowledgeAssessmentService, WorkBasicKnowledgeAssessmentService, CriterionRollupService],
+  providers: [CriterionNormalizationService, ApplicableCriteriaService, CriterionScaleConfigService, CriterionAssessmentService, CompetencyValuationService, CriterionDerivationService, LomloeGradeModeService, BasicKnowledgeAssessmentService, WorkBasicKnowledgeAssessmentService, CriterionRollupService, SaberAutoEvaluationService, SaberBackfillService, EvaluationGovernanceService],
   controllers: [CriterionAssessmentController, BasicKnowledgeAssessmentController, WorkBasicKnowledgeAssessmentController],
-  exports: [CriterionAssessmentService, ApplicableCriteriaService, CompetencyValuationService, CriterionDerivationService, LomloeGradeModeService, WorkBasicKnowledgeAssessmentService, CriterionRollupService],
+  exports: [CriterionAssessmentService, ApplicableCriteriaService, CompetencyValuationService, CriterionDerivationService, LomloeGradeModeService, WorkBasicKnowledgeAssessmentService, CriterionRollupService, SaberAutoEvaluationService],
 })
 export class CriterionAssessmentModule {}

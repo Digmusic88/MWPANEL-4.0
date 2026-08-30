@@ -36,8 +36,10 @@ import { CalendarioModule } from './modules/calendario/calendario.module';
 import { NotebookModule } from './modules/notebook/notebook.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { MocksSyncModule } from './modules/mocks-sync/mocks-sync.module';
+import { PublicIntakeModule } from './modules/public-intake/public-intake.module';
 import { HealthController } from './health.controller';
 import { AuthModule } from './modules/auth/auth.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
 
 @Module({
   imports: [
@@ -53,7 +55,7 @@ import { AuthModule } from './modules/auth/auth.module';
       autoLoadEntities: true,
       synchronize: false, // las tablas se gestionan por migraciones SQL
     }),
-    AuthModule, CatalogModule, FamiliesModule, StudentsModule, FeeSchedulesModule, EnrollmentsModule, PaymentsModule, SepaModule, DocumentsModule, ScheduleSlotsModule, LevelTestsModule, TaperModule, ReportsModule, ImportModule, InscriptionModule, BackfillModule, ProvisioningModule, FichaModule, RafflesModule, TeachersModule, AttendanceModule, MocksModule, ChatModule, AccessModule, ApoyoModule, StatsModule, HistoryModule, TareasModule, ExamenesModule, EventosModule, MeetingsModule, CalendarioModule, NotebookModule, RealtimeModule, DanzaModule, MocksSyncModule,
+    AuthModule, IntegrationsModule, CatalogModule, FamiliesModule, StudentsModule, FeeSchedulesModule, EnrollmentsModule, PaymentsModule, SepaModule, DocumentsModule, ScheduleSlotsModule, LevelTestsModule, TaperModule, ReportsModule, ImportModule, InscriptionModule, BackfillModule, ProvisioningModule, FichaModule, RafflesModule, TeachersModule, AttendanceModule, MocksModule, ChatModule, AccessModule, ApoyoModule, StatsModule, HistoryModule, TareasModule, ExamenesModule, EventosModule, MeetingsModule, CalendarioModule, NotebookModule, RealtimeModule, DanzaModule, MocksSyncModule, PublicIntakeModule,
   ],
   controllers: [HealthController],
 })

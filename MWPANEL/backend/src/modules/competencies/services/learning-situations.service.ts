@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, Between, IsNull, Not } from 'typeorm';
 import {
@@ -8,6 +8,7 @@ import {
   SpecificCompetency,
 } from '../entities';
 import { Teacher } from '../../teachers/entities/teacher.entity';
+import { Student } from '../../students/entities/student.entity';
 import { CreateLearningSituationDto } from '../dto/create-learning-situation.dto';
 import { UpdateLearningSituationDto } from '../dto/update-learning-situation.dto';
 import { CreateAssessmentDto } from '../dto/create-assessment.dto';
@@ -23,6 +24,8 @@ export class LearningSituationsService {
     private specificCompetencyRepository: Repository<SpecificCompetency>,
     @InjectRepository(Teacher)
     private teacherRepository: Repository<Teacher>,
+    @InjectRepository(Student)
+    private studentRepository: Repository<Student>,
   ) {}
 
   private async resolveTeacherRecord(userId: string): Promise<Teacher> {
@@ -140,6 +143,18 @@ export class LearningSituationsService {
     // Resolve user.id → teachers.id FK before filtering
     const teacher = await this.resolveTeacherRecord(userId);
     return this.findAll({ teacherId: teacher.id, includeShared: includeShared ?? true });
+  }
+
+  async findAccessible(
+    userId: string,
+    filters: Parameters<LearningSituationsService['findAll']>[0],
+  ): Promise<LearningSituation[]> {
+    const teacher = await this.resolveTeacherRecord(userId);
+    return this.findAll({
+      ...filters,
+      teacherId: teacher.id,
+      includeShared: filters.includeShared ?? true,
+    });
   }
 
   // Find one learning situation
@@ -265,24 +280,83 @@ export class LearningSituationsService {
     createDto: CreateAssessmentDto,
     evaluatorId: string,
   ): Promise<any> {
-    const learningSituation = await this.findOne(learningSituationId);
+    const learningSituation = await this.findOne(learningSituationId, evaluatorId);
+    const student = await this.studentRepository.findOne({
+      where: {
+        id: createDto.studentId,
+        classGroups: { id: learningSituation.classGroupId },
+      },
+      select: ['id'],
+    });
+    if (!student) {
+      throw new BadRequestException('El alumno no pertenece al grupo de la situación de aprendizaje');
+    }
+    if (!createDto.competencyScores.length) {
+      throw new BadRequestException('Debe evaluar al menos una competencia específica');
+    }
 
-    // Since the actual LearningSituationAssessment entity has a different structure,
-    // we'll need to adapt our approach or create a different assessment structure
-    // For now, return a placeholder indicating the method needs to be updated
-    return {
-      message: 'Assessment creation needs to be updated to match entity structure',
-      learningSituationId,
-      studentId: createDto.studentId,
-      evaluatorId,
-    };
+    const allowedIds = new Set((learningSituation.specificCompetencies || []).map((competency) => competency.id));
+    const requestedIds = createDto.competencyScores.map((score) => score.specificCompetencyId);
+    if (new Set(requestedIds).size !== requestedIds.length) {
+      throw new BadRequestException('No se puede repetir una competencia en la misma evaluación');
+    }
+    const invalidIds = requestedIds.filter((id) => !allowedIds.has(id));
+    if (invalidIds.length) {
+      throw new BadRequestException(`Competencias no asociadas a la situación: ${invalidIds.join(', ')}`);
+    }
+
+    const existing = await this.assessmentRepository.find({
+      where: {
+        learningSituationId,
+        studentId: createDto.studentId,
+        specificCompetencyId: In(requestedIds),
+      },
+    });
+    const existingByCompetency = new Map(existing.map((assessment) => [assessment.specificCompetencyId, assessment]));
+    const performanceLevels = ['NOT_INITIATED', 'IN_PROCESS', 'ACHIEVED', 'EXCEEDED'] as const;
+    const context = [
+      `Puntuación global: ${createDto.overallScore}/10`,
+      createDto.generalObservations,
+      createDto.strengths?.length ? `Fortalezas: ${createDto.strengths.join(', ')}` : '',
+      createDto.areasForImprovement?.length ? `Áreas de mejora: ${createDto.areasForImprovement.join(', ')}` : '',
+      createDto.nextSteps ? `Próximos pasos: ${createDto.nextSteps}` : '',
+    ].filter(Boolean).join('\n');
+    const evidences = createDto.deliveredProducts?.join(', ') || null;
+
+    const assessments = createDto.competencyScores.map((score) => {
+      const assessment = existingByCompetency.get(score.specificCompetencyId)
+        || this.assessmentRepository.create({
+          learningSituationId,
+          studentId: createDto.studentId,
+          specificCompetencyId: score.specificCompetencyId,
+        });
+      assessment.evaluatorId = evaluatorId;
+      assessment.overallScore = createDto.overallScore;
+      assessment.generalObservations = createDto.generalObservations;
+      assessment.strengths = createDto.strengths || null;
+      assessment.areasForImprovement = createDto.areasForImprovement || null;
+      assessment.nextSteps = createDto.nextSteps || null;
+      assessment.deliveredProducts = createDto.deliveredProducts || null;
+      assessment.successCriteriaScores = createDto.successCriteriaScores || null;
+      assessment.performanceLevel = performanceLevels[Math.round(score.score) - 1];
+      assessment.observations = score.observation
+        ? `${context}\nCompetencia: ${score.observation}`
+        : context;
+      assessment.evidences = evidences;
+      assessment.assessmentDate = new Date(createDto.assessmentDate);
+      return assessment;
+    });
+
+    return this.assessmentRepository.save(assessments);
   }
 
   // Get assessments for a learning situation
   async getAssessments(
     learningSituationId: string,
     studentId?: string,
+    userId?: string,
   ): Promise<LearningSituationAssessment[]> {
+    await this.findOne(learningSituationId, userId);
     const queryBuilder = this.assessmentRepository
       .createQueryBuilder('assessment')
       .leftJoinAndSelect('assessment.student', 'student')
@@ -327,6 +401,18 @@ export class LearningSituationsService {
     }
 
     return queryBuilder.orderBy('ls.startDate', 'DESC').getMany();
+  }
+
+  async findAccessibleByCompetency(
+    specificCompetencyId: string,
+    userId: string,
+    status?: LearningSituationStatus,
+  ): Promise<LearningSituation[]> {
+    const teacher = await this.resolveTeacherRecord(userId);
+    return this.findByCompetency(specificCompetencyId, {
+      teacherId: teacher.id,
+      status,
+    });
   }
 
   // Get templates

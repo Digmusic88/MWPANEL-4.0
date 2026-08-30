@@ -1,456 +1,592 @@
 /**
- * VoiceNotePlayer — estilo WhatsApp/Telegram
- * Botón circular play/pause + forma de onda real (Web Audio API) + tiempo
+ * VoiceNotePlayer — reproductor compacto de notas de voz.
  *
- * Cuando el `src` apunta a un endpoint del backend (/api/...) lo descarga
- * como Blob usando fetch() con el JWT en el header Authorization, y usa
- * URL.createObjectURL() como fuente del elemento <audio>.
- * Esto resuelve el problema de CORS/redirecciones de Google Drive.
+ * Los adjuntos servidos por `/api/` se descargan con el JWT, solo tras pulsar
+ * reproducir, y se convierten en un Object URL. El análisis de forma de onda
+ * también se difiere hasta la primera reproducción para evitar decodificar
+ * todas las notas visibles de un hilo.
  */
-import React, { useRef, useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useAuthStore } from '../../store/authStore';
+import './voice-note-player.css';
 
 interface VoiceNotePlayerProps {
   src: string;
-  isOwn: boolean; // true = mensaje propio (burbuja verde), false = recibido (burbuja blanca)
+  isOwn: boolean;
 }
 
 const BARS = 32;
 
 function formatTime(secs: number): string {
-  if (!secs || isNaN(secs)) return '0:00';
-  const m = Math.floor(secs / 60);
-  const s = Math.floor(secs % 60).toString().padStart(2, '0');
-  return `${m}:${s}`;
+  if (!secs || !Number.isFinite(secs)) return '0:00';
+  const minutes = Math.floor(secs / 60);
+  const seconds = Math.floor(secs % 60)
+    .toString()
+    .padStart(2, '0');
+  return `${minutes}:${seconds}`;
 }
 
-/** Genera alturas de barras pseudo-aleatorias con forma de campana (fallback) */
-function makeBarHeights(n: number): number[] {
-  return Array.from({ length: n }, (_, i) => {
-    const x = i / (n - 1);
-    const envelope = Math.sin(x * Math.PI) * 0.6 + 0.4; // 0.4–1.0
-    const wiggle =
-      Math.abs(Math.sin(i * 2.3 + 1.1)) * 0.35 +
-      Math.abs(Math.sin(i * 5.7 + 0.4)) * 0.25 +
-      0.4;
-    return Math.min(1, Math.max(0.12, envelope * wiggle));
-  });
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as { name?: string }).name === 'AbortError'
+  );
 }
 
-/** Extrae amplitudes reales de audio usando Web Audio API */
-async function extractWaveform(blobUrl: string, bars: number): Promise<number[]> {
+/** Extrae amplitudes reales usando Web Audio API. */
+async function extractWaveform(
+  source: string,
+  bars: number,
+  signal: AbortSignal
+): Promise<number[]> {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+
+  if (!AudioCtx || signal.aborted) return [];
+
+  let audioContext: AudioContext | null = null;
+
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return [];
+    const response = await fetch(source, { signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-    const audioCtx = new AudioCtx();
-    const response = await fetch(blobUrl);
     const arrayBuffer = await response.arrayBuffer();
-    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-    audioCtx.close();
+    if (signal.aborted) return [];
+
+    audioContext = new AudioCtx();
+    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+    if (signal.aborted) return [];
 
     const channelData = audioBuffer.getChannelData(0);
-    const samplesPerBar = Math.floor(channelData.length / bars);
+    const samplesPerBar = Math.max(1, Math.floor(channelData.length / bars));
     const heights: number[] = [];
 
-    for (let i = 0; i < bars; i++) {
+    for (let index = 0; index < bars; index += 1) {
+      const start = index * samplesPerBar;
+      const end = Math.min(channelData.length, start + samplesPerBar);
       let sum = 0;
-      const start = i * samplesPerBar;
-      for (let j = start; j < start + samplesPerBar; j++) {
-        sum += Math.abs(channelData[j] ?? 0);
+
+      for (let sample = start; sample < end; sample += 1) {
+        sum += Math.abs(channelData[sample] ?? 0);
       }
-      heights.push(sum / samplesPerBar);
+
+      heights.push(end > start ? sum / (end - start) : 0);
     }
 
-    // Normalize to 0.08–1.0
     const max = Math.max(...heights, 0.001);
-    return heights.map(h => Math.max(0.08, Math.min(1, h / max)));
-  } catch {
-    return [];
-  }
-}
-
-/** Extrae el access token JWT del localStorage (clave de Zustand persist) */
-function getAccessToken(): string | null {
-  try {
-    const raw = localStorage.getItem('mw-panel-auth');
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { state?: { accessToken?: string } };
-    return parsed?.state?.accessToken ?? null;
-  } catch {
-    return null;
+    return heights.map(height => Math.max(0.08, Math.min(1, height / max)));
+  } finally {
+    if (audioContext) {
+      await audioContext.close().catch(() => undefined);
+    }
   }
 }
 
 const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ src, isOwn }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const waveRef = useRef<HTMLDivElement>(null);
+  const audioRequestRef = useRef(0);
+  const audioFetchAbortRef = useRef<AbortController | null>(null);
+  const authenticatedLoadPromiseRef = useRef<Promise<boolean> | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+  const playAfterLoadRef = useRef(false);
+  const waveformRequestRef = useRef(0);
+  const waveformAbortRef = useRef<AbortController | null>(null);
+  const waveformAttemptedRef = useRef(false);
+  const isDraggingRef = useRef(false);
+
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [loading, setLoading] = useState(false);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [fetchError, setFetchError] = useState(false);
-  /** Real waveform heights from Web Audio API. null = use fallback fake bars. */
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [waveformHeights, setWaveformHeights] = useState<number[] | null>(null);
-  const [waveformLoading, setWaveformLoading] = useState(false);
-  /** Drag/seek state */
-  const isDraggingRef = useRef(false);
   const [dragProgress, setDragProgress] = useState<number | null>(null);
 
-  const fallbackBarHeights = useMemo(() => makeBarHeights(BARS), []);
-  const barHeights = waveformHeights ?? fallbackBarHeights;
-  const displayProgress = dragProgress !== null ? dragProgress : (duration > 0 ? currentTime / duration : 0);
+  const { accessToken } = useAuthStore();
+  const errorId = useId();
+  const isBackendSource = src.startsWith('/api/');
+  const displayProgress =
+    dragProgress !== null
+      ? dragProgress
+      : duration > 0
+        ? Math.max(0, Math.min(1, currentTime / duration))
+        : 0;
 
-  // ── Fetch audio bytes from backend API (with JWT) ──────────────────
+  // Reinicio completo al cambiar de fuente. Los recursos autenticados no se
+  // descargan aquí: esperan a que la persona pulse reproducir.
   useEffect(() => {
-    if (!src.startsWith('/api/')) {
-      setBlobUrl(null);
-      return;
+    const audio = audioRef.current;
+    const requestId = ++audioRequestRef.current;
+
+    audioFetchAbortRef.current?.abort();
+    audioFetchAbortRef.current = null;
+    authenticatedLoadPromiseRef.current = null;
+    playAfterLoadRef.current = false;
+    waveformAbortRef.current?.abort();
+    waveformAbortRef.current = null;
+    waveformRequestRef.current += 1;
+    waveformAttemptedRef.current = false;
+    isDraggingRef.current = false;
+
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setDragProgress(null);
+    setBlobUrl(null);
+    setPlaybackError(null);
+    setWaveformHeights(null);
+    setLoading(false);
+
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
     }
 
-    let cancelled = false;
-    let objectUrl: string | null = null;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
 
-    const fetchAudio = async () => {
-      setLoading(true);
-      setFetchError(false);
-      setWaveformHeights(null);
+    if (!isBackendSource && audio && src) {
+      audio.src = src;
+      audio.load();
+    }
 
+    return () => {
+      if (audioRequestRef.current === requestId) audioRequestRef.current += 1;
+      audioFetchAbortRef.current?.abort();
+      audioFetchAbortRef.current = null;
+      authenticatedLoadPromiseRef.current = null;
+      playAfterLoadRef.current = false;
+      waveformAbortRef.current?.abort();
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    };
+  }, [accessToken, isBackendSource, src]);
+
+  const loadAuthenticatedAudio = useCallback((): Promise<boolean> => {
+    if (!isBackendSource) return Promise.resolve(true);
+    if (objectUrlRef.current) return Promise.resolve(true);
+    if (authenticatedLoadPromiseRef.current) {
+      return authenticatedLoadPromiseRef.current;
+    }
+
+    const requestId = audioRequestRef.current;
+    const abortController = new AbortController();
+    audioFetchAbortRef.current?.abort();
+    audioFetchAbortRef.current = abortController;
+    setLoading(true);
+    setPlaybackError(null);
+
+    const loadPromise = (async () => {
       try {
-        const token = getAccessToken();
         const headers: HeadersInit = {};
-        if (token) headers['Authorization'] = `Bearer ${token}`;
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
-        const response = await fetch(src, { headers });
+        const response = await fetch(src, {
+          headers,
+          signal: abortController.signal,
+        });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
         const blob = await response.blob();
-        if (cancelled) return;
+        if (
+          abortController.signal.aborted ||
+          audioRequestRef.current !== requestId
+        ) {
+          return false;
+        }
 
-        objectUrl = URL.createObjectURL(blob);
+        const objectUrl = URL.createObjectURL(blob);
+        if (
+          abortController.signal.aborted ||
+          audioRequestRef.current !== requestId
+        ) {
+          URL.revokeObjectURL(objectUrl);
+          return false;
+        }
+
+        objectUrlRef.current = objectUrl;
         setBlobUrl(objectUrl);
-      } catch {
-        if (!cancelled) setFetchError(true);
+
+        if (audioRef.current) {
+          audioRef.current.src = objectUrl;
+          audioRef.current.load();
+        }
+
+        return true;
+      } catch (error) {
+        if (!isAbortError(error) && audioRequestRef.current === requestId) {
+          playAfterLoadRef.current = false;
+          setPlaybackError('No se pudo cargar la nota de voz.');
+        }
+        return false;
       } finally {
-        if (!cancelled) setLoading(false);
+        if (
+          !abortController.signal.aborted &&
+          audioRequestRef.current === requestId
+        ) {
+          setLoading(false);
+        }
       }
-    };
+    })();
 
-    fetchAudio();
+    authenticatedLoadPromiseRef.current = loadPromise;
+    void loadPromise.then(() => {
+      if (authenticatedLoadPromiseRef.current === loadPromise) {
+        authenticatedLoadPromiseRef.current = null;
+      }
+      if (audioFetchAbortRef.current === abortController) {
+        audioFetchAbortRef.current = null;
+      }
+    });
 
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+    return loadPromise;
+  }, [accessToken, isBackendSource, src]);
 
-  // When blobUrl is set, update the audio element src and extract real waveform
-  useEffect(() => {
-    const a = audioRef.current;
-    if (!a) return;
-    if (blobUrl) {
-      a.src = blobUrl;
-      a.load();
-      // Extract real waveform asynchronously
-      setWaveformLoading(true);
-      extractWaveform(blobUrl, BARS).then(heights => {
-        if (heights.length > 0) {
+  // El decode se inicia una sola vez, al reproducirse realmente la nota.
+  const requestWaveform = useCallback((source: string) => {
+    if (!source || waveformAttemptedRef.current) return;
+
+    waveformAttemptedRef.current = true;
+    waveformAbortRef.current?.abort();
+
+    const abortController = new AbortController();
+    const requestId = ++waveformRequestRef.current;
+    waveformAbortRef.current = abortController;
+
+    void extractWaveform(source, BARS, abortController.signal)
+      .then(heights => {
+        if (
+          !abortController.signal.aborted &&
+          waveformRequestRef.current === requestId &&
+          heights.length === BARS
+        ) {
           setWaveformHeights(heights);
         }
-        setWaveformLoading(false);
-      });
-    } else if (!src.startsWith('/api/')) {
-      a.src = src;
-      a.load();
-      // For direct URLs, try to extract waveform directly
-      setWaveformLoading(true);
-      extractWaveform(src, BARS).then(heights => {
-        if (heights.length > 0) {
-          setWaveformHeights(heights);
+      })
+      .catch(error => {
+        // La onda es una mejora visual: si falla o CORS la bloquea, se mantiene
+        // la barra de progreso sin convertirlo en un error de reproducción.
+        if (
+          !isAbortError(error) &&
+          !abortController.signal.aborted &&
+          waveformRequestRef.current === requestId
+        ) {
+          setWaveformHeights(null);
         }
-        setWaveformLoading(false);
       });
-    }
-  }, [blobUrl, src]);
+  }, []);
 
-  // ── Colores según burbuja ──────────────────────────────────
-  const btn = isOwn
-    ? { bg: 'rgba(255,255,255,0.22)', icon: '#ffffff' }
-    : { bg: '#579172', icon: '#ffffff' };
-  const barPlayed  = isOwn ? 'rgba(255,255,255,1)'    : '#579172';
-  const barUnplayed = isOwn ? 'rgba(255,255,255,0.38)' : '#b8d9c6';
-  const timeColor  = isOwn ? 'rgba(255,255,255,0.75)' : '#6b7280';
+  const playAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
 
-  // ── Handlers de audio ─────────────────────────────────────
+    setPlaybackError(null);
+    setLoading(true);
+    void audio.play().catch(error => {
+      if (!isAbortError(error)) {
+        setPlaybackError('No se pudo reproducir la nota de voz.');
+      }
+      setLoading(false);
+    });
+  }, []);
+
+  const loadAndPlayAuthenticatedAudio = useCallback(() => {
+    const requestId = audioRequestRef.current;
+    playAfterLoadRef.current = true;
+
+    void loadAuthenticatedAudio().then(loaded => {
+      if (
+        !loaded ||
+        audioRequestRef.current !== requestId ||
+        !playAfterLoadRef.current
+      ) {
+        return;
+      }
+
+      playAfterLoadRef.current = false;
+      playAudio();
+    });
+  }, [loadAuthenticatedAudio, playAudio]);
+
   const togglePlay = useCallback(() => {
-    const a = audioRef.current;
-    if (!a) return;
-    if (isPlaying) {
-      a.pause();
-    } else {
-      setLoading(true);
-      a.play().catch(() => setLoading(false));
-    }
-  }, [isPlaying]);
+    const audio = audioRef.current;
+    if (!audio) return;
 
-  const handleTimeUpdate = () => {
-    if (audioRef.current) {
-      setCurrentTime(audioRef.current.currentTime);
+    if (isBackendSource && !objectUrlRef.current) {
+      if (authenticatedLoadPromiseRef.current) return;
+      loadAndPlayAuthenticatedAudio();
+      return;
     }
-  };
 
-  const handleDurationChange = () => {
-    const a = audioRef.current;
-    if (a && isFinite(a.duration) && a.duration > 0) {
-      setDuration(a.duration);
+    if (playbackError) audio.load();
+    if (audio.paused) playAudio();
+    else audio.pause();
+  }, [
+    isBackendSource,
+    loadAndPlayAuthenticatedAudio,
+    playAudio,
+    playbackError,
+  ]);
+
+  const handleDurationChange = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+      setDuration(audio.duration);
     }
-  };
+  }, []);
 
-  const handlePlay = () => {
+  const handlePlay = useCallback(() => {
+    const audio = audioRef.current;
     setIsPlaying(true);
     setLoading(false);
-  };
+    setPlaybackError(null);
+    requestWaveform(
+      audio?.currentSrc || blobUrl || (!isBackendSource ? src : '')
+    );
+  }, [blobUrl, isBackendSource, requestWaveform, src]);
 
-  const handlePause = () => {
-    setIsPlaying(false);
-  };
-
-  const handleEnded = () => {
+  const handleEnded = useCallback(() => {
     setIsPlaying(false);
     setCurrentTime(0);
     if (audioRef.current) audioRef.current.currentTime = 0;
-  };
+  }, []);
 
-  // ── Seek helpers ──────────────────────────────────────────
-  const seekToRatio = useCallback((clientX: number) => {
-    const rect = waveRef.current?.getBoundingClientRect();
-    if (!rect || !duration) return;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const newTime = ratio * duration;
-    if (audioRef.current) {
-      audioRef.current.currentTime = newTime;
-      setCurrentTime(newTime);
-    }
-    setDragProgress(ratio);
-  }, [duration]);
+  const handleMediaError = useCallback(() => {
+    // Durante un cambio de src el elemento puede emitir un error del recurso
+    // anterior; solo se expone si todavía tiene una fuente activa.
+    if (!audioRef.current?.currentSrc) return;
+    setIsPlaying(false);
+    setLoading(false);
+    setPlaybackError('No se pudo reproducir la nota de voz.');
+  }, []);
 
-  // ── Mouse seek (click + drag) ─────────────────────────────
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!duration) return;
-    e.preventDefault();
-    isDraggingRef.current = true;
-    seekToRatio(e.clientX);
-
-    const onMouseMove = (ev: MouseEvent) => {
-      if (!isDraggingRef.current) return;
+  const seekToRatio = useCallback(
+    (clientX: number) => {
       const rect = waveRef.current?.getBoundingClientRect();
       if (!rect || !duration) return;
-      const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+
+      const ratio = Math.max(
+        0,
+        Math.min(1, (clientX - rect.left) / rect.width)
+      );
       const newTime = ratio * duration;
-      if (audioRef.current) {
-        audioRef.current.currentTime = newTime;
-        setCurrentTime(newTime);
-      }
-      setDragProgress(ratio);
-    };
-
-    const onMouseUp = () => {
-      isDraggingRef.current = false;
-      setDragProgress(null);
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-  };
-
-  // ── Touch seek ────────────────────────────────────────────
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!duration) return;
-    const touch = e.touches[0];
-    if (!touch) return;
-    isDraggingRef.current = true;
-    seekToRatio(touch.clientX);
-  };
-
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isDraggingRef.current || !duration) return;
-    e.preventDefault();
-    const touch = e.touches[0];
-    if (!touch) return;
-    const rect = waveRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const ratio = Math.max(0, Math.min(1, (touch.clientX - rect.left) / rect.width));
-    const newTime = ratio * duration;
-    if (audioRef.current) {
-      audioRef.current.currentTime = newTime;
+      if (audioRef.current) audioRef.current.currentTime = newTime;
       setCurrentTime(newTime);
-    }
-    setDragProgress(ratio);
+      setDragProgress(ratio);
+    },
+    [duration]
+  );
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!duration) return;
+    event.preventDefault();
+    isDraggingRef.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    seekToRatio(event.clientX);
   };
 
-  const handleTouchEnd = () => {
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingRef.current) return;
+    event.preventDefault();
+    seekToRatio(event.clientX);
+  };
+
+  const finishPointerSeek = (event: React.PointerEvent<HTMLDivElement>) => {
     isDraggingRef.current = false;
     setDragProgress(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   };
 
-  // ── Display time logic (WhatsApp style) ───────────────────
-  // Show currentTime while playing or seeking; show duration when stopped at start
-  const displayTime = (() => {
-    if (duration <= 0) return '0:00';
-    if (isPlaying) return formatTime(currentTime);
-    if (currentTime > 0) return formatTime(currentTime);
-    return formatTime(duration);
-  })();
+  const handleWaveKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const audio = audioRef.current;
+    if (!duration || !audio) return;
 
-  // Determine the effective src for the audio element
-  const audioSrc = src.startsWith('/api/') ? undefined : src;
+    const step = event.shiftKey ? 10 : 5;
+    let nextTime = currentTime;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') nextTime += step;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown')
+      nextTime -= step;
+    else if (event.key === 'Home') nextTime = 0;
+    else if (event.key === 'End') nextTime = duration;
+    else return;
 
-  // Show spinner in button when loading initial fetch OR waveform extraction
-  const showSpinner = loading || (waveformLoading && !isPlaying);
+    event.preventDefault();
+    nextTime = Math.max(0, Math.min(duration, nextTime));
+    audio.currentTime = nextTime;
+    setCurrentTime(nextTime);
+  };
+
+  const displayTime =
+    duration <= 0
+      ? '0:00'
+      : isPlaying || currentTime > 0
+        ? formatTime(currentTime)
+        : formatTime(duration);
+  const isInitialBackendLoad = isBackendSource && !blobUrl && loading;
+  const buttonLabel = isInitialBackendLoad
+    ? 'Cargando nota de voz'
+    : playbackError
+      ? 'Reintentar cargar la nota de voz'
+      : isPlaying
+        ? 'Pausar nota de voz'
+        : 'Reproducir nota de voz';
 
   return (
     <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        width: 232,
-        userSelect: 'none',
-      }}
+      className={`voice-note-player ${isOwn ? 'voice-note-player--own' : 'voice-note-player--received'}`}
+      aria-busy={loading}
     >
-      {/* Audio element (oculto) */}
       <audio
         ref={audioRef}
-        src={audioSrc}
-        preload="metadata"
-        onTimeUpdate={handleTimeUpdate}
+        preload='metadata'
+        onTimeUpdate={() => {
+          if (audioRef.current && !isDraggingRef.current) {
+            setCurrentTime(audioRef.current.currentTime);
+          }
+        }}
         onDurationChange={handleDurationChange}
         onLoadedMetadata={handleDurationChange}
         onPlay={handlePlay}
-        onPause={handlePause}
+        onPlaying={() => setLoading(false)}
+        onPause={() => setIsPlaying(false)}
         onEnded={handleEnded}
         onWaiting={() => setLoading(true)}
         onCanPlay={() => setLoading(false)}
+        onError={handleMediaError}
       />
 
-      {/* Botón circular play/pause */}
       <button
+        type='button'
+        className='voice-note-player__play'
         onClick={togglePlay}
-        disabled={fetchError || (src.startsWith('/api/') && !blobUrl && loading)}
-        style={{
-          flexShrink: 0,
-          width: 40,
-          height: 40,
-          borderRadius: '50%',
-          border: 'none',
-          cursor: fetchError ? 'not-allowed' : 'pointer',
-          backgroundColor: btn.bg,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 0,
-          outline: 'none',
-          transition: 'opacity 0.15s',
-          opacity: fetchError ? 0.4 : 1,
-        }}
-        onMouseDown={e => !fetchError && (e.currentTarget.style.opacity = '0.75')}
-        onMouseUp={e => !fetchError && (e.currentTarget.style.opacity = '1')}
-        onMouseLeave={e => (e.currentTarget.style.opacity = fetchError ? '0.4' : '1')}
+        aria-disabled={isInitialBackendLoad}
+        aria-label={buttonLabel}
+        aria-describedby={playbackError ? errorId : undefined}
       >
-        {showSpinner ? (
-          /* Spinner mini */
-          <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-            <circle cx="9" cy="9" r="7" stroke={btn.icon} strokeWidth="2" strokeDasharray="30" strokeDashoffset="10" strokeLinecap="round">
-              <animateTransform attributeName="transform" type="rotate" from="0 9 9" to="360 9 9" dur="0.8s" repeatCount="indefinite" />
-            </circle>
-          </svg>
-        ) : fetchError ? (
-          /* Error icon */
-          <svg width="16" height="16" viewBox="0 0 16 16" fill={btn.icon}>
-            <path d="M8 1a7 7 0 100 14A7 7 0 008 1zm0 11a1 1 0 110-2 1 1 0 010 2zm1-4H7V4h2v4z"/>
+        {loading ? (
+          <span className='voice-note-player__spinner' aria-hidden='true' />
+        ) : playbackError ? (
+          <svg
+            aria-hidden='true'
+            focusable='false'
+            width='18'
+            height='18'
+            viewBox='0 0 18 18'
+            fill='none'
+          >
+            <path
+              d='M14.4 6.1A6.1 6.1 0 1 0 15 10'
+              stroke='currentColor'
+              strokeWidth='2'
+              strokeLinecap='round'
+            />
+            <path
+              d='M14.5 2.8v3.8h-3.8'
+              stroke='currentColor'
+              strokeWidth='2'
+              strokeLinecap='round'
+              strokeLinejoin='round'
+            />
           </svg>
         ) : isPlaying ? (
-          /* Pause */
-          <svg width="16" height="16" viewBox="0 0 16 16" fill={btn.icon}>
-            <rect x="3" y="2" width="4" height="12" rx="1.5" />
-            <rect x="9" y="2" width="4" height="12" rx="1.5" />
+          <svg
+            aria-hidden='true'
+            focusable='false'
+            width='16'
+            height='16'
+            viewBox='0 0 16 16'
+            fill='currentColor'
+          >
+            <rect x='3' y='2' width='4' height='12' rx='1.5' />
+            <rect x='9' y='2' width='4' height='12' rx='1.5' />
           </svg>
         ) : (
-          /* Play (desplazado 1px a la derecha para centrado visual) */
-          <svg width="16" height="16" viewBox="0 0 16 16" fill={btn.icon} style={{ marginLeft: 2 }}>
-            <path d="M4 2.5L13 8L4 13.5V2.5Z" />
+          <svg
+            aria-hidden='true'
+            focusable='false'
+            className='voice-note-player__play-icon'
+            width='16'
+            height='16'
+            viewBox='0 0 16 16'
+            fill='currentColor'
+          >
+            <path d='M4 2.5 13 8l-9 5.5v-11Z' />
           </svg>
         )}
       </button>
 
-      {/* Forma de onda + tiempo */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
-        {/* Barras + scrubber */}
+      <div className='voice-note-player__content'>
         <div
           ref={waveRef}
-          onMouseDown={handleMouseDown}
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          style={{
-            position: 'relative',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 2,
-            height: 28,
-            cursor: duration > 0 ? (isDraggingRef.current ? 'ew-resize' : 'pointer') : 'default',
-            touchAction: 'none',
-          }}
+          className='voice-note-player__waveform'
+          role='slider'
+          tabIndex={duration > 0 ? 0 : -1}
+          aria-label='Posición de la nota de voz'
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, Math.round(duration))}
+          aria-valuenow={Math.max(0, Math.round(currentTime))}
+          aria-valuetext={`${formatTime(currentTime)} de ${formatTime(duration)}`}
+          aria-disabled={duration <= 0}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishPointerSeek}
+          onPointerCancel={finishPointerSeek}
+          onKeyDown={handleWaveKeyDown}
         >
-          {barHeights.map((h, i) => {
-            const played = i / BARS <= displayProgress;
-            return (
-              <div
-                key={i}
-                style={{
-                  width: 2.5,
-                  height: `${Math.round(h * 100)}%`,
-                  minHeight: 3,
-                  borderRadius: 2,
-                  backgroundColor: played ? barPlayed : barUnplayed,
-                  flexShrink: 0,
-                  transition: 'background-color 0.05s',
-                }}
+          {waveformHeights ? (
+            waveformHeights.map((height, index) => {
+              const played = index / BARS <= displayProgress;
+              return (
+                <span
+                  key={index}
+                  aria-hidden='true'
+                  className={`voice-note-player__bar${played ? ' voice-note-player__bar--played' : ''}`}
+                  style={
+                    {
+                      '--voice-bar-height': `${Math.round(height * 100)}%`,
+                    } as React.CSSProperties
+                  }
+                />
+              );
+            })
+          ) : (
+            <span className='voice-note-player__track' aria-hidden='true'>
+              <span
+                className='voice-note-player__progress'
+                style={{ width: `${displayProgress * 100}%` }}
               />
-            );
-          })}
+            </span>
+          )}
 
-          {/* Scrubber line shown while dragging */}
           {dragProgress !== null && duration > 0 && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 0,
-                bottom: 0,
-                left: `calc(${dragProgress * 100}% - 1px)`,
-                width: 2,
-                backgroundColor: isOwn ? 'rgba(255,255,255,0.9)' : '#3a6b52',
-                borderRadius: 1,
-                pointerEvents: 'none',
-              }}
+            <span
+              aria-hidden='true'
+              className='voice-note-player__scrubber'
+              style={{ left: `calc(${dragProgress * 100}% - 1px)` }}
             />
           )}
         </div>
 
-        {/* Tiempo */}
-        <span
-          style={{
-            fontSize: 11,
-            lineHeight: 1,
-            color: timeColor,
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {fetchError ? 'Error' : displayTime}
-        </span>
+        {playbackError ? (
+          <span id={errorId} className='voice-note-player__error' role='alert'>
+            Error al cargar. Pulsa para reintentar.
+          </span>
+        ) : (
+          <span className='voice-note-player__time'>{displayTime}</span>
+        )}
       </div>
     </div>
   );

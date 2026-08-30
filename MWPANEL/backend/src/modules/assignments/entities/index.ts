@@ -25,11 +25,13 @@ export {
   AssignmentCondition, 
   ConditionType, 
   ApplyTo,
+} from './assignment-condition.entity';
+export type {
   PrerequisiteConfig,
   PerformanceConfig,
   DateConfig,
   CompletionConfig,
-  CustomConfig
+  CustomConfig,
 } from './assignment-condition.entity';
 
 // Importaciones explícitas para el array

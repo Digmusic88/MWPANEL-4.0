@@ -39,12 +39,18 @@ interface RubricImporterProps {
   visible: boolean;
   onClose: () => void;
   onSuccess?: (rubric: Rubric) => void;
+  isAdmin?: boolean;
+  ownerTeachers?: Array<{ id: string; name: string }>;
+  initialSubjectAssignments?: any[];
 }
 
 const RubricImporter: React.FC<RubricImporterProps> = ({
   visible,
   onClose,
   onSuccess,
+  isAdmin = false,
+  ownerTeachers = [],
+  initialSubjectAssignments = [],
 }) => {
   const [form] = Form.useForm();
   const { isMobile, isTablet } = useResponsive();
@@ -52,23 +58,32 @@ const RubricImporter: React.FC<RubricImporterProps> = ({
   const [loading, setLoading] = useState(false);
   const [importFormat, setImportFormat] = useState<'markdown' | 'csv'>('markdown');
   const [previewRubric, setPreviewRubric] = useState<Rubric | null>(null);
-  const [subjectAssignments, setSubjectAssignments] = useState<any[]>([]);
+  const [subjectAssignments, setSubjectAssignments] = useState<any[]>(initialSubjectAssignments);
   const [includeCompetencies, setIncludeCompetencies] = useState(false);
   const { importRubric } = useRubrics();
 
   // Cargar asignaturas del profesor al abrir el modal
   useEffect(() => {
     if (visible) {
-      fetchSubjectAssignments();
+      if (isAdmin) {
+        setSubjectAssignments([]);
+      } else if (initialSubjectAssignments.length > 0) {
+        setSubjectAssignments(initialSubjectAssignments);
+      } else {
+        fetchSubjectAssignments();
+      }
     }
-  }, [visible]);
+  }, [visible, isAdmin, initialSubjectAssignments]);
 
-  const fetchSubjectAssignments = async () => {
+  const fetchSubjectAssignments = async (ownerTeacherId?: string) => {
     try {
-      const dashboardResponse = await apiClient.get('/teachers/dashboard/my-dashboard');
-      const teacherId = dashboardResponse?.data?.teacher?.id;
+      let teacherId = ownerTeacherId;
       if (!teacherId) {
-        console.error('Teacher ID not found in dashboard response');
+        const dashboardResponse = await apiClient.get('/teachers/dashboard/my-dashboard');
+        teacherId = dashboardResponse?.data?.teacher?.id;
+      }
+      if (!teacherId) {
+        setSubjectAssignments([]);
         return;
       }
       const response = await apiClient.get(`/subjects/assignments/teacher/${teacherId}`);
@@ -91,6 +106,7 @@ const RubricImporter: React.FC<RubricImporterProps> = ({
           description: values.description,
           format: values.format,
           data: values.data,
+          teacherId: values.teacherId,
           subjectAssignmentId: values.subjectAssignmentId,
           isTemplate: values.isTemplate || false,
           isVisibleToFamilies: values.isVisibleToFamilies || false,
@@ -111,6 +127,7 @@ const RubricImporter: React.FC<RubricImporterProps> = ({
           description: values.description,
           format: values.format,
           data: values.data,
+          teacherId: values.teacherId,
           subjectAssignmentId: values.subjectAssignmentId,
           isTemplate: values.isTemplate || false,
           isVisibleToFamilies: values.isVisibleToFamilies || false,
@@ -280,7 +297,7 @@ Creatividad,30,Sin evidencia,Sin originalidad,Algo creativo,Ideas interesantes,M
       content: 'Copia la tabla completa generada por ChatGPT (incluye los encabezados)',
     },
     {
-      icon: <ExportOutlined style={{ fontSize: '24px', color: '#722ed1' }} />,
+      icon: <ExportOutlined style={{ fontSize: '24px', color: '#6D9F83' }} />,
       title: 'Paso 4: Importa aquí',
       content: 'Pega la tabla en el campo de importación, haz clic en Vista Previa y ajusta los pesos si es necesario',
     },
@@ -463,6 +480,29 @@ Creatividad,30,Sin evidencia,Sin originalidad,Algo creativo,Ideas interesantes,M
                 <Input placeholder="Ej: Rúbrica de Redacción" />
               </Form.Item>
             </Col>
+            {isAdmin && (
+              <Col span={12}>
+                <Form.Item
+                  name="teacherId"
+                  label="Profesor propietario"
+                  rules={[{ required: true, message: 'Selecciona el profesor propietario' }]}
+                >
+                  <Select
+                    placeholder="Seleccionar profesor"
+                    showSearch
+                    optionFilterProp="children"
+                    onChange={(teacherId) => {
+                      form.setFieldValue('subjectAssignmentId', undefined);
+                      fetchSubjectAssignments(teacherId);
+                    }}
+                  >
+                    {ownerTeachers.map(teacher => (
+                      <Option key={teacher.id} value={teacher.id}>{teacher.name}</Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </Col>
+            )}
             <Col span={12}>
               <Form.Item name="subjectAssignmentId" label="Asignatura">
                 <Select placeholder="Seleccionar asignatura (opcional)" allowClear>

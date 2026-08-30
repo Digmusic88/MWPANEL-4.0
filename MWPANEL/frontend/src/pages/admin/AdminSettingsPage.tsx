@@ -27,6 +27,7 @@ import {
   Tag,
   Modal,
   Progress,
+  Spin,
 } from 'antd';
 import {
   LockOutlined,
@@ -35,8 +36,6 @@ import {
   InfoCircleOutlined,
   SettingOutlined,
   SafetyCertificateOutlined,
-  DatabaseOutlined,
-  BellOutlined,
   CloudServerOutlined,
   FileTextOutlined,
   WarningOutlined,
@@ -56,12 +55,11 @@ import {
 } from '@ant-design/icons';
 import apiClient from '@services/apiClient';
 import { pdfManagerService } from '@/services/pdfManagerService';
-import { nightlyRestartService } from '@/services/nightlyRestartService';
 import PdfManagerModal from '@/components/system/PdfManagerModal';
-import NightlyRestartModal from '@/components/system/NightlyRestartModal';
 import TimeMachinePanel from '@/components/system/TimeMachinePanel';
 import TimezoneSettings from '@/components/admin/TimezoneSettings';
 import AutoLogoutSettings from '@/components/admin/AutoLogoutSettings';
+import { Page, PageHeader } from '@/components/ui';
 import dayjs from 'dayjs';
 import {
   UserOutlined,
@@ -110,8 +108,6 @@ interface SystemConfiguration {
   systemName: string;
   systemEmail: string;
   maxStudentsPerClass: number;
-  academicYearStart: string;
-  academicYearEnd: string;
 }
 
 interface SecuritySettings {
@@ -177,7 +173,7 @@ const getModuleColor = (moduleKey: string) => {
     'calendario': '#52c41a',
     'recursos': '#13c2c2',
     'analytics': '#2f54eb',
-    'chat': '#722ed1',
+    'chat': '#6D9F83',
     'educational_resources': '#fa8c16',
     'meetings': '#eb2f96',
   };
@@ -202,7 +198,7 @@ const getRoleColor = (role: string) => {
     'admin': '#f5222d',
     'teacher': '#52c41a',
     'student': '#1890ff',
-    'family': '#722ed1',
+    'family': '#6D9F83',
   };
   return colors[role] || '#8c8c8c';
 };
@@ -387,7 +383,6 @@ const AdminSettingsPage: React.FC = () => {
   const [backupModalVisible, setBackupModalVisible] = useState(false);
   const [backupProgress, setBackupProgress] = useState(0);
   const [pdfManagerModalVisible, setPdfManagerModalVisible] = useState(false);
-  const [nightlyRestartModalVisible, setNightlyRestartModalVisible] = useState(false);
   const [availableBackups, setAvailableBackups] = useState([]);
 
   // AI Assistant states
@@ -402,10 +397,10 @@ const AdminSettingsPage: React.FC = () => {
     hasOpenRouterKey: false,
     dailyLimitTeacher: 20,
     dailyLimitAdmin: 50,
-    modelAnthropic: 'claude-opus-4-7',
-    modelOpenAI: 'gpt-3.5-turbo',
-    modelGemini: 'gemini-1.5-flash',
-    modelOpenRouter: 'openai/gpt-3.5-turbo',
+    modelAnthropic: '',
+    modelOpenAI: '',
+    modelGemini: '',
+    modelOpenRouter: '',
   });
   const [testingConnection, setTestingConnection] = useState(false);
   
@@ -416,10 +411,8 @@ const AdminSettingsPage: React.FC = () => {
     maxFileUploadSize: 10,
     enabledModules: [],
     systemName: 'MW Panel',
-    systemEmail: 'admin@mwpanel.com',
+    systemEmail: '',
     maxStudentsPerClass: 30,
-    academicYearStart: '2024-09-01',
-    academicYearEnd: '2025-06-30',
   });
 
   // Use the module settings hook for real module management
@@ -456,7 +449,7 @@ const AdminSettingsPage: React.FC = () => {
   });
 
   const [backupSettings, setBackupSettings] = useState<BackupSettings>({
-    enableAutoBackup: true,
+    enableAutoBackup: false,
     backupFrequency: 'daily',
     backupTime: '02:00',
     retentionDays: 10,
@@ -466,7 +459,7 @@ const AdminSettingsPage: React.FC = () => {
     enableSystemAlerts: true,
     enableErrorNotifications: true,
     enableSecurityAlerts: true,
-    adminEmails: ['admin@mwpanel.com'],
+    adminEmails: [],
     alertThresholds: {
       diskUsage: 80,
       memoryUsage: 85,
@@ -649,8 +642,6 @@ const AdminSettingsPage: React.FC = () => {
         }
       });
       
-      console.log('Loaded system config:', systemConfig);
-      
       setSystemConfig(systemConfig);
       systemForm.setFieldsValue(systemConfig);
       
@@ -675,10 +666,8 @@ const AdminSettingsPage: React.FC = () => {
         maxFileUploadSize: 10,
         enabledModules: [],
         systemName: 'MW Panel',
-        systemEmail: 'admin@mwpanel.com',
+        systemEmail: '',
         maxStudentsPerClass: 30,
-        academicYearStart: '2024-09-01',
-        academicYearEnd: '2025-06-30',
       });
       setSecuritySettings({
         requireTwoFactor: false,
@@ -697,7 +686,7 @@ const AdminSettingsPage: React.FC = () => {
         enableSystemAlerts: true,
         enableErrorNotifications: true,
         enableSecurityAlerts: true,
-        adminEmails: ['admin@mwpanel.com'],
+        adminEmails: [],
         alertThresholds: {
           diskUsage: 80,
           memoryUsage: 85,
@@ -722,7 +711,6 @@ const AdminSettingsPage: React.FC = () => {
       const backupConfigResponse = await apiClient.get('/settings/backup/config');
       const backupConfig = backupConfigResponse.data;
       
-      console.log('✅ Loaded backup config from new endpoint:', backupConfig);
       
       // Convert backupTime to dayjs object for the form
       const backupFormValues = { ...backupConfig };
@@ -737,7 +725,7 @@ const AdminSettingsPage: React.FC = () => {
       console.error('Error loading backup config:', error);
       // Set default backup settings on error
       const defaultBackupSettings = {
-        enableAutoBackup: true,
+        enableAutoBackup: false,
         backupFrequency: 'daily' as const,
         backupTime: '02:00',
         retentionCount: 10,
@@ -774,7 +762,6 @@ const AdminSettingsPage: React.FC = () => {
         modelOpenRouter: config.modelOpenRouter,
       });
       
-      console.log('✅ Loaded AI config:', config);
     } catch (error: any) {
       console.error('Error loading AI config:', error);
       // Set default values on error
@@ -787,10 +774,10 @@ const AdminSettingsPage: React.FC = () => {
         hasOpenRouterKey: false,
         dailyLimitTeacher: 20,
         dailyLimitAdmin: 50,
-        modelAnthropic: 'claude-opus-4-7',
-        modelOpenAI: 'gpt-3.5-turbo',
-        modelGemini: 'gemini-1.5-flash',
-        modelOpenRouter: 'openai/gpt-3.5-turbo',
+        modelAnthropic: '',
+        modelOpenAI: '',
+        modelGemini: '',
+        modelOpenRouter: '',
       };
       setAiConfig(defaultConfig);
       aiForm.setFieldsValue({
@@ -802,10 +789,10 @@ const AdminSettingsPage: React.FC = () => {
         openrouterKey: '',
         dailyLimitTeacher: 20,
         dailyLimitAdmin: 50,
-        modelAnthropic: 'claude-opus-4-7',
-        modelOpenAI: 'gpt-3.5-turbo',
-        modelGemini: 'gemini-1.5-flash',
-        modelOpenRouter: 'openai/gpt-3.5-turbo',
+        modelAnthropic: '',
+        modelOpenAI: '',
+        modelGemini: '',
+        modelOpenRouter: '',
       });
     }
   };
@@ -1058,7 +1045,6 @@ const AdminSettingsPage: React.FC = () => {
         configData.backupTime = configData.backupTime.format('HH:mm');
       }
       
-      console.log('💾 Saving backup config to new endpoint:', configData);
       
       // Use the new unified backup configuration endpoint
       await apiClient.put('/settings/backup/config', configData);
@@ -1066,7 +1052,6 @@ const AdminSettingsPage: React.FC = () => {
       setBackupSettings(configData);
       message.success('Configuración de backup guardada correctamente');
       
-      console.log('✅ Backup configuration saved successfully');
     } catch (error: any) {
       console.error('Error saving backup settings:', error);
       message.error('Error al guardar la configuración de backup');
@@ -1078,21 +1063,7 @@ const AdminSettingsPage: React.FC = () => {
       setBackupModalVisible(true);
       setBackupProgress(0);
       
-      // Simulate backup progress
-      const interval = setInterval(() => {
-        setBackupProgress(prev => {
-          if (prev >= 100) {
-            clearInterval(interval);
-            return 100;
-          }
-          return prev + 10;
-        });
-      }, 500);
-      
       const response = await apiClient.post('/settings/backup/create', {});
-      
-      // Clear interval when backup is complete
-      clearInterval(interval);
       setBackupProgress(100);
       
       // Show success message for local backup
@@ -1134,7 +1105,6 @@ const AdminSettingsPage: React.FC = () => {
       }));
 
       setAvailableBackups(allBackups);
-      console.log('✅ Loaded backups from local system:', allBackups.length, 'backups');
     } catch (error: any) {
       console.error('Error fetching backups from local system:', error);
       if (error?.response?.status === 401) {
@@ -1400,7 +1370,7 @@ const AdminSettingsPage: React.FC = () => {
                 </Row>
 
                 <Row gutter={16}>
-                  <Col span={8}>
+                  <Col xs={24} lg={12}>
                     <Form.Item name="defaultUserRole" label="Rol por defecto">
                       <Select>
                         <Option value="student">Estudiante</Option>
@@ -1422,22 +1392,20 @@ const AdminSettingsPage: React.FC = () => {
                 </Row>
 
                 <Row gutter={16}>
-                  <Col span={8}>
+                  <Col span={24}>
                     <Form.Item name="maxStudentsPerClass" label="Estudiantes máximo por clase">
                       <InputNumber min={10} max={50} style={{ width: '100%' }} />
                     </Form.Item>
                   </Col>
-                  <Col span={8}>
-                    <Form.Item name="academicYearStart" label="Inicio año académico">
-                      <Input type="date" />
-                    </Form.Item>
-                  </Col>
-                  <Col span={8}>
-                    <Form.Item name="academicYearEnd" label="Final año académico">
-                      <Input type="date" />
-                    </Form.Item>
-                  </Col>
                 </Row>
+
+                <Alert
+                  type="info"
+                  showIcon
+                  message="Las fechas del curso se administran en Años académicos"
+                  description="Esa sección es la única fuente utilizada por horarios, evaluaciones, informes y cierre de curso."
+                  style={{ marginBottom: 16 }}
+                />
 
                 <Form.Item name="allowRegistrations" valuePropName="checked">
                   <Checkbox>Permitir auto-registros</Checkbox>
@@ -1482,13 +1450,6 @@ const AdminSettingsPage: React.FC = () => {
                     >
                       Gestionar PDFs
                     </Button>
-                    <Button 
-                      icon={<ClockCircleOutlined />} 
-                      onClick={() => setNightlyRestartModalVisible(true)}
-                      size="large"
-                    >
-                      Reinicio Nocturno
-                    </Button>
                   </Space>
                 </Form.Item>
               </Form>
@@ -1512,58 +1473,6 @@ const AdminSettingsPage: React.FC = () => {
       ),
     },
     {
-      key: 'backup',
-      label: (
-        <span>
-          <DatabaseOutlined />
-          Backup
-        </span>
-      ),
-      children: <TimeMachinePanel />,
-    },
-    {
-      key: 'notifications',
-      label: (
-        <span>
-          <BellOutlined />
-          Notificaciones
-        </span>
-      ),
-      children: (
-            <Card title="Configuración de Alertas del Sistema">
-              <Alert
-                message="Configuración de Alertas"
-                description="Estas configuraciones determinan cuándo y cómo recibirás notificaciones sobre el estado del sistema."
-                type="info"
-                style={{ marginBottom: 24 }}
-              />
-              
-              <Text>Esta funcionalidad está en desarrollo y estará disponible próximamente.</Text>
-            </Card>
-      ),
-    },
-    {
-      key: 'logs',
-      label: (
-        <span>
-          <FileTextOutlined />
-          Logs
-        </span>
-      ),
-      children: (
-            <Card title="Configuración de Logs y Auditoría">
-              <Alert
-                message="Configuración de Logs"
-                description="Gestiona cómo se registran y almacenan los eventos del sistema para auditoría y debugging."
-                type="info"
-                style={{ marginBottom: 24 }}
-              />
-              
-              <Text>Esta funcionalidad está en desarrollo y estará disponible próximamente.</Text>
-            </Card>
-      ),
-    },
-    {
       key: 'ai-assistant',
       label: (
         <span>
@@ -1577,7 +1486,7 @@ const AdminSettingsPage: React.FC = () => {
             <Card
               title={
                 <Space>
-                  <RobotOutlined style={{ color: '#722ed1' }} />
+                  <RobotOutlined style={{ color: '#6D9F83' }} />
                   <span>Configuración del Asistente de Inteligencia Artificial</span>
                   <Tag color={aiConfig.enabled ? 'green' : 'red'}>
                     {aiConfig.enabled ? 'HABILITADO' : 'DESHABILITADO'}
@@ -1668,7 +1577,7 @@ const AdminSettingsPage: React.FC = () => {
                       >
                         <Option value="anthropic">
                           <Space>
-                            <span style={{ fontWeight: 'bold', color: '#722ed1' }}>Anthropic</span>
+                            <span style={{ fontWeight: 'bold', color: '#6D9F83' }}>Anthropic</span>
                             <span style={{ fontSize: '12px', color: '#999' }}>Claude</span>
                           </Space>
                         </Option>
@@ -1882,150 +1791,42 @@ const AdminSettingsPage: React.FC = () => {
                 </Divider>
                 
                 <Row gutter={16}>
-                  <Col span={8}>
+                  <Col xs={24} lg={12}>
                     <Form.Item
                       name="modelAnthropic"
                       label="Modelo Anthropic Claude"
                     >
-                      <Select disabled={!aiConfig.enabled}>
-                        <Option value="claude-haiku-4-5">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>Claude Haiku 4.5</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Rápido y económico
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="claude-sonnet-4-6">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>Claude Sonnet 4.6</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Balance precio/rendimiento
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="claude-opus-4-7">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>Claude Opus 4.7</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Máximo rendimiento
-                            </Text>
-                          </Space>
-                        </Option>
-                      </Select>
+                      <Input disabled={!aiConfig.enabled} placeholder="Identificador exacto del modelo" />
                     </Form.Item>
                   </Col>
-                  <Col span={8}>
+                  <Col xs={24} lg={12}>
                     <Form.Item
                       name="modelOpenAI"
                       label="Modelo OpenAI GPT"
                     >
-                      <Select disabled={!aiConfig.enabled}>
-                        <Option value="gpt-3.5-turbo">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>GPT-3.5 Turbo</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Rápido y económico
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="gpt-4">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>GPT-4</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Mayor precisión
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="gpt-4-turbo-preview">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>GPT-4 Turbo</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Última versión
-                            </Text>
-                          </Space>
-                        </Option>
-                      </Select>
+                      <Input disabled={!aiConfig.enabled} placeholder="Identificador exacto del modelo" />
                     </Form.Item>
                   </Col>
-                  <Col span={8}>
+                  <Col xs={24} lg={12}>
                     <Form.Item
                       name="modelGemini"
                       label="Modelo Google Gemini"
                     >
-                      <Select disabled={!aiConfig.enabled}>
-                        <Option value="gemini-1.5-flash">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>Gemini 1.5 Flash</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Rápido y eficiente
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="gemini-1.5-pro">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>Gemini 1.5 Pro</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Máximo rendimiento
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="gemini-pro">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>Gemini Pro</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Versión estable
-                            </Text>
-                          </Space>
-                        </Option>
-                      </Select>
+                      <Input disabled={!aiConfig.enabled} placeholder="Identificador exacto del modelo" />
                     </Form.Item>
                   </Col>
                 </Row>
                 
                 <Row gutter={16}>
-                  <Col span={8}>
+                  <Col xs={24} lg={12}>
                     <Form.Item
                       name="modelOpenRouter"
                       label="Modelo OpenRouter"
                     >
-                      <Select disabled={!aiConfig.enabled}>
-                        <Option value="openai/gpt-3.5-turbo">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>OpenAI GPT-3.5 Turbo</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Rápido y económico
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="openai/gpt-4-turbo-preview">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>OpenAI GPT-4 Turbo</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Mayor precisión
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="anthropic/claude-3-haiku">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>Anthropic Claude 3 Haiku</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Rápido y eficiente
-                            </Text>
-                          </Space>
-                        </Option>
-                        <Option value="meta-llama/llama-2-70b-chat">
-                          <Space direction="vertical" size={0}>
-                            <Text strong>Meta Llama 2 70B</Text>
-                            <Text type="secondary" style={{ fontSize: '11px' }}>
-                              Modelo de código abierto
-                            </Text>
-                          </Space>
-                        </Option>
-                      </Select>
+                      <Input disabled={!aiConfig.enabled} placeholder="proveedor/modelo" />
                     </Form.Item>
                   </Col>
-                  <Col span={16}>
+                  <Col xs={24} lg={12}>
                     <Alert
                       message="OpenRouter ofrece acceso a múltiples modelos"
                       description="Puedes cambiar entre modelos de diferentes proveedores sin necesidad de configurar múltiples claves API."
@@ -2140,14 +1941,12 @@ const AdminSettingsPage: React.FC = () => {
 
   return (
     <div className="admin-settings-page">
-      <div style={{ maxWidth: 1000, margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <SettingOutlined style={{ fontSize: '48px', color: '#722ed1', marginBottom: 16 }} />
-          <Title level={2}>Configuración del Administrador</Title>
-          <Text type="secondary">
-            Gestiona la configuración global del sistema y la seguridad
-          </Text>
-        </div>
+      <Page maxWidth={1000}>
+        <PageHeader
+          title="Configuración del Administrador"
+          subtitle="Gestiona la configuración global del sistema y la seguridad"
+          icon={<SettingOutlined />}
+        />
 
         <Tabs defaultActiveKey="security" size="large" items={tabItems} />
 
@@ -2161,7 +1960,7 @@ const AdminSettingsPage: React.FC = () => {
         >
           <Space direction="vertical" style={{ width: '100%' }}>
             <Text>Creando backup del sistema...</Text>
-            <Progress percent={backupProgress} status={backupProgress === 100 ? 'success' : 'active'} />
+            {backupProgress === 100 ? <Progress percent={100} status="success" /> : <Spin />}
             {backupProgress === 100 && (
               <Alert message="Backup completado exitosamente" type="success" showIcon />
             )}
@@ -2177,12 +1976,7 @@ const AdminSettingsPage: React.FC = () => {
           onDeleteFile={handlePdfDelete}
         />
         
-        {/* Nightly Restart Modal */}
-        <NightlyRestartModal
-          visible={nightlyRestartModalVisible}
-          onCancel={() => setNightlyRestartModalVisible(false)}
-        />
-      </div>
+      </Page>
     </div>
   );
 };

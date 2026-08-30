@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Typography,
   Row,
   Col,
@@ -25,10 +24,11 @@ import apiClient from '@services/apiClient';
 import { academiaService, AcademiaSlot } from '@services/academiaService';
 import AcademiaScheduleCalendar from '../../components/teacher/academia/AcademiaScheduleCalendar';
 import { useResponsive } from '../../hooks/useResponsive';
+import { Page, PageHeader, DataTable, SectionCard } from '@/components/ui';
 
 dayjs.locale('es');
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 interface ScheduleSession {
   id: string;
@@ -292,21 +292,19 @@ const TeacherSchedulePage: React.FC = () => {
   }, 0).toFixed(1);
 
   return (
-    <div className={isMobile ? 'space-y-3 px-2 py-3' : 'space-y-6'}>
-      {/* Header */}
-      <div>
-        <Title level={isMobile ? 4 : 2} className="!mb-1">
-          <CalendarOutlined className="mr-2" />
-          {isMobile ? 'Mi Horario' : 'Mi Horario de Clases'}
-        </Title>
-        <Text type="secondary" style={{ fontSize: isMobile ? '12px' : '14px' }}>
-          {isMobile
-            ? schedule[0]?.academicYear?.name || '2024-2025'
-            : `Horario académico del curso ${schedule[0]?.academicYear?.name || '2024-2025'}`
-          }
-        </Text>
-      </div>
-
+    <Page>
+      <PageHeader
+        icon={<CalendarOutlined />}
+        title={isMobile ? 'Mi Horario' : 'Mi Horario de Clases'}
+        subtitle={
+          isMobile
+            ? schedule[0]?.academicYear?.name || 'Curso sin asignar'
+            : schedule[0]?.academicYear?.name
+              ? `Horario académico del curso ${schedule[0].academicYear.name}`
+              : 'Horario académico sin curso asignado'
+        }
+      />
+      <div className={isMobile ? 'space-y-3 px-2 py-3' : 'space-y-6'}>
       {/* Teacher Info */}
       <Card size={isMobile ? 'small' : 'default'} bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
         {isMobile ? (
@@ -319,8 +317,8 @@ const TeacherSchedulePage: React.FC = () => {
               <Tag color="blue" className="text-xs">{teacher.employeeNumber}</Tag>
             </div>
             <div className="flex flex-wrap gap-1 mb-2">
-              {teacher.specialties.map((specialty, index) => (
-                <Tag key={index} color="purple" className="text-xs">{specialty}</Tag>
+              {(teacher.specialties || []).map((specialty, index) => (
+                <Tag key={index} color="green" className="text-xs">{specialty}</Tag>
               ))}
             </div>
             <div className="flex justify-between text-xs text-gray-500">
@@ -339,8 +337,8 @@ const TeacherSchedulePage: React.FC = () => {
             </Descriptions.Item>
             <Descriptions.Item label="Especialidades" span={isTablet ? 1 : 2}>
               <div className="flex gap-1 flex-wrap">
-                {teacher.specialties.map((specialty, index) => (
-                  <Tag key={index} color="purple">{specialty}</Tag>
+                {(teacher.specialties || []).map((specialty, index) => (
+                  <Tag key={index} color="green">{specialty}</Tag>
                 ))}
               </div>
             </Descriptions.Item>
@@ -355,14 +353,12 @@ const TeacherSchedulePage: React.FC = () => {
       </Card>
 
       {/* Weekly Schedule Grid */}
-      <Card
+      <SectionCard
+        icon={<CalendarOutlined />}
         title={
-          <div className="flex items-center gap-2">
-            <CalendarOutlined />
-            <span style={{ fontSize: isMobile ? '14px' : '16px' }}>
-              {isMobile ? 'Semanal' : 'Horario Semanal'}
-            </span>
-          </div>
+          <span style={{ fontSize: isMobile ? '14px' : '16px' }}>
+            {isMobile ? 'Semanal' : 'Horario Semanal'}
+          </span>
         }
         size={isMobile ? 'small' : 'default'}
         bodyStyle={{ padding: isMobile ? '8px' : '24px' }}
@@ -461,40 +457,36 @@ const TeacherSchedulePage: React.FC = () => {
             ))}
           </Row>
         )}
-      </Card>
+      </SectionCard>
 
       {/* Horario de Tarde (Academia) — vista calendario (diseño de Secretaría). Solo si tiene franjas. */}
       {academiaSlots.length > 0 && (
-        <Card
+        <SectionCard
+          icon={<ClockCircleOutlined style={{ color: '#B45309' }} />}
           title={
-            <div className="flex items-center gap-2">
-              <ClockCircleOutlined style={{ color: '#B45309' }} />
-              <span style={{ fontSize: isMobile ? '14px' : '16px' }}>
-                {isMobile ? 'Tarde (Academia)' : 'Horario de Tarde (Academia)'}
-              </span>
-            </div>
+            <span style={{ fontSize: isMobile ? '14px' : '16px' }}>
+              {isMobile ? 'Tarde (Academia)' : 'Horario de Tarde (Academia)'}
+            </span>
           }
           size={isMobile ? 'small' : 'default'}
           bodyStyle={{ padding: isMobile ? '8px' : '16px' }}
         >
           <AcademiaScheduleCalendar slots={academiaSlots} />
-        </Card>
+        </SectionCard>
       )}
 
       {/* Detailed Schedule Table */}
-      <Card
+      <SectionCard
+        icon={<BookOutlined />}
         title={
-          <div className="flex items-center gap-2">
-            <BookOutlined />
-            <span style={{ fontSize: isMobile ? '14px' : '16px' }}>
-              {isMobile ? 'Detalle' : 'Horario Detallado'}
-            </span>
-          </div>
+          <span style={{ fontSize: isMobile ? '14px' : '16px' }}>
+            {isMobile ? 'Detalle' : 'Horario Detallado'}
+          </span>
         }
         size={isMobile ? 'small' : 'default'}
         bodyStyle={{ padding: isMobile ? '8px' : '24px' }}
       >
-        <Table
+        <DataTable
           columns={columns}
           dataSource={schedule}
           rowKey="id"
@@ -510,8 +502,9 @@ const TeacherSchedulePage: React.FC = () => {
           }}
           className="w-full"
         />
-      </Card>
-    </div>
+      </SectionCard>
+      </div>
+    </Page>
   );
 };
 

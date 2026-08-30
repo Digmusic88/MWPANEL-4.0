@@ -12,7 +12,7 @@ export class LoginDto {
 
   @ApiProperty({
     description: 'Contraseña del usuario',
-    example: 'Admin123!',
+    example: 'su-contraseña-segura',
     minLength: 6,
   })
   @IsString({ message: 'La contraseña debe ser una cadena de texto' })

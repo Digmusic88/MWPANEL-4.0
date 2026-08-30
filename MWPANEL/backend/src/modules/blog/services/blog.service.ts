@@ -251,6 +251,10 @@ export class BlogService {
       });
     }
 
+    if (!user) {
+      this.redactPublicAuthorEmails(data);
+    }
+
     return {
       data,
       total,
@@ -282,6 +286,10 @@ export class BlogService {
     // Manually attach media to post
     post.media = media;
 
+    if (!user) {
+      this.redactPublicAuthorEmails([post]);
+    }
+
     // Increment view count
     await this.blogPostRepository.increment({ id }, 'views', 1);
 
@@ -302,17 +310,18 @@ export class BlogService {
     }
 
     // Load media separately using direct repository query
-    console.log(`🔍 DEBUG: Loading media for post ${post.id}`);
     const media = await this.mediaRepository.find({
       where: { postId: post.id, isActive: true },
       relations: ['uploadedBy'],
       order: { sortOrder: 'ASC', createdAt: 'ASC' }
     });
-    console.log(`🔍 DEBUG: Found ${media.length} media items:`, media.map(m => ({ id: m.id, filename: m.filename, postId: m.postId, isActive: m.isActive })));
 
     // Manually attach media to post
     post.media = media;
-    console.log(`🔍 DEBUG: Post media after attach:`, post.media.length);
+
+    if (!user) {
+      this.redactPublicAuthorEmails([post]);
+    }
 
     // Increment view count
     await this.blogPostRepository.increment({ id: post.id }, 'views', 1);
@@ -569,7 +578,6 @@ export class BlogService {
           status: BlogPostStatus.PUBLISHED,
         });
         publishedPosts.push(post.title);
-        console.log(`📰 Published scheduled post: ${post.title}`);
 
         // Send notification
         try {
@@ -685,20 +693,32 @@ export class BlogService {
     return queryBuilder;
   }
 
+  private redactPublicAuthorEmails(posts: BlogPost[]): void {
+    for (const post of posts) {
+      if (post.author) {
+        post.author.email = undefined as unknown as string;
+      }
+      for (const comment of post.comments || []) {
+        if (comment.author) {
+          comment.author.email = undefined as unknown as string;
+        }
+      }
+    }
+  }
+
   private async applyVisibilityFilters(queryBuilder: SelectQueryBuilder<BlogPost>, user?: User): Promise<void> {
-    console.log(`🔍 DEBUG: applyVisibilityFilters called for user:`, user?.id, user?.role);
     
     if (!user) {
-      // Public users can only see public posts
-      console.log(`🔍 DEBUG: No user - applying public only filter`);
-      queryBuilder.andWhere('post.visibility = :visibility', { visibility: BlogPostVisibility.PUBLIC });
+      // Anonymous visitors only see content that is actually public and already published.
+      queryBuilder
+        .andWhere('post.visibility = :visibility', { visibility: BlogPostVisibility.PUBLIC })
+        .andWhere('post.status = :publicStatus', { publicStatus: BlogPostStatus.PUBLISHED })
+        .andWhere('(post.publishDate IS NULL OR post.publishDate <= :now)', { now: new Date() });
     } else if (user.role === UserRole.FAMILY) {
       // Families can see public, family-only, and class-specific posts for their children's classes
-      console.log(`🔍 DEBUG: Family user - getting class groups`);
       const userClassGroups = await this.getUserClassGroups(user.id, user.role);
       
       if (userClassGroups.length > 0) {
-        console.log(`🔍 DEBUG: Applying family visibility filter with classes:`, userClassGroups);
         queryBuilder.andWhere(
           `(
             post.visibility = :publicVisibility OR
@@ -727,7 +747,6 @@ export class BlogService {
       const userClassGroups = await this.getUserClassGroups(user.id, user.role);
       
       if (userClassGroups.length > 0) {
-        console.log(`🔍 DEBUG: Applying student visibility filter with classes:`, userClassGroups);
         queryBuilder.andWhere(
           `(
             post.visibility = :publicVisibility OR
@@ -786,7 +805,6 @@ export class BlogService {
   private async getUserClassGroups(userId: string, role: UserRole): Promise<string[]> {
     const queryRunner = this.blogPostRepository.manager.connection.createQueryRunner();
     
-    console.log(`🔍 DEBUG: Getting class groups for user ${userId} with role ${role}`);
     
     try {
       if (role === UserRole.STUDENT) {
@@ -799,7 +817,6 @@ export class BlogService {
           WHERE s."userId" = $1
         `, [userId]);
         
-        console.log(`🔍 DEBUG: Student class groups result:`, result);
         return result.map((row: any) => row.id);
       } else if (role === UserRole.FAMILY) {
         // Get class groups from all children of this family user
@@ -813,16 +830,13 @@ export class BlogService {
           WHERE f."primaryContactId" = $1 OR f."secondaryContactId" = $1
         `, [userId]);
         
-        console.log(`🔍 DEBUG: Family class groups result:`, result);
         const classGroups = result.map((row: any) => row.id);
-        console.log(`🔍 DEBUG: Family class groups mapped:`, classGroups);
         return classGroups;
       }
       
       return [];
     } catch (error) {
-      console.error('Error getting user class groups:', error);
-      return [];
+      throw error;
     } finally {
       await queryRunner.release();
     }
@@ -873,11 +887,12 @@ export class BlogService {
     monthlyViews: number;
     postsThisMonth: number;
     engagementRate: number;
+    topCategories: Array<{ name: string; count: number; color: string }>;
   }> {
     // Get current month start and end dates
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
 
     // Parallel queries for better performance
     const [
@@ -887,7 +902,8 @@ export class BlogService {
       totalComments,
       pendingComments,
       postsThisMonth,
-      monthlyViewsResult
+      monthlyViewsResult,
+      topCategoriesResult,
     ] = await Promise.all([
       this.blogPostRepository.count(),
       this.blogPostRepository.count({ where: { status: BlogPostStatus.PUBLISHED } }),
@@ -897,14 +913,28 @@ export class BlogService {
       this.blogPostRepository
         .createQueryBuilder('post')
         .where('post.createdAt >= :monthStart', { monthStart })
-        .andWhere('post.createdAt <= :monthEnd', { monthEnd })
+        .andWhere('post.createdAt < :nextMonthStart', { nextMonthStart })
         .getCount(),
       this.blogPostRepository
         .createQueryBuilder('post')
         .select('SUM(post.views)', 'totalViews')
         .where('post.createdAt >= :monthStart', { monthStart })
-        .andWhere('post.createdAt <= :monthEnd', { monthEnd })
-        .getRawOne()
+        .andWhere('post.createdAt < :nextMonthStart', { nextMonthStart })
+        .getRawOne(),
+      this.categoryRepository
+        .createQueryBuilder('category')
+        .leftJoin(BlogPost, 'post', 'post.category_id = category.id')
+        .select('category.name', 'name')
+        .addSelect('category.color', 'color')
+        .addSelect('COUNT(post.id)', 'count')
+        .where('category.isActive = :isActive', { isActive: true })
+        .groupBy('category.id')
+        .addGroupBy('category.name')
+        .addGroupBy('category.color')
+        .orderBy('COUNT(post.id)', 'DESC')
+        .addOrderBy('category.name', 'ASC')
+        .limit(5)
+        .getRawMany(),
     ]);
 
     const monthlyViews = parseInt(monthlyViewsResult?.totalViews) || 0;
@@ -923,6 +953,11 @@ export class BlogService {
       monthlyViews,
       postsThisMonth,
       engagementRate: Math.round(engagementRate * 100) / 100, // Round to 2 decimals
+      topCategories: topCategoriesResult.map((category) => ({
+        name: category.name,
+        color: category.color,
+        count: Number(category.count),
+      })),
     };
   }
 
@@ -945,114 +980,6 @@ export class BlogService {
     });
 
     return { views: newViewCount };
-  }
-
-  async debugMediaDirectly(): Promise<any> {
-    const postId = 'adbdafe6-85a2-4fb4-bfaa-724cb9a27fbe';
-    
-    try {
-      // Direct raw query to see what's in the database
-      const rawMedia = await this.mediaRepository.query(
-        'SELECT id, filename, "postId", "isActive" FROM blog_media WHERE post_id = $1',
-        [postId]
-      );
-
-      // Try repository find
-      const repoMedia = await this.mediaRepository.find({
-        where: { postId, isActive: true }
-      });
-
-      // Try repository find without isActive filter
-      const allPostMedia = await this.mediaRepository.find({
-        where: { postId }
-      });
-
-      return {
-        postId,
-        rawQueryResult: rawMedia,
-        repositoryWithActive: repoMedia,
-        allPostMedia: allPostMedia,
-        debug: {
-          rawCount: rawMedia.length,
-          repoActiveCount: repoMedia.length, 
-          allCount: allPostMedia.length
-        }
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message
-      };
-    }
-  }
-
-  async testMediaLoading(): Promise<any> {
-    try {
-      // Test 1: Count all media
-      const allMediaCount = await this.mediaRepository.count();
-      
-      // Test 2: Get all media with basic info
-      const allMedia = await this.mediaRepository.find();
-
-      return {
-        success: true,
-        allMediaCount,
-        totalMedia: allMedia.length,
-        mediaSample: allMedia.slice(0, 2).map(m => ({
-          id: m.id,
-          filename: m.filename,
-          postId: m.postId,
-          isActive: m.isActive
-        }))
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message
-      };
-    }
-  }
-
-  async debugMediaLoading(postId: string): Promise<any> {
-    // Method 1: Direct repository query
-    const postDirect = await this.blogPostRepository.findOne({
-      where: { id: postId },
-      relations: ['media']
-    });
-
-    // Method 2: Query builder approach
-    const postQueryBuilder = await this.blogPostRepository
-      .createQueryBuilder('post')
-      .leftJoinAndSelect('post.media', 'media')
-      .where('post.id = :postId', { postId })
-      .getOne();
-
-    // Method 3: Using media repository directly
-    const mediaFromRepository = await this.mediaRepository.find({
-      where: { postId, isActive: true },
-      relations: ['uploadedBy'],
-      order: { sortOrder: 'ASC', createdAt: 'ASC' }
-    });
-
-    return {
-      postId,
-      methods: {
-        directRepository: {
-          found: !!postDirect,
-          mediaCount: postDirect?.media?.length || 0,
-          media: postDirect?.media || null
-        },
-        queryBuilder: {
-          found: !!postQueryBuilder,
-          mediaCount: postQueryBuilder?.media?.length || 0,
-          media: postQueryBuilder?.media || null
-        },
-        mediaRepository: {
-          mediaCount: mediaFromRepository?.length || 0,
-          media: mediaFromRepository || null
-        }
-      }
-    };
   }
 
   /**

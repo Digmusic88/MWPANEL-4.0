@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
+import { apiUrl } from '../../config/api';
 import {
   Card,
   Row,
   Col,
   Typography,
   Select,
-  Table,
   Tag,
   Button,
   Space,
@@ -49,6 +50,7 @@ import {
 import { useAuth } from '../../hooks/useAuth';
 import type { TableColumnsType } from 'antd';
 import dayjs from 'dayjs';
+import { Page, PageHeader, StatCard, DataTable, FilterBar, SectionCard } from '@/components/ui';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -239,7 +241,6 @@ const StudentNotesPage: React.FC = () => {
 
   // Cargar apuntes cuando cambian los filtros
   useEffect(() => {
-    console.log('🔄 useEffect triggered - currentPage:', currentPage, 'selectedChild:', selectedChild, 'selectedType:', selectedType, 'searchTerm:', searchTerm);
     fetchNotes();
   }, [selectedChild, selectedType, searchTerm, currentPage]);
 
@@ -270,7 +271,6 @@ const StudentNotesPage: React.FC = () => {
   };
 
   const fetchNotes = async () => {
-    console.log('📋 fetchNotes called - currentPage:', currentPage, 'pageSize:', pageSize);
     setLoading(true);
     try {
       const params = new URLSearchParams({
@@ -278,7 +278,6 @@ const StudentNotesPage: React.FC = () => {
         limit: pageSize.toString(),
       });
       
-      console.log('📋 Request params:', Object.fromEntries(params));
 
       if (selectedChild !== 'all') {
         params.append('childId', selectedChild);
@@ -299,21 +298,6 @@ const StudentNotesPage: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
-        console.log('📋 Response data:', {
-          notesCount: data.data.data?.length || 0,
-          total: data.data.total || 0,
-          currentPage: data.data.currentPage,
-          totalPages: data.data.totalPages,
-          sampleNote: data.data.data?.[0] // Para debugging de estructura
-        });
-        // Log specific subject data
-        if (data.data.data?.length > 0) {
-          console.log('🎯 Sample subjects from notes:', data.data.data.slice(0, 3).map(note => ({
-            id: note.id,
-            subject: note.subject,
-            subjectType: typeof note.subject
-          })));
-        }
         setNotes(data.data.data || []);
         setTotal(data.data.total || 0);
       } else {
@@ -458,16 +442,13 @@ const StudentNotesPage: React.FC = () => {
             noteWithDetails.comments = commentsData.data || [];
           } else if (commentsResponse.status === 404) {
             // Endpoint no existe o nota no encontrada - usar comentarios vacíos
-            console.log('Comments endpoint not found, using empty comments');
             noteWithDetails.comments = [];
           } else {
             // Otro error - usar comentarios vacíos
-            console.log('Comments request failed:', commentsResponse.status);
             noteWithDetails.comments = [];
           }
         } catch (commentError) {
           // Error de red u otro - usar comentarios vacíos sin mostrar error
-          console.log('Comments request error (using empty comments):', commentError.message);
           noteWithDetails.comments = [];
         }
         
@@ -605,7 +586,6 @@ const StudentNotesPage: React.FC = () => {
               }
             } catch (error) {
               // Si no es JSON válido, mostrar como texto descriptivo
-              console.log('Drawing content is not JSON, showing as text:', content);
               return (
                 <div style={{ textAlign: 'center', padding: '20px 0' }}>
                   <PictureOutlined style={{ fontSize: '48px', color: '#52c41a', marginBottom: '16px' }} />
@@ -631,7 +611,7 @@ const StudentNotesPage: React.FC = () => {
                 return (
                   <div style={{ padding: '20px 0' }}>
                     <div style={{ textAlign: 'center', marginBottom: '20px' }}>
-                      <FileMarkdownOutlined style={{ fontSize: '48px', color: '#722ed1', marginBottom: '16px' }} />
+                      <FileMarkdownOutlined style={{ fontSize: '48px', color: '#6D9F83', marginBottom: '16px' }} />
                       <Text strong>Presentación ({presentationData.slides.length} diapositivas):</Text>
                     </div>
                     
@@ -679,7 +659,7 @@ const StudentNotesPage: React.FC = () => {
               // Mostrar como texto si no es JSON válido
               return (
                 <div style={{ textAlign: 'center', padding: '20px 0' }}>
-                  <FileMarkdownOutlined style={{ fontSize: '48px', color: '#722ed1', marginBottom: '16px' }} />
+                  <FileMarkdownOutlined style={{ fontSize: '48px', color: '#6D9F83', marginBottom: '16px' }} />
                   <div>
                     <Text strong>Contenido de presentación:</Text>
                     <br />
@@ -793,119 +773,93 @@ const StudentNotesPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
-      <Title level={2}>
-        <FileTextOutlined /> Apuntes de mis Hijos
-      </Title>
-      <Paragraph type="secondary">
-        Visualiza y gestiona los apuntes de estudio de tus hijos
-      </Paragraph>
+    <Page>
+      <PageHeader
+        title="Apuntes de mis Hijos"
+        subtitle="Visualiza y gestiona los apuntes de estudio de tus hijos"
+        icon={<FileTextOutlined />}
+      />
 
       {/* Analytics Cards */}
       {analytics && (
-        <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
+        <Row gutter={[16, 16]}>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Text type="secondary">Total de Apuntes</Text>
-              <Title level={3} style={{ margin: 0 }}>
-                {analytics.totalNotes}
-              </Title>
-            </Card>
+            <StatCard title="Total de Apuntes" value={analytics.totalNotes} />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Text type="secondary">Esta Semana</Text>
-              <Title level={3} style={{ margin: 0 }}>
-                {analytics.notesThisWeek}
-              </Title>
-            </Card>
+            <StatCard title="Esta Semana" value={analytics.notesThisWeek} />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Text type="secondary">Este Mes</Text>
-              <Title level={3} style={{ margin: 0 }}>
-                {analytics.notesThisMonth}
-              </Title>
-            </Card>
+            <StatCard title="Este Mes" value={analytics.notesThisMonth} />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Text type="secondary">Tipo Más Usado</Text>
-              <Title level={4} style={{ margin: 0 }}>
-                {analytics.mostActiveSubject || 'N/A'}
-              </Title>
-            </Card>
+            <StatCard title="Tipo Más Usado" value={analytics.mostActiveSubject || 'N/A'} />
           </Col>
         </Row>
       )}
 
       {/* Filtros */}
-      <Card style={{ marginBottom: 16 }}>
-        <Row gutter={[16, 16]} align="middle">
-          <Col xs={24} sm={12} md={6}>
-            <Space direction="vertical" size="small" style={{ width: '100%' }}>
-              <Text strong>Hijo:</Text>
-              <Select
-                value={selectedChild}
-                onChange={setSelectedChild}
-                style={{ width: '100%' }}
-                placeholder="Seleccionar hijo"
-              >
-                <Option value="all">Todos los hijos</Option>
-                {children.map((child) => (
-                  <Option key={child.id} value={child.id}>
-                    {child.user.profile.firstName} {child.user.profile.lastName}
-                  </Option>
-                ))}
-              </Select>
-            </Space>
-          </Col>
-          <Col xs={24} sm={12} md={6}>
-            <Space direction="vertical" size="small" style={{ width: '100%' }}>
-              <Text strong>Tipo:</Text>
-              <Select
-                value={selectedType}
-                onChange={setSelectedType}
-                style={{ width: '100%' }}
-                placeholder="Tipo de apunte"
-              >
-                <Option value="all">Todos los tipos</Option>
-                <Option value="text">Texto</Option>
-                <Option value="image">Imagen</Option>
-                <Option value="audio">Audio</Option>
-                <Option value="video">Video</Option>
-                <Option value="document">Documento</Option>
-              </Select>
-            </Space>
-          </Col>
-          <Col xs={24} sm={12} md={8}>
-            <Space direction="vertical" size="small" style={{ width: '100%' }}>
-              <Text strong>Buscar:</Text>
-              <Search
-                placeholder="Buscar en título o descripción"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                onSearch={fetchNotes}
-                allowClear
-              />
-            </Space>
-          </Col>
-          <Col xs={24} sm={12} md={4}>
-            <Button
-              type="primary"
-              icon={<SearchOutlined />}
-              onClick={fetchNotes}
-              style={{ marginTop: 22 }}
+      <SectionCard>
+        <FilterBar>
+          <Space direction="vertical" size="small">
+            <Text strong>Hijo:</Text>
+            <Select
+              value={selectedChild}
+              onChange={setSelectedChild}
+              style={{ width: 220 }}
+              placeholder="Seleccionar hijo"
             >
-              Buscar
-            </Button>
-          </Col>
-        </Row>
-      </Card>
+              <Option value="all">Todos los hijos</Option>
+              {children.map((child) => (
+                <Option key={child.id} value={child.id}>
+                  {child.user.profile.firstName} {child.user.profile.lastName}
+                </Option>
+              ))}
+            </Select>
+          </Space>
+          <Space direction="vertical" size="small">
+            <Text strong>Tipo:</Text>
+            <Select
+              value={selectedType}
+              onChange={setSelectedType}
+              style={{ width: 200 }}
+              placeholder="Tipo de apunte"
+            >
+              <Option value="all">Todos los tipos</Option>
+              <Option value="text">Texto</Option>
+              <Option value="image">Imagen</Option>
+              <Option value="audio">Audio</Option>
+              <Option value="video">Video</Option>
+              <Option value="document">Documento</Option>
+            </Select>
+          </Space>
+          <Space direction="vertical" size="small">
+            <Text strong>Buscar:</Text>
+            {/* onSearch-only trigger (Enter/icon), NOT per-keystroke: kept as Input.Search child
+                instead of FilterBar's `search` prop, which fires onChange per keystroke. */}
+            <Search
+              placeholder="Buscar en título o descripción"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              onSearch={fetchNotes}
+              allowClear
+              style={{ width: 280 }}
+            />
+          </Space>
+          <Button
+            type="primary"
+            icon={<SearchOutlined />}
+            onClick={fetchNotes}
+            style={{ marginTop: 22 }}
+          >
+            Buscar
+          </Button>
+        </FilterBar>
+      </SectionCard>
 
       {/* Tabla de Apuntes */}
-      <Card>
-        <Table
+      <SectionCard>
+        <DataTable
           columns={columns}
           dataSource={notes}
           rowKey="id"
@@ -920,7 +874,7 @@ const StudentNotesPage: React.FC = () => {
             ),
           }}
         />
-        
+
         {total > 0 && (
           <div style={{ marginTop: 16, textAlign: 'right' }}>
             <Pagination
@@ -928,7 +882,6 @@ const StudentNotesPage: React.FC = () => {
               pageSize={pageSize}
               total={total}
               onChange={(page) => {
-                console.log('📄 Page change requested:', { from: currentPage, to: page });
                 setCurrentPage(page);
               }}
               showSizeChanger={false}
@@ -939,7 +892,7 @@ const StudentNotesPage: React.FC = () => {
             />
           </div>
         )}
-      </Card>
+      </SectionCard>
 
       {/* Modal de Vista Previa */}
       <Modal
@@ -1083,7 +1036,7 @@ const StudentNotesPage: React.FC = () => {
                             maxHeight: '400px',
                             overflowY: 'auto'
                           }}
-                          dangerouslySetInnerHTML={{ __html: contentToRender }}
+                          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(contentToRender) }}
                         />
                       ) : (
                         <Paragraph 
@@ -1218,7 +1171,7 @@ const StudentNotesPage: React.FC = () => {
           </div>
         )}
       </Modal>
-    </div>
+    </Page>
   );
 };
 
@@ -1262,11 +1215,10 @@ const GoogleDriveFileViewer: React.FC<GoogleDriveFileViewerProps> = ({ note }) =
         }
 
         // Hacer fetch autenticado y crear blob URL (endpoint específico para familias)
-        const apiUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/family/note/${note.id}/stream`;
+        const streamUrl = apiUrl(`/student-notes/family/note/${note.id}/stream`);
         
-        console.log('🎨 GoogleDriveFileViewer: Realizando fetch autenticado a:', apiUrl);
 
-        const response = await fetch(apiUrl, {
+        const response = await fetch(streamUrl, {
           headers: {
             'Authorization': `Bearer ${token}`,
           },
@@ -1280,7 +1232,6 @@ const GoogleDriveFileViewer: React.FC<GoogleDriveFileViewerProps> = ({ note }) =
         const blobUrl = URL.createObjectURL(blob);
         setFileUrl(blobUrl);
         
-        console.log('🎨 GoogleDriveFileViewer: Archivo cargado exitosamente');
       } catch (error) {
         console.error('🎨 GoogleDriveFileViewer: Error loading file:', error);
         setError('Error al cargar el archivo');

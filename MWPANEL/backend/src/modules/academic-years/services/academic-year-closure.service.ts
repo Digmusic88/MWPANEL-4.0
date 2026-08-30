@@ -1,7 +1,6 @@
 import {
   ConflictException,
   Injectable,
-  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -12,8 +11,6 @@ import { CurrentAcademicYearService } from '../current-academic-year.service';
 
 @Injectable()
 export class AcademicYearClosureService {
-  private readonly logger = new Logger(AcademicYearClosureService.name);
-
   constructor(
     @InjectRepository(AcademicYear)
     private readonly yearRepo: Repository<AcademicYear>,
@@ -34,17 +31,9 @@ export class AcademicYearClosureService {
       return { archived: true, expediente: { students: 0, records: 0 } };
     }
 
-    // Reconstruir el expediente ANTES de congelar (fail-soft: no bloquear el cierre)
-    let expediente = { students: 0, records: 0 };
-    try {
-      expediente = await this.academicRecordsService.buildYear(id);
-    } catch (e) {
-      this.logger.error(
-        `Fallo al reconstruir expediente del año ${id} durante el cierre: ${
-          (e as Error).message
-        }`,
-      );
-    }
+    // El expediente es condición de cierre: nunca archivar un curso si su
+    // reconstrucción ha fallado o ha quedado incompleta por una excepción.
+    const expediente = await this.academicRecordsService.buildYear(id);
 
     // Marcar archivado (idempotente)
     year.isArchived = true;

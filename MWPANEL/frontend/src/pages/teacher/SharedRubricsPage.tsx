@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   Card,
   Button,
-  Table,
   Space,
   Typography,
   Tag,
@@ -12,7 +11,6 @@ import {
   Select,
   Row,
   Col,
-  Statistic,
   Empty,
   Tooltip,
   Alert,
@@ -42,6 +40,7 @@ import RubricGrid from '../../components/rubrics/RubricGrid';
 import RubricEditor from '../../components/rubrics/RubricEditor';
 import { useResponsive } from '../../hooks/useResponsive';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, StatCard, DataTable, FilterBar, SectionCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { Search } = Input;
@@ -77,7 +76,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
-  const [subjectAssignments, setSubjectAssignments] = useState<Array<{ id: string; subject: { name: string; code: string } }>>([]);
+  const [subjectAssignments, setSubjectAssignments] = useState<Array<{ id: string; subject: { id: string; name: string; code: string } }>>([]);
   const [showFilters, setShowFilters] = useState(false);
   
   // Modals
@@ -140,7 +139,6 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
   const loadSharedRubrics = async () => {
     try {
       const rubrics = await fetchSharedWithMe();
-      console.log('SharedRubricsPage - Received rubrics:', rubrics);
       setSharedRubrics(rubrics);
     } catch (err: any) {
       console.error('Error loading shared rubrics:', err);
@@ -208,7 +206,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
     try {
       const copyData = {
         name: `${copyingRubric.name} (Mi Copia)`,
-        description: copyingRubric.description ? `${copyingRubric.description}\n\n[Copiado de: ${copyingRubric.sharedByTeacher?.user.profile.firstName} ${copyingRubric.sharedByTeacher?.user.profile.lastName}]` : `Copiado de: ${copyingRubric.sharedByTeacher?.user.profile.firstName} ${copyingRubric.sharedByTeacher?.user.profile.lastName}`,
+        description: copyingRubric.description ? `${copyingRubric.description}\n\n[Copiado de: ${copyingRubric.sharedByTeacher?.user?.profile?.firstName} ${copyingRubric.sharedByTeacher?.user?.profile?.lastName}]` : `Copiado de: ${copyingRubric.sharedByTeacher?.user?.profile?.firstName} ${copyingRubric.sharedByTeacher?.user?.profile?.lastName}`,
         isTemplate: false,
         isVisibleToFamilies: copyingRubric.isVisibleToFamilies,
         maxScore: copyingRubric.maxScore,
@@ -254,7 +252,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
     const customizedRubric = {
       ...copyingRubric,
       name: `${copyingRubric.name} (Mi Versión)`,
-      description: copyingRubric.description ? `${copyingRubric.description}\n\n[Basado en rúbrica de: ${copyingRubric.sharedByTeacher?.user.profile.firstName} ${copyingRubric.sharedByTeacher?.user.profile.lastName}]` : `Basado en rúbrica de: ${copyingRubric.sharedByTeacher?.user.profile.firstName} ${copyingRubric.sharedByTeacher?.user.profile.lastName}`,
+      description: copyingRubric.description ? `${copyingRubric.description}\n\n[Basado en rúbrica de: ${copyingRubric.sharedByTeacher?.user?.profile?.firstName} ${copyingRubric.sharedByTeacher?.user?.profile?.lastName}]` : `Basado en rúbrica de: ${copyingRubric.sharedByTeacher?.user?.profile?.firstName} ${copyingRubric.sharedByTeacher?.user?.profile?.lastName}`,
       status: 'draft' as const,
       isTemplate: false
     };
@@ -333,7 +331,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
             <div className="flex items-center gap-2 mb-2 text-xs text-gray-500">
               <Avatar size="small" icon={<UserOutlined />} className="bg-cyan-100 text-cyan-600" />
               <span>
-                {rubric.sharedByTeacher?.user.profile.firstName} {rubric.sharedByTeacher?.user.profile.lastName}
+                {rubric.sharedByTeacher?.user?.profile?.firstName} {rubric.sharedByTeacher?.user?.profile?.lastName}
               </span>
             </div>
 
@@ -342,7 +340,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
               <Tag color="blue" style={{ fontSize: '10px', margin: 0, padding: '0 4px' }}>
                 {rubric.criteriaCount}C
               </Tag>
-              <Tag color="purple" style={{ fontSize: '10px', margin: 0, padding: '0 4px' }}>
+              <Tag color="green" style={{ fontSize: '10px', margin: 0, padding: '0 4px' }}>
                 {rubric.levelsCount}N
               </Tag>
               <Tag color="orange" style={{ fontSize: '10px', margin: 0, padding: '0 4px' }}>
@@ -413,7 +411,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
           <Avatar size="small" icon={<UserOutlined />} className="bg-cyan-100 text-cyan-600 flex-shrink-0" />
           <div className="min-w-0">
             <Text className="block truncate text-sm">
-              {rubric.sharedByTeacher?.user.profile.firstName} {rubric.sharedByTeacher?.user.profile.lastName}
+              {rubric.sharedByTeacher?.user?.profile?.firstName} {rubric.sharedByTeacher?.user?.profile?.lastName}
             </Text>
             {rubric.sharedAt && (
               <Text type="secondary" style={{ fontSize: '11px' }}>
@@ -452,7 +450,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
       render: (_, rubric: SharedRubric) => (
         <Space>
           <Tag color="blue">{rubric.criteriaCount}C</Tag>
-          <Tag color="purple">{rubric.levelsCount}N</Tag>
+          <Tag color="green">{rubric.levelsCount}N</Tag>
           <Tag color="orange">{rubric.maxScore}pts</Tag>
         </Space>
       )
@@ -499,37 +497,22 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
   const columns = isMobile ? mobileColumns : desktopColumns;
 
   return (
-    <div className={isMobile ? 'p-3' : 'p-6'} style={{ maxWidth: '100%', overflow: 'hidden' }}>
-      <div className="mb-4">
-        {/* Header */}
-        <div className={`flex ${isMobile ? 'flex-col gap-3' : 'justify-between items-center'} mb-4`}>
-          <div className="flex items-center gap-3">
-            <div
-              className={`${isMobile ? 'w-9 h-9' : 'w-10 h-10'} rounded-xl flex items-center justify-center shadow-md`}
-              style={{ background: 'linear-gradient(135deg, #13c2c2 0%, #1890ff 100%)' }}
-            >
-              <ShareAltOutlined className="text-white text-lg" />
-            </div>
-            <div>
-              <Title level={isMobile ? 5 : 3} style={{ margin: 0 }}>
-                Rúbricas Compartidas
-              </Title>
-              {!isMobile && (
-                <Text type="secondary" className="text-sm">
-                  Rúbricas que otros profesores han compartido contigo
-                </Text>
-              )}
-            </div>
-          </div>
+    <Page>
+      <PageHeader
+        icon={<ShareAltOutlined />}
+        title="Rúbricas Compartidas"
+        subtitle="Rúbricas que otros profesores han compartido contigo"
+        actions={
           <Button
             icon={<ArrowLeftOutlined />}
             onClick={() => window.location.href = '/teacher/rubrics'}
-            className={isMobile ? 'w-full' : ''}
           >
-            {isMobile ? 'Mis Rúbricas' : 'Ir a Mis Rúbricas'}
+            Ir a Mis Rúbricas
           </Button>
-        </div>
+        }
+      />
 
+      <div className="mb-4">
         {/* Alert informativo - más compacto en móvil */}
         <Alert
           message={isMobile ? "Rúbricas de colegas" : "Rúbricas compartidas por colegas"}
@@ -542,60 +525,16 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
           className="mb-4"
         />
 
-        {/* Estadísticas - Grid responsivo con colores mejorados */}
+        {/* Estadísticas - Grid responsivo */}
         <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-4'} gap-3 mb-4`}>
-          <Card
-            size="small"
-            className="border-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%)' }}
-          >
-            <Statistic
-              title={<span className="text-gray-600 text-xs">Total</span>}
-              value={stats.total}
-              prefix={<ShareAltOutlined className="text-gray-500" />}
-              valueStyle={{ fontSize: isMobile ? '20px' : '24px' }}
-            />
-          </Card>
-          <Card
-            size="small"
-            className="border-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #d4fc79 0%, #96e6a1 100%)' }}
-          >
-            <Statistic
-              title={<span className="text-green-700 text-xs">Activas</span>}
-              value={stats.active}
-              prefix={<CheckCircleOutlined className="text-green-600" />}
-              valueStyle={{ color: '#389e0d', fontSize: isMobile ? '20px' : '24px' }}
-            />
-          </Card>
-          <Card
-            size="small"
-            className="border-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #a1c4fd 0%, #c2e9fb 100%)' }}
-          >
-            <Statistic
-              title={<span className="text-blue-700 text-xs">Profesores</span>}
-              value={stats.uniqueTeachers}
-              prefix={<TeamOutlined className="text-blue-500" />}
-              valueStyle={{ color: '#1890ff', fontSize: isMobile ? '20px' : '24px' }}
-            />
-          </Card>
-          <Card
-            size="small"
-            className="border-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #e0c3fc 0%, #8ec5fc 100%)' }}
-          >
-            <Statistic
-              title={<span className="text-purple-700 text-xs">Asignaturas</span>}
-              value={Object.keys(stats.bySubjects).length}
-              prefix={<BookOutlined className="text-purple-500" />}
-              valueStyle={{ color: '#722ed1', fontSize: isMobile ? '20px' : '24px' }}
-            />
-          </Card>
+          <StatCard title="Total" value={stats.total} icon={<ShareAltOutlined />} tone="blue" />
+          <StatCard title="Activas" value={stats.active} icon={<CheckCircleOutlined />} tone="green" />
+          <StatCard title="Profesores" value={stats.uniqueTeachers} icon={<TeamOutlined />} tone="blue" />
+          <StatCard title="Asignaturas" value={Object.keys(stats.bySubjects).length} icon={<BookOutlined />} tone="green" />
         </div>
 
         {/* Filtros - Responsivos */}
-        <Card size="small" className="mb-4 shadow-sm">
+        <SectionCard size="small" className="mb-4 shadow-sm">
           {isMobile ? (
             <div className="flex flex-col gap-3">
               <div className="flex gap-2">
@@ -656,14 +595,14 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-4">
-              <Search
-                placeholder="Buscar rúbricas o profesores..."
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                allowClear
-                style={{ width: 280 }}
-              />
+            <FilterBar
+              search={{
+                value: searchText,
+                onChange: setSearchText,
+                placeholder: 'Buscar rúbricas o profesores...',
+              }}
+              onClear={activeFiltersCount > 0 ? clearFilters : undefined}
+            >
               <Select
                 placeholder="Estado"
                 value={statusFilter}
@@ -690,22 +629,13 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
                   </Option>
                 ))}
               </Select>
-              {activeFiltersCount > 0 && (
-                <Button
-                  size="small"
-                  onClick={clearFilters}
-                  icon={<ReloadOutlined />}
-                >
-                  Limpiar
-                </Button>
-              )}
-            </div>
+            </FilterBar>
           )}
-        </Card>
+        </SectionCard>
       </div>
 
       {/* Tabla de rúbricas compartidas */}
-      <Card className="shadow-sm">
+      <SectionCard className="shadow-sm">
         {error ? (
           <div className="text-center py-10">
             <Text type="danger" className="block mb-4">Error al cargar las rúbricas compartidas: {error}</Text>
@@ -735,7 +665,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
             )}
           </Empty>
         ) : (
-          <Table
+          <DataTable
             columns={columns}
             dataSource={filteredRubrics}
             rowKey="id"
@@ -753,7 +683,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
             scroll={isMobile ? { x: true } : undefined}
           />
         )}
-      </Card>
+      </SectionCard>
 
       {/* Modal/Drawer para ver rúbrica */}
       {isMobile ? (
@@ -793,7 +723,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
           {viewingRubric && (
             <div>
               <Tag color="cyan" className="mb-3">
-                Compartida por {viewingRubric?.sharedByTeacher?.user.profile.firstName} {viewingRubric?.sharedByTeacher?.user.profile.lastName}
+                Compartida por {viewingRubric?.sharedByTeacher?.user?.profile?.firstName} {viewingRubric?.sharedByTeacher?.user?.profile?.lastName}
               </Tag>
               <div className="overflow-auto">
                 <RubricGrid
@@ -811,7 +741,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
             <Space>
               <EyeOutlined />
               <span>{viewingRubric?.name}</span>
-              <Tag color="cyan">Compartida por {viewingRubric?.sharedByTeacher?.user.profile.firstName} {viewingRubric?.sharedByTeacher?.user.profile.lastName}</Tag>
+              <Tag color="cyan">Compartida por {viewingRubric?.sharedByTeacher?.user?.profile?.firstName} {viewingRubric?.sharedByTeacher?.user?.profile?.lastName}</Tag>
             </Space>
           }
           open={viewerVisible}
@@ -877,11 +807,11 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
               <Space direction="vertical" size="small">
                 <Text strong>{copyingRubric.name}</Text>
                 <Text type="secondary">
-                  Compartida por: {copyingRubric.sharedByTeacher?.user.profile.firstName} {copyingRubric.sharedByTeacher?.user.profile.lastName}
+                  Compartida por: {copyingRubric.sharedByTeacher?.user?.profile?.firstName} {copyingRubric.sharedByTeacher?.user?.profile?.lastName}
                 </Text>
                 <Space>
                   <Tag color="blue">{copyingRubric.criteriaCount} criterios</Tag>
-                  <Tag color="purple">{copyingRubric.levelsCount} niveles</Tag>
+                  <Tag color="green">{copyingRubric.levelsCount} niveles</Tag>
                   <Tag color="orange">Máx: {copyingRubric.maxScore} pts</Tag>
                 </Space>
               </Space>
@@ -909,7 +839,7 @@ const SharedRubricsPage: React.FC<SharedRubricsPageProps> = () => {
         editingRubric={copyingRubric}
         subjectAssignments={subjectAssignments}
       />
-    </div>
+    </Page>
   );
 };
 

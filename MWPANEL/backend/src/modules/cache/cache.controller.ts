@@ -56,8 +56,6 @@ export class CacheController {
   @ApiOperation({ summary: 'Check cache health and connectivity' })
   @ApiResponse({ status: 200, description: 'Cache health status' })
   async healthCheck(): Promise<{ status: 'healthy' | 'unhealthy'; latency?: number; error?: string }> {
-    console.log('🔍 CACHE CONTROLLER: Cache health check called - using native socket implementation');
-    console.log('🎯 CACHE CONTROLLER: Method executed at', new Date().toISOString());
     
     try {
       // Use native Node.js socket for simplicity
@@ -65,38 +63,31 @@ export class CacheController {
       const start = Date.now();
 
       return new Promise((resolve) => {
-        console.log('🔌 Creating socket connection to redis:6379');
         const socket = new net.Socket();
         
         socket.setTimeout(5000);
 
         socket.on('connect', () => {
-          console.log('✅ Connected to Redis, sending PING');
           socket.write('PING\r\n');
         });
 
         socket.on('data', (data) => {
           const response = data.toString();
-          console.log('📦 Received response from Redis:', response);
           if (response.includes('PONG')) {
             const latency = Date.now() - start;
-            console.log(`✅ Redis health check successful, latency: ${latency}ms`);
             socket.destroy();
             resolve({ status: 'healthy', latency });
           } else {
-            console.log('❌ Invalid response from Redis:', response);
             socket.destroy();
             resolve({ status: 'unhealthy', error: 'Invalid response from Redis' });
           }
         });
 
         socket.on('error', (error) => {
-          console.log('❌ Socket error:', error.message);
           resolve({ status: 'unhealthy', error: error.message });
         });
 
         socket.on('timeout', () => {
-          console.log('⏱️ Socket timeout');
           socket.destroy();
           resolve({ status: 'unhealthy', error: 'Connection timeout' });
         });
@@ -104,7 +95,6 @@ export class CacheController {
         socket.connect(6379, 'redis');
       });
     } catch (error) {
-      console.log('💥 Exception in health check:', error.message);
       return { status: 'unhealthy', error: error.message };
     }
   }

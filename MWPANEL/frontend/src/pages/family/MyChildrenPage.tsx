@@ -41,6 +41,7 @@ import {
 import { useResponsive } from '../../hooks/useResponsive';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
+import { Page, PageHeader, StatCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { TabPane } = Tabs;
@@ -49,7 +50,7 @@ interface Child {
   id: string;
   firstName: string;
   lastName: string;
-  birthDate: string;
+  birthDate?: string;
   user: {
     id: string;
     email: string;
@@ -59,7 +60,7 @@ interface Child {
     };
   };
   academicInfo: {
-    currentAverage: number;
+    currentAverage: number | null;
     attendanceRate: number;
     pendingTasks: number;
     totalTasks: number;
@@ -110,7 +111,7 @@ const ChildAvatar: React.FC<{
       icon={!hasPhoto ? <UserOutlined /> : undefined}
       style={{ 
         backgroundColor: hasPhoto ? undefined : '#fff', 
-        color: hasPhoto ? undefined : '#667eea',
+        color: hasPhoto ? undefined : '#6D9F83',
         marginBottom: 12 
       }} 
     />
@@ -147,7 +148,7 @@ const MyChildrenPage: React.FC = () => {
           id: student.id,
           firstName: student.user.profile.firstName,
           lastName: student.user.profile.lastName,
-          birthDate: student.user.profile.birthDate || dayjs().subtract(12, 'years').toISOString(),
+          birthDate: student.user.profile.birthDate || undefined,
           user: {
             id: student.user.id,
             email: student.user.email,
@@ -157,7 +158,7 @@ const MyChildrenPage: React.FC = () => {
             },
           },
           academicInfo: {
-            currentAverage: student.stats.averageGrade || 0,
+            currentAverage: student.stats.averageGrade ?? null,
             attendanceRate: student.stats.attendance || 0,
             pendingTasks: student.stats.pendingEvaluations || 0,
             totalTasks: student.stats.totalEvaluations || 0,
@@ -230,28 +231,12 @@ const MyChildrenPage: React.FC = () => {
     setActiveTab('academic');
   };
 
-  const handleSignAuthorization = async (authId: string) => {
-    try {
-      // Actualmente el sistema de autorizaciones está basado en solicitudes de asistencia
-      // En el futuro se implementará un sistema completo de autorizaciones
-      
-      // Por ahora, mostrar mensaje informativo
-      message.info('Sistema de autorizaciones en desarrollo. Las solicitudes de asistencia se gestionan en la sección de Asistencia.');
-      
-      /* Futuro endpoint cuando se implemente:
-      await apiClient.post(`/families/authorizations/${authId}/sign`);
-      
-      setAuthorizations(prev => 
-        prev.map(auth => 
-          auth.id === authId ? { ...auth, status: 'signed' as const } : auth
-        )
-      );
-      message.success('Autorización firmada exitosamente');
-      */
-    } catch (error) {
-      console.error('Error signing authorization:', error);
-      message.error('Error al procesar la autorización');
-    }
+  // No existe backend para firmar autorizaciones (no hay endpoint
+  // `/families/authorizations/:id/sign` ni equivalente). El botón "Firmar"
+  // se deja deshabilitado con una etiqueta explícita en vez de simular un
+  // guardado que no ocurre; ver renderAuthorizationsTab.
+  const handleSignAuthorization = async (_authId: string) => {
+    message.info('Sistema de autorizaciones en desarrollo. Las solicitudes de asistencia se gestionan en la sección de Asistencia.');
   };
 
   const getChildAuthorizations = (childId: string) => {
@@ -273,7 +258,7 @@ const MyChildrenPage: React.FC = () => {
         <div style={{
           padding: isMobile ? '12px' : '20px',
           textAlign: 'center',
-          background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
+          background: '#6D9F83'
         }}>
           <ChildAvatar
             avatarUrl={child.user?.profile?.avatar}
@@ -284,7 +269,7 @@ const MyChildrenPage: React.FC = () => {
               {child.firstName}
             </Title>
             <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: isMobile ? '12px' : '14px' }}>
-              {getChildAge(child.birthDate)} años
+              {child.birthDate ? `${getChildAge(child.birthDate)} años` : 'Edad sin registrar'}
             </Text>
           </div>
         </div>
@@ -296,9 +281,9 @@ const MyChildrenPage: React.FC = () => {
             <Col span={12}>
               <Statistic
                 title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Progreso</span>}
-                value={child.academicInfo.currentAverage}
-                precision={1}
-                suffix="/ 10"
+                value={child.academicInfo.currentAverage ?? '—'}
+                precision={child.academicInfo.currentAverage === null ? undefined : 1}
+                suffix={child.academicInfo.currentAverage === null ? undefined : '/ 100'}
                 valueStyle={{
                   fontSize: isMobile ? '14px' : '16px',
                   color: '#1890ff'
@@ -368,9 +353,9 @@ const MyChildrenPage: React.FC = () => {
           <Card size="small" bodyStyle={{ padding: isMobile ? '10px' : '16px' }}>
             <Statistic
               title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Promedio</span>}
-              value={child.academicInfo.currentAverage}
-              precision={1}
-              suffix="/ 10"
+              value={child.academicInfo.currentAverage ?? '—'}
+              precision={child.academicInfo.currentAverage === null ? undefined : 1}
+              suffix={child.academicInfo.currentAverage === null ? undefined : '/ 100'}
               prefix={<TrophyOutlined />}
               valueStyle={{ color: '#1890ff', fontSize: isMobile ? '16px' : '20px' }}
             />
@@ -394,7 +379,7 @@ const MyChildrenPage: React.FC = () => {
               value={child.academicInfo.totalTasks - child.academicInfo.pendingTasks}
               suffix={`/ ${child.academicInfo.totalTasks}`}
               prefix={<CheckCircleOutlined />}
-              valueStyle={{ color: '#722ed1', fontSize: isMobile ? '16px' : '20px' }}
+              valueStyle={{ color: '#6D9F83', fontSize: isMobile ? '16px' : '20px' }}
             />
           </Card>
         </Col>
@@ -516,13 +501,16 @@ const MyChildrenPage: React.FC = () => {
               renderItem={(auth) => (
                 <List.Item
                   actions={auth.status === 'pending' ? [
-                    <Button 
-                      type="primary" 
-                      size="small"
-                      onClick={() => handleSignAuthorization(auth.id)}
-                    >
-                      Firmar
-                    </Button>
+                    <Tooltip title="Próximamente — la firma digital de autorizaciones aún no se guarda. Gestiona estas solicitudes desde la sección de Asistencia.">
+                      <Button
+                        type="primary"
+                        size="small"
+                        disabled
+                        onClick={() => handleSignAuthorization(auth.id)}
+                      >
+                        Firmar (próximamente)
+                      </Button>
+                    </Tooltip>
                   ] : [
                     <Tag color="green">Firmada</Tag>
                   ]}
@@ -558,98 +546,47 @@ const MyChildrenPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: isMobile ? '12px' : '24px' }}>
+    <Page>
       {/* Header */}
-      <div style={{ marginBottom: isMobile ? '16px' : '24px' }}>
-        <Title level={isMobile ? 3 : 2} style={{ marginBottom: 4 }}>
-          👨‍👩‍👧‍👦 Mis Hijos ({children.length})
-        </Title>
-        <Text type="secondary" style={{ fontSize: isMobile ? '12px' : '14px' }}>
-          {isMobile ? 'Progreso de cada hijo' : 'Seguimiento respetuoso del progreso individual de cada hijo'}
-        </Text>
-      </div>
+      <PageHeader
+        title={`Mis Hijos (${children.length})`}
+        subtitle={isMobile ? 'Progreso de cada hijo' : 'Seguimiento respetuoso del progreso individual de cada hijo'}
+        icon={<span>👨‍👩‍👧‍👦</span>}
+      />
 
       {/* Resumen General de la Familia */}
       <Row gutter={[isMobile ? 8 : 12, isMobile ? 8 : 12]} style={{ marginBottom: isMobile ? '16px' : '24px' }}>
         <Col xs={12} sm={6}>
-          <Card
-            size="small"
-            style={{
-              borderRadius: '12px',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
-            }}
-            bodyStyle={{ padding: isMobile ? '12px' : '16px' }}
-          >
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Total Hijos</span>}
-              value={children.length}
-              valueStyle={{
-                color: '#1890ff',
-                fontSize: isMobile ? '18px' : '24px'
-              }}
-              prefix={<UserOutlined style={{ fontSize: isMobile ? '14px' : '16px' }} />}
-            />
-          </Card>
+          <StatCard
+            title="Total Hijos"
+            value={children.length}
+            tone="blue"
+            icon={<UserOutlined />}
+          />
         </Col>
         <Col xs={12} sm={6}>
-          <Card
-            size="small"
-            style={{
-              borderRadius: '12px',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
-            }}
-            bodyStyle={{ padding: isMobile ? '12px' : '16px' }}
-          >
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>{isMobile ? 'Pendientes' : 'Tareas Pendientes'}</span>}
-              value={children.reduce((acc, child) => acc + child.academicInfo.pendingTasks, 0)}
-              valueStyle={{
-                color: '#faad14',
-                fontSize: isMobile ? '18px' : '24px'
-              }}
-              prefix={<FileTextOutlined style={{ fontSize: isMobile ? '14px' : '16px' }} />}
-            />
-          </Card>
+          <StatCard
+            title={isMobile ? 'Pendientes' : 'Tareas Pendientes'}
+            value={children.reduce((acc, child) => acc + child.academicInfo.pendingTasks, 0)}
+            tone="amber"
+            icon={<FileTextOutlined />}
+          />
         </Col>
         <Col xs={12} sm={6}>
-          <Card
-            size="small"
-            style={{
-              borderRadius: '12px',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
-            }}
-            bodyStyle={{ padding: isMobile ? '12px' : '16px' }}
-          >
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Alertas</span>}
-              value={children.reduce((acc, child) => acc + child.academicInfo.alerts.length, 0)}
-              valueStyle={{
-                color: '#ff4d4f',
-                fontSize: isMobile ? '18px' : '24px'
-              }}
-              prefix={<BellOutlined style={{ fontSize: isMobile ? '14px' : '16px' }} />}
-            />
-          </Card>
+          <StatCard
+            title="Alertas"
+            value={children.reduce((acc, child) => acc + child.academicInfo.alerts.length, 0)}
+            tone="red"
+            icon={<BellOutlined />}
+          />
         </Col>
         <Col xs={12} sm={6}>
-          <Card
-            size="small"
-            style={{
-              borderRadius: '12px',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
-            }}
-            bodyStyle={{ padding: isMobile ? '12px' : '16px' }}
-          >
-            <Statistic
-              title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>{isMobile ? 'Autoriz.' : 'Autorizaciones'}</span>}
-              value={getTotalPendingAuthorizations()}
-              valueStyle={{
-                color: '#722ed1',
-                fontSize: isMobile ? '18px' : '24px'
-              }}
-              prefix={<FormOutlined style={{ fontSize: isMobile ? '14px' : '16px' }} />}
-            />
-          </Card>
+          <StatCard
+            title={isMobile ? 'Autoriz.' : 'Autorizaciones'}
+            value={getTotalPendingAuthorizations()}
+            tone="green"
+            icon={<FormOutlined />}
+          />
         </Col>
       </Row>
 
@@ -719,7 +656,7 @@ const MyChildrenPage: React.FC = () => {
           )}
         </Modal>
       )}
-    </div>
+    </Page>
   );
 };
 

@@ -72,7 +72,6 @@ const TimezoneSettings: React.FC = () => {
       setConfig(timezoneConfig);
       form.setFieldsValue(timezoneConfig);
 
-      console.log('✅ Loaded timezone config:', timezoneConfig);
     } catch (error: any) {
       console.error('Error loading timezone config:', error);
       if (error?.response?.status !== 401) {
@@ -132,7 +131,6 @@ const TimezoneSettings: React.FC = () => {
       // Invalidar cache del backend
       try {
         await apiClient.post('/settings/timezone/invalidate-cache');
-        console.log('✅ Cache del backend invalidado');
       } catch (cacheError) {
         console.warn('⚠️ No se pudo invalidar cache del backend:', cacheError);
       }

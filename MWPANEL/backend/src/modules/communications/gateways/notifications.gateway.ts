@@ -11,6 +11,11 @@ import { Server, Socket } from 'socket.io';
 import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
+
+const notificationAllowedOrigins = process.env.NODE_ENV === 'production'
+  ? [PUBLIC_PLATFORM_URL]
+  : [PUBLIC_PLATFORM_URL, 'http://localhost:5173', 'https://localhost:5173'];
 
 export interface BadgeUpdatePayload {
   messages?: number;
@@ -52,7 +57,7 @@ export interface NewNotificationPayload {
 @WebSocketGateway({
   namespace: '/ws',
   cors: {
-    origin: '*',
+    origin: notificationAllowedOrigins,
     credentials: true,
   },
   transports: ['websocket', 'polling'],
@@ -183,7 +188,7 @@ export class NotificationsGateway
       const token = typeof raw === 'string' ? raw.replace('Bearer ', '') : null;
       if (!token) return null;
 
-      const secret = this.configService.get<string>('JWT_SECRET');
+      const secret = this.configService.get<string>('app.jwt.secret');
       const payload = this.jwtService.verify(token, { secret });
       return payload?.sub || payload?.userId || null;
     } catch {

@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { AcademicRecord } from './entities/academic-record.entity';
 import { AcademicRecordEntry } from './entities/academic-record-entry.entity';
 import { AcademicRecordGrade } from './entities/academic-record-grade.entity';
@@ -11,6 +11,8 @@ import { SubjectAssignment } from '../students/entities/subject-assignment.entit
 import { SettingsService } from '../settings/settings.service';
 import { AcademicRecordsSyncService } from './services/academic-records-sync.service';
 import { ExpedienteBuilderService } from './services/expediente-builder.service';
+import { GradesService } from '../grades/grades.service';
+import { UserRole } from '../users/entities/user.entity';
 import {
   CreateAcademicRecordDto,
   UpdateAcademicRecordDto,
@@ -41,7 +43,24 @@ export class AcademicRecordsService {
     private syncService: AcademicRecordsSyncService,
     @Inject(forwardRef(() => ExpedienteBuilderService))
     private readonly expedienteBuilder: ExpedienteBuilderService,
+    @Inject(forwardRef(() => GradesService))
+    private readonly gradesService: GradesService,
   ) {}
+
+  /**
+   * Año actual (isCurrent=true), con id y nombre. Reutiliza el repo de AcademicYear
+   * ya inyectado en este servicio (evita depender de CurrentAcademicYearService, que
+   * solo expone el id, y evita añadir un import adicional de AcademicYearsModule —
+   * que ya importa este propio módulo, lo que agravaría el ciclo).
+   */
+  private async getCurrentYearNameAndId(): Promise<{ id: string; name: string } | null> {
+    try {
+      const y = await this.academicYearEntityRepo.findOne({ where: { isCurrent: true } });
+      return y ? { id: y.id, name: y.name } : null;
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * RGPD: resuelve el id de alumno a partir de su número de matrícula.
@@ -54,6 +73,78 @@ export class AcademicRecordsService {
       select: ['id'],
     });
     return student?.id ?? null;
+  }
+
+  /**
+   * Vista operativa para la centralita de expedientes. Devuelve una fila por alumno,
+   * también cuando todavía no existe expediente, para que administración pueda
+   * detectar ausencias y expedientes incompletos sin hacer una petición por alumno.
+   */
+  async getAdminHub(academicYear?: string): Promise<{
+    academicYear: string | null;
+    summary: { students: number; withRecord: number; missingRecord: number; incomplete: number; promoted: number };
+    rows: Array<Record<string, unknown>>;
+  }> {
+    await this.checkModuleEnabled();
+    const current = await this.getCurrentYearNameAndId();
+    const year = academicYear?.trim() || current?.name || null;
+
+    const students = await this.studentsRepository.find({
+      relations: ['user', 'user.profile', 'educationalLevel', 'course', 'classGroups', 'classGroups.academicYear'],
+    });
+    const studentIds = students.map((student) => student.id);
+    const records = year && studentIds.length
+      ? await this.academicRecordsRepository.find({
+          where: { studentId: In(studentIds), academicYear: year, isActive: true },
+          relations: ['entries'],
+        })
+      : [];
+    const byStudent = new Map(records.map((record) => [record.studentId, record]));
+
+    const rows = students.map((student) => {
+      const record = byStudent.get(student.id);
+      const activeEntries = (record?.entries || []).filter((entry) => entry.isActive);
+      const annualEntries = activeEntries.filter((entry) => entry.period === AcademicPeriod.ANNUAL);
+      const group = (student.classGroups || []).find((item) => !year || item.academicYear?.name === year)
+        || student.classGroups?.[0];
+      const firstName = student.user?.profile?.firstName || '';
+      const lastName = student.user?.profile?.lastName || '';
+      const hasRecord = !!record;
+      const incomplete = !hasRecord || annualEntries.length === 0;
+      return {
+        studentId: student.id,
+        studentName: `${firstName} ${lastName}`.trim() || 'Alumno sin nombre',
+        enrollmentNumber: student.enrollmentNumber,
+        educationalLevel: student.educationalLevel?.name || null,
+        course: student.course?.name || null,
+        classGroup: group?.name || null,
+        recordId: record?.id || null,
+        status: record?.status || null,
+        finalGPA: record?.finalGPA ?? null,
+        isPromoted: record?.isPromoted ?? false,
+        absences: record?.absences ?? 0,
+        tardiness: record?.tardiness ?? 0,
+        observations: record?.observations || null,
+        promotionNotes: record?.promotionNotes || null,
+        entriesCount: activeEntries.length,
+        annualEntriesCount: annualEntries.length,
+        hasRecord,
+        incomplete,
+        updatedAt: record?.updatedAt || null,
+      };
+    }).sort((a, b) => String(a.studentName).localeCompare(String(b.studentName), 'es'));
+
+    return {
+      academicYear: year,
+      summary: {
+        students: rows.length,
+        withRecord: rows.filter((row) => row.hasRecord).length,
+        missingRecord: rows.filter((row) => !row.hasRecord).length,
+        incomplete: rows.filter((row) => row.incomplete).length,
+        promoted: rows.filter((row) => row.isPromoted).length,
+      },
+      rows,
+    };
   }
 
   // ==================== ACADEMIC RECORDS ====================
@@ -97,7 +188,8 @@ export class AcademicRecordsService {
 
   async findStudentRecords(
     studentId: string,
-    query: AcademicRecordQueryDto
+    query: AcademicRecordQueryDto,
+    requester?: { userId: string; role: UserRole }
   ): Promise<{ records: AcademicRecord[]; total: number }> {
     await this.checkModuleEnabled();
 
@@ -131,6 +223,33 @@ export class AcademicRecordsService {
       .take(limit)
       .skip(offset)
       .getManyAndCount();
+
+    // Derivación en vivo (año activo únicamente): sobrescribe en memoria el numericValue
+    // de las entries del registro del año actual con la media viva por asignatura, para
+    // que coincida con Calificaciones. No se persiste (sin .save()). Fail-soft: si algo
+    // falla, se deja el snapshot tal cual. Años cerrados/no actuales: intactos.
+    const current = await this.getCurrentYearNameAndId();
+    const isCurrentYear = !!current && !!query.academicYear && (query.academicYear || '').trim() === (current.name || '').trim();
+    if (isCurrentYear && requester?.userId && records.length > 0) {
+      try {
+        const g = await this.gradesService.getStudentGrades(studentId, requester.userId, requester.role, current.id);
+        const bySubject = new Map<string, number>();
+        for (const sg of g?.subjectGrades || []) {
+          const n = Number(sg.averageGrade);
+          if (Number.isFinite(n)) bySubject.set(sg.subjectId, Math.round(n * 100) / 100);
+        }
+        for (const rec of records) {
+          for (const e of rec.entries || []) {
+            const subjId = e.subjectAssignment?.subject?.id;
+            if (subjId && bySubject.has(subjId)) {
+              e.numericValue = bySubject.get(subjId)!;
+            }
+          }
+        }
+      } catch {
+        // fail-soft: deja el snapshot
+      }
+    }
 
     return { records, total };
   }
@@ -314,7 +433,11 @@ export class AcademicRecordsService {
 
   // ==================== STATISTICS ====================
 
-  async getStudentStatistics(studentId: string, academicYear?: string): Promise<any> {
+  async getStudentStatistics(
+    studentId: string,
+    academicYear?: string,
+    requester?: { userId: string; role: UserRole }
+  ): Promise<any> {
     await this.checkModuleEnabled();
 
     const queryBuilder = this.academicRecordsRepository.createQueryBuilder('record')
@@ -329,10 +452,26 @@ export class AcademicRecordsService {
 
     const records = await queryBuilder.getMany();
 
+    // Derivación en vivo del GPA (año activo únicamente): mismo origen que Calificaciones
+    // (GradesService.getStudentGrades). Años cerrados o no especificados: snapshot intacto.
+    // Fail-soft: si la llamada en vivo falla, cae al finalGPA guardado (comportamiento actual).
+    const current = await this.getCurrentYearNameAndId();
+    const isCurrentYear = !!current && !!academicYear && (academicYear || '').trim() === (current.name || '').trim();
+    let liveAverageGPA: number | null = null;
+    if (isCurrentYear && requester?.userId) {
+      try {
+        const g = await this.gradesService.getStudentGrades(studentId, requester.userId, requester.role, current.id);
+        const n = Number(g?.summary?.overallAverage);
+        liveAverageGPA = Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+      } catch {
+        liveAverageGPA = null;
+      }
+    }
+
     if (records.length === 0) {
       return {
         totalRecords: 0,
-        averageGPA: 0,
+        averageGPA: liveAverageGPA !== null ? liveAverageGPA : 0,
         totalCredits: 0,
         completedCredits: 0,
         attendanceRate: 0,
@@ -348,7 +487,7 @@ export class AcademicRecordsService {
 
     return {
       totalRecords,
-      averageGPA: Math.round(averageGPA * 100) / 100,
+      averageGPA: liveAverageGPA !== null ? liveAverageGPA : Math.round(averageGPA * 100) / 100,
       totalCredits,
       completedCredits,
       attendanceRate: Math.round(averageAttendance),

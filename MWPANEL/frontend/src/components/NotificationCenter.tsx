@@ -75,11 +75,6 @@
  * - Message.error para feedback usuario
  * - Console.error para debugging
  * 
- * LIMITACIONES ACTUALES:
- * - actionUrl navigation no implementada (console.log placeholder)
- * - "Ver todas" button no conectado a página full notifications
- * - Sin sistema de preferences/filtros avanzados
- * 
  * ESTADO ACTUAL: ✅ SISTEMA FUNCIONAL
  * - Polling en tiempo real operativo
  * - Todas las operaciones CRUD funcionando
@@ -181,7 +176,7 @@ interface Notification {
   createdAt: string;
 }
 
-const NotificationCenter: React.FC = () => {
+export const NotificationCenter: React.FC = () => {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [menuBadges, setMenuBadges] = useState<MenuBadgeItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -211,6 +206,13 @@ const NotificationCenter: React.FC = () => {
   const teacherBadges = useTeacherNotificationBadges();
   const { counts: staffTaskCounts, hasUrgentTasks: staffHasUrgent } = useStaffTaskCounts();
   const familyTaskBadges = useFamilyTaskBadges();
+
+  // Varios hooks devuelven objetos derivados. Usar su identidad como dependencia
+  // puede provocar un ciclo de render si reconstruyen el objeto sin cambiar datos.
+  const studentNotificationsKey = JSON.stringify(studentNotifications);
+  const teacherBadgesKey = JSON.stringify(teacherBadges);
+  const staffTaskCountsKey = JSON.stringify(staffTaskCounts);
+  const familyTaskBadgesKey = JSON.stringify(familyTaskBadges);
 
   useEffect(() => {
     fetchNotifications();
@@ -320,31 +322,14 @@ const NotificationCenter: React.FC = () => {
         newMenuBadges.push({
           id: 'teacher-activities',
           type: 'menu-badge',
-          title: 'Actividades pendientes',
-          description: `${activitiesCount} actividad${activitiesCount > 1 ? 'es' : ''} sin confirmar`,
+          title: 'Evaluaciones pendientes',
+          description: `${activitiesCount} evaluación${activitiesCount > 1 ? 'es' : ''} pendiente${activitiesCount > 1 ? 's' : ''}`,
           count: activitiesCount,
           icon: <ProjectOutlined style={{ color: '#fa8c16' }} />,
           color: '#fa8c16',
           priority: 'medium',
           actionUrl: '/teacher/activities',
           module: 'activities',
-        });
-      }
-
-      // Evaluaciones pendientes  
-      const evaluationsCount = teacherBadges.getBadgeCount ? teacherBadges.getBadgeCount('evaluations') : (teacherBadges.badges?.evaluations || 0);
-      if (evaluationsCount > 0) {
-        newMenuBadges.push({
-          id: 'teacher-evaluations',
-          type: 'menu-badge',
-          title: 'Evaluaciones pendientes',
-          description: `${evaluationsCount} evaluación${evaluationsCount > 1 ? 'es' : ''} por completar`,
-          count: evaluationsCount,
-          icon: <BookOutlined style={{ color: '#722ed1' }} />,
-          color: '#722ed1',
-          priority: 'medium',
-          actionUrl: '/teacher/evaluations',
-          module: 'evaluations',
         });
       }
 
@@ -394,8 +379,8 @@ const NotificationCenter: React.FC = () => {
             ? `${urgentCount} tarea${urgentCount > 1 ? 's' : ''} urgente${urgentCount > 1 ? 's' : ''} (${staffTaskCounts.pendingAcceptance} sin aceptar, ${staffTaskCounts.overdue} vencida${staffTaskCounts.overdue > 1 ? 's' : ''})`
             : `${staffTaskCounts.inProgress} tarea${staffTaskCounts.inProgress > 1 ? 's' : ''} en progreso`,
           count: isUrgent ? urgentCount : staffTaskCounts.inProgress,
-          icon: <TeamOutlined style={{ color: isUrgent ? '#ff4d4f' : '#722ed1' }} />,
-          color: isUrgent ? '#ff4d4f' : '#722ed1',
+          icon: <TeamOutlined style={{ color: isUrgent ? '#ff4d4f' : '#6D9F83' }} />,
+          color: isUrgent ? '#ff4d4f' : '#6D9F83',
           priority: isUrgent ? 'high' : 'medium',
           actionUrl: '/teacher/staff/tasks',
           module: 'staff-tasks',
@@ -457,8 +442,8 @@ const NotificationCenter: React.FC = () => {
           title: 'Eventos de calendario',
           description: `${studentNotifications.calendar} evento${studentNotifications.calendar > 1 ? 's' : ''} nuevo${studentNotifications.calendar > 1 ? 's' : ''}`,
           count: studentNotifications.calendar,
-          icon: <CalendarOutlined style={{ color: '#722ed1' }} />,
-          color: '#722ed1',
+          icon: <CalendarOutlined style={{ color: '#6D9F83' }} />,
+          color: '#6D9F83',
           priority: 'low',
           actionUrl: '/student/calendar',
           module: 'calendar',
@@ -510,8 +495,8 @@ const NotificationCenter: React.FC = () => {
             ? `${urgentCount} tarea${urgentCount > 1 ? 's' : ''} urgente${urgentCount > 1 ? 's' : ''} (${staffTaskCounts.pendingAcceptance} sin aceptar, ${staffTaskCounts.overdue} vencida${staffTaskCounts.overdue > 1 ? 's' : ''})`
             : `${staffTaskCounts.inProgress} tarea${staffTaskCounts.inProgress > 1 ? 's' : ''} en progreso`,
           count: isUrgent ? urgentCount : staffTaskCounts.inProgress,
-          icon: <TeamOutlined style={{ color: isUrgent ? '#ff4d4f' : '#722ed1' }} />,
-          color: isUrgent ? '#ff4d4f' : '#722ed1',
+          icon: <TeamOutlined style={{ color: isUrgent ? '#ff4d4f' : '#6D9F83' }} />,
+          color: isUrgent ? '#ff4d4f' : '#6D9F83',
           priority: isUrgent ? 'high' : 'medium',
           actionUrl: '/admin/staff/tasks',
           module: 'staff-tasks',
@@ -577,7 +562,17 @@ const NotificationCenter: React.FC = () => {
 
     setMenuBadges(sortedMenuBadges);
     setTotalBadgeCount(sortedMenuBadges.reduce((sum, badge) => sum + badge.count, 0));
-  }, [user, unreadMessages, pendingAttendance, studentNotifications, teacherBadges, staffTaskCounts, familyTaskBadges]);
+  }, [
+    user?.id,
+    user?.role,
+    unreadMessages,
+    pendingAttendance,
+    studentNotificationsKey,
+    teacherBadgesKey,
+    staffTaskCountsKey,
+    staffHasUrgent,
+    familyTaskBadgesKey,
+  ]);
 
   const fetchNotifications = async () => {
     try {
@@ -699,20 +694,20 @@ const NotificationCenter: React.FC = () => {
       case 'evaluation': return <BookOutlined style={{ color: '#1890ff' }} />;
       case 'message': return <MessageOutlined style={{ color: '#52c41a' }} />;
       case 'announcement': return <BellOutlined style={{ color: '#faad14' }} />;
-      case 'academic': return <CalendarOutlined style={{ color: '#722ed1' }} />;
+      case 'academic': return <CalendarOutlined style={{ color: '#6D9F83' }} />;
       case 'attendance': return <UserOutlined style={{ color: '#f5222d' }} />;
       case 'reminder': return <BellOutlined style={{ color: '#fa8c16' }} />;
       case 'system': return <SettingOutlined style={{ color: '#13c2c2' }} />;
       // Nuevos tipos para profesores
       case 'task_submission': return <FileTextOutlined style={{ color: '#1890ff' }} />;
       case 'task_correction_ready': return <CheckOutlined style={{ color: '#52c41a' }} />;
-      case 'evaluation_pending': return <BookOutlined style={{ color: '#722ed1' }} />;
+      case 'evaluation_pending': return <BookOutlined style={{ color: '#6D9F83' }} />;
       case 'rubric_assessment_pending': return <TableOutlined style={{ color: '#fa8c16' }} />;
       case 'activity_assignment_pending': return <ProjectOutlined style={{ color: '#faad14' }} />;
       case 'meeting_scheduled': return <CalendarOutlined style={{ color: '#faad14' }} />;
       case 'activity_overdue': return <ExclamationCircleOutlined style={{ color: '#f5222d' }} />;
       case 'family_message': return <MessageOutlined style={{ color: '#13c2c2' }} />;
-      case 'ai_correction_completed': return <RobotOutlined style={{ color: '#722ed1' }} />;
+      case 'ai_correction_completed': return <RobotOutlined style={{ color: '#6D9F83' }} />;
       case 'shared_note': return <FileTextOutlined style={{ color: '#52c41a' }} />;
       case 'moderation': return <WarningOutlined style={{ color: '#faad14' }} />;
       case 'task_incomplete': return <WarningOutlined style={{ color: '#fa8c16' }} />;
@@ -793,7 +788,6 @@ const NotificationCenter: React.FC = () => {
         finalUrl = `${roleBasePath}${finalUrl}`;
       }
       
-      console.log(`🔔 NOTIFICATION NAV: ${notification.actionUrl} → ${finalUrl}`);
       safeNavigate(finalUrl);
     }
 
@@ -1057,8 +1051,12 @@ const NotificationCenter: React.FC = () => {
                 size="small"
                 icon={<EyeOutlined />}
                 onClick={() => {
-                  // Navegar a la página completa de notificaciones
                   setDropdownVisible(false);
+                  const roleBasePath = user?.role === 'admin' ? '/admin' :
+                    user?.role === 'teacher' ? '/teacher' :
+                    user?.role === 'student' ? '/student' :
+                    user?.role === 'family' ? '/family' : '';
+                  if (roleBasePath) safeNavigate(`${roleBasePath}/notifications`);
                 }}
                 style={{ marginRight: '8px' }}
               >
@@ -1085,6 +1083,7 @@ const NotificationCenter: React.FC = () => {
     >
       <SafeBadge count={unreadCount + totalBadgeCount} size="small">
         <Button
+          aria-label="Notificaciones"
           type="text"
           icon={
             <BellOutlined 

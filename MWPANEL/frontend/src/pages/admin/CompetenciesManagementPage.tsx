@@ -8,16 +8,16 @@
  */
 
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Card,
-  Row,
-  Col,
   Tabs,
   Typography,
   Space,
   Button,
   Statistic,
   Alert,
+  Tooltip,
 } from 'antd';
 import {
   BookOutlined,
@@ -27,17 +27,18 @@ import {
   EyeOutlined,
   BarChartOutlined,
 } from '@ant-design/icons';
-import { motion } from 'framer-motion';
 import ExitProfileView from '../competencies/ExitProfileView';
 import { useExitProfiles } from '../../hooks/useCompetencies';
 import StaggerContainer, { StaggerItem } from '@components/animations/StaggerContainer';
 import HoverCard, { StatCard } from '@components/animations/HoverCard';
 import FadeInUp from '@components/animations/FadeInUp';
+import { Page, PageHeader } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { TabPane } = Tabs;
 
 const CompetenciesManagementPage: React.FC = () => {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('overview');
   
   // Datos de estadísticas (en una implementación real vendrían de la API)
@@ -50,41 +51,27 @@ const CompetenciesManagementPage: React.FC = () => {
                            (secundariaProfiles?.length || 0);
 
   return (
-    <div className="space-y-6">
+    <Page>
       {/* Header */}
-      <motion.div
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-      >
-        <Card className="shadow-sm">
-          <Row align="middle" justify="space-between">
-            <Col>
-              <Space size="large">
-                <div>
-                  <Title level={2} className="mb-1">
-                    <BookOutlined className="mr-2 text-blue-600" />
-                    Gestión de Competencias
-                  </Title>
-                  <Text type="secondary" className="text-base">
-                    Administración del sistema competencial español (LOMLOE)
-                  </Text>
-                </div>
-              </Space>
-            </Col>
-            <Col>
-              <Space>
-                <Button type="primary" icon={<PlusOutlined />}>
-                  Nueva Competencia
-                </Button>
-                <Button icon={<SettingOutlined />}>
-                  Configuración
-                </Button>
-              </Space>
-            </Col>
-          </Row>
-        </Card>
-      </motion.div>
+      <PageHeader
+        title="Gestión de Competencias"
+        subtitle="Administración del sistema competencial español (LOMLOE)"
+        icon={<BookOutlined />}
+        actions={
+          <Space>
+            <Tooltip title="Próximamente: usa la generación de currículo para crear competencias específicas, criterios y saberes">
+              <Button type="primary" icon={<PlusOutlined />} disabled>
+                Nueva Competencia
+              </Button>
+            </Tooltip>
+            <Tooltip title="Próximamente">
+              <Button icon={<SettingOutlined />} disabled>
+                Configuración
+              </Button>
+            </Tooltip>
+          </Space>
+        }
+      />
 
       {/* Stats Cards */}
       <StaggerContainer staggerDelay={0.15} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -150,12 +137,16 @@ const CompetenciesManagementPage: React.FC = () => {
             size="large"
             tabBarExtraContent={
               <Space>
-                <Button icon={<EyeOutlined />} size="small">
-                  Vista Completa
-                </Button>
-                <Button icon={<BarChartOutlined />} size="small">
-                  Estadísticas
-                </Button>
+                <Tooltip title="Próximamente">
+                  <Button icon={<EyeOutlined />} size="small" disabled>
+                    Vista Completa
+                  </Button>
+                </Tooltip>
+                <Tooltip title="Próximamente">
+                  <Button icon={<BarChartOutlined />} size="small" disabled>
+                    Estadísticas
+                  </Button>
+                </Tooltip>
               </Space>
             }
           >
@@ -191,7 +182,11 @@ const CompetenciesManagementPage: React.FC = () => {
                       Gestión de competencias específicas por área y materia
                     </Text>
                   </div>
-                  <Button type="primary" icon={<PlusOutlined />}>
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => navigate('/admin/curriculum-generation')}
+                  >
                     Crear Competencia Específica
                   </Button>
                 </Space>
@@ -218,7 +213,11 @@ const CompetenciesManagementPage: React.FC = () => {
                       Configuración de criterios de evaluación por competencia
                     </Text>
                   </div>
-                  <Button type="primary" icon={<PlusOutlined />}>
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => navigate('/admin/curriculum-generation')}
+                  >
                     Crear Criterio de Evaluación
                   </Button>
                 </Space>
@@ -245,7 +244,11 @@ const CompetenciesManagementPage: React.FC = () => {
                       Gestión de saberes básicos y conocimientos fundamentales
                     </Text>
                   </div>
-                  <Button type="primary" icon={<PlusOutlined />}>
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => navigate('/admin/curriculum-generation')}
+                  >
                     Crear Saber Básico
                   </Button>
                 </Space>
@@ -254,7 +257,7 @@ const CompetenciesManagementPage: React.FC = () => {
           </Tabs>
         </Card>
       </FadeInUp>
-    </div>
+    </Page>
   );
 };
 

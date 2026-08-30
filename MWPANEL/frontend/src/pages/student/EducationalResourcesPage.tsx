@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Typography,
   Button,
   Space,
   Tabs,
@@ -9,8 +8,6 @@ import {
   message,
   Row,
   Col,
-  Statistic,
-  Card,
 } from 'antd';
 import {
   PlusOutlined,
@@ -23,6 +20,7 @@ import {
   CloudUploadOutlined,
 } from '@ant-design/icons';
 import { motion } from 'framer-motion';
+import { Page, PageHeader, StatCard } from '@/components/ui';
 import ResourceGrid from '@components/recursos/ResourceGrid';
 import ResourceList from '@components/recursos/ResourceList';
 import ResourceFolderView from '@components/recursos/ResourceFolderView';
@@ -36,7 +34,6 @@ import educationalResourcesService, {
 import { useAuth } from '../../hooks/useAuth';
 import AcademicYearSelector from '../../components/common/AcademicYearSelector';
 
-const { Title } = Typography;
 const { TabPane } = Tabs;
 
 const EducationalResourcesPage: React.FC = () => {
@@ -161,97 +158,85 @@ const EducationalResourcesPage: React.FC = () => {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
     >
-      <div className="mb-6">
-        <Row justify="space-between" align="middle">
-          <Col>
-            <Title level={2}>
-              {user?.role === 'student' ? 'Mis Recursos Asignados' : 'Recursos Educativos'}
-            </Title>
-            {user?.role === 'student' && (
-              <p className="text-gray-600">
-                Aquí puedes acceder únicamente a los recursos que tus profesores han compartido contigo.
-              </p>
+      <Page>
+      <PageHeader
+        title={user?.role === 'student' ? 'Mis Recursos Asignados' : 'Recursos Educativos'}
+        subtitle={
+          user?.role === 'student'
+            ? 'Aquí puedes acceder únicamente a los recursos que tus profesores han compartido contigo.'
+            : undefined
+        }
+        actions={
+          <Space>
+            <AcademicYearSelector value={selectedYearId} onChange={setSelectedYearId} />
+            <Button.Group>
+              <Button
+                icon={<FolderOutlined />}
+                type={viewMode === 'folders' ? 'primary' : 'default'}
+                onClick={() => setViewMode('folders')}
+                title="Vista de carpetas por asignatura"
+              />
+              <Button
+                icon={<UnorderedListOutlined />}
+                type={viewMode === 'list' ? 'primary' : 'default'}
+                onClick={() => setViewMode('list')}
+                title="Vista de lista"
+              />
+              <Button
+                icon={<AppstoreOutlined />}
+                type={viewMode === 'grid' ? 'primary' : 'default'}
+                onClick={() => setViewMode('grid')}
+                title="Vista de cuadrícula"
+              />
+            </Button.Group>
+            {isTeacherOrAdmin && (
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => setShowUploader(true)}
+              >
+                Subir Recurso
+              </Button>
             )}
-          </Col>
-          <Col>
-            <Space>
-              <AcademicYearSelector value={selectedYearId} onChange={setSelectedYearId} />
-              <Button.Group>
-                <Button
-                  icon={<FolderOutlined />}
-                  type={viewMode === 'folders' ? 'primary' : 'default'}
-                  onClick={() => setViewMode('folders')}
-                  title="Vista de carpetas por asignatura"
-                />
-                <Button
-                  icon={<UnorderedListOutlined />}
-                  type={viewMode === 'list' ? 'primary' : 'default'}
-                  onClick={() => setViewMode('list')}
-                  title="Vista de lista"
-                />
-                <Button
-                  icon={<AppstoreOutlined />}
-                  type={viewMode === 'grid' ? 'primary' : 'default'}
-                  onClick={() => setViewMode('grid')}
-                  title="Vista de cuadrícula"
-                />
-              </Button.Group>
-              {isTeacherOrAdmin && (
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={() => setShowUploader(true)}
-                >
-                  Subir Recurso
-                </Button>
-              )}
-            </Space>
-          </Col>
-        </Row>
+          </Space>
+        }
+      />
 
-        {/* Statistics Cards */}
-        <Row gutter={16} className="mt-4 mb-6">
-          <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Total Recursos"
-                value={stats.total}
-                prefix={<CloudUploadOutlined />}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="PDFs"
-                value={stats.pdf}
-                prefix={<FileTextOutlined />}
-                valueStyle={{ color: '#ff4d4f' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Videos"
-                value={stats.video}
-                prefix={<VideoCameraOutlined />}
-                valueStyle={{ color: '#722ed1' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Imágenes"
-                value={stats.image}
-                prefix={<PictureOutlined />}
-                valueStyle={{ color: '#13c2c2' }}
-              />
-            </Card>
-          </Col>
-        </Row>
-      </div>
+      {/* Statistics Cards */}
+      <Row gutter={16}>
+        <Col xs={24} sm={6}>
+          <StatCard
+            title="Total Recursos"
+            value={stats.total}
+            icon={<CloudUploadOutlined />}
+            tone="blue"
+          />
+        </Col>
+        <Col xs={24} sm={6}>
+          <StatCard
+            title="PDFs"
+            value={stats.pdf}
+            icon={<FileTextOutlined />}
+            tone="red"
+          />
+        </Col>
+        <Col xs={24} sm={6}>
+          <StatCard
+            title="Videos"
+            value={stats.video}
+            icon={<VideoCameraOutlined />}
+            tone="green"
+          />
+        </Col>
+        <Col xs={24} sm={6}>
+          <StatCard
+            title="Imágenes"
+            value={stats.image}
+            icon={<PictureOutlined />}
+            tone="teal"
+          />
+        </Col>
+      </Row>
 
       {/* Show simplified tabs for students */}
       {user?.role === 'student' ? (
@@ -374,6 +359,7 @@ const EducationalResourcesPage: React.FC = () => {
           onCancel={() => setShowUploader(false)}
         />
       )}
+      </Page>
     </motion.div>
   );
 };

@@ -11,6 +11,7 @@ export interface SubjectGrade {
   teacherLastName?: string | null;
   totalEvaluations?: number; // Total count of all evaluations (exams + tasks + activities)
   averageGrade: number | null;
+  lomloeGrade?: number | null;
   taskAverage?: number | null;
   activityAverage?: number | null;
   competencyAverage?: number | null;
@@ -29,6 +30,8 @@ export interface GradeDetail {
   title: string;
   grade: number;
   maxGrade: number;
+  centerGrade?: number | null;
+  lomloeGrade?: number | null;
   weight?: number;
   gradedAt: Date;
   feedback?: string;
@@ -93,20 +96,21 @@ export interface ClassGrades {
     firstName: string;
     lastName: string;
     grades: {
-      taskAverage: number;
-      activityAverage: number;
-      testYourselfAverage?: number;
-      overallAverage: number;
+      taskAverage: number | null;
+      activityAverage: number | null;
+      testYourselfAverage?: number | null;
+      overallAverage: number | null;
       gradedTasks: number;
       pendingTasks: number;
       lastActivity?: Date;
     };
   }>;
   statistics: {
-    classAverage: number;
-    highestGrade: number;
-    lowestGrade: number;
-    passingRate: number;
+    classAverage: number | null;
+    highestGrade: number | null;
+    lowestGrade: number | null;
+    passingRate: number | null;
+    gradedStudents: number;
   };
 }
 
@@ -168,7 +172,7 @@ const useGrades = () => {
       const errorMessage = error.response?.data?.message || 'Error al cargar calificaciones de los hijos';
       setError(errorMessage);
       message.error(errorMessage);
-      return [];
+      throw error;
     } finally {
       setLoading(false);
     }
@@ -202,7 +206,6 @@ const useGrades = () => {
       setError(null);
       const response = await apiClient.get(`/grades/teacher/class/${classGroupId}/subject/${subjectId}`);
       
-      console.log('📊 Class grades data from backend:', response.data);
       return response.data || null;
     } catch (error: any) {
       const errorMessage = error.response?.data?.message || 'Error al cargar calificaciones de la clase';
@@ -226,7 +229,7 @@ const useGrades = () => {
       const errorMessage = error.response?.data?.message || 'Error al cargar resumen de clases';
       setError(errorMessage);
       message.error(errorMessage);
-      return [];
+      throw error;
     } finally {
       setLoading(false);
     }

@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Select, DatePicker, Space, Empty, Spin, message } from 'antd';
+import { Select, DatePicker, Empty, Spin, message } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
 import { academiaService, AcademiaGroup, GridStudent } from '@services/academiaService';
 import AcademiaGrid, { Palette } from '../../components/teacher/academia/AcademiaGrid';
 import TrafficLightFace from '../../components/teacher/academia/TrafficLightFace';
+import { Page, PageHeader, SectionCard, FilterBar } from '@/components/ui';
 
 const PALETTE: Palette = {
   verde: { label: 'Bien', color: '#2E7D52' },
@@ -53,19 +54,22 @@ const AcademiaTareasPage: React.FC = () => {
   const fillAllGreen = () => setValue(Object.fromEntries(students.map(s => [s.enrollmentId, 'verde'])));
 
   return (
-    <Card title="Tareas de tarde (Academia)">
-      <Space wrap style={{ marginBottom: 16 }}>
-        <Select style={{ width: 260 }} placeholder="Grupo" value={groupId} onChange={setGroupId}
-          options={groups.map(g => ({ value: g.id, label: `${g.name}${g.serviceName ? ` · ${g.serviceName}` : ''}` }))} />
-        <DatePicker value={date} onChange={(d) => d && setDate(d)} allowClear={false} format="DD/MM/YYYY" />
-      </Space>
-      {loading ? <Spin /> : !groupId ? <Empty description="Sin grupos de academia" />
-        : students.length === 0 ? <Empty description="Sin alumnos en este grupo" />
-        : <AcademiaGrid students={students} value={value} palette={PALETTE} cycle={cycle}
-            renderCell={(v) => <TrafficLightFace level={v} />}
-            onChange={(id, next) => setValue(v => ({ ...v, [id]: next }))}
-            onSave={save} onFillAll={fillAllGreen} fillAllLabel="Todas verdes" saving={saving} />}
-    </Card>
+    <Page>
+      <PageHeader title="Tareas de tarde (Academia)" subtitle="Registra el cumplimiento de tareas de la academia por alumno y fecha" />
+      <SectionCard>
+        <FilterBar>
+          <Select style={{ width: 260 }} placeholder="Grupo" value={groupId} onChange={setGroupId}
+            options={groups.map(g => ({ value: g.id, label: `${g.name}${g.serviceName ? ` · ${g.serviceName}` : ''}` }))} />
+          <DatePicker value={date} onChange={(d) => d && setDate(d)} allowClear={false} format="DD/MM/YYYY" />
+        </FilterBar>
+        {loading ? <Spin /> : !groupId ? <Empty description="Sin grupos de academia" />
+          : students.length === 0 ? <Empty description="Sin alumnos en este grupo" />
+          : <AcademiaGrid students={students} value={value} palette={PALETTE} cycle={cycle}
+              renderCell={(v) => <TrafficLightFace level={v} />}
+              onChange={(id, next) => setValue(v => ({ ...v, [id]: next }))}
+              onSave={save} onFillAll={fillAllGreen} fillAllLabel="Todas verdes" saving={saving} />}
+      </SectionCard>
+    </Page>
   );
 };
 export default AcademiaTareasPage;

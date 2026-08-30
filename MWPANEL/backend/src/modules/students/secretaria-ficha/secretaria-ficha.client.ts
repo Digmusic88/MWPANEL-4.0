@@ -1,10 +1,14 @@
-const SECRETARIA_API = process.env.SECRETARIA_API_URL || 'http://mw-secretaria-api:3010/api';
+import { SECRETARIA_API_URL } from '../../../common/config/secretaria';
+
+export function buildFichaUrl(base: string, mwStudentId: string): string {
+  return `${base.replace(/\/+$/, '')}/secretaria/ficha/by-mwpanel/${encodeURIComponent(mwStudentId)}`;
+}
 
 export async function getFicha(mwStudentId: string, token: string): Promise<{ status: number; body: any }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const res = await fetch(`${SECRETARIA_API}/secretaria/ficha/by-mwpanel/${mwStudentId}`, {
+    const res = await fetch(buildFichaUrl(SECRETARIA_API_URL, mwStudentId), {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
       signal: ctrl.signal,

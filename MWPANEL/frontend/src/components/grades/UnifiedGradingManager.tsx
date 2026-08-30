@@ -19,7 +19,8 @@ import {
   Popconfirm,
   Divider,
   Alert,
-  Typography
+  Typography,
+  Descriptions,
 } from 'antd';
 import {
   PlusOutlined,
@@ -32,6 +33,7 @@ import {
   ExclamationTriangleOutlined
 } from '@ant-design/icons';
 import { unifiedGradingService } from '../../services/unifiedGradingService';
+import { normalizeOriginalGrade } from '../../utils/lomloe';
 
 const { TabPane } = Tabs;
 const { Title, Text } = Typography;
@@ -78,9 +80,16 @@ const UnifiedGradingManager: React.FC = () => {
   const [editingScale, setEditingScale] = useState<GradingScale | null>(null);
   const [analytics, setAnalytics] = useState<any>(null);
   const [systemHealth, setSystemHealth] = useState<any>(null);
+  const [conversionResult, setConversionResult] = useState<{
+    value: number;
+    max: number;
+    center: number;
+    lomloe: number;
+  } | null>(null);
 
   // Formulario
   const [form] = Form.useForm<ScaleFormData>();
+  const [converterForm] = Form.useForm();
   const [formSteps, setFormSteps] = useState<Array<{
     min: number;
     max: number;
@@ -169,9 +178,8 @@ const UnifiedGradingManager: React.FC = () => {
       };
 
       if (editingScale) {
-        // TODO: Implementar edición cuando esté disponible en backend
-        message.info('La edición de escalas estará disponible próximamente');
-        return;
+        const result = await unifiedGradingService.updateCustomScale(editingScale.id, scaleData);
+        message.success(`Escala "${result.scale.name}" actualizada correctamente`);
       } else {
         const result = await unifiedGradingService.createCustomScale(scaleData);
         message.success(`Escala "${result.scale.name}" creada exitosamente`);
@@ -184,6 +192,33 @@ const UnifiedGradingManager: React.FC = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleDeleteScale = async (scale: GradingScale) => {
+    try {
+      setLoading(true);
+      await unifiedGradingService.deleteCustomScale(scale.id);
+      message.success(`Escala "${scale.name}" eliminada correctamente`);
+      await loadScales();
+    } catch (error: any) {
+      message.error(error.message || 'No se pudo eliminar la escala');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConvert = ({ value, max }: { value: number; max: number }) => {
+    if (value < 0 || max <= 0 || value > max) {
+      message.error('La calificación debe estar entre 0 y el máximo de su escala');
+      return;
+    }
+    const normalized = normalizeOriginalGrade(value, max);
+    setConversionResult({
+      value,
+      max,
+      center: normalized.centerGrade,
+      lomloe: normalized.lomloeGrade,
+    });
   };
 
   /**
@@ -294,10 +329,11 @@ const UnifiedGradingManager: React.FC = () => {
           >
             Editar
           </Button>
-          {record.id.startsWith('custom-') && (
+          {!['standard', 'cambridge', 'rubric', 'numeric_10'].includes(record.id) && (
             <Popconfirm
               title="¿Está seguro de eliminar esta escala?"
-              onConfirm={() => {/* TODO: Implementar eliminación */}}
+              description="La escala dejará de estar disponible, pero las notas existentes conservarán su información."
+              onConfirm={() => handleDeleteScale(record)}
             >
               <Button 
                 icon={<DeleteOutlined />} 
@@ -314,7 +350,7 @@ const UnifiedGradingManager: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
+    <div style={{ padding: 'clamp(12px, 2vw, 24px)' }}>
       <div style={{ marginBottom: '24px' }}>
         <Title level={2}>
           <BarChartOutlined /> Sistema de Calificaciones Unificadas
@@ -360,7 +396,7 @@ const UnifiedGradingManager: React.FC = () => {
         <TabPane tab="Estadísticas" key="analytics">
           {analytics && (
             <Row gutter={[16, 16]}>
-              <Col span={6}>
+              <Col xs={24} sm={12} xl={6}>
                 <Card>
                   <Statistic
                     title="Total Calificaciones"
@@ -369,17 +405,17 @@ const UnifiedGradingManager: React.FC = () => {
                   />
                 </Card>
               </Col>
-              <Col span={6}>
+              <Col xs={24} sm={12} xl={6}>
                 <Card>
                   <Statistic
                     title="Promedio General"
-                    value={analytics.statistics?.averageGrade || 0}
-                    precision={1}
-                    suffix="/100"
+                    value={analytics.statistics?.averageGrade ?? 'Sin datos'}
+                    precision={analytics.statistics?.averageGrade === null ? undefined : 1}
+                    suffix={analytics.statistics?.averageGrade === null ? undefined : '/100'}
                   />
                 </Card>
               </Col>
-              <Col span={6}>
+              <Col xs={24} sm={12} xl={6}>
                 <Card>
                   <Statistic
                     title="Escalas Activas"
@@ -388,12 +424,12 @@ const UnifiedGradingManager: React.FC = () => {
                   />
                 </Card>
               </Col>
-              <Col span={6}>
+              <Col xs={24} sm={12} xl={6}>
                 <Card>
                   <Statistic
-                    title="Mejora Semanal"
-                    value={analytics.statistics?.trends?.improvement || '+0%'}
-                    valueStyle={{ color: '#3f8600' }}
+                    title="Tendencia Semanal"
+                    value={analytics.statistics?.trends?.improvement ?? 'Sin histórico'}
+                    valueStyle={{ color: analytics.statistics?.trends?.improvement == null ? '#64748b' : '#3f8600' }}
                     prefix={<CheckCircleOutlined />}
                   />
                 </Card>
@@ -405,16 +441,49 @@ const UnifiedGradingManager: React.FC = () => {
         {/* TAB 3: Herramientas */}
         <TabPane tab="Herramientas" key="tools">
           <Row gutter={[16, 16]}>
-            <Col span={12}>
-              <Card title="Convertir Calificación" size="small">
-                <p>Herramienta de conversión entre escalas</p>
-                <Button>Abrir Convertidor</Button>
+            <Col xs={24} lg={14}>
+              <Card title="Conversión proporcional" size="small">
+                <Alert
+                  type="info"
+                  showIcon
+                  message="La escala original se conserva"
+                  description="La conversión sirve para cálculos internos: centro 0–100 y equivalencia LOMLOE 0–10. No sustituye la nota introducida por el profesor."
+                  style={{ marginBottom: 16 }}
+                />
+                <Form form={converterForm} layout="vertical" onFinish={handleConvert}>
+                  <Row gutter={12}>
+                    <Col xs={24} sm={12}>
+                      <Form.Item name="value" label="Calificación original" rules={[{ required: true, message: 'Indica la calificación' }]}>
+                        <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="Ej. 15" />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} sm={12}>
+                      <Form.Item name="max" label="Máximo de la escala" rules={[{ required: true, message: 'Indica el máximo' }]}>
+                        <InputNumber min={0.01} precision={2} style={{ width: '100%' }} placeholder="Ej. 20" />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  <Button type="primary" htmlType="submit">Convertir</Button>
+                </Form>
               </Card>
             </Col>
-            <Col span={12}>
-              <Card title="Generar Reportes" size="small">
-                <p>Reportes detallados del sistema</p>
-                <Button>Generar Reporte</Button>
+            <Col xs={24} lg={10}>
+              <Card title="Resultado" size="small">
+                {conversionResult ? (
+                  <Descriptions column={1} size="small" bordered>
+                    <Descriptions.Item label="Original">
+                      {conversionResult.value}/{conversionResult.max}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="Centro (cálculo interno)">
+                      {conversionResult.center}/100
+                    </Descriptions.Item>
+                    <Descriptions.Item label="LOMLOE proporcional">
+                      {conversionResult.lomloe}/10
+                    </Descriptions.Item>
+                  </Descriptions>
+                ) : (
+                  <Text type="secondary">Introduce una calificación para ver sus equivalencias.</Text>
+                )}
               </Card>
             </Col>
           </Row>
@@ -436,7 +505,7 @@ const UnifiedGradingManager: React.FC = () => {
           onFinish={handleSubmit}
         >
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name="name"
                 label="Nombre de la Escala"
@@ -445,7 +514,7 @@ const UnifiedGradingManager: React.FC = () => {
                 <Input placeholder="Ej: Escala Personalizada Instituto" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name="type"
                 label="Tipo de Escala"
@@ -473,7 +542,7 @@ const UnifiedGradingManager: React.FC = () => {
           </Form.Item>
 
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="minValue"
                 label="Valor Mínimo"
@@ -482,7 +551,7 @@ const UnifiedGradingManager: React.FC = () => {
                 <InputNumber min={0} max={999} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="maxValue"
                 label="Valor Máximo"
@@ -497,8 +566,8 @@ const UnifiedGradingManager: React.FC = () => {
 
           {formSteps.map((step, index) => (
             <Card key={index} size="small" style={{ marginBottom: '8px' }}>
-              <Row gutter={8} align="middle">
-                <Col span={4}>
+              <Row gutter={[8, 8]} align="middle">
+                <Col xs={12} sm={4}>
                   <InputNumber
                     placeholder="Mín"
                     value={step.min}
@@ -506,7 +575,7 @@ const UnifiedGradingManager: React.FC = () => {
                     style={{ width: '100%' }}
                   />
                 </Col>
-                <Col span={4}>
+                <Col xs={12} sm={4}>
                   <InputNumber
                     placeholder="Máx"
                     value={step.max}
@@ -514,21 +583,21 @@ const UnifiedGradingManager: React.FC = () => {
                     style={{ width: '100%' }}
                   />
                 </Col>
-                <Col span={6}>
+                <Col xs={24} sm={6}>
                   <Input
                     placeholder="Etiqueta"
                     value={step.label}
                     onChange={(e) => updateStep(index, 'label', e.target.value)}
                   />
                 </Col>
-                <Col span={8}>
+                <Col xs={20} sm={8}>
                   <Input
                     placeholder="Descripción (opcional)"
                     value={step.description}
                     onChange={(e) => updateStep(index, 'description', e.target.value)}
                   />
                 </Col>
-                <Col span={2}>
+                <Col xs={4} sm={2}>
                   <Button
                     type="text"
                     danger

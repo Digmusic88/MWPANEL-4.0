@@ -28,6 +28,7 @@ import { SubjectAssignment } from '../students/entities/subject-assignment.entit
 import { ClassGroup } from '../students/entities/class-group.entity';
 import { Notification } from '../communications/entities/notification.entity';
 import { Family, FamilyStudent } from '../users/entities/family.entity';
+import { AcademicYearsModule } from '../academic-years/academic-years.module';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { Family, FamilyStudent } from '../users/entities/family.entity';
     EducationalResourcesModule, // Para usar GoogleDriveService
     CommunicationsModule, // Para usar NotificationService
     FamiliesModule, // Para usar FamiliesService en family-access.service
+    AcademicYearsModule,
   ],
   controllers: [
     StudentNotesController,

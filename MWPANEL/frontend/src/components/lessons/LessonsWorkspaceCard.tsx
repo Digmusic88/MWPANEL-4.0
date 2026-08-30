@@ -4,7 +4,6 @@ import {
   FolderOutlined,
   FileOutlined,
   MoreOutlined,
-  EditOutlined,
   DeleteOutlined,
   GoogleOutlined,
   TeamOutlined,
@@ -27,24 +26,14 @@ const textShadowStyle = {
 const LessonsWorkspaceCard: React.FC<LessonsWorkspaceCardProps> = ({
   workspace,
   onSelect,
-  onEdit,
   onDelete,
   onArchive,
   onUnarchive,
   onClone,
   selected = false
 }) => {
-  // Debug logging
-  console.log('🎯 LessonsWorkspaceCard rendering with workspace:', workspace);
-  console.log('🎯 Workspace subjectAssignment:', workspace?.subjectAssignment);
-  console.log('🎯 Workspace subject:', workspace?.subjectAssignment?.subject);
-  console.log('🎯 Workspace teacher:', workspace?.subjectAssignment?.teacher);
-  console.log('🎯 Workspace classGroup:', workspace?.subjectAssignment?.classGroup);
   const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
     switch (key) {
-      case 'edit':
-        onEdit?.(workspace);
-        break;
       case 'archive':
         onArchive?.(workspace);
         break;
@@ -61,14 +50,6 @@ const LessonsWorkspaceCard: React.FC<LessonsWorkspaceCardProps> = ({
   };
 
   const menuItems: MenuProps['items'] = [
-    {
-      key: 'edit',
-      label: 'Editar',
-      icon: <EditOutlined />,
-    },
-    {
-      type: 'divider',
-    },
     ...(workspace.isArchived ? [
       {
         key: 'unarchive',
@@ -84,7 +65,7 @@ const LessonsWorkspaceCard: React.FC<LessonsWorkspaceCardProps> = ({
     ]),
     {
       key: 'clone',
-      label: 'Clonar para nuevo curso',
+      label: 'Duplicar workspace',
       icon: <CopyOutlined />,
     },
     {
@@ -135,7 +116,7 @@ const LessonsWorkspaceCard: React.FC<LessonsWorkspaceCardProps> = ({
         <div className="flex items-center space-x-4">
           {/* Left side - Icon and basic info */}
           <div className="flex-shrink-0">
-            <div className="w-16 h-16 bg-gradient-to-r from-blue-500 to-purple-600 rounded-lg flex items-center justify-center relative">
+            <div className="w-16 h-16 bg-[#6D9F83] rounded-lg flex items-center justify-center relative">
               <Avatar 
                 style={{ backgroundColor: getSubjectColor(workspace.subjectAssignment?.subject?.code) }}
                 icon={<BookOutlined />}

@@ -14,6 +14,13 @@ describe('CurrentAcademicYearService', () => {
     const svc = new CurrentAcademicYearService(repo);
     expect(await svc.getCurrentId()).toBeNull();
   });
+  it('devuelve el nombre configurado del curso actual', async () => {
+    const repo: any = {
+      findOne: jest.fn().mockResolvedValue({ id: 'yr1', name: '2025-26' }),
+    };
+    const svc = new CurrentAcademicYearService(repo);
+    expect(await svc.getCurrentName()).toBe('2025-26');
+  });
 });
 
 describe('AcademicYearStampSubscriber', () => {

@@ -1,5 +1,5 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
-import { IsString, IsOptional, IsDateString, IsIn, IsUUID, IsBoolean } from 'class-validator';
+import { ArrayUnique, IsArray, IsString, IsOptional, IsDateString, IsIn, IsUUID, IsBoolean, Matches } from 'class-validator';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
@@ -13,12 +13,35 @@ class SheetDto {
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 class ItemDto {
-  @IsString() itemTitle: string;
+  @IsString() @Matches(/\S/, { message: 'El título no puede estar vacío' }) itemTitle: string;
   @IsOptional() @IsString() itemDescription?: string;
   @IsOptional() @IsDateString() dueDate?: string;
   @IsOptional() @IsIn(PRIORITIES) priority?: string;
+  @IsOptional() @IsArray() @ArrayUnique() @IsUUID('all', { each: true }) assigneeTeacherIds?: string[];
+  // Compatibilidad temporal con clientes anteriores que enviaban un único responsable.
   @IsOptional() @IsUUID() assigneeTeacherId?: string;
   @IsOptional() @IsBoolean() isCompleted?: boolean;
+}
+
+class UpdateItemDto {
+  @IsOptional() @IsString() @Matches(/\S/, { message: 'El título no puede estar vacío' }) itemTitle?: string;
+  @IsOptional() @IsString() itemDescription?: string | null;
+  @IsOptional() @IsDateString() dueDate?: string | null;
+  @IsOptional() @IsIn(PRIORITIES) priority?: string;
+  @IsOptional() @IsArray() @ArrayUnique() @IsUUID('all', { each: true }) assigneeTeacherIds?: string[];
+  @IsOptional() @IsUUID() assigneeTeacherId?: string | null;
+  @IsOptional() @IsBoolean() isCompleted?: boolean;
+}
+
+type AssigneePayload = {
+  assigneeTeacherIds?: string[];
+  assigneeTeacherId?: string | null;
+};
+
+export function assigneeIdsFrom(body: AssigneePayload): string[] | undefined {
+  if (body.assigneeTeacherIds !== undefined) return [...new Set(body.assigneeTeacherIds)];
+  if (body.assigneeTeacherId !== undefined) return body.assigneeTeacherId ? [body.assigneeTeacherId] : [];
+  return undefined;
 }
 
 // Reuniones de profesores (hojas de coordinación): reunión con orden del día marcable y % de progreso.
@@ -49,10 +72,20 @@ export class MeetingsController {
     const items = await this.ds.query(`
       SELECT i.id, i.item_title AS "itemTitle", i.item_description AS "itemDescription",
              to_char(i.due_date,'YYYY-MM-DD') AS "dueDate", i.is_completed AS "isCompleted",
-             i.priority, i.order_index AS "orderIndex", i.assignee_teacher_id AS "assigneeTeacherId",
-             t.full_name AS "assigneeName"
+             i.priority, i.order_index AS "orderIndex",
+             COALESCE(a.ids, ARRAY[]::uuid[]) AS "assigneeTeacherIds",
+             COALESCE(a.names, ARRAY[]::text[]) AS "assigneeNames",
+             COALESCE(a.people, '[]'::json) AS assignees,
+             (a.ids)[1] AS "assigneeTeacherId", (a.names)[1] AS "assigneeName"
       FROM secretaria.meeting_items i
-      LEFT JOIN secretaria.teachers t ON t.id=i.assignee_teacher_id
+      LEFT JOIN LATERAL (
+        SELECT array_agg(t.id ORDER BY t.full_name) AS ids,
+               array_agg(t.full_name ORDER BY t.full_name) AS names,
+               json_agg(json_build_object('id', t.id, 'fullName', t.full_name) ORDER BY t.full_name) AS people
+        FROM secretaria.meeting_item_assignees mia
+        JOIN secretaria.teachers t ON t.id=mia.teacher_id
+        WHERE mia.meeting_item_id=i.id
+      ) a ON true
       WHERE i.sheet_id=$1 ORDER BY i.order_index, i.created_at`, [id]);
     return { sheet, items };
   }
@@ -83,24 +116,64 @@ export class MeetingsController {
   // Ítems del orden del día (los profesores también participan: pueden añadir y marcar)
   @Post(':id/items') @Roles('secretaria_admin', 'secretaria_staff', 'direccion', 'secretaria_teacher')
   async addItem(@Param('id') sheetId: string, @Body() b: ItemDto) {
-    const ord = (await this.ds.query(`SELECT COALESCE(MAX(order_index),-1)+1 AS n FROM secretaria.meeting_items WHERE sheet_id=$1`, [sheetId]))[0].n;
-    const r = await this.ds.query(
-      `INSERT INTO secretaria.meeting_items(sheet_id, item_title, item_description, due_date, priority, assignee_teacher_id, order_index)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [sheetId, b.itemTitle, b.itemDescription || null, b.dueDate || null, b.priority || 'medium', b.assigneeTeacherId || null, ord]);
-    return { ok: true, id: r[0].id };
+    const assigneeTeacherIds = assigneeIdsFrom(b) || [];
+    return this.ds.transaction(async manager => {
+      const ord = (await manager.query(`SELECT COALESCE(MAX(order_index),-1)+1 AS n FROM secretaria.meeting_items WHERE sheet_id=$1`, [sheetId]))[0].n;
+      const r = await manager.query(
+        `INSERT INTO secretaria.meeting_items(sheet_id, item_title, item_description, due_date, priority, assignee_teacher_id, order_index)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [sheetId, b.itemTitle.trim(), b.itemDescription || null, b.dueDate || null, b.priority || 'medium', assigneeTeacherIds[0] || null, ord]);
+      if (assigneeTeacherIds.length) {
+        await manager.query(
+          `INSERT INTO secretaria.meeting_item_assignees(meeting_item_id, teacher_id)
+           SELECT $1, unnest($2::uuid[])
+           ON CONFLICT (meeting_item_id, teacher_id) DO NOTHING`,
+          [r[0].id, assigneeTeacherIds]);
+      }
+      return { ok: true, id: r[0].id };
+    });
   }
 
   @Patch('items/:itemId') @Roles('secretaria_admin', 'secretaria_staff', 'direccion', 'secretaria_teacher')
-  async updateItem(@Param('itemId') itemId: string, @Body() b: ItemDto) {
-    const completedExpr = b.isCompleted === undefined ? 'is_completed' : '$6';
-    const completedAtExpr = b.isCompleted === undefined ? 'completed_at' : (b.isCompleted ? 'now()' : 'NULL');
-    await this.ds.query(
-      `UPDATE secretaria.meeting_items SET item_title=COALESCE($2,item_title), item_description=$3,
-         due_date=$4, priority=COALESCE($5,priority), is_completed=${completedExpr}, completed_at=${completedAtExpr},
-         assignee_teacher_id=$7 WHERE id=$1`,
-      [itemId, b.itemTitle ?? null, b.itemDescription ?? null, b.dueDate ?? null, b.priority ?? null, b.isCompleted ?? false, b.assigneeTeacherId ?? null]);
-    return { ok: true };
+  async updateItem(@Param('itemId') itemId: string, @Body() b: UpdateItemDto) {
+    const assigneeTeacherIds = assigneeIdsFrom(b);
+    return this.ds.transaction(async manager => {
+      const assignments: string[] = [];
+      const params: unknown[] = [itemId];
+      const assign = (column: string, value: unknown) => {
+        params.push(value);
+        assignments.push(`${column}=$${params.length}`);
+      };
+
+      if (b.itemTitle !== undefined) assign('item_title', b.itemTitle.trim());
+      if (b.itemDescription !== undefined) assign('item_description', b.itemDescription);
+      if (b.dueDate !== undefined) assign('due_date', b.dueDate);
+      if (b.priority !== undefined) assign('priority', b.priority);
+      if (b.isCompleted !== undefined) {
+        params.push(b.isCompleted);
+        const completedParam = `$${params.length}`;
+        assignments.push(`is_completed=${completedParam}`);
+        assignments.push(`completed_at=CASE WHEN ${completedParam} THEN now() ELSE NULL END`);
+      }
+      if (assigneeTeacherIds !== undefined) assign('assignee_teacher_id', assigneeTeacherIds[0] ?? null);
+
+      if (assignments.length) {
+        await manager.query(
+          `UPDATE secretaria.meeting_items SET ${assignments.join(', ')} WHERE id=$1`,
+          params);
+      }
+      if (assigneeTeacherIds !== undefined) {
+        await manager.query(`DELETE FROM secretaria.meeting_item_assignees WHERE meeting_item_id=$1`, [itemId]);
+        if (assigneeTeacherIds.length) {
+          await manager.query(
+            `INSERT INTO secretaria.meeting_item_assignees(meeting_item_id, teacher_id)
+             SELECT $1, unnest($2::uuid[])
+             ON CONFLICT (meeting_item_id, teacher_id) DO NOTHING`,
+            [itemId, assigneeTeacherIds]);
+        }
+      }
+      return { ok: true };
+    });
   }
 
   // Marcar/desmarcar un ítem (atajo para el check)

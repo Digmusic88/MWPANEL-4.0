@@ -188,16 +188,10 @@ export class UsersController {
       fileSize: 5 * 1024 * 1024, // 5MB
     },
     fileFilter: (req, file, callback) => {
-      console.log('🔍 [fileFilter] File received:', { 
-        originalname: file.originalname, 
-        mimetype: file.mimetype, 
-        size: file.size 
-      });
       if (!file.originalname.match(/\.(jpg|jpeg|png|gif)$/i)) {
         console.error('❌ [fileFilter] Invalid file type:', file.originalname);
         return callback(new Error('Solo se permiten archivos de imagen (JPG, JPEG, PNG, GIF)'), false);
       }
-      console.log('✅ [fileFilter] File type valid:', file.originalname);
       callback(null, true);
     },
   }))
@@ -220,16 +214,10 @@ export class UsersController {
       fileSize: 5 * 1024 * 1024, // 5MB
     },
     fileFilter: (req, file, callback) => {
-      console.log('🔍 [fileFilter] File received:', { 
-        originalname: file.originalname, 
-        mimetype: file.mimetype, 
-        size: file.size 
-      });
       if (!file.originalname.match(/\.(jpg|jpeg|png|gif)$/i)) {
         console.error('❌ [fileFilter] Invalid file type:', file.originalname);
         return callback(new Error('Solo se permiten archivos de imagen (JPG, JPEG, PNG, GIF)'), false);
       }
-      console.log('✅ [fileFilter] File type valid:', file.originalname);
       callback(null, true);
     },
   }))
@@ -243,8 +231,6 @@ export class UsersController {
     @Param('id', ParseUUIDPipe) id: string,
     @UploadedFile() file: Express.Multer.File,
   ): Promise<{ message: string; avatarUrl: string }> {
-    console.log('🔍 [uploadUserPhoto] Controller called for user:', id);
-    console.log('🔍 [uploadUserPhoto] File in controller:', file ? 'FILE_PRESENT' : 'NO_FILE');
     
     try {
       if (!file) {
@@ -252,18 +238,32 @@ export class UsersController {
         throw new BadRequestException('No se ha recibido ningún archivo');
       }
       
-      console.log('🔍 [uploadUserPhoto] File details:', {
-        originalname: file.originalname,
-        mimetype: file.mimetype,
-        size: file.size,
-        buffer: file.buffer ? 'BUFFER_PRESENT' : 'NO_BUFFER'
-      });
       
       return this.usersService.uploadProfilePhoto(id, file);
     } catch (error) {
       console.error('❌ [uploadUserPhoto] Controller error:', error);
       throw error;
     }
+  }
+
+  @Delete('profile/me/photo')
+  @ApiOperation({ summary: 'Eliminar la foto de perfil del usuario actual' })
+  @ApiResponse({ status: 200, description: 'Foto de perfil eliminada exitosamente' })
+  async deleteMyPhoto(
+    @CurrentUser() user: User,
+  ): Promise<{ message: string; avatarUrl: null }> {
+    return this.usersService.deleteProfilePhoto(user.id);
+  }
+
+  @Delete(':id/photo')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Eliminar la foto de perfil de un usuario (solo admin)' })
+  @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Foto de perfil eliminada exitosamente' })
+  async deleteUserPhoto(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<{ message: string; avatarUrl: null }> {
+    return this.usersService.deleteProfilePhoto(id);
   }
 
   @Delete(':id')

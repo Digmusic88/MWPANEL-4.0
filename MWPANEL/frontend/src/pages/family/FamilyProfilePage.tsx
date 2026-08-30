@@ -8,14 +8,12 @@ import {
   Space,
   Row,
   Col,
-  Statistic,
   Tag,
   Spin,
   List,
   Progress,
   Divider,
   Alert,
-  Table,
   Button,
   Modal,
   Form,
@@ -23,6 +21,7 @@ import {
   DatePicker,
   message,
 } from 'antd';
+import { Page, PageHeader, StatCard, DataTable, SectionCard } from '@/components/ui';
 import SafeBadge from '@components/common/SafeBadge';
 import {
   UserOutlined,
@@ -96,7 +95,7 @@ interface FamilyChild {
     section?: string;
   }>;
   academicStats: {
-    averageGrade: number;
+    averageGrade: number | null;
     attendanceRate: number;
     completedActivities: number;
     pendingActivities: number;
@@ -106,14 +105,12 @@ interface FamilyChild {
 
 interface FamilyStats {
   totalChildren: number;
-  totalMessages: number;
+  totalMessages: number | null;
   unreadMessages: number;
-  totalNotifications: number;
+  totalNotifications: number | null;
   unreadNotifications: number;
-  upcomingEvents: number;
+  upcomingEvents: number | null;
   pendingActivities: number;
-  communicationScore: number;
-  engagementLevel: 'high' | 'medium' | 'low';
 }
 
 interface RecentActivity {
@@ -176,9 +173,11 @@ const FamilyProfilePage: React.FC = () => {
         apiClient.get('/families/dashboard/my-family').catch(() => ({ data: null })),
         apiClient.get('/families/my-children').catch(() => ({ data: [] })),
         apiClient.get('/auth/me').catch(() => ({ data: null })),
+        // Contadores reales de no leídos (mismo endpoint que usa la campanita del header)
+        apiClient.get('/communications/badges').catch(() => ({ data: { messages: 0, notifications: 0 } })),
       ];
 
-      const [dashboardRes, childrenRes, userRes] = await Promise.all(requests);
+      const [dashboardRes, childrenRes, userRes, badgesRes] = await Promise.all(requests);
 
       // Usar datos reales del usuario actual desde auth/me
       const currentUser = userRes.data;
@@ -215,7 +214,7 @@ const FamilyProfilePage: React.FC = () => {
       const mappedChildren = await Promise.all((childrenRes.data || []).map(async (child: any, index: number) => {
         // Obtener datos académicos reales usando el endpoint de dashboard familiar
         let realAcademicStats = {
-          averageGrade: 0,
+          averageGrade: null,
           attendanceRate: null,
           completedActivities: 0,
           pendingActivities: 0,
@@ -228,7 +227,7 @@ const FamilyProfilePage: React.FC = () => {
             const studentData = familyDashboard.students.find((s: any) => s.id === child.id);
             if (studentData?.stats) {
               realAcademicStats = {
-                averageGrade: studentData.stats.averageGrade || 0,
+                averageGrade: studentData.stats.averageGrade ?? null,
                 attendanceRate: studentData.stats.attendance,
                 completedActivities: studentData.stats.completedEvaluations || 0,
                 pendingActivities: studentData.stats.pendingEvaluations || 0,
@@ -240,7 +239,7 @@ const FamilyProfilePage: React.FC = () => {
           console.warn('Error getting real academic stats for student:', child.id, error);
           // Usar datos por defecto si no hay datos reales disponibles
           realAcademicStats = {
-            averageGrade: 0,
+            averageGrade: null,
             attendanceRate: null,
             completedActivities: 0,
             pendingActivities: 0,
@@ -257,7 +256,7 @@ const FamilyProfilePage: React.FC = () => {
               dateOfBirth: child.user?.profile?.dateOfBirth,
             }
           },
-          enrollmentNumber: child.enrollmentNumber || `EST${(Math.floor(Math.random() * 1000)).toString().padStart(3, '0')}`,
+          enrollmentNumber: child.enrollmentNumber || 'Sin matrícula', // Honesto: no fabricar un código aleatorio
           classGroups: child.classGroups || [{ id: '1', name: 'Sin asignar' }],
           academicStats: realAcademicStats
         };
@@ -268,14 +267,12 @@ const FamilyProfilePage: React.FC = () => {
       // Estadísticas basadas en datos reales del dashboard familiar
       const realStats = {
         totalChildren: mappedChildren.length,
-        totalMessages: familyDashboard?.summary?.totalMessages || 0,
-        unreadMessages: 0, // TODO: Implementar conteo de mensajes no leídos
-        totalNotifications: familyDashboard?.summary?.totalNotifications || 0,
-        unreadNotifications: 0, // TODO: Implementar conteo de notificaciones no leídas
-        upcomingEvents: familyDashboard?.summary?.upcomingEvents || 0,
+        totalMessages: familyDashboard?.summary?.totalMessages ?? null,
+        unreadMessages: badgesRes?.data?.messages ?? 0, // Real: GET /communications/badges
+        totalNotifications: familyDashboard?.summary?.totalNotifications ?? null,
+        unreadNotifications: badgesRes?.data?.notifications ?? 0, // Real: GET /communications/badges
+        upcomingEvents: familyDashboard?.summary?.upcomingEvents ?? null,
         pendingActivities: mappedChildren.reduce((sum: number, child: any) => sum + (child.academicStats.pendingActivities || 0), 0),
-        communicationScore: 85, // TODO: Calcular basado en interacciones reales
-        engagementLevel: 'medium' as 'high' | 'medium' | 'low',
       };
 
       setStats(realStats);
@@ -299,24 +296,18 @@ const FamilyProfilePage: React.FC = () => {
                   description: `${competency.competencyName}: ${competency.displayGrade || 'Sin calificar'}`,
                   studentName,
                   timestamp: evaluation.createdAt,
-                  isRead: Math.random() > 0.3, // 70% leídos
+                  // No existe en backend un estado real de "leído/no leído" para evaluaciones,
+                  // así que no se fabrica: se muestran siempre como leídas (sin marca de "nuevo").
+                  isRead: true,
                 });
               }
             });
           }
-          
-          // Agregar actividad de asistencia si hay datos
-          if (student.stats?.attendance !== null) {
-            recentActivities.push({
-              id: `attendance-${student.id}`,
-              type: 'attendance',
-              title: 'Asistencia actualizada',
-              description: `Tasa de asistencia: ${student.stats.attendance}%`,
-              studentName,
-              timestamp: new Date(Date.now() - Math.random() * 24 * 60 * 60 * 1000).toISOString(),
-              isRead: true,
-            });
-          }
+
+          // Nota: se ha retirado la entrada sintética "Asistencia actualizada" que existía aquí.
+          // No hay una marca de tiempo real del último cambio de asistencia expuesta por
+          // `/families/dashboard/my-family` (solo devuelve la tasa agregada), y el timestamp
+          // se generaba con `Math.random()`. Antes que fabricar una fecha, se omite la entrada.
         });
       }
       
@@ -345,30 +336,12 @@ const FamilyProfilePage: React.FC = () => {
     }
   };
 
-  const getEngagementColor = (level: string) => {
-    switch (level) {
-      case 'high': return '#52c41a';
-      case 'medium': return '#faad14';
-      case 'low': return '#ff4d4f';
-      default: return '#d9d9d9';
-    }
-  };
-
-  const getEngagementText = (level: string) => {
-    switch (level) {
-      case 'high': return 'Alto';
-      case 'medium': return 'Medio';
-      case 'low': return 'Bajo';
-      default: return 'Sin datos';
-    }
-  };
-
   const getActivityIcon = (type: string) => {
     switch (type) {
       case 'message': return <MailOutlined style={{ color: '#1890ff' }} />;
       case 'notification': return <BellOutlined style={{ color: '#faad14' }} />;
       case 'grade': return <TrophyOutlined style={{ color: '#52c41a' }} />;
-      case 'attendance': return <ClockCircleOutlined style={{ color: '#722ed1' }} />;
+      case 'attendance': return <ClockCircleOutlined style={{ color: '#6D9F83' }} />;
       case 'event': return <CalendarOutlined style={{ color: '#13c2c2' }} />;
       default: return <BookOutlined style={{ color: '#eb2f96' }} />;
     }
@@ -482,7 +455,7 @@ const FamilyProfilePage: React.FC = () => {
       title: 'Promedio',
       key: 'average',
       render: (child: FamilyChild) => {
-        if (child.academicStats.averageGrade === 0) {
+        if (child.academicStats.averageGrade === null) {
           return <Text type="secondary">Sin datos</Text>;
         }
         return (
@@ -561,12 +534,12 @@ const FamilyProfilePage: React.FC = () => {
   }
 
   return (
-    <div className="family-profile-page">
-      <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-        <Row gutter={[16, 16]}>
+    <Page maxWidth={1200}>
+      <PageHeader title="Mi Familia" />
+      <Row gutter={[16, 16]}>
           {/* Profile Header */}
           <Col span={24}>
-            <Card>
+            <SectionCard>
               <Space size="large">
                 <FamilyAvatar
                   avatarUrl={profile.user.profile.avatarUrl}
@@ -586,71 +559,63 @@ const FamilyProfilePage: React.FC = () => {
                   <Tag color={profile.user.isActive ? 'green' : 'red'}>
                     {profile.user.isActive ? 'Activa' : 'Inactiva'}
                   </Tag>
-                  <Tag color="purple">
+                  <Tag color="green">
                     {stats?.totalChildren || 0} {(stats?.totalChildren || 0) === 1 ? 'Hijo' : 'Hijos'}
                   </Tag>
-                  <Tag color={getEngagementColor(stats?.engagementLevel || 'medium')}>
-                    Participación: {getEngagementText(stats?.engagementLevel || 'medium')}
-                  </Tag>
+                  {/* Se retiró el tag "Participación" (engagementLevel): era un valor
+                      estático 'medium' sin ninguna métrica real que lo respaldara. */}
                 </div>
               </Space>
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Family Statistics */}
           {stats && (
             <Col span={24}>
-              <Card title="Estadísticas Familiares">
+              <SectionCard title="Estadísticas Familiares">
                 <Row gutter={16}>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Hijos"
                       value={stats.totalChildren}
-                      prefix={<TeamOutlined />}
-                      valueStyle={{ color: '#eb2f96' }}
+                      icon={<TeamOutlined />}
+                      tone="green"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Mensajes"
-                      value={stats.totalMessages}
-                      prefix={<MessageOutlined />}
-                      valueStyle={{ color: '#1890ff' }}
-                      suffix={stats.unreadMessages > 0 ? <SafeBadge count={stats.unreadMessages} /> : null}
+                      value={stats.totalMessages ?? '—'}
+                      icon={<MessageOutlined />}
+                      tone="blue"
+                      subLabel={stats.unreadMessages > 0 ? <SafeBadge count={stats.unreadMessages} /> : 'Total no disponible'}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Notificaciones"
-                      value={stats.totalNotifications}
-                      prefix={<BellOutlined />}
-                      valueStyle={{ color: '#faad14' }}
-                      suffix={stats.unreadNotifications > 0 ? <SafeBadge count={stats.unreadNotifications} /> : null}
+                      value={stats.totalNotifications ?? '—'}
+                      icon={<BellOutlined />}
+                      tone="amber"
+                      subLabel={stats.unreadNotifications > 0 ? <SafeBadge count={stats.unreadNotifications} /> : 'Total no disponible'}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Eventos Próximos"
-                      value={stats.upcomingEvents}
-                      prefix={<CalendarOutlined />}
-                      valueStyle={{ color: '#52c41a' }}
+                      value={stats.upcomingEvents ?? '—'}
+                      icon={<CalendarOutlined />}
+                      tone="green"
+                      subLabel={stats.upcomingEvents == null ? 'Total no disponible' : undefined}
                     />
                   </Col>
                 </Row>
                 <Divider />
                 <Row gutter={16}>
-                  <Col xs={24} sm={12}>
-                    <Card size="small" style={{ textAlign: 'center' }}>
-                      <Text strong>Puntuación de Comunicación</Text>
-                      <Progress 
-                        type="dashboard" 
-                        percent={stats.communicationScore}
-                        format={() => `${stats.communicationScore}%`}
-                        strokeColor={stats.communicationScore >= 80 ? '#52c41a' : stats.communicationScore >= 60 ? '#faad14' : '#ff4d4f'}
-                      />
-                    </Card>
-                  </Col>
-                  <Col xs={24} sm={12}>
+                  {/* La antigua tarjeta "Puntuación de Comunicación" mostraba un valor
+                      hardcodeado (85%) sin ninguna fuente real de datos en el backend.
+                      Se retira en lugar de seguir mostrando una cifra inventada. */}
+                  <Col xs={24}>
                     <Card size="small" style={{ textAlign: 'center' }}>
                       <Text strong>Actividades Pendientes</Text>
                       <div style={{ fontSize: '24px', color: stats.pendingActivities > 5 ? '#ff4d4f' : '#52c41a', marginTop: '10px' }}>
@@ -659,18 +624,18 @@ const FamilyProfilePage: React.FC = () => {
                     </Card>
                   </Col>
                 </Row>
-              </Card>
+              </SectionCard>
             </Col>
           )}
 
           {/* Personal Information */}
           <Col xs={24} lg={12}>
-            <Card 
+            <SectionCard
               title="Información de Contacto"
               extra={
-                <Button 
-                  type="text" 
-                  icon={<EditOutlined />} 
+                <Button
+                  type="text"
+                  icon={<EditOutlined />}
                   onClick={handleEditProfile}
                   size="small"
                 >
@@ -688,17 +653,17 @@ const FamilyProfilePage: React.FC = () => {
                 <Descriptions.Item label="Documento de Identidad">
                   {profile.user.profile.documentNumber || 'No especificado'}
                 </Descriptions.Item>
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><MailOutlined /> Email</>}
                 >
                   {profile.user.email}
                 </Descriptions.Item>
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><PhoneOutlined /> Teléfono</>}
                 >
                   {profile.user.profile.phone || 'No especificado'}
                 </Descriptions.Item>
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><HomeOutlined /> Dirección</>}
                 >
                   {profile.user.profile.address || 'No especificada'}
@@ -707,15 +672,15 @@ const FamilyProfilePage: React.FC = () => {
                   {dayjs(profile.user.createdAt).format('DD/MM/YYYY')}
                 </Descriptions.Item>
               </Descriptions>
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Emergency Contact */}
           <Col xs={24} lg={12}>
-            <Card title="Contacto de Emergencia">
+            <SectionCard title="Contacto de Emergencia">
               {profile.emergencyContact ? (
                 <Descriptions column={1} size="small">
-                  <Descriptions.Item 
+                  <Descriptions.Item
                     label={<><ContactsOutlined /> Nombre</>}
                   >
                     {profile.emergencyContact.name}
@@ -723,12 +688,12 @@ const FamilyProfilePage: React.FC = () => {
                   <Descriptions.Item label="Relación">
                     {profile.emergencyContact.relationship}
                   </Descriptions.Item>
-                  <Descriptions.Item 
+                  <Descriptions.Item
                     label={<><PhoneOutlined /> Teléfono</>}
                   >
                     {profile.emergencyContact.phone}
                   </Descriptions.Item>
-                  <Descriptions.Item 
+                  <Descriptions.Item
                     label={<><HomeOutlined /> Dirección</>}
                   >
                     {profile.emergencyContact.address || 'No especificada'}
@@ -742,20 +707,20 @@ const FamilyProfilePage: React.FC = () => {
                   showIcon
                 />
               )}
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Children Academic Overview */}
           <Col span={24}>
-            <Card title="Resumen Académico de los Hijos" extra={<SafeBadge count={children.length} />}>
-              <Table
+            <SectionCard title="Resumen Académico de los Hijos" extra={<SafeBadge count={children.length} />}>
+              <DataTable
                 dataSource={children}
                 columns={childrenColumns}
                 rowKey="id"
                 pagination={false}
                 locale={{ emptyText: 'No hay hijos registrados' }}
               />
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Competencias LOMLOE por hijo (aditivo: si un hijo no tiene datos, no se muestra nada) */}
@@ -776,7 +741,7 @@ const FamilyProfilePage: React.FC = () => {
 
           {/* Recent Activity */}
           <Col span={24}>
-            <Card title="Actividad Reciente" extra={<SafeBadge count={recentActivity.filter(a => !a.isRead).length} />}>
+            <SectionCard title="Actividad Reciente" extra={<SafeBadge count={recentActivity.filter(a => !a.isRead).length} />}>
               <List
                 size="small"
                 dataSource={recentActivity.slice(0, 8)}
@@ -812,12 +777,12 @@ const FamilyProfilePage: React.FC = () => {
                 )}
                 locale={{ emptyText: 'No hay actividad reciente' }}
               />
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Communication Preferences */}
           <Col span={24}>
-            <Card title="Preferencias de Comunicación">
+            <SectionCard title="Preferencias de Comunicación">
               {profile.preferences ? (
                 <Descriptions column={3} size="small">
                   <Descriptions.Item label="Método preferido">
@@ -845,10 +810,9 @@ const FamilyProfilePage: React.FC = () => {
                   showIcon
                 />
               )}
-            </Card>
+            </SectionCard>
           </Col>
         </Row>
-      </div>
 
       {/* Edit Profile Modal */}
       <Modal
@@ -948,7 +912,7 @@ const FamilyProfilePage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

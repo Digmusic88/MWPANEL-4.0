@@ -108,58 +108,8 @@ export class RubricFoldersApiService {
       return response.data;
     } catch (error: any) {
       console.error('❌ FOLDERS API: Error al obtener carpetas', error);
-      
-      // TEMPORARY FIX: If API fails (401, 404, etc), provide fallback data
-      if (error.response?.status === 401) {
-        console.warn('⚠️ FOLDERS API: Error 401 - proporcionando datos de fallback');
-        return RubricFoldersApiService.getFallbackFolders();
-      } else if (error.response?.status === 404) {
-        console.warn('⚠️ FOLDERS API: Endpoint no encontrado - proporcionando datos de fallback');
-        return RubricFoldersApiService.getFallbackFolders();
-      }
-      
-      // Re-throw other errors
       throw error;
     }
-  }
-
-  /**
-   * Datos de fallback para cuando el API no esté disponible
-   */
-  static getFallbackFolders(): RubricFolder[] {
-    console.log('📁 FOLDERS API: Usando datos de fallback');
-    return [
-      {
-        id: 'fallback-folder-1',
-        name: 'Mis Rúbricas',
-        description: 'Carpeta principal para tus rúbricas',
-        color: '#1890ff',
-        icon: 'folder',
-        teacherId: 'temp-teacher-id',
-        isShared: false,
-        orderIndex: 0,
-        isSystemFolder: true,
-        isActive: true,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        rubrics: []
-      },
-      {
-        id: 'fallback-folder-2', 
-        name: 'Plantillas',
-        description: 'Rúbricas plantilla para reutilizar',
-        color: '#52c41a',
-        icon: 'star',
-        teacherId: 'temp-teacher-id',
-        isShared: false,
-        orderIndex: 1,
-        isSystemFolder: true,
-        isActive: true,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        rubrics: []
-      }
-    ];
   }
 
   /**
@@ -260,7 +210,9 @@ export class RubricFoldersApiService {
    */
   static async moveFolder(moveData: MoveFolderDto): Promise<any> {
     try {
-      const response = await apiClient.post(`${API_BASE_URL}/move-folder`, moveData);
+      const response = await apiClient.patch(`${API_BASE_URL}/${moveData.folderId}`, {
+        parentFolderId: moveData.targetFolderId,
+      });
       return response.data;
     } catch (error) {
       console.error('Error moving folder:', error);
@@ -279,75 +231,8 @@ export class RubricFoldersApiService {
       return response.data;
     } catch (error: any) {
       console.error('❌ FOLDER STATS API: Error al obtener estadísticas', error);
-      
-      // TEMPORARY FIX: Return empty stats for fallback folders
-      if (error.response?.status === 401 || error.response?.status === 404) {
-        console.warn('⚠️ FOLDER STATS API: Proporcionando estadísticas de fallback');
-        return {
-          id,
-          name: 'Carpeta',
-          directRubrics: 0,
-          totalRubrics: 0,
-          subfolders: 0,
-          lastModified: new Date().toISOString()
-        };
-      }
-      
       throw error;
     }
-  }
-
-  // ==================== HELPERS Y UTILIDADES ====================
-
-  /**
-   * Colores predeterminados para carpetas
-   */
-  static readonly DEFAULT_COLORS = [
-    '#4CAF50', // Verde
-    '#2196F3', // Azul
-    '#FF9800', // Naranja
-    '#9C27B0', // Púrpura
-    '#F44336', // Rojo
-    '#795548', // Marrón
-    '#607D8B', // Azul Gris
-    '#E91E63', // Rosa
-  ];
-
-  /**
-   * Iconos predeterminados para carpetas
-   */
-  static readonly DEFAULT_ICONS = [
-    'folder',
-    'folder-open',
-    'file-text',
-    'book',
-    'tags',
-    'star',
-    'heart',
-    'flag',
-    'bookmark',
-    'trophy',
-    'calculator',
-    'experiment',
-    'build',
-    'read',
-    'edit'
-  ];
-
-  /**
-   * Obtener color aleatorio para nueva carpeta
-   */
-  static getRandomColor(): string {
-    const randomIndex = Math.floor(Math.random() * this.DEFAULT_COLORS.length);
-    return this.DEFAULT_COLORS[randomIndex];
-  }
-
-  /**
-   * Obtener icono aleatorio para nueva carpeta
-   */
-  static getRandomIcon(): string {
-    const randomIndex = Math.floor(Math.random() * this.DEFAULT_ICONS.length);
-    return this.DEFAULT_ICONS[randomIndex];
   }
 }
 

@@ -21,6 +21,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { AudioOutlined } from '@ant-design/icons';
+import DOMPurify from 'dompurify';
 
 const { Title, Text, Paragraph } = Typography;
 
@@ -179,7 +180,7 @@ const BlogPostViewModal: React.FC<BlogPostViewModalProps> = ({
               cover={
                 <div style={{
                   height: '180px',
-                  background: 'linear-gradient(135deg, #fa8c16 0%, #faad14 100%)',
+                  background: '#C47A32',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
@@ -349,7 +350,7 @@ const BlogPostViewModal: React.FC<BlogPostViewModalProps> = ({
         <Card title="Contenido" size="small" style={{ marginBottom: '16px' }}>
           <div 
             style={{ lineHeight: '1.6' }}
-            dangerouslySetInnerHTML={{ __html: post.content || '' }}
+            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(post.content || '') }}
           />
         </Card>
 

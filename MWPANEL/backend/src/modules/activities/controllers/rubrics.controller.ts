@@ -12,13 +12,18 @@ import {
   ParseUUIDPipe,
   HttpCode,
   HttpStatus,
+  UploadedFile,
+  UseInterceptors,
+  BadRequestException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
   ApiQuery,
+  ApiConsumes,
 } from '@nestjs/swagger';
 import { RubricsService } from '../services/rubrics.service';
 import { CreateRubricDto } from '../dto/create-rubric.dto';
@@ -41,12 +46,6 @@ import { RubricAssessment } from '../entities/rubric-assessment.entity';
 @Controller('rubrics')
 export class RubricsController {
   constructor(private readonly rubricsService: RubricsService) {
-    console.log('[DEBUG] RubricsController initialized with endpoints:', [
-      'POST /rubrics',
-      'GET /rubrics',
-      'POST /rubrics/import-with-competencies',
-      'POST /rubrics/preview-import-with-competencies'
-    ]);
   }
 
   // ==================== CRUD RÚBRICAS ====================
@@ -75,8 +74,6 @@ export class RubricsController {
     @Query('includeTemplates') includeTemplates?: boolean,
   ): Promise<Rubric[]> {
     const userId = req.user.sub || req.user.id;
-    console.log('[DEBUG] RubricsController findAll - userId:', userId, 'userRole:', req.user.role, 'includeTemplates:', includeTemplates);
-    console.log('[DEBUG] RubricsController findAll - full user object:', JSON.stringify(req.user, null, 2));
     return this.rubricsService.findAll(userId, includeTemplates === true);
   }
 
@@ -141,7 +138,7 @@ export class RubricsController {
   // ==================== ENDPOINTS DE UTILIDADES ====================
 
   @Get('recalculate-all-max-scores')
-  @Public()
+  @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Recalcular puntuación máxima de todas las rúbricas (TEMPORAL)' })
   @ApiResponse({ status: 200, description: 'Todas las puntuaciones máximas recalculadas correctamente' })
   async recalculateAllMaxScores() {
@@ -164,6 +161,28 @@ export class RubricsController {
   ): Promise<Rubric> {
     const userId = req.user.sub || req.user.id;
     return this.rubricsService.publish(id, userId);
+  }
+
+  // ==================== GENERACIÓN DESDE PDF (IA) ====================
+
+  @Post('generate-from-pdf')
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Generar vista previa de rúbrica a partir de un PDF (IA)' })
+  @ApiResponse({ status: 201, description: 'Vista previa de rúbrica generada exitosamente' })
+  @ApiResponse({ status: 400, description: 'PDF ilegible o fallo de la IA' })
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: 15 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+      if (file.mimetype === 'application/pdf') cb(null, true);
+      else cb(new BadRequestException('Solo se admiten archivos PDF') as any, false);
+    },
+  }))
+  async generateFromPdf(@UploadedFile() file: Express.Multer.File): Promise<any> {
+    if (!file) {
+      throw new BadRequestException('Archivo PDF requerido');
+    }
+    return this.rubricsService.generateRubricPreviewFromPdf(file.buffer);
   }
 
   // ==================== IMPORTACIÓN DESDE CHATGPT ====================
@@ -230,15 +249,6 @@ export class RubricsController {
   ): Promise<Rubric> {
     const userId = req.user.sub || req.user.id;
     
-    // DEBUG: Log incoming data to identify 400 errors
-    console.log('[DEBUG] import-with-competencies endpoint called');
-    console.log('[DEBUG] userId:', userId);
-    console.log('[DEBUG] user role:', req.user.role);
-    console.log('[DEBUG] Request headers:', JSON.stringify(req.headers, null, 2));
-    console.log('[DEBUG] importDto:', JSON.stringify(importDto, null, 2));
-    console.log('[DEBUG] importDto.subjectAssignmentId:', importDto.subjectAssignmentId);
-    console.log('[DEBUG] importDto.subjectAssignmentId type:', typeof importDto.subjectAssignmentId);
-    
     // FIX: Remove invalid subjectAssignmentId if present
     if (importDto.subjectAssignmentId && (
       importDto.subjectAssignmentId === 'undefined' || 
@@ -246,15 +256,11 @@ export class RubricsController {
       typeof importDto.subjectAssignmentId !== 'string' ||
       importDto.subjectAssignmentId.length !== 36
     )) {
-      console.log('[DEBUG] Removing invalid subjectAssignmentId:', importDto.subjectAssignmentId);
       importDto.subjectAssignmentId = null;
     }
     
     try {
-      console.log('[DEBUG] About to call rubricsService.importWithCompetencies');
       const result = await this.rubricsService.importWithCompetencies(importDto, userId);
-      console.log('[DEBUG] import-with-competencies SUCCESS - Rubric ID:', result.id);
-      console.log('[DEBUG] Returning rubric with', result.criteria?.length, 'criteria and', result.levels?.length, 'levels');
       return result;
     } catch (error) {
       console.error('[ERROR] import-with-competencies failed:', error.message);
@@ -289,19 +295,6 @@ export class RubricsController {
     return this.rubricsService.getAssessment(id);
   }
 
-  // ==================== ENDPOINTS DE TESTING (TEMPORALES) ====================
-
-  @Get('test/colors/:count')
-  @Public()
-  @ApiOperation({ summary: 'TEST: Generar colores automáticos para niveles' })
-  async testGenerateColors(@Param('count') count: number) {
-    // Para testing del sistema de colores
-    return {
-      count,
-      colors: [], // Se implementaría llamando al servicio de utilidades
-    };
-  }
-
   @Post(':id/recalculate-max-score')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
@@ -309,40 +302,20 @@ export class RubricsController {
   @ApiResponse({ status: 200, description: 'Puntuación máxima recalculada correctamente' })
   async recalculateMaxScore(
     @Param('id', ParseUUIDPipe) id: string,
+    @Request() req: any,
   ) {
-    const updatedRubric = await this.rubricsService.recalculateMaxScore(id);
+    const userId = req.user.sub || req.user.id;
+    const { rubric: updatedRubric, previousMaxScore } = await this.rubricsService.recalculateMaxScore(id, userId);
     return {
       message: 'Puntuación máxima recalculada correctamente',
       rubricId: id,
-      previousMaxScore: 0, // No tenemos el valor anterior
+      previousMaxScore,
       newMaxScore: updatedRubric.maxScore,
       criteria: updatedRubric.criteriaCount,
       levels: updatedRubric.levelsCount,
     };
   }
 
-
-  @Post('test/parse-markdown')
-  @Public()
-  @ApiOperation({ summary: 'TEST: Parsear tabla Markdown' })
-  async testParseMarkdown(@Body() body: { data: string }) {
-    // Para testing del parser de Markdown
-    return {
-      message: 'Parser implementado en RubricUtilsService',
-      input: body.data,
-    };
-  }
-
-  @Post('test/parse-csv')
-  @Public()
-  @ApiOperation({ summary: 'TEST: Parsear tabla CSV' })
-  async testParseCSV(@Body() body: { data: string }) {
-    // Para testing del parser de CSV
-    return {
-      message: 'Parser implementado en RubricUtilsService',
-      input: body.data,
-    };
-  }
 
   // ==================== COMPARTIR RÚBRICAS ====================
 

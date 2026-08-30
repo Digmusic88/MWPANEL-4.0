@@ -127,6 +127,14 @@ export class CampaignFiltersDto {
   startDate?: DateRangeDto;
 
   @IsOptional()
+  @IsDateString()
+  startDateFrom?: string;
+
+  @IsOptional()
+  @IsDateString()
+  startDateTo?: string;
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => DateRangeDto)
   dueDate?: DateRangeDto;
@@ -260,7 +268,7 @@ export class CampaignFiltersDto {
   
   @IsOptional()
   @IsIn([
-    'createdAt', 'updatedAt', 'name', 'startDate', 'dueDate', 'status',
+    'createdAt', 'updatedAt', 'name', 'campaignType', 'startDate', 'dueDate', 'status',
     'priority', 'totalTargets', 'completionRate', 'effectivenessScore'
   ])
   sortBy?: string = 'createdAt';

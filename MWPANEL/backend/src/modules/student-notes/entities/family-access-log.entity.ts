@@ -78,24 +78,4 @@ export class FamilyAccessLog {
   @CreateDateColumn()
   createdAt: Date;
 
-  // Daily usage tracking helpers
-  static async getDailyViewCount(
-    familyId: string,
-    studentId: string,
-    date: Date = new Date()
-  ): Promise<number> {
-    // This would typically be implemented in the service
-    // Placeholder for method signature
-    return 0;
-  }
-
-  static async getDailyDownloadCount(
-    familyId: string,
-    studentId: string,
-    date: Date = new Date()
-  ): Promise<number> {
-    // This would typically be implemented in the service
-    // Placeholder for method signature
-    return 0;
-  }
 }

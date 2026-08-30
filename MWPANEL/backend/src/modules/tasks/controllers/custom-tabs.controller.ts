@@ -31,7 +31,6 @@ export class CustomTabsController {
     description: 'Pestañas obtenidas exitosamente',
   })
   async findAll(@Request() req) {
-    console.log('🎯 CONTROLLER: Getting custom tabs for teacher:', req.user.teacherId);
     
     // Asegurar que existe la pestaña por defecto
     await this.customTabsService.ensureDefaultTab(req.user.teacherId);

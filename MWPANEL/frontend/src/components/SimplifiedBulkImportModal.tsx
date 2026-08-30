@@ -3,7 +3,6 @@ import {
   Modal,
   Upload,
   Button,
-  Progress,
   Alert,
   Typography,
   Divider,
@@ -69,7 +68,6 @@ const SimplifiedBulkImportModal: React.FC<SimplifiedBulkImportModalProps> = ({
   onSuccess 
 }) => {
   const [uploading, setUploading] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [importResult, setImportResult] = useState<SimplifiedImportResult | null>(null);
   const [showPasswords, setShowPasswords] = useState(false);
 
@@ -101,37 +99,22 @@ const SimplifiedBulkImportModal: React.FC<SimplifiedBulkImportModalProps> = ({
 
   const handleFileUpload = async (file: File) => {
     setUploading(true);
-    setProgress(0);
     setImportResult(null);
 
     const formData = new FormData();
     formData.append('file', file);
 
     try {
-      // Simulate progress
-      const progressInterval = setInterval(() => {
-        setProgress(prev => Math.min(prev + 10, 90));
-      }, 200);
-
       const response = await apiClient.post('/enrollment/bulk-import-simplified', formData, {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
       });
 
-      clearInterval(progressInterval);
-      setProgress(100);
-      
-      console.log('Simplified import result:', response.data);
       setImportResult(response.data);
-      
-      setTimeout(() => {
-        setProgress(0);
-        setUploading(false);
-      }, 1000);
+      setUploading(false);
 
     } catch (error: any) {
-      setProgress(0);
       setUploading(false);
       console.error('Import error:', error);
       message.error(error.response?.data?.message || 'Error al procesar el archivo');
@@ -358,7 +341,6 @@ const SimplifiedBulkImportModal: React.FC<SimplifiedBulkImportModalProps> = ({
               <Spin size="large" />
               <div className="mt-4">
                 <Text>Procesando archivo...</Text>
-                <Progress percent={progress} className="mt-2" />
               </div>
             </div>
           )}

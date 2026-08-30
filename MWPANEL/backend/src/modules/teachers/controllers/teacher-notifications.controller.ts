@@ -20,6 +20,7 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  NotFoundException,
   Logger,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
@@ -68,9 +69,6 @@ export interface TeacherNotificationSummary {
 export class TeacherNotificationsController {
   private readonly logger = new Logger(TeacherNotificationsController.name);
   
-  // Simple in-memory storage for demo viewed states
-  private viewedNotifications = new Set<string>();
-
   constructor(
     @InjectRepository(Teacher)
     private readonly teacherRepository: Repository<Teacher>,
@@ -155,9 +153,10 @@ export class TeacherNotificationsController {
       const queryBuilder = notificationRepository.createQueryBuilder('notification')
         .where('notification.userId = :userId', { userId: req.user.sub })
         .orderBy('notification.createdAt', 'DESC')
-        .limit(Number(limit) || 20);
+        .limit(Math.min(100, Math.max(1, Number(limit) || 20)));
 
-      if (!includeViewed) {
+      const shouldIncludeViewed = includeViewed === true || String(includeViewed) === 'true';
+      if (!shouldIncludeViewed) {
         queryBuilder.andWhere('notification.status = :status', { status: 'unread' });
       }
 
@@ -177,7 +176,7 @@ export class TeacherNotificationsController {
           priority: priority,
           title: notification.title,
           description: notification.content,
-          isViewed: this.viewedNotifications.has(notificationId) || notification.status === 'read',
+          isViewed: notification.status === 'read',
           createdAt: notification.createdAt.toISOString(),
           metadata: {
             notificationId: notification.id,
@@ -212,14 +211,7 @@ export class TeacherNotificationsController {
 
     } catch (error) {
       this.logger.error('❌ Error obteniendo notificaciones del profesor:', error);
-      // Return empty result on error to prevent crashes
-      return {
-        totalNotifications: 0,
-        unviewedNotifications: 0,
-        criticalNotifications: 0,
-        notificationsByType: {},
-        notifications: [],
-      };
+      throw error;
     }
   }
 
@@ -264,10 +256,10 @@ export class TeacherNotificationsController {
         }
       );
 
-      // También mantener en memoria para compatibilidad
-      this.viewedNotifications.add(notificationId);
-      
       this.logger.log(`✅ Notificación ${realNotificationId} marcada como leída. Filas afectadas: ${updateResult.affected}`);
+      if (!updateResult.affected) {
+        throw new NotFoundException('Notificación no encontrada');
+      }
       
       return {
         success: true,
@@ -317,11 +309,7 @@ export class TeacherNotificationsController {
         }
       );
 
-      // Limpiar el set en memoria también
-      const oldSize = this.viewedNotifications.size;
-      this.viewedNotifications.clear();
-      
-      this.logger.log(`✅ Marcadas ${updateResult.affected} notificaciones como leídas. Limpiado set memoria: ${oldSize}`);
+      this.logger.log(`✅ Marcadas ${updateResult.affected} notificaciones como leídas`);
       
       return {
         success: true,

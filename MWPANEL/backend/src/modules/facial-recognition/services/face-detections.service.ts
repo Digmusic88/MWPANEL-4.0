@@ -38,7 +38,6 @@ export class FaceDetectionsService {
   }
 
   async findByGroupPhoto(groupPhotoId: string): Promise<FaceDetection[]> {
-    console.error('🔍 [FaceDetections] findByGroupPhoto called with:', groupPhotoId);
     
     // Use raw query to ensure we get all the data including student names
     const rawResults = await this.faceDetectionRepository.query(`
@@ -57,14 +56,7 @@ export class FaceDetectionsService {
       WHERE fd."groupPhotoId" = $1
       ORDER BY fd."createdAt" ASC
     `, [groupPhotoId]);
-
-    console.log('🔍 [FaceDetections] Raw results count:', rawResults.length);
     if (rawResults.length > 0) {
-      console.log('🔍 [FaceDetections] First result sample:', {
-        id: rawResults[0].id,
-        student_first_name: rawResults[0].student_first_name,
-        student_last_name: rawResults[0].student_last_name
-      });
     }
 
     // Transform raw results into FaceDetection objects with enriched assignedStudent data
@@ -194,12 +186,6 @@ export class FaceDetectionsService {
           }
         }
       };
-      console.log('🔍 [FaceDetections] Enriched student data:', {
-        id: row.student_id,
-        firstName: row.student_first_name,
-        lastName: row.student_last_name,
-        enrollmentNumber: row.student_enrollment
-      });
     }
 
     return faceDetection as FaceDetection;
@@ -267,10 +253,7 @@ export class FaceDetectionsService {
           WHERE s.id = $1
         )
       `, [studentIdToRemovePhoto]);
-      
-      console.log(`🗑️ Removed photo from student ${studentIdToRemovePhoto} profile (set avatarUrl to NULL)`);
     } catch (error) {
-      console.warn(`⚠️ Could not remove photo from student profile: ${error.message}`);
       // Don't fail the unassignment if photo removal fails
     }
 
@@ -326,9 +309,4 @@ export class FaceDetectionsService {
     return stats;
   }
 
-  async findSimilarFaces(embedding: any, threshold: number = 0.6): Promise<FaceDetection[]> {
-    // Esta función implementaría la búsqueda de caras similares usando embeddings
-    // Por ahora devolvemos un array vacío, se implementará en futuras versiones
-    return [];
-  }
 }

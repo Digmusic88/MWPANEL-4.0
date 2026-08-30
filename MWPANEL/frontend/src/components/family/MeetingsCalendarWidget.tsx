@@ -55,15 +55,11 @@ export const MeetingsCalendarWidget: React.FC<MeetingsCalendarWidgetProps> = ({
       setLoading(true);
       setError(null);
       
-      console.log('📅 Loading meetings for calendar widget...');
       const response = await familyMeetingsService.getMyBookings();
-      console.log('📊 Calendar widget bookings response:', response);
       
       if (response?.bookings) {
         setMyBookings(response.bookings);
-        console.log('✅ Calendar bookings loaded:', response.bookings.length);
       } else {
-        console.log('📝 No bookings in calendar response');
         setMyBookings([]);
       }
     } catch (error: any) {
@@ -73,7 +69,6 @@ export const MeetingsCalendarWidget: React.FC<MeetingsCalendarWidgetProps> = ({
       if (error.response?.status === 500 || !error.response) {
         setError('Error al cargar las reuniones');
       } else {
-        console.log('📝 Non-critical error, using empty bookings');
         setMyBookings([]);
       }
     } finally {

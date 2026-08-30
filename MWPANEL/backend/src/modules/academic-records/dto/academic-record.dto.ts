@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsEnum, IsDecimal, IsInt, IsBoolean, IsDateString, Min, Max } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsEnum, IsDecimal, IsInt, IsBoolean, IsDateString, IsNumber, Min, Max } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AcademicPeriod, RecordStatus, EntryType, GradeType } from '../entities/academic-record.types';
 
@@ -77,9 +77,9 @@ export class UpdateAcademicRecordDto {
     example: 8.5,
   })
   @IsOptional()
-  @IsDecimal({ decimal_digits: '0,2' })
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  @Max(10)
+  @Max(100)
   finalGPA?: number;
 
   @ApiPropertyOptional({
@@ -203,9 +203,9 @@ export class CreateAcademicRecordEntryDto {
     example: 8.5,
   })
   @IsOptional()
-  @IsDecimal({ decimal_digits: '0,2' })
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  @Max(10)
+  @Max(100)
   numericValue?: number;
 
   @ApiPropertyOptional({
@@ -261,9 +261,9 @@ export class UpdateAcademicRecordEntryDto {
     description: 'Valor numérico (calificación)',
   })
   @IsOptional()
-  @IsDecimal({ decimal_digits: '0,2' })
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  @Max(10)
+  @Max(100)
   numericValue?: number;
 
   @ApiPropertyOptional({

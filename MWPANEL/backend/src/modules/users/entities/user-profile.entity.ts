@@ -33,7 +33,7 @@ export class UserProfile {
   address: string;
 
   @Column({ nullable: true })
-  avatarUrl: string;
+  avatarUrl: string | null;
 
   @Column({ nullable: true })
   dni: string;

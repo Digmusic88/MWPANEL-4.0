@@ -208,7 +208,7 @@ export class GradeSchedulerService {
       // Verificar calificaciones con datos inconsistentes
       const gradesWithInconsistentData = await this.centralizedGradeRepository
         .createQueryBuilder('grade')
-        .where('grade.finalGrade < 0 OR grade.finalGrade > 10')
+        .where('grade.finalGrade < 0 OR grade.finalGrade > 100')
         .getCount();
 
       if (gradesWithInconsistentData > 0) {
@@ -303,13 +303,41 @@ export class GradeSchedulerService {
   /**
    * Busca fuentes de datos actualizadas recientemente
    */
-  private async findRecentlyUpdatedSources(): Promise<any[]> {
+  private async findRecentlyUpdatedSources(): Promise<Array<{ studentId: string }>> {
     const sixHoursAgo = new Date();
     sixHoursAgo.setHours(sixHoursAgo.getHours() - 6);
 
-    // Este método debería consultar las tablas de tasks, activities, etc.
-    // Por ahora retornamos un array vacío como placeholder
-    return [];
+    // Todas las fuentes que alimentan la nota centralizada. Se devuelve solo el
+    // alumno porque una misma evidencia puede afectar a más de una agregación
+    // (período, materia o configuración); el recálculo posterior resuelve cada una.
+    return this.centralizedGradeRepository.query(
+      `
+        SELECT DISTINCT source."studentId"
+        FROM (
+          SELECT submission."studentId", submission."updatedAt" AS changed_at
+          FROM task_submissions submission
+          UNION ALL
+          SELECT exam.student_id AS "studentId", exam.updated_at AS changed_at
+          FROM exam_grades exam
+          UNION ALL
+          SELECT assessment.student_id AS "studentId", assessment."updatedAt" AS changed_at
+          FROM activity_assessments assessment
+          UNION ALL
+          SELECT rubric."studentId", rubric."updatedAt" AS changed_at
+          FROM rubric_assessments rubric
+          UNION ALL
+          SELECT evaluation."studentId", competency."updatedAt" AS changed_at
+          FROM competency_evaluations competency
+          INNER JOIN evaluations evaluation ON evaluation.id = competency."evaluationId"
+          UNION ALL
+          SELECT criterion."studentId", criterion."updatedAt" AS changed_at
+          FROM criterion_assessments criterion
+        ) source
+        WHERE source.changed_at >= $1
+          AND source."studentId" IS NOT NULL
+      `,
+      [sixHoursAgo],
+    );
   }
 
   /**

@@ -5,9 +5,9 @@
  * @crítico: SÍ - Comunicación automática con familias sobre situaciones académicas
  */
 
-import { Injectable, Logger } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { FamilyAlert, AlertType, AlertPriority } from '../entities/family-alert.entity';
@@ -15,6 +15,10 @@ import { Family } from '../../users/entities/family.entity';
 import { User } from '../../users/entities/user.entity';
 import { EmailService } from '../../communications/services/email.service';
 import { FamilyAlertsService } from './family-alerts.service';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
+import { FamilyNotificationPreferences } from '../entities/family-notification-preferences.entity';
+import { EmailStatus, EmailType, FamilyEmailLog } from '../entities/family-email-log.entity';
+import { EmailPriority } from '../../communications/entities/email-notification.entity';
 
 export interface EmailNotificationPreferences {
   immediateAlerts: boolean;        // Email inmediato para alertas críticas
@@ -26,6 +30,7 @@ export interface EmailNotificationPreferences {
     start: string;                 // "22:00"
     end: string;                   // "08:00"
   };
+  respectQuietHours: boolean;
   language: 'es' | 'en';           // Idioma preferido
 }
 
@@ -36,6 +41,7 @@ export interface EmailNotificationLog {
   alertIds: string[];
   recipientEmail: string;
   sentAt: Date;
+  scheduledAt?: Date;
   status: 'sent' | 'failed' | 'pending';
   errorMessage?: string;
 }
@@ -51,7 +57,12 @@ export class FamilyEmailNotificationsService {
     private familiesRepository: Repository<Family>,
     @InjectRepository(User)
     private usersRepository: Repository<User>,
+    @InjectRepository(FamilyNotificationPreferences)
+    private preferencesRepository: Repository<FamilyNotificationPreferences>,
+    @InjectRepository(FamilyEmailLog)
+    private emailLogRepository: Repository<FamilyEmailLog>,
     private emailService: EmailService,
+    @Inject(forwardRef(() => FamilyAlertsService))
     private familyAlertsService: FamilyAlertsService,
     private configService: ConfigService,
   ) {}
@@ -65,7 +76,7 @@ export class FamilyEmailNotificationsService {
     try {
       const alert = await this.alertsRepository.findOne({
         where: { id: alertId },
-        relations: ['family', 'family.primaryContact', 'family.secondaryContact', 'student', 'student.user', 'student.user.profile'],
+        relations: ['family', 'family.primaryContact', 'family.primaryContact.profile', 'family.secondaryContact', 'student', 'student.user', 'student.user.profile'],
       });
 
       if (!alert) {
@@ -93,26 +104,18 @@ export class FamilyEmailNotificationsService {
       }
 
       // Verificar horas de silencio
-      if (this.isQuietHour(preferences.quietHours)) {
-        this.logger.debug(`Hora de silencio activa, programando email para más tarde`);
-        // TODO: Programar para después de las horas de silencio
+      if (preferences.respectQuietHours && this.isQuietHour(preferences.quietHours)) {
+        const scheduledAt = this.getNextQuietEnd(preferences.quietHours);
+        const recipients = await this.getRecipientEmails(alert.family);
+        for (const recipientEmail of recipients) {
+          await this.scheduleImmediateAlert(alert, recipientEmail, scheduledAt);
+        }
+        this.logger.debug(`Hora de silencio activa; alerta ${alertId} programada para ${scheduledAt.toISOString()}`);
         return;
       }
 
       // Preparar datos del email
-      const emailData = {
-        familyId: alert.familyId,
-        familyName: alert.family.primaryContact.profile.firstName + ' ' + alert.family.primaryContact.profile.lastName,
-        studentName: alert.student.user.profile.firstName + ' ' + alert.student.user.profile.lastName,
-        alert: {
-          type: alert.alertType,
-          priority: alert.priority,
-          title: alert.title,
-          description: alert.description,
-          metadata: alert.metadata,
-          createdAt: alert.createdAt,
-        }
-      };
+      const emailData = this.buildImmediateEmailData(alert);
 
       // Obtener emails destinatarios
       const recipients = await this.getRecipientEmails(alert.family);
@@ -151,6 +154,77 @@ export class FamilyEmailNotificationsService {
 
     } catch (error) {
       this.logger.error(`Error en sendImmediateAlert para ${alertId}:`, error);
+    }
+  }
+
+  @Cron(CronExpression.EVERY_10_MINUTES)
+  async sendScheduledImmediateAlerts(): Promise<void> {
+    const pending = await this.emailLogRepository.find({
+      where: {
+        emailType: EmailType.IMMEDIATE,
+        status: EmailStatus.PENDING,
+        scheduledAt: LessThanOrEqual(new Date()),
+      },
+      order: { scheduledAt: 'ASC' },
+      take: 100,
+    });
+
+    for (const log of pending) {
+      const alertId = log.alertIds?.[0];
+      if (!alertId) {
+        log.status = EmailStatus.FAILED;
+        log.errorMessage = 'El envío programado no contiene una alerta asociada';
+        await this.emailLogRepository.save(log);
+        continue;
+      }
+
+      try {
+        const alert = await this.alertsRepository.findOne({
+          where: { id: alertId, isActive: true },
+          relations: ['family', 'family.primaryContact', 'family.primaryContact.profile', 'family.secondaryContact', 'student', 'student.user', 'student.user.profile'],
+        });
+        if (!alert) {
+          log.status = EmailStatus.FAILED;
+          log.errorMessage = 'La alerta ya no existe o dejó de estar activa';
+          await this.emailLogRepository.save(log);
+          continue;
+        }
+
+        const preferences = await this.getNotificationPreferences(alert.familyId);
+        if (!preferences.immediateAlerts) {
+          log.status = EmailStatus.FAILED;
+          log.errorMessage = 'Las alertas inmediatas están desactivadas';
+          await this.emailLogRepository.save(log);
+          continue;
+        }
+        if (preferences.respectQuietHours && this.isQuietHour(preferences.quietHours)) {
+          log.scheduledAt = this.getNextQuietEnd(preferences.quietHours);
+          await this.emailLogRepository.save(log);
+          continue;
+        }
+        if (!(await this.canSendEmail(alert.familyId, 'immediate'))) {
+          log.scheduledAt = new Date(Date.now() + 60 * 60 * 1000);
+          await this.emailLogRepository.save(log);
+          continue;
+        }
+
+        const emailData = this.buildImmediateEmailData(alert);
+        await this.sendAlertEmail(log.recipientEmail, 'immediate', emailData, preferences.language);
+        log.status = EmailStatus.SENT;
+        log.sentAt = new Date();
+        log.errorMessage = null;
+        await this.emailLogRepository.save(log);
+      } catch (error) {
+        log.retryCount += 1;
+        log.errorMessage = error instanceof Error ? error.message : String(error);
+        if (log.retryCount >= log.maxRetries) {
+          log.status = EmailStatus.FAILED;
+        } else {
+          log.nextRetryAt = new Date(Date.now() + 30 * 60 * 1000);
+          log.scheduledAt = log.nextRetryAt;
+        }
+        await this.emailLogRepository.save(log);
+      }
     }
   }
 
@@ -307,20 +381,21 @@ export class FamilyEmailNotificationsService {
     if (!preferences.weeklySummary) {
       return;
     }
+    if (!(await this.canSendEmail(familyId, 'weekly'))) {
+      this.logger.warn(`Límite de emails alcanzado para familia ${familyId}`);
+      return;
+    }
 
     // Obtener alertas de la semana
     const alertsWeek = await this.alertsRepository.find({
       where: {
         familyId,
         isActive: true,
-        createdAt: new Date(new Date().getTime() - 7 * 24 * 60 * 60 * 1000), // Últimos 7 días
+        createdAt: MoreThanOrEqual(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)),
       },
       relations: ['student', 'student.user', 'student.user.profile'],
       order: { priority: 'DESC', createdAt: 'DESC' },
     });
-
-    // Obtener estadísticas de progreso académico
-    const progressData = await this.generateWeeklyProgressReport(familyId);
 
     const family = await this.familiesRepository.findOne({
       where: { id: familyId },
@@ -332,7 +407,6 @@ export class FamilyEmailNotificationsService {
       familyName: family.primaryContact.profile.firstName + ' ' + family.primaryContact.profile.lastName,
       weekPeriod: this.getWeekPeriodString(),
       alerts: alertsWeek,
-      progress: progressData,
       summary: {
         totalAlerts: alertsWeek.length,
         resolvedAlerts: alertsWeek.filter(a => a.isViewed).length,
@@ -371,7 +445,28 @@ export class FamilyEmailNotificationsService {
    * Obtiene las preferencias de notificación para una familia
    */
   private async getNotificationPreferences(familyId: string): Promise<EmailNotificationPreferences> {
-    // TODO: Implementar tabla de preferencias, por ahora usar defaults
+    const stored = await this.preferencesRepository.findOne({ where: { familyId } });
+    const temporarilyDisabled = stored?.temporarilyDisabledUntil
+      ? stored.temporarilyDisabledUntil > new Date()
+      : false;
+
+    if (stored) {
+      const enabled = stored.isActive && !temporarilyDisabled;
+      return {
+        immediateAlerts: enabled && stored.immediateAlerts,
+        dailySummary: enabled && stored.dailySummary,
+        weeklySummary: enabled && stored.weeklySummary,
+        alertTypes: stored.enabledAlertTypes || [],
+        maxEmailsPerDay: stored.maxEmailsPerDay,
+        quietHours: {
+          start: stored.quietHoursStart,
+          end: stored.quietHoursEnd,
+        },
+        respectQuietHours: stored.respectQuietHours,
+        language: stored.language,
+      };
+    }
+
     return {
       immediateAlerts: true,
       dailySummary: true,
@@ -382,6 +477,7 @@ export class FamilyEmailNotificationsService {
         start: '22:00',
         end: '08:00',
       },
+      respectQuietHours: true,
       language: 'es',
     };
   }
@@ -390,8 +486,31 @@ export class FamilyEmailNotificationsService {
    * Verifica si se puede enviar un email (respeta límites)
    */
   private async canSendEmail(familyId: string, emailType: string): Promise<boolean> {
-    // TODO: Implementar verificación de límites en tabla de logs
-    // Por ahora, siempre permitir
+    const preferences = await this.getNotificationPreferences(familyId);
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const sentToday = await this.emailLogRepository.count({
+      where: {
+        familyId,
+        status: EmailStatus.SENT,
+        sentAt: MoreThanOrEqual(startOfToday),
+      },
+    });
+    if (sentToday >= preferences.maxEmailsPerDay) return false;
+
+    if (emailType === 'immediate') {
+      const stored = await this.preferencesRepository.findOne({ where: { familyId } });
+      const hourlyLimit = stored?.maxImmediateAlertsPerHour ?? 2;
+      const sentLastHour = await this.emailLogRepository.count({
+        where: {
+          familyId,
+          emailType: EmailType.IMMEDIATE,
+          status: EmailStatus.SENT,
+          sentAt: MoreThanOrEqual(new Date(Date.now() - 60 * 60 * 1000)),
+        },
+      });
+      if (sentLastHour >= hourlyLimit) return false;
+    }
     return true;
   }
 
@@ -416,6 +535,63 @@ export class FamilyEmailNotificationsService {
   private parseTime(timeStr: string): number {
     const [hours, minutes] = timeStr.split(':').map(Number);
     return hours * 100 + minutes;
+  }
+
+  private getNextQuietEnd(quietHours: { start: string; end: string }): Date {
+    const [endHour, endMinute] = quietHours.end.split(':').map(Number);
+    const scheduledAt = new Date();
+    scheduledAt.setHours(endHour, endMinute, 0, 0);
+    if (scheduledAt <= new Date()) {
+      scheduledAt.setDate(scheduledAt.getDate() + 1);
+    }
+    return scheduledAt;
+  }
+
+  private buildImmediateEmailData(alert: FamilyAlert): any {
+    const familyProfile = alert.family.primaryContact?.profile;
+    const studentProfile = alert.student.user.profile;
+    return {
+      familyId: alert.familyId,
+      familyName: `${familyProfile?.firstName || ''} ${familyProfile?.lastName || ''}`.trim() || 'familia',
+      studentName: `${studentProfile.firstName} ${studentProfile.lastName}`.trim(),
+      alert: {
+        type: alert.alertType,
+        priority: alert.priority,
+        title: alert.title,
+        description: alert.description,
+        metadata: alert.metadata,
+        createdAt: alert.createdAt,
+      },
+    };
+  }
+
+  private async scheduleImmediateAlert(alert: FamilyAlert, recipientEmail: string, scheduledAt: Date): Promise<void> {
+    const existing = await this.emailLogRepository
+      .createQueryBuilder('log')
+      .where('log.familyId = :familyId', { familyId: alert.familyId })
+      .andWhere('log.emailType = :emailType', { emailType: EmailType.IMMEDIATE })
+      .andWhere('log.status = :status', { status: EmailStatus.PENDING })
+      .andWhere('log.recipientEmail = :recipientEmail', { recipientEmail })
+      .andWhere('log.alertIds = :alertId', { alertId: alert.id })
+      .getOne();
+    if (existing) {
+      if (!existing.scheduledAt || existing.scheduledAt > scheduledAt) {
+        existing.scheduledAt = scheduledAt;
+        await this.emailLogRepository.save(existing);
+      }
+      return;
+    }
+
+    await this.emailLogRepository.save(this.emailLogRepository.create({
+      familyId: alert.familyId,
+      emailType: EmailType.IMMEDIATE,
+      recipientEmail,
+      subject: 'Alerta académica familiar',
+      alertIds: [alert.id],
+      alertCount: 1,
+      status: EmailStatus.PENDING,
+      scheduledAt,
+    }));
   }
 
   /**
@@ -457,8 +633,7 @@ export class FamilyEmailNotificationsService {
       subject: template.subject,
       htmlContent: template.html,
       textContent: template.html.replace(/<[^>]*>/g, ''),
-      priority: 'normal' as any,
-      triggeredBy: 'family_email_notifications'
+      priority: EmailPriority.NORMAL,
     });
   }
 
@@ -466,8 +641,32 @@ export class FamilyEmailNotificationsService {
    * Log de notificaciones enviadas
    */
   private async logEmailNotification(log: Partial<EmailNotificationLog>): Promise<void> {
-    // TODO: Implementar tabla de logs de email
-    this.logger.debug(`Email log: ${JSON.stringify(log)}`);
+    if (!log.familyId || !log.recipientEmail || !log.emailType) return;
+    const typeMap: Record<EmailNotificationLog['emailType'], EmailType> = {
+      immediate: EmailType.IMMEDIATE,
+      daily: EmailType.DAILY_SUMMARY,
+      weekly: EmailType.WEEKLY_SUMMARY,
+    };
+    const statusMap: Record<EmailNotificationLog['status'], EmailStatus> = {
+      sent: EmailStatus.SENT,
+      failed: EmailStatus.FAILED,
+      pending: EmailStatus.PENDING,
+    };
+    await this.emailLogRepository.save(this.emailLogRepository.create({
+      familyId: log.familyId,
+      emailType: typeMap[log.emailType],
+      recipientEmail: log.recipientEmail,
+      subject: log.emailType === 'immediate'
+        ? 'Alerta académica familiar'
+        : log.emailType === 'daily'
+          ? 'Resumen diario familiar'
+          : 'Resumen semanal familiar',
+      alertIds: log.alertIds || [],
+      alertCount: log.alertIds?.length || 0,
+      status: statusMap[log.status || 'pending'],
+      sentAt: log.sentAt,
+      errorMessage: log.errorMessage,
+    }));
   }
 
   /**
@@ -478,19 +677,6 @@ export class FamilyEmailNotificationsService {
       acc[alert.alertType] = (acc[alert.alertType] || 0) + 1;
       return acc;
     }, {} as Record<string, number>);
-  }
-
-  /**
-   * Genera reporte de progreso semanal
-   */
-  private async generateWeeklyProgressReport(familyId: string): Promise<any> {
-    // TODO: Implementar lógica de progreso académico
-    return {
-      gradesImprovement: 0,
-      attendanceRate: 95,
-      tasksCompleted: 12,
-      totalTasks: 15,
-    };
   }
 
   private getWeekPeriodString(): string {
@@ -549,7 +735,7 @@ export class FamilyEmailNotificationsService {
             </ul>
             
             <div style="text-align: center;">
-              <a href="https://plataforma.mundoworld.school/family" class="btn">
+              <a href="${PUBLIC_PLATFORM_URL}/family" class="btn">
                 Ver Dashboard Familiar
               </a>
             </div>
@@ -622,7 +808,7 @@ export class FamilyEmailNotificationsService {
             `).join('')}
             
             <div style="text-align: center;">
-              <a href="https://plataforma.mundoworld.school/family" class="btn">
+              <a href="${PUBLIC_PLATFORM_URL}/family" class="btn">
                 Ver Dashboard Completo
               </a>
             </div>
@@ -662,20 +848,19 @@ export class FamilyEmailNotificationsService {
           <div class="content">
             <p><strong>Estimada familia ${data.familyName},</strong></p>
             
-            <p>Resumen del progreso académico de esta semana:</p>
+            <p>Resumen de las alertas académicas registradas durante esta semana:</p>
             
             <div class="progress-card">
               <h3>📊 Estadísticas de la Semana</h3>
               <ul>
                 <li><strong>Alertas totales:</strong> ${data.summary.totalAlerts}</li>
                 <li><strong>Alertas resueltas:</strong> ${data.summary.resolvedAlerts}</li>
-                <li><strong>Asistencia:</strong> ${data.progress.attendanceRate}%</li>
-                <li><strong>Tareas completadas:</strong> ${data.progress.tasksCompleted}/${data.progress.totalTasks}</li>
+                <li><strong>Alertas críticas:</strong> ${data.summary.criticalAlerts}</li>
               </ul>
             </div>
             
             <div style="text-align: center;">
-              <a href="https://plataforma.mundoworld.school/family" class="btn">
+              <a href="${PUBLIC_PLATFORM_URL}/family" class="btn">
                 Ver Informe Completo
               </a>
             </div>

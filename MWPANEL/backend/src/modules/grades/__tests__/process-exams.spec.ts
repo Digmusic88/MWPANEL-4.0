@@ -10,6 +10,7 @@ const makeService = () =>
     stub, stub, stub, // huggingFaceAIService, gradeReportsService, aiInsightsService
     stub, // dataSource
     stub, // lomloeGradeMode (SP-B)
+    stub, // gradebookRollup (Pond3)
   );
 
 const exam = (

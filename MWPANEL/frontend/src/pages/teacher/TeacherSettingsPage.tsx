@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Card,
   Form,
   Input,
   Button,
@@ -28,11 +27,14 @@ import {
   CalendarOutlined,
   ClockCircleOutlined,
   BookOutlined,
+  ApiOutlined,
 } from '@ant-design/icons';
 import apiClient from '@services/apiClient';
+import TeacherApiKeysCard from '@components/integrations/TeacherApiKeysCard';
 import dayjs from 'dayjs';
+import { Page, PageHeader, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TabPane } = Tabs;
 
@@ -260,289 +262,284 @@ const TeacherSettingsPage: React.FC = () => {
   };
 
   return (
-    <div className="teacher-settings-page">
-      <div style={{ maxWidth: 800, margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <SettingOutlined style={{ fontSize: '48px', color: '#52c41a', marginBottom: 16 }} />
-          <Title level={2}>Configuración del Profesor</Title>
-          <Text type="secondary">
-            Personaliza tu experiencia y configuración de enseñanza
-          </Text>
-        </div>
+    <Page maxWidth={800}>
+      <PageHeader
+        title="Configuración del Profesor"
+        subtitle="Personaliza tu experiencia y configuración de enseñanza"
+        icon={<SettingOutlined />}
+      />
 
-        <Tabs defaultActiveKey="security" size="large">
-          <TabPane tab={<span><LockOutlined />Seguridad</span>} key="security">
-            <Card>
-              <Title level={4}>Cambiar Contraseña</Title>
+      <Tabs defaultActiveKey="security" size="large">
+        <TabPane tab={<span><LockOutlined />Seguridad</span>} key="security">
+          <SectionCard title="Cambiar Contraseña">
+            <Alert
+              message="Requisitos de contraseña"
+              description={
+                <ul style={{ margin: '8px 0', paddingLeft: '20px' }}>
+                  <li>Al menos 8 caracteres</li>
+                  <li>Al menos una letra minúscula</li>
+                  <li>Al menos una letra mayúscula</li>
+                  <li>Al menos un número</li>
+                  <li>Al menos un carácter especial (@$!%*?&)</li>
+                </ul>
+              }
+              type="info"
+              icon={<InfoCircleOutlined />}
+              style={{ marginBottom: 24 }}
+            />
+
+            <Form
+              form={passwordForm}
+              layout="vertical"
+              onFinish={handleChangePassword}
+              autoComplete="off"
+            >
+              <Form.Item
+                name="currentPassword"
+                label="Contraseña Actual"
+                rules={[{ required: true, message: 'Por favor ingresa tu contraseña actual' }]}
+              >
+                <Input.Password
+                  prefix={<LockOutlined />}
+                  placeholder="Ingresa tu contraseña actual"
+                  iconRender={(visible) => visible ? <EyeTwoTone /> : <EyeInvisibleOutlined />}
+                />
+              </Form.Item>
+
+              <Form.Item
+                name="newPassword"
+                label="Nueva Contraseña"
+                rules={[{ validator: validatePassword }]}
+              >
+                <Input.Password
+                  prefix={<LockOutlined />}
+                  placeholder="Ingresa tu nueva contraseña"
+                  iconRender={(visible) => visible ? <EyeTwoTone /> : <EyeInvisibleOutlined />}
+                />
+              </Form.Item>
+
+              <Form.Item
+                name="confirmPassword"
+                label="Confirmar Nueva Contraseña"
+                rules={[{ validator: validateConfirmPassword }]}
+              >
+                <Input.Password
+                  prefix={<LockOutlined />}
+                  placeholder="Confirma tu nueva contraseña"
+                  iconRender={(visible) => visible ? <EyeTwoTone /> : <EyeInvisibleOutlined />}
+                />
+              </Form.Item>
+
+              <Form.Item>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  loading={passwordLoading}
+                  size="large"
+                  style={{ width: '100%' }}
+                >
+                  Cambiar Contraseña
+                </Button>
+              </Form.Item>
+            </Form>
+          </SectionCard>
+        </TabPane>
+
+        <TabPane tab={<span><BellOutlined />Notificaciones</span>} key="notifications">
+          <SectionCard title="Preferencias de Notificaciones">
+            <Form
+              form={notificationForm}
+              layout="vertical"
+              onFinish={handleSaveNotifications}
+              initialValues={notifications}
+            >
+              <Row gutter={16}>
+                <Col span={24}>
+                  <Divider orientation="left">Métodos de Notificación</Divider>
+                  <Form.Item name="emailNotifications" valuePropName="checked">
+                    <Checkbox>Notificaciones por email</Checkbox>
+                  </Form.Item>
+                  <Form.Item name="smsNotifications" valuePropName="checked">
+                    <Checkbox>Notificaciones por SMS</Checkbox>
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <Row gutter={16}>
+                <Col span={24}>
+                  <Divider orientation="left">Tipos de Notificaciones</Divider>
+                  <Form.Item name="newStudentAssignment" valuePropName="checked">
+                    <Checkbox>Nuevas asignaciones de estudiantes</Checkbox>
+                  </Form.Item>
+                  <Form.Item name="taskSubmissions" valuePropName="checked">
+                    <Checkbox>Entregas de tareas</Checkbox>
+                  </Form.Item>
+                  <Form.Item name="parentMessages" valuePropName="checked">
+                    <Checkbox>Mensajes de padres</Checkbox>
+                  </Form.Item>
+                  <Form.Item name="systemAnnouncements" valuePropName="checked">
+                    <Checkbox>Anuncios del sistema</Checkbox>
+                  </Form.Item>
+                  <Form.Item name="scheduleChanges" valuePropName="checked">
+                    <Checkbox>Cambios de horario</Checkbox>
+                  </Form.Item>
+                  <Form.Item name="emergencyAlerts" valuePropName="checked">
+                    <Checkbox>Alertas de emergencia</Checkbox>
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <Form.Item>
+                <Button type="primary" htmlType="submit" size="large">
+                  Guardar Preferencias de Notificación
+                </Button>
+              </Form.Item>
+            </Form>
+          </SectionCard>
+        </TabPane>
+
+        <TabPane tab={<span><CalendarOutlined />Calendario</span>} key="calendar">
+          <SectionCard title="Preferencias de Calendario">
+            <Form
+              form={calendarForm}
+              layout="vertical"
+              onFinish={handleSaveCalendarPreferences}
+              initialValues={calendarPrefs}
+            >
+              <Row gutter={16}>
+                <Col span={12}>
+                  <Form.Item name="defaultView" label="Vista por defecto">
+                    <Select>
+                      <Option value="month">Mensual</Option>
+                      <Option value="week">Semanal</Option>
+                      <Option value="day">Diaria</Option>
+                    </Select>
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item name="weekStartsOn" label="La semana comienza en">
+                    <Select>
+                      <Option value={0}>Domingo</Option>
+                      <Option value={1}>Lunes</Option>
+                    </Select>
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <Row gutter={16}>
+                <Col span={12}>
+                  <Form.Item name="timeFormat" label="Formato de hora">
+                    <Select>
+                      <Option value="12h">12 horas (AM/PM)</Option>
+                      <Option value="24h">24 horas</Option>
+                    </Select>
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item name="defaultReminderTime" label="Recordatorio por defecto (minutos)">
+                    <InputNumber min={0} max={1440} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <Form.Item name="showWeekends" valuePropName="checked">
+                <Checkbox>Mostrar fines de semana en el calendario</Checkbox>
+              </Form.Item>
+
+              <Form.Item>
+                <Button type="primary" htmlType="submit" size="large">
+                  Guardar Preferencias de Calendario
+                </Button>
+              </Form.Item>
+            </Form>
+          </SectionCard>
+        </TabPane>
+
+        <TabPane tab={<span><ClockCircleOutlined />Horarios de Oficina</span>} key="office-hours">
+          <SectionCard title="Horarios de Atención">
+            <Text type="secondary">
+              Configura tus horarios de oficina para que estudiantes y padres sepan cuándo pueden contactarte.
+            </Text>
+            <Divider />
+
+            <Form
+              form={officeHoursForm}
+              layout="vertical"
+              onFinish={handleSaveOfficeHours}
+              initialValues={officeHours}
+            >
+              <Form.Item name="enabled" valuePropName="checked">
+                <Checkbox>Habilitar horarios de oficina</Checkbox>
+              </Form.Item>
+
+              {/* Office hours for each day would go here - simplified for space */}
               <Alert
-                message="Requisitos de contraseña"
-                description={
-                  <ul style={{ margin: '8px 0', paddingLeft: '20px' }}>
-                    <li>Al menos 8 caracteres</li>
-                    <li>Al menos una letra minúscula</li>
-                    <li>Al menos una letra mayúscula</li>
-                    <li>Al menos un número</li>
-                    <li>Al menos un carácter especial (@$!%*?&)</li>
-                  </ul>
-                }
+                message="Funcionalidad en desarrollo"
+                description="La configuración detallada de horarios por día estará disponible pronto."
                 type="info"
-                icon={<InfoCircleOutlined />}
-                style={{ marginBottom: 24 }}
+                style={{ marginBottom: 16 }}
               />
 
-              <Form
-                form={passwordForm}
-                layout="vertical"
-                onFinish={handleChangePassword}
-                autoComplete="off"
-              >
-                <Form.Item
-                  name="currentPassword"
-                  label="Contraseña Actual"
-                  rules={[{ required: true, message: 'Por favor ingresa tu contraseña actual' }]}
-                >
-                  <Input.Password
-                    prefix={<LockOutlined />}
-                    placeholder="Ingresa tu contraseña actual"
-                    iconRender={(visible) => visible ? <EyeTwoTone /> : <EyeInvisibleOutlined />}
-                  />
-                </Form.Item>
+              <Form.Item>
+                <Button type="primary" htmlType="submit" size="large">
+                  Guardar Horarios de Oficina
+                </Button>
+              </Form.Item>
+            </Form>
+          </SectionCard>
+        </TabPane>
 
-                <Form.Item
-                  name="newPassword"
-                  label="Nueva Contraseña"
-                  rules={[{ validator: validatePassword }]}
-                >
-                  <Input.Password
-                    prefix={<LockOutlined />}
-                    placeholder="Ingresa tu nueva contraseña"
-                    iconRender={(visible) => visible ? <EyeTwoTone /> : <EyeInvisibleOutlined />}
-                  />
-                </Form.Item>
+        <TabPane tab={<span><BookOutlined />Evaluaciones</span>} key="evaluation">
+          <SectionCard title="Preferencias de Evaluación">
+            <Form
+              form={evaluationForm}
+              layout="vertical"
+              onFinish={handleSaveEvaluationPreferences}
+              initialValues={evaluationPrefs}
+            >
+              <Row gutter={16}>
+                <Col span={12}>
+                  <Form.Item name="defaultMaxPoints" label="Puntuación máxima por defecto">
+                    <InputNumber min={1} max={100} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item name="latePenaltyPercentage" label="Penalización por entrega tardía (%)">
+                    <InputNumber min={0} max={100} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
 
-                <Form.Item
-                  name="confirmPassword"
-                  label="Confirmar Nueva Contraseña"
-                  rules={[{ validator: validateConfirmPassword }]}
-                >
-                  <Input.Password
-                    prefix={<LockOutlined />}
-                    placeholder="Confirma tu nueva contraseña"
-                    iconRender={(visible) => visible ? <EyeTwoTone /> : <EyeInvisibleOutlined />}
-                  />
-                </Form.Item>
+              <Form.Item name="allowLateSubmissions" valuePropName="checked">
+                <Checkbox>Permitir entregas tardías</Checkbox>
+              </Form.Item>
 
-                <Form.Item>
-                  <Button
-                    type="primary"
-                    htmlType="submit"
-                    loading={passwordLoading}
-                    size="large"
-                    style={{ width: '100%' }}
-                  >
-                    Cambiar Contraseña
-                  </Button>
-                </Form.Item>
-              </Form>
-            </Card>
-          </TabPane>
+              <Form.Item name="autoGradeOnSubmission" valuePropName="checked">
+                <Checkbox>Calificar automáticamente al entregar (cuando sea posible)</Checkbox>
+              </Form.Item>
 
-          <TabPane tab={<span><BellOutlined />Notificaciones</span>} key="notifications">
-            <Card>
-              <Title level={4}>Preferencias de Notificaciones</Title>
-              <Form
-                form={notificationForm}
-                layout="vertical"
-                onFinish={handleSaveNotifications}
-                initialValues={notifications}
-              >
-                <Row gutter={16}>
-                  <Col span={24}>
-                    <Divider orientation="left">Métodos de Notificación</Divider>
-                    <Form.Item name="emailNotifications" valuePropName="checked">
-                      <Checkbox>Notificaciones por email</Checkbox>
-                    </Form.Item>
-                    <Form.Item name="smsNotifications" valuePropName="checked">
-                      <Checkbox>Notificaciones por SMS</Checkbox>
-                    </Form.Item>
-                  </Col>
-                </Row>
+              <Form.Item name="sendGradeNotifications" valuePropName="checked">
+                <Checkbox>Enviar notificaciones cuando se publiquen calificaciones</Checkbox>
+              </Form.Item>
 
-                <Row gutter={16}>
-                  <Col span={24}>
-                    <Divider orientation="left">Tipos de Notificaciones</Divider>
-                    <Form.Item name="newStudentAssignment" valuePropName="checked">
-                      <Checkbox>Nuevas asignaciones de estudiantes</Checkbox>
-                    </Form.Item>
-                    <Form.Item name="taskSubmissions" valuePropName="checked">
-                      <Checkbox>Entregas de tareas</Checkbox>
-                    </Form.Item>
-                    <Form.Item name="parentMessages" valuePropName="checked">
-                      <Checkbox>Mensajes de padres</Checkbox>
-                    </Form.Item>
-                    <Form.Item name="systemAnnouncements" valuePropName="checked">
-                      <Checkbox>Anuncios del sistema</Checkbox>
-                    </Form.Item>
-                    <Form.Item name="scheduleChanges" valuePropName="checked">
-                      <Checkbox>Cambios de horario</Checkbox>
-                    </Form.Item>
-                    <Form.Item name="emergencyAlerts" valuePropName="checked">
-                      <Checkbox>Alertas de emergencia</Checkbox>
-                    </Form.Item>
-                  </Col>
-                </Row>
+              <Form.Item name="requireComments" valuePropName="checked">
+                <Checkbox>Requerir comentarios en todas las evaluaciones</Checkbox>
+              </Form.Item>
 
-                <Form.Item>
-                  <Button type="primary" htmlType="submit" size="large">
-                    Guardar Preferencias de Notificación
-                  </Button>
-                </Form.Item>
-              </Form>
-            </Card>
-          </TabPane>
+              <Form.Item>
+                <Button type="primary" htmlType="submit" size="large">
+                  Guardar Preferencias de Evaluación
+                </Button>
+              </Form.Item>
+            </Form>
+          </SectionCard>
+        </TabPane>
 
-          <TabPane tab={<span><CalendarOutlined />Calendario</span>} key="calendar">
-            <Card>
-              <Title level={4}>Preferencias de Calendario</Title>
-              <Form
-                form={calendarForm}
-                layout="vertical"
-                onFinish={handleSaveCalendarPreferences}
-                initialValues={calendarPrefs}
-              >
-                <Row gutter={16}>
-                  <Col span={12}>
-                    <Form.Item name="defaultView" label="Vista por defecto">
-                      <Select>
-                        <Option value="month">Mensual</Option>
-                        <Option value="week">Semanal</Option>
-                        <Option value="day">Diaria</Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item name="weekStartsOn" label="La semana comienza en">
-                      <Select>
-                        <Option value={0}>Domingo</Option>
-                        <Option value={1}>Lunes</Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                </Row>
-
-                <Row gutter={16}>
-                  <Col span={12}>
-                    <Form.Item name="timeFormat" label="Formato de hora">
-                      <Select>
-                        <Option value="12h">12 horas (AM/PM)</Option>
-                        <Option value="24h">24 horas</Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item name="defaultReminderTime" label="Recordatorio por defecto (minutos)">
-                      <InputNumber min={0} max={1440} style={{ width: '100%' }} />
-                    </Form.Item>
-                  </Col>
-                </Row>
-
-                <Form.Item name="showWeekends" valuePropName="checked">
-                  <Checkbox>Mostrar fines de semana en el calendario</Checkbox>
-                </Form.Item>
-
-                <Form.Item>
-                  <Button type="primary" htmlType="submit" size="large">
-                    Guardar Preferencias de Calendario
-                  </Button>
-                </Form.Item>
-              </Form>
-            </Card>
-          </TabPane>
-
-          <TabPane tab={<span><ClockCircleOutlined />Horarios de Oficina</span>} key="office-hours">
-            <Card>
-              <Title level={4}>Horarios de Atención</Title>
-              <Text type="secondary">
-                Configura tus horarios de oficina para que estudiantes y padres sepan cuándo pueden contactarte.
-              </Text>
-              <Divider />
-              
-              <Form
-                form={officeHoursForm}
-                layout="vertical"
-                onFinish={handleSaveOfficeHours}
-                initialValues={officeHours}
-              >
-                <Form.Item name="enabled" valuePropName="checked">
-                  <Checkbox>Habilitar horarios de oficina</Checkbox>
-                </Form.Item>
-
-                {/* Office hours for each day would go here - simplified for space */}
-                <Alert
-                  message="Funcionalidad en desarrollo"
-                  description="La configuración detallada de horarios por día estará disponible pronto."
-                  type="info"
-                  style={{ marginBottom: 16 }}
-                />
-
-                <Form.Item>
-                  <Button type="primary" htmlType="submit" size="large">
-                    Guardar Horarios de Oficina
-                  </Button>
-                </Form.Item>
-              </Form>
-            </Card>
-          </TabPane>
-
-          <TabPane tab={<span><BookOutlined />Evaluaciones</span>} key="evaluation">
-            <Card>
-              <Title level={4}>Preferencias de Evaluación</Title>
-              <Form
-                form={evaluationForm}
-                layout="vertical"
-                onFinish={handleSaveEvaluationPreferences}
-                initialValues={evaluationPrefs}
-              >
-                <Row gutter={16}>
-                  <Col span={12}>
-                    <Form.Item name="defaultMaxPoints" label="Puntuación máxima por defecto">
-                      <InputNumber min={1} max={100} style={{ width: '100%' }} />
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item name="latePenaltyPercentage" label="Penalización por entrega tardía (%)">
-                      <InputNumber min={0} max={100} style={{ width: '100%' }} />
-                    </Form.Item>
-                  </Col>
-                </Row>
-
-                <Form.Item name="allowLateSubmissions" valuePropName="checked">
-                  <Checkbox>Permitir entregas tardías</Checkbox>
-                </Form.Item>
-
-                <Form.Item name="autoGradeOnSubmission" valuePropName="checked">
-                  <Checkbox>Calificar automáticamente al entregar (cuando sea posible)</Checkbox>
-                </Form.Item>
-
-                <Form.Item name="sendGradeNotifications" valuePropName="checked">
-                  <Checkbox>Enviar notificaciones cuando se publiquen calificaciones</Checkbox>
-                </Form.Item>
-
-                <Form.Item name="requireComments" valuePropName="checked">
-                  <Checkbox>Requerir comentarios en todas las evaluaciones</Checkbox>
-                </Form.Item>
-
-                <Form.Item>
-                  <Button type="primary" htmlType="submit" size="large">
-                    Guardar Preferencias de Evaluación
-                  </Button>
-                </Form.Item>
-              </Form>
-            </Card>
-          </TabPane>
-        </Tabs>
-      </div>
-    </div>
+        <TabPane tab={<span><ApiOutlined />Integraciones</span>} key="integrations">
+          <TeacherApiKeysCard />
+        </TabPane>
+      </Tabs>
+    </Page>
   );
 };
 

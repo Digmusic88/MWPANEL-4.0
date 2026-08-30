@@ -18,6 +18,7 @@ import { User } from '../../users/entities/user.entity';
 import { PendingGroupNotification } from '../entities/pending-group-notification.entity';
 import { EmailService } from './email.service';
 import { formatDateLocal } from '../../../common/transformers/date.transformer';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 interface UserDigest {
   userId: string;
@@ -276,7 +277,7 @@ export class GroupNotificationService implements OnModuleInit {
         .slice(0, 5) // Máximo 5 mensajes por grupo en el preview
         .map(msg => `
           <div style="padding: 8px 12px; background: #f5f5f5; border-radius: 8px; margin-bottom: 8px;">
-            <strong style="color: #560797;">${msg.senderName}:</strong>
+            <strong style="color: #47735C;">${msg.senderName}:</strong>
             <span style="color: #333;">${msg.contentPreview}</span>
             <br>
             <small style="color: #888;">${formatDateLocal(msg.createdAt)}</small>
@@ -290,7 +291,7 @@ export class GroupNotificationService implements OnModuleInit {
 
       groupsHtml += `
         <div style="margin-bottom: 24px; border: 1px solid #e0e0e0; border-radius: 12px; padding: 16px;">
-          <h3 style="margin: 0 0 12px 0; color: #560797; font-size: 18px;">
+          <h3 style="margin: 0 0 12px 0; color: #47735C; font-size: 18px;">
             👥 ${group.groupTitle}
           </h3>
           <p style="color: #666; font-size: 14px; margin-bottom: 12px;">
@@ -317,7 +318,7 @@ export class GroupNotificationService implements OnModuleInit {
               <table width="600" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
                 <!-- Header -->
                 <tr>
-                  <td style="background: linear-gradient(135deg, #560797 0%, #7c3aed 100%); padding: 32px; border-radius: 16px 16px 0 0; text-align: center;">
+                  <td style="background: #6D9F83; padding: 32px; border-radius: 16px 16px 0 0; text-align: center;">
                     <h1 style="margin: 0; color: #ffffff; font-size: 24px; font-weight: 600;">
                       📬 Mensajes de Grupo
                     </h1>
@@ -343,8 +344,8 @@ export class GroupNotificationService implements OnModuleInit {
                     <table width="100%" cellpadding="0" cellspacing="0">
                       <tr>
                         <td align="center" style="padding: 24px 0;">
-                          <a href="https://plataforma.mundoworld.school/communications"
-                             style="display: inline-block; padding: 14px 32px; background: linear-gradient(135deg, #560797 0%, #7c3aed 100%); color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">
+                          <a href="${PUBLIC_PLATFORM_URL}/communications"
+                             style="display: inline-block; padding: 14px 32px; background: #6D9F83; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">
                             Ver todos los mensajes
                           </a>
                         </td>

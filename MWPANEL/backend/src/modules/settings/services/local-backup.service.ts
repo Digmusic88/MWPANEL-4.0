@@ -1,29 +1,30 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
-import { InjectDataSource } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { BackupRecord, BackupType, BackupStatus } from '../entities/backup-record.entity';
 import { BackupConfigService } from './backup-config.service';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import * as crypto from 'crypto';
-import * as zlib from 'zlib';
-import { exec } from 'child_process';
-import { promisify } from 'util';
+import { createHash } from 'crypto';
+import { spawn } from 'child_process';
+import { createWriteStream } from 'fs';
+import { createReadStream } from 'fs';
+import { createGzip } from 'zlib';
+import { pipeline } from 'stream/promises';
 
 @Injectable()
-export class LocalBackupService {
+export class LocalBackupService implements OnModuleInit {
   private readonly logger = new Logger(LocalBackupService.name);
   private readonly backupDir = '/app/backups';
 
   constructor(
     @InjectRepository(BackupRecord)
     private readonly backupRepository: Repository<BackupRecord>,
-    @InjectDataSource()
-    private readonly dataSource: DataSource,
     private readonly backupConfigService: BackupConfigService,
-  ) {
-    this.ensureBackupDirectory();
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.ensureBackupDirectory();
   }
 
   private async ensureBackupDirectory(): Promise<void> {
@@ -32,47 +33,41 @@ export class LocalBackupService {
       this.logger.log(`✅ Local backup directory ensured: ${this.backupDir}`);
     } catch (error) {
       this.logger.error('❌ Failed to create backup directory:', error);
+      throw error;
     }
   }
 
   async createBackup(): Promise<{ message: string; filename: string; localPath: string; size: string }> {
     this.logger.log('🎯 LOCAL BACKUP CREATE CALLED - CREATING .tar.gz LOCALLY ONLY');
-    
+    const startedAt = new Date();
+    const timestamp = startedAt.toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '_');
+    const backupDirName = `mw_panel_full_backup_${timestamp}`;
+    const tempBackupDir = path.join('/tmp', backupDirName);
+    const finalArchiveName = `${backupDirName}.tar.gz`;
+    const finalArchivePath = path.join(this.backupDir, finalArchiveName);
+
     try {
-      // Clean old backups before creating new one
-      await this.cleanOldBackups();
-      
-      const timestamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '_');
-      const backupDirName = `mw_panel_full_backup_${timestamp}`;
-      const tempBackupDir = `/tmp/${backupDirName}`;
-      
       this.logger.log('🚀 Iniciando backup completo LOCAL...', { tempBackupDir });
-      
       await fs.mkdir(tempBackupDir, { recursive: true });
-      
+
       this.logger.log('📊 Creando backup de base de datos...');
       await this.createDatabaseBackupInDir(tempBackupDir);
-      
+
       this.logger.log('📁 Copiando archivos de uploads...');
       await this.copyUploadsToBackup(tempBackupDir);
-      
+
       this.logger.log('⚙️ Copiando archivos de configuración...');
       await this.copyConfigToBackup(tempBackupDir);
-      
+
       this.logger.log('🗜️ Comprimiendo backup completo LOCAL...');
-      const finalArchiveName = `${backupDirName}.tar.gz`;
-      const finalArchivePath = path.join(this.backupDir, finalArchiveName);
-      
-      const execAsync = promisify(exec);
-      const command = `cd /tmp && tar -czf "${finalArchivePath}" ${backupDirName}`;
-      await execAsync(command);
-      
+      await this.runTar(['-czf', finalArchivePath, '-C', '/tmp', backupDirName]);
+
       const stats = await fs.stat(finalArchivePath);
+      if (stats.size < 1000) {
+        throw new Error(`El archivo final es sospechosamente pequeño: ${stats.size} bytes`);
+      }
       this.logger.log(`✅ Archivo LOCAL .tar.gz creado: ${this.formatBytes(stats.size)}`);
-      
-      await fs.rm(tempBackupDir, { recursive: true, force: true });
-      this.logger.log('🧹 Directorio temporal eliminado');
-      
+
       // Save backup record to database
       const backupRecord = this.backupRepository.create({
         filename: finalArchiveName,
@@ -82,14 +77,17 @@ export class LocalBackupService {
         localPath: finalArchivePath,
         driveFileId: null,
         driveFileName: null,
-        backupStartTime: new Date(),
+        backupStartTime: startedAt,
         backupEndTime: new Date(),
         checksum: await this.calculateChecksum(finalArchivePath),
       });
       
       await this.backupRepository.save(backupRecord);
       this.logger.log('💾 Registro de backup LOCAL guardado en base de datos');
-      
+
+      // Solo se eliminan copias antiguas después de confirmar la nueva.
+      await this.cleanOldBackups();
+
       return {
         message: 'Backup completo .tar.gz creado exitosamente LOCAL (sin Google Drive)',
         filename: finalArchiveName,
@@ -99,7 +97,14 @@ export class LocalBackupService {
       
     } catch (error) {
       this.logger.error('Error creating LOCAL backup:', error);
+      await fs.rm(finalArchivePath, { force: true }).catch((cleanupError) =>
+        this.logger.warn(`No se pudo retirar el archivo parcial ${finalArchiveName}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`),
+      );
       throw error;
+    } finally {
+      await fs.rm(tempBackupDir, { recursive: true, force: true }).catch((cleanupError) =>
+        this.logger.warn(`No se pudo limpiar ${tempBackupDir}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`),
+      );
     }
   }
 
@@ -149,92 +154,48 @@ export class LocalBackupService {
   }
 
   private async createDatabaseBackupInDir(backupDir: string): Promise<void> {
-    const dbBackupPath = `${backupDir}/database.sql.gz`;
-    
-    const tables = await this.dataSource.query(`
-      SELECT table_name 
-      FROM information_schema.tables 
-      WHERE table_schema = 'public' 
-      ORDER BY table_name
-    `);
+    const dbBackupPath = path.join(backupDir, 'database.sql.gz');
+    const dbHost = process.env.DB_HOST;
+    const dbPort = process.env.DB_PORT || '5432';
+    const dbUser = process.env.DB_USER;
+    const dbPassword = process.env.DB_PASSWORD;
+    const dbName = process.env.DB_NAME;
 
-    let sqlContent = `-- MW Panel Full LOCAL Backup Database\n-- Created: ${new Date().toISOString()}\n\n`;
-    
-    for (const table of tables) {
-      const tableName = table.table_name;
-      try {
-        const createTableResult = await this.dataSource.query(`
-          SELECT 'CREATE TABLE IF NOT EXISTS "' || schemaname||'"."'||tablename||'" (' ||
-          array_to_string(
-            array_agg(
-              '"'||column_name||'" '|| type ||
-              CASE WHEN character_maximum_length IS NOT NULL 
-                   THEN '('||character_maximum_length||')'
-                   ELSE ''
-              END ||
-              CASE WHEN is_nullable = 'NO' THEN ' NOT NULL' ELSE '' END ||
-              CASE WHEN column_default IS NOT NULL 
-                   THEN ' DEFAULT '|| column_default  
-                   ELSE ''
-              END
-            ), ', ') || ');' AS create_statement
-          FROM (
-            SELECT 
-              c.relname AS tablename,
-              n.nspname AS schemaname,
-              a.attname AS column_name,
-              pg_catalog.format_type(a.atttypid, a.atttypmod) AS type,
-              CASE WHEN a.attlen = -1 AND a.atttypmod <> -1
-                   THEN a.atttypmod - 4
-                   ELSE NULL
-              END AS character_maximum_length,
-              CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable,
-              CASE WHEN a.atthasdef 
-                   THEN ' DEFAULT ' || pg_get_expr(d.adbin, d.adrelid)
-                   ELSE ''
-              END AS column_default
-            FROM pg_attribute a
-            JOIN pg_class c ON a.attrelid = c.oid
-            JOIN pg_namespace n ON c.relnamespace = n.oid
-            LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
-            WHERE c.relname = '${tableName}'
-              AND n.nspname = 'public'
-              AND a.attnum > 0
-              AND NOT a.attisdropped
-            ORDER BY a.attnum
-          ) AS subquery
-          GROUP BY schemaname, tablename;
-        `);
-        
-        if (createTableResult.length > 0) {
-          sqlContent += `\n-- Table: ${tableName}\n`;
-          sqlContent += createTableResult[0].create_statement + '\n';
-          
-          const data = await this.dataSource.query(`SELECT * FROM "${tableName}"`);
-          if (data.length > 0) {
-            const columns = Object.keys(data[0]);
-            const values = data.map(row => 
-              '(' + columns.map(col => {
-                const val = row[col];
-                if (val === null) return 'NULL';
-                if (typeof val === 'string') return `'${val.replace(/'/g, "''")}'`;
-                if (val instanceof Date) return `'${val.toISOString()}'`;
-                return val;
-              }).join(', ') + ')'
-            ).join(',\n  ');
-            
-            sqlContent += `INSERT INTO "${tableName}" (${columns.map(c => `"${c}"`).join(', ')}) VALUES\n  ${values};\n`;
-          }
-        }
-      } catch (tableError) {
-        this.logger.warn(`Error processing table ${tableName}:`, tableError.message);
-        sqlContent += `-- Error processing table ${tableName}: ${tableError.message}\n`;
-      }
+    if (!dbHost || !dbUser || !dbPassword || !dbName) {
+      throw new Error('Configuración de base de datos incompleta para crear el backup');
     }
-    
-    const compressedContent = zlib.gzipSync(sqlContent);
-    await fs.writeFile(dbBackupPath, compressedContent);
-    this.logger.log('Database dump created successfully for LOCAL backup');
+
+    const child = spawn('pg_dump', [
+      '-h', dbHost,
+      '-p', dbPort,
+      '-U', dbUser,
+      '-d', dbName,
+      '--no-owner',
+      '--no-privileges',
+    ], {
+      env: { ...process.env, PGPASSWORD: dbPassword },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+    const exitPromise = new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code) => code === 0
+        ? resolve()
+        : reject(new Error(`pg_dump terminó con código ${code}: ${stderr.trim()}`)));
+    });
+
+    await Promise.all([
+      pipeline(child.stdout, createGzip(), createWriteStream(dbBackupPath)),
+      exitPromise,
+    ]);
+
+    const stats = await fs.stat(dbBackupPath);
+    if (stats.size < 1000) {
+      throw new Error(`El volcado de base de datos es sospechosamente pequeño: ${stats.size} bytes`);
+    }
+    this.logger.log(`Database dump created successfully: ${this.formatBytes(stats.size)}`);
   }
 
   private async copyUploadsToBackup(backupDir: string): Promise<void> {
@@ -244,14 +205,15 @@ export class LocalBackupService {
     try {
       await fs.access(uploadsSource);
       await fs.mkdir(uploadsDestination, { recursive: true });
-      
-      const execAsync = promisify(exec);
-      await execAsync(`cp -r ${uploadsSource}/* ${uploadsDestination}/ 2>/dev/null || true`);
-      
+      await fs.cp(uploadsSource, uploadsDestination, { recursive: true, force: true });
       this.logger.log('Uploads copied successfully for LOCAL backup');
     } catch (error) {
-      this.logger.warn('No uploads directory found or error copying:', error.message);
-      await fs.mkdir(uploadsDestination, { recursive: true });
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.logger.log('No existe directorio de adjuntos; se incluirá uno vacío');
+        await fs.mkdir(uploadsDestination, { recursive: true });
+        return;
+      }
+      throw new Error(`No se pudieron copiar los adjuntos: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -259,11 +221,9 @@ export class LocalBackupService {
     const configDestination = `${backupDir}/config`;
     await fs.mkdir(configDestination, { recursive: true });
     
-    const configFiles = [
-      '/app/google-credentials.json',
-      '/app/package.json',
-      '/app/.env'
-    ];
+    // Never copy secrets into an unencrypted archive. Runtime credentials and
+    // environment values must be restored from the deployment secret store.
+    const configFiles = ['/app/package.json', '/app/nest-cli.json', '/app/tsconfig.json'];
     
     for (const configFile of configFiles) {
       try {
@@ -286,9 +246,25 @@ export class LocalBackupService {
   }
 
   private async calculateChecksum(filePath: string): Promise<string> {
-    const fileBuffer = await fs.readFile(filePath);
-    const hash = crypto.createHash('sha256');
-    hash.update(fileBuffer);
+    const hash = createHash('sha256');
+    const stream = createReadStream(filePath);
+    await new Promise<void>((resolve, reject) => {
+      stream.on('data', chunk => hash.update(chunk));
+      stream.once('error', reject);
+      stream.once('end', resolve);
+    });
     return hash.digest('hex');
+  }
+
+  private async runTar(args: string[]): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn('tar', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+      child.once('error', reject);
+      child.once('close', (code) => code === 0
+        ? resolve()
+        : reject(new Error(`tar terminó con código ${code}${stderr ? `: ${stderr.trim()}` : ''}`)));
+    });
   }
 }

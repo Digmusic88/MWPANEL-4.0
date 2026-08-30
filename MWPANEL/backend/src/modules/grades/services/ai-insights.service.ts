@@ -1,15 +1,13 @@
 /**
  * @archivo: ai-insights.service.ts
  * @módulo: Grades (Centralización de Valoraciones)
- * @función: Generación de insights de IA para análisis educativo
- * @crítico: SÍ - Análisis inteligente del rendimiento académico
- * @actualizado: Julio 2025 - Sistema de IA integrado
+ * @función: Generación determinista de indicadores de rendimiento académico
+ * @crítico: SÍ - Análisis reproducible del rendimiento académico
  */
 
 import { Injectable, Logger } from '@nestjs/common';
 import { AIInsights, GradeBreakdown } from '../entities/centralized-grade.entity';
 import { GradeConfiguration, GradeComponent } from '../entities/grade-configuration.entity';
-import { HuggingFaceMCPService } from '../../../services/ai/huggingface-mcp.service';
 
 export interface PerformanceAnalysis {
   strengths: string[];
@@ -34,12 +32,9 @@ export interface PredictiveAnalysis {
 export class AIInsightsService {
   private readonly logger = new Logger(AIInsightsService.name);
 
-  constructor(
-    private readonly huggingFaceService: HuggingFaceMCPService,
-  ) {}
-
   /**
-   * Genera insights de IA completos para un estudiante
+   * Genera indicadores automáticos y reproducibles para un estudiante.
+   * No realiza llamadas a un modelo de IA.
    */
   async generateStudentInsights(
     studentData: any,
@@ -48,7 +43,7 @@ export class AIInsightsService {
     historicalData?: any[],
   ): Promise<AIInsights> {
     try {
-      this.logger.log(`🧠 Generando insights de IA para estudiante ${studentData.id}`);
+      this.logger.log(`Generando análisis automático para estudiante ${studentData.id}`);
 
       // Análisis de rendimiento actual
       const performanceAnalysis = await this.analyzeCurrentPerformance(breakdown, configuration);
@@ -85,12 +80,12 @@ export class AIInsightsService {
         },
         recommendations,
         generatedAt: new Date(),
-        modelVersion: '2.0.0',
+        modelVersion: 'rules-2.0.0',
       };
 
     } catch (error) {
-      this.logger.error(`❌ Error generando insights de IA: ${error.message}`);
-      return this.generateFallbackInsights(breakdown);
+      this.logger.error(`Error generando el análisis automático: ${error.message}`);
+      throw error;
     }
   }
 
@@ -116,11 +111,11 @@ export class AIInsightsService {
       const normalizedScore = component.normalizedScore;
       const componentName = this.getComponentDisplayName(component.component);
 
-      if (normalizedScore >= 8.5) {
+      if (normalizedScore >= 85) {
         analysis.strengths.push(`Excelente rendimiento en ${componentName}`);
-      } else if (normalizedScore >= 7.0) {
+      } else if (normalizedScore >= 70) {
         analysis.strengths.push(`Buen nivel en ${componentName}`);
-      } else if (normalizedScore >= 5.0) {
+      } else if (normalizedScore >= 50) {
         analysis.patterns.push(`Rendimiento promedio en ${componentName}`);
       } else {
         analysis.weaknesses.push(`Necesita reforzar ${componentName}`);
@@ -135,14 +130,18 @@ export class AIInsightsService {
 
     // Analizar consistencia
     const scores = breakdown.map(b => b.normalizedScore);
-    const average = scores.reduce((sum, score) => sum + score, 0) / scores.length;
-    const variance = scores.reduce((sum, score) => sum + Math.pow(score - average, 2), 0) / scores.length;
+    const average = scores.length
+      ? scores.reduce((sum, score) => sum + score, 0) / scores.length
+      : 0;
+    const variance = scores.length
+      ? scores.reduce((sum, score) => sum + Math.pow(score - average, 2), 0) / scores.length
+      : 0;
     const standardDeviation = Math.sqrt(variance);
 
-    if (standardDeviation < 1.0) {
+    if (scores.length > 1 && standardDeviation < 10) {
       analysis.patterns.push('Rendimiento consistente entre diferentes tipos de evaluación');
       analysis.motivationFactors.push('Estabilidad en el desempeño');
-    } else if (standardDeviation > 2.0) {
+    } else if (standardDeviation > 20) {
       analysis.patterns.push('Rendimiento variable según el tipo de evaluación');
       analysis.recommendations.push('Identificar métodos de evaluación más efectivos');
     }
@@ -169,7 +168,9 @@ export class AIInsightsService {
     historicalData: any[],
     configuration: GradeConfiguration,
   ): Promise<PredictiveAnalysis> {
-    const currentAverage = currentBreakdown.reduce((sum, b) => sum + b.normalizedScore, 0) / currentBreakdown.length;
+    const currentAverage = currentBreakdown.length
+      ? currentBreakdown.reduce((sum, b) => sum + b.normalizedScore, 0) / currentBreakdown.length
+      : 0;
     
     let trajectory: 'accelerating' | 'steady' | 'concerning' = 'steady';
     let predictedGrade = currentAverage;
@@ -182,11 +183,11 @@ export class AIInsightsService {
       const recentGrades = historicalData.slice(-3).map(d => d.finalGrade);
       const trend = this.calculateTrend(recentGrades);
       
-      if (trend > 0.5) {
+      if (trend > 5) {
         trajectory = 'accelerating';
-        predictedGrade = Math.min(10, currentAverage + trend);
+        predictedGrade = Math.min(100, currentAverage + trend);
         confidence = 0.85;
-      } else if (trend < -0.5) {
+      } else if (trend < -5) {
         trajectory = 'concerning';
         predictedGrade = Math.max(0, currentAverage + trend);
         confidence = 0.80;
@@ -250,7 +251,7 @@ export class AIInsightsService {
           level: this.getCompetencyLevel(component.normalizedScore),
           score: component.normalizedScore,
           confidence: component.confidence,
-          evidence: `${component.itemCount} evaluaciones`,
+          evidence: [`${component.itemCount} evaluaciones`],
         };
       }
     });
@@ -326,35 +327,6 @@ export class AIInsightsService {
     }
   }
 
-  /**
-   * Genera insights básicos cuando falla el sistema de IA
-   */
-  private generateFallbackInsights(breakdown: GradeBreakdown[]): AIInsights {
-    const average = breakdown.reduce((sum, b) => sum + b.normalizedScore, 0) / breakdown.length;
-    
-    return {
-      overallAssessment: 'Análisis básico completado. Sistema de IA temporalmente no disponible.',
-      strengthAreas: breakdown
-        .filter(b => b.normalizedScore >= 7)
-        .map(b => `Buen rendimiento en ${this.getComponentDisplayName(b.component)}`),
-      improvementAreas: breakdown
-        .filter(b => b.normalizedScore < 5)
-        .map(b => `Mejorar en ${this.getComponentDisplayName(b.component)}`),
-      competencyAlignment: {},
-      learningProgress: {
-        trajectory: 'steady',
-        predictedOutcome: average,
-        confidence: 0.5,
-      },
-      recommendations: [
-        'Revisar áreas con calificaciones inferiores a 5.0',
-        'Mantener enfoque en fortalezas identificadas',
-      ],
-      generatedAt: new Date(),
-      modelVersion: '1.0.0-fallback',
-    };
-  }
-
   // Métodos auxiliares
   private calculateTrend(grades: number[]): number {
     if (grades.length < 2) return 0;
@@ -385,10 +357,10 @@ export class AIInsightsService {
   }
 
   private getCompetencyLevel(score: number): string {
-    if (score >= 9) return 'Excelente';
-    if (score >= 7) return 'Notable';
-    if (score >= 5) return 'Satisfactorio';
-    if (score >= 3) return 'En desarrollo';
+    if (score >= 90) return 'Excelente';
+    if (score >= 70) return 'Notable';
+    if (score >= 50) return 'Satisfactorio';
+    if (score >= 30) return 'En desarrollo';
     return 'Necesita apoyo';
   }
 }

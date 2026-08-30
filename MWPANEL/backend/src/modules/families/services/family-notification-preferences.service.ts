@@ -13,6 +13,8 @@ import { FamilyEmailLog, EmailStatus, EmailType } from '../entities/family-email
 import { Family } from '../../users/entities/family.entity';
 import { FamilyEmailNotificationsService } from './family-email-notifications.service';
 import { EmailService } from '../../communications/services/email.service';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
+import { EmailPriority } from '../../communications/entities/email-notification.entity';
 
 @Injectable()
 export class FamilyNotificationPreferencesService {
@@ -212,9 +214,14 @@ export class FamilyNotificationPreferencesService {
     const testData = this.generateTestEmailData(emailType, family);
 
     // Registrar en log antes de enviar
+    const emailTypeMap = {
+      immediate: EmailType.IMMEDIATE,
+      daily: EmailType.DAILY_SUMMARY,
+      weekly: EmailType.WEEKLY_SUMMARY,
+    } as const;
     const emailLog = this.emailLogRepository.create({
       familyId,
-      emailType: emailType as EmailType,
+      emailType: emailTypeMap[emailType],
       recipientEmail: targetEmail,
       subject: testData.subject,
       alertIds: [],
@@ -239,9 +246,8 @@ export class FamilyNotificationPreferencesService {
         subject: testData.subject,
         htmlContent: this.generateEmailHtml(testData),
         textContent: this.generateEmailText(testData),
-        priority: 'normal' as any,
+        priority: EmailPriority.NORMAL,
         isTest: true,
-        triggeredBy: 'family_notification_test'
       });
 
       // Actualizar log como enviado
@@ -532,7 +538,7 @@ export class FamilyNotificationPreferencesService {
             </div>
             <div class="footer">
               <p>Este es un email automático de MW Panel 2.0</p>
-              <p>Para más información, visite <a href="https://plataforma.mundoworld.school">plataforma.mundoworld.school</a></p>
+              <p>Para más información, visite <a href="${PUBLIC_PLATFORM_URL}">${PUBLIC_PLATFORM_URL}</a></p>
             </div>
           </div>
         </body>
@@ -554,7 +560,7 @@ ${this.generateEmailContentText(templateData)}
 
 ---
 Este es un email automático de MW Panel 2.0
-Para más información, visite: https://plataforma.mundoworld.school
+Para más información, visite: ${PUBLIC_PLATFORM_URL}
     `.trim();
   }
 
@@ -569,7 +575,7 @@ Para más información, visite: https://plataforma.mundoworld.school
         <p><strong>Estudiante:</strong> ${data.studentName}</p>
         <p>${data.alertDescription}</p>
         <p style="margin-top: 20px;">
-          <a href="https://plataforma.mundoworld.school" class="button">Ver Detalles</a>
+          <a href="${PUBLIC_PLATFORM_URL}" class="button">Ver Detalles</a>
         </p>
       `;
     } else if (data.date) {
@@ -579,7 +585,7 @@ Para más información, visite: https://plataforma.mundoworld.school
         <p><strong>Total de alertas:</strong> ${data.totalAlerts}</p>
         <p><strong>Estudiantes involucrados:</strong> ${data.students.join(', ')}</p>
         <p style="margin-top: 20px;">
-          <a href="https://plataforma.mundoworld.school" class="button">Ver Dashboard</a>
+          <a href="${PUBLIC_PLATFORM_URL}" class="button">Ver Dashboard</a>
         </p>
       `;
     } else if (data.weekPeriod) {
@@ -588,7 +594,7 @@ Para más información, visite: https://plataforma.mundoworld.school
         <h3>📈 Resumen semanal ${data.weekPeriod}</h3>
         <p>${data.progressSummary}</p>
         <p style="margin-top: 20px;">
-          <a href="https://plataforma.mundoworld.school" class="button">Ver Reportes</a>
+          <a href="${PUBLIC_PLATFORM_URL}" class="button">Ver Reportes</a>
         </p>
       `;
     }
@@ -606,7 +612,7 @@ Para más información, visite: https://plataforma.mundoworld.school
 Estudiante: ${data.studentName}
 ${data.alertDescription}
 
-Ver detalles en: https://plataforma.mundoworld.school
+Ver detalles en: ${PUBLIC_PLATFORM_URL}
       `.trim();
     } else if (data.date) {
       return `
@@ -614,14 +620,14 @@ Ver detalles en: https://plataforma.mundoworld.school
 Total de alertas: ${data.totalAlerts}
 Estudiantes involucrados: ${data.students.join(', ')}
 
-Ver dashboard en: https://plataforma.mundoworld.school
+Ver dashboard en: ${PUBLIC_PLATFORM_URL}
       `.trim();
     } else if (data.weekPeriod) {
       return `
 📈 Resumen semanal ${data.weekPeriod}
 ${data.progressSummary}
 
-Ver reportes en: https://plataforma.mundoworld.school
+Ver reportes en: ${PUBLIC_PLATFORM_URL}
       `.trim();
     }
     

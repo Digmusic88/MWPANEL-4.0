@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { apiUrl } from '../../config/api';
 import {
   Card,
   List,
@@ -101,8 +102,7 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
       const result = await apiCall;
       setSharedNotes(result.sharedNotes);
       setPagination(result.pagination);
-    } catch (error) {
-      console.error('Error loading shared notes:', error);
+    } catch {
       message.error('Error al cargar los apuntes compartidos');
     } finally {
       setLoading(false);
@@ -131,8 +131,6 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
 
   const handleViewNote = async (sharedNote: SharedNote) => {
     try {
-      console.log('🔍 Intentando ver apunte compartido:', sharedNote);
-      
       // Validar que la estructura de datos sea correcta
       if (!sharedNote || !sharedNote.note) {
         throw new Error('Estructura de apunte compartido inválida');
@@ -146,19 +144,15 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
 
       // Registrar acceso si es un apunte recibido
       if (type === 'received') {
-        console.log('📝 Registrando acceso para sharedNote.id:', sharedNote.id);
         try {
           await studentNotesApi.recordAccess(sharedNote.id);
-          console.log('✅ Acceso registrado exitosamente');
         } catch (accessError) {
-          console.error('❌ Error registrando acceso:', accessError);
           // Si el backend dice que está expirado, mostrar mensaje apropiado
           if (accessError.response?.status === 400) {
             message.error('Este apunte compartido ha expirado y ya no está disponible');
             loadSharedNotes(); // Recargar para reflejar estado actual
             return;
           }
-          console.warn('⚠️ Error registrando acceso (continuando):', accessError);
         }
       }
       
@@ -166,15 +160,12 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
       setSelectedNote(sharedNote);
       setModalVisible(true);
     } catch (error) {
-      console.error('❌ Error al ver apunte compartido:', error);
       message.error(`Error al acceder al apunte: ${error.message}`);
     }
   };
 
   const handleDownloadSharedFile = async (sharedNote: SharedNote) => {
     try {
-      console.log('⬇️ Downloading shared note:', sharedNote.id);
-      
       // Check permissions
       if (!sharedNote.permissions.download) {
         message.error('No tienes permisos para descargar este archivo');
@@ -200,9 +191,7 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
         try {
           const { state } = JSON.parse(authData);
           token = state.accessToken;
-        } catch (error) {
-          console.warn('⬇️ Failed to parse auth data:', error);
-        }
+        } catch { /* El estado de autenticación inválido se trata como sesión ausente. */ }
       }
 
       if (!token) {
@@ -211,10 +200,8 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
       }
 
       // Create download URL - using stream endpoint
-      const downloadUrl = `${process.env.REACT_APP_API_URL || 'https://plataforma.mundoworld.school/api'}/student-notes/shared/${sharedNote.id}/stream`;
+      const downloadUrl = apiUrl(`/student-notes/shared/${sharedNote.id}/stream`);
       
-      console.log('⬇️ Download URL:', downloadUrl);
-
       // Create temporary link for download
       const link = document.createElement('a');
       link.href = downloadUrl;
@@ -244,21 +231,13 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
       window.URL.revokeObjectURL(url);
       
       message.success('Archivo descargado correctamente');
-      console.log('✅ Download completed successfully');
       
     } catch (error) {
-      console.error('❌ Download error:', error);
       message.error('Error al descargar el archivo: ' + error.message);
     }
   };
 
   const handleRevokeAccess = async (sharedNoteId: string) => {
-    console.log('🚨 HANDLE REVOKE ACCESS CLICKED:', {
-      sharedNoteId,
-      timestamp: new Date().toISOString(),
-      function: 'handleRevokeAccess'
-    });
-    
     Modal.confirm({
       title: '¿Estás seguro?',
       content: 'Se revocará el acceso a este apunte compartido. Esta acción no se puede deshacer.',
@@ -268,14 +247,10 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          console.log('🚨 CALLING API TO REVOKE:', sharedNoteId);
-          const result = await studentNotesApi.revokeSharedNote(sharedNoteId);
-          console.log('✅ REVOKE API SUCCESS:', result);
+          await studentNotesApi.revokeSharedNote(sharedNoteId);
           message.success('Acceso revocado exitosamente');
           loadSharedNotes();
         } catch (error) {
-          console.error('❌ REVOKE API ERROR:', error);
-          console.error('❌ Error details:', error.response?.data);
           message.error('Error al revocar el acceso: ' + (error.response?.data?.message || error.message));
         }
       },
@@ -299,8 +274,7 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
           await studentNotesApi.removeExpiredSharedNote(sharedNoteId);
           message.success(isRemovingReceived ? 'Apunte eliminado de tu lista' : 'Compartición eliminada de tu lista');
           loadSharedNotes();
-        } catch (error) {
-          console.error('Error removing expired note:', error);
+        } catch {
           message.error('Error al eliminar');
         }
       },
@@ -312,34 +286,8 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({ type }) => {
     const isRevoked = sharedNote.status === SharedNoteStatus.REVOKED;
     const isReceived = type === 'received';
     
-    // DEBUG: Log para verificar estado del botón eliminar
-    console.log('🔍 DELETE BUTTON DEBUG:', {
-      noteId: sharedNote.id,
-      noteTitle: sharedNote.note?.title,
-      isExpired,
-      isReceived,
-      showDeleteButton: isExpired, // CORREGIDO: cualquier apunte expirado puede eliminarse
-      type,
-      status: sharedNote.status
-    });
-
-    // 🚨 ADDITIONAL DEBUG: Verificar renderizado de acciones
     const deleteButtonShouldRender = isExpired; // Ahora cualquier apunte expirado (enviado o recibido)
     const revokeButtonShouldRender = !isReceived && !isExpired && !isRevoked; // Botón revocar para apuntes enviados activos
-    
-    console.log('🚨 BUTTON RENDER DEBUG:', {
-      noteId: sharedNote.id,
-      noteTitle: sharedNote.note?.title,
-      isReceived,
-      isExpired,
-      isRevoked,
-      type,
-      deleteButtonShouldRender,
-      revokeButtonShouldRender,
-      noteExpiry: sharedNote.expiresAt,
-      buttonCount: (revokeButtonShouldRender ? 1 : 0) + (deleteButtonShouldRender ? 1 : 0),
-      expectedButtons: revokeButtonShouldRender ? 'SHOULD HAVE REVOKE BUTTON' : deleteButtonShouldRender ? 'SHOULD HAVE DELETE BUTTON' : 'NO ACTION BUTTONS'
-    });
 
     return (
       <motion.div

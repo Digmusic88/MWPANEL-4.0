@@ -18,7 +18,6 @@ export class CustomTabsService {
   ) {}
 
   async findAllByTeacher(teacherId: string): Promise<CustomTab[]> {
-    console.log('🎯 CUSTOM TABS SERVICE: Finding tabs for teacher:', teacherId);
     
     const tabs = await this.customTabRepository.find({
       where: { 
@@ -32,7 +31,6 @@ export class CustomTabsService {
       }
     });
 
-    console.log('🎯 CUSTOM TABS SERVICE: Found tabs:', tabs.length);
     return tabs;
   }
 
@@ -50,7 +48,6 @@ export class CustomTabsService {
   }
 
   async create(createTabDto: CreateCustomTabDto, teacherId: string): Promise<CustomTab> {
-    console.log('🎯 CUSTOM TABS SERVICE: Creating tab for teacher:', teacherId);
     
     // Verificar que el profesor existe
     const teacher = await this.teacherRepository.findOne({
@@ -89,14 +86,13 @@ export class CustomTabsService {
     const tab = this.customTabRepository.create({
       ...createTabDto,
       teacherId,
-      color: createTabDto.color || '#1890ff',
+      color: createTabDto.color || '#6D9F83',
       icon: createTabDto.icon || 'FolderOutlined',
       orderIndex: createTabDto.orderIndex,
       isDefault: createTabDto.isDefault || false
     });
 
     const savedTab = await this.customTabRepository.save(tab);
-    console.log('🎯 CUSTOM TABS SERVICE: Tab created:', savedTab.id);
     
     return savedTab;
   }
@@ -155,7 +151,6 @@ export class CustomTabsService {
   }
 
   async assignTaskToTab(taskId: string, assignDto: AssignTaskToTabDto, teacherId: string): Promise<void> {
-    console.log('🎯 CUSTOM TABS SERVICE: Assigning task to tab:', { taskId, customTabId: assignDto.customTabId });
     
     // Verificar que la tarea existe y pertenece al profesor
     const task = await this.taskRepository.findOne({
@@ -178,11 +173,9 @@ export class CustomTabsService {
     task.customTabId = assignDto.customTabId;
     await this.taskRepository.save(task);
     
-    console.log('🎯 CUSTOM TABS SERVICE: Task assigned successfully');
   }
 
   async unassignTaskFromTab(taskId: string, teacherId: string): Promise<void> {
-    console.log('🎯 CUSTOM TABS SERVICE: Unassigning task from tab:', taskId);
     
     // Verificar que la tarea existe y pertenece al profesor
     const task = await this.taskRepository.findOne({
@@ -202,11 +195,9 @@ export class CustomTabsService {
     task.customTabId = null;
     await this.taskRepository.save(task);
     
-    console.log('🎯 CUSTOM TABS SERVICE: Task unassigned successfully');
   }
 
   async bulkAssignTasks(bulkAssignDto: BulkAssignTasksDto, teacherId: string): Promise<void> {
-    console.log('🎯 CUSTOM TABS SERVICE: Bulk assigning tasks:', bulkAssignDto);
     
     // Verificar que la pestaña existe y pertenece al profesor
     const tab = await this.findOne(bulkAssignDto.customTabId, teacherId);
@@ -235,11 +226,9 @@ export class CustomTabsService {
       .whereInIds(bulkAssignDto.taskIds)
       .execute();
     
-    console.log('🎯 CUSTOM TABS SERVICE: Bulk assignment completed');
   }
 
   async reorderTabs(reorderDto: ReorderTabsDto, teacherId: string): Promise<void> {
-    console.log('🎯 CUSTOM TABS SERVICE: Reordering tabs:', reorderDto);
     
     // Verificar que todas las pestañas existen y pertenecen al profesor
     const tabs = await this.customTabRepository
@@ -261,7 +250,6 @@ export class CustomTabsService {
       );
     }
     
-    console.log('🎯 CUSTOM TABS SERVICE: Tabs reordered successfully');
   }
 
   async ensureDefaultTab(teacherId: string): Promise<CustomTab> {

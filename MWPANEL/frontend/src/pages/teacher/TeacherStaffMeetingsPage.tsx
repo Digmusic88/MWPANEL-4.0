@@ -10,7 +10,6 @@ import {
   Row,
   Col,
   Button,
-  Input,
   Select,
   Typography,
   message,
@@ -27,12 +26,10 @@ import {
 } from 'antd';
 import {
   PlusOutlined,
-  SearchOutlined,
   CalendarOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
   TeamOutlined,
-  FilterOutlined,
   ReloadOutlined,
   UserOutlined,
   HistoryOutlined,
@@ -49,8 +46,9 @@ import { useStaffUsers } from '@/hooks/useStaffDashboard';
 import { StaffMeetingCard, StaffMeetingForm, StaffMeetingDetail } from '@/components/staff';
 import type { StaffMeeting, StaffMeetingStatus, CreateStaffMeetingDto, UpdateStaffMeetingDto } from '@/types/staff';
 import { useAuth } from '@/hooks/useAuth';
+import { Page, PageHeader, FilterBar } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { TabPane } = Tabs;
 
 const TeacherStaffMeetingsPage: React.FC = () => {
@@ -182,27 +180,23 @@ const TeacherStaffMeetingsPage: React.FC = () => {
   const nextMeeting = futureMeetings[0];
 
   return (
-    <div className="p-6">
+    <Page>
       {/* Header */}
-      <div className="mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <Title level={2} className="mb-2">
-            <CalendarOutlined className="mr-2" />
-            Reuniones del Claustro
-          </Title>
-          <Text type="secondary">
-            Consulta y participa en las reuniones del equipo docente
-          </Text>
-        </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={handleCreateMeeting}
-          size="large"
-        >
-          Nueva Reunion
-        </Button>
-      </div>
+      <PageHeader
+        title="Reuniones del Claustro"
+        subtitle="Consulta y participa en las reuniones del equipo docente"
+        icon={<CalendarOutlined />}
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={handleCreateMeeting}
+            size="large"
+          >
+            Nueva Reunion
+          </Button>
+        }
+      />
 
       {/* Quick Stats */}
       <Row gutter={[16, 16]} className="mb-6">
@@ -225,7 +219,7 @@ const TeacherStaffMeetingsPage: React.FC = () => {
         <Col xs={24} sm={6}>
           <Card>
             <div className="text-center">
-              <div className="text-3xl font-bold text-purple-500">{allMeetings.length}</div>
+              <div className="text-3xl font-bold text-emerald-600">{allMeetings.length}</div>
               <Text type="secondary">Total Reuniones</Text>
             </div>
           </Card>
@@ -286,57 +280,44 @@ const TeacherStaffMeetingsPage: React.FC = () => {
       </Tabs>
 
       {/* Filters */}
-      <Card className="mb-6">
-        <Row gutter={[16, 16]} align="middle">
-          <Col xs={24} sm={12} md={8}>
-            <Input
-              placeholder="Buscar reuniones..."
-              prefix={<SearchOutlined />}
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              allowClear
-            />
-          </Col>
-          <Col xs={12} sm={6} md={4}>
-            <Select
-              placeholder="Estado"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              allowClear
-              style={{ width: '100%' }}
-            >
-              <Select.Option value="scheduled">
-                <Tag color="blue">Programada</Tag>
-              </Select.Option>
-              <Select.Option value="in_progress">
-                <Tag color="processing">En curso</Tag>
-              </Select.Option>
-              <Select.Option value="completed">
-                <Tag color="green">Completada</Tag>
-              </Select.Option>
-              <Select.Option value="cancelled">
-                <Tag color="red">Cancelada</Tag>
-              </Select.Option>
-            </Select>
-          </Col>
-          <Col xs={24} sm={12} md={8}>
-            <Space>
-              <Button onClick={clearFilters} icon={<FilterOutlined />}>
-                Limpiar
-              </Button>
-              <Button
-                onClick={() => {
-                  refetchMeetings();
-                  refetchUpcoming();
-                }}
-                icon={<ReloadOutlined />}
-              >
-                Actualizar
-              </Button>
-            </Space>
-          </Col>
-        </Row>
-      </Card>
+      <FilterBar
+        search={{
+          value: searchTerm,
+          onChange: setSearchTerm,
+          placeholder: 'Buscar reuniones...',
+        }}
+        onClear={clearFilters}
+      >
+        <Select
+          placeholder="Estado"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          allowClear
+          style={{ width: 180 }}
+        >
+          <Select.Option value="scheduled">
+            <Tag color="blue">Programada</Tag>
+          </Select.Option>
+          <Select.Option value="in_progress">
+            <Tag color="processing">En curso</Tag>
+          </Select.Option>
+          <Select.Option value="completed">
+            <Tag color="green">Completada</Tag>
+          </Select.Option>
+          <Select.Option value="cancelled">
+            <Tag color="red">Cancelada</Tag>
+          </Select.Option>
+        </Select>
+        <Button
+          onClick={() => {
+            refetchMeetings();
+            refetchUpcoming();
+          }}
+          icon={<ReloadOutlined />}
+        >
+          Actualizar
+        </Button>
+      </FilterBar>
 
       {/* Meetings Grid */}
       {isLoading ? (
@@ -397,7 +378,7 @@ const TeacherStaffMeetingsPage: React.FC = () => {
         onEdit={handleEditMeeting}
         currentUserId={currentUserId}
       />
-    </div>
+    </Page>
   );
 };
 

@@ -7,6 +7,13 @@ import { parseWorkbook, summarize } from './import.parser';
 import { splitName } from './name-splitter';
 
 const SERVICE_CODE: Record<string, string> = { INGLES: 'INGLES', APOYO: 'APOYO', DANZA: 'DANZA', ESCUELA: 'ESCUELA' };
+const WORKBOOK_UPLOAD = {
+  limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 2 },
+  fileFilter: (_req: unknown, file: { originalname: string }, callback: (error: Error | null, acceptFile: boolean) => void) => {
+    const accepted = /\.(xlsx|xls)$/i.test(file.originalname);
+    callback(accepted ? null : new BadRequestException('Solo se admiten ficheros Excel .xlsx o .xls'), accepted);
+  },
+};
 
 @Controller('secretaria/import')
 @UseGuards(SecretariaAuthGuard)
@@ -22,10 +29,10 @@ export class ImportController {
 
   // DRY-RUN: parsea y devuelve un resumen sin escribir nada
   @Post('preview') @Roles('secretaria_admin')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', WORKBOOK_UPLOAD))
   async preview(@UploadedFile() file: any) {
     if (!file) throw new BadRequestException('Sube el fichero Excel');
-    const parsed = parseWorkbook(file.buffer);
+    const parsed = await parseWorkbook(file.buffer);
     const yid = await this.year2526();
     const existing = await this.ds.query(`SELECT count(*)::int AS n FROM secretaria.enrollments WHERE academic_year_id=$1`, [yid]);
     const summary: any = summarize(parsed);
@@ -38,7 +45,7 @@ export class ImportController {
 
   // COMMIT: escribe en BD dentro de una transacción
   @Post('commit') @Roles('secretaria_admin')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', WORKBOOK_UPLOAD))
   async commit(@UploadedFile() file: any, @Body('mappings') mappingsStr?: string) {
     if (!file) throw new BadRequestException('Sube el fichero Excel');
     let mappings: Record<string, Record<string, string>> | undefined;
@@ -46,7 +53,7 @@ export class ImportController {
       try { mappings = JSON.parse(mappingsStr); }
       catch { throw new BadRequestException('mappings JSON inválido'); }
     }
-    const parsed = parseWorkbook(file.buffer, mappings);
+    const parsed = await parseWorkbook(file.buffer, mappings);
     const yid = await this.year2526();
     if (!yid) throw new BadRequestException('No existe el curso 2025-2026');
     const existing = await this.ds.query(`SELECT count(*)::int AS n FROM secretaria.enrollments WHERE academic_year_id=$1`, [yid]);

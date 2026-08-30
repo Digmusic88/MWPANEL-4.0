@@ -2,7 +2,7 @@ import { defineConfig } from 'cypress';
 
 export default defineConfig({
   e2e: {
-    baseUrl: 'http://localhost:5173',
+    baseUrl: process.env.CYPRESS_BASE_URL || 'http://localhost:5173',
     viewportWidth: 1280,
     viewportHeight: 720,
     video: true,
@@ -15,21 +15,18 @@ export default defineConfig({
     setupNodeEvents(on, config) {
       // Implement node event listeners here
       
-      // Code coverage
-      require('@cypress/code-coverage/task')(on, config);
-      
       // Environment variables
       config.env = {
         ...config.env,
         API_URL: process.env.VITE_API_URL || 'http://localhost:3000/api',
-        ADMIN_EMAIL: 'admin@mwpanel.com',
-        ADMIN_PASSWORD: 'admin123',
-        TEACHER_EMAIL: 'profesor@mwpanel.com',
-        TEACHER_PASSWORD: 'profesor123',
-        STUDENT_EMAIL: 'estudiante@mwpanel.com',
-        STUDENT_PASSWORD: 'estudiante123',
-        FAMILY_EMAIL: 'familia@mwpanel.com',
-        FAMILY_PASSWORD: 'familia123',
+        ADMIN_EMAIL: process.env.E2E_ADMIN_EMAIL,
+        ADMIN_PASSWORD: process.env.E2E_ADMIN_PASSWORD,
+        TEACHER_EMAIL: process.env.E2E_TEACHER_EMAIL,
+        TEACHER_PASSWORD: process.env.E2E_TEACHER_PASSWORD,
+        STUDENT_EMAIL: process.env.E2E_STUDENT_EMAIL,
+        STUDENT_PASSWORD: process.env.E2E_STUDENT_PASSWORD,
+        FAMILY_EMAIL: process.env.E2E_FAMILY_EMAIL,
+        FAMILY_PASSWORD: process.env.E2E_FAMILY_PASSWORD,
       };
       
       return config;

@@ -205,7 +205,7 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
       width: 100,
       align: 'center',
       render: (count) => (
-        <Tag color="purple">{count}</Tag>
+        <Tag color="green">{count}</Tag>
       ),
     },
     {
@@ -325,7 +325,7 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
               <div className="flex justify-between">
                 <Space>
                   <Tag color="blue" size="small">{rubric.criteriaCount} criterios</Tag>
-                  <Tag color="purple" size="small">{rubric.levelsCount} niveles</Tag>
+                  <Tag color="green" size="small">{rubric.levelsCount} niveles</Tag>
                 </Space>
               </div>
               <div className="flex justify-between items-center">

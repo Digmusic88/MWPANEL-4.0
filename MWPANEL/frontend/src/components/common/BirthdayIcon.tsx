@@ -60,7 +60,7 @@ interface BirthdayIconProps {
  *   user={teacher}
  *   size={20}
  *   color="#f39c12"
- *   onHover={() => console.log('Birthday hover')}
+ *   onHover={() => setBirthdayCardOpen(true)}
  * />
  * ```
  */

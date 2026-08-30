@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Logger, Inject, forwardRef } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Logger, Inject, forwardRef, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, In } from 'typeorm';
 import { Activity, ActivityValuationType } from './entities/activity.entity';
@@ -22,7 +22,9 @@ import { CentralizedGradesService } from '../grades/services/centralized-grades.
 import { GradePeriod } from '../grades/entities/centralized-grade.entity';
 import { EvaluationCriterion } from '../competencies/entities/evaluation-criterion.entity';
 import { CriterionRollupService } from '../criterion-assessment/services/criterion-rollup.service';
+import { SaberAutoEvaluationService } from '../criterion-assessment/services/saber-auto-evaluation.service';
 import { CurrentAcademicYearService } from '../academic-years/current-academic-year.service';
+import { EvaluationGovernanceService } from '../evaluations/services/evaluation-governance.service';
 
 @Injectable()
 export class ActivitiesService {
@@ -55,8 +57,15 @@ export class ActivitiesService {
     private readonly centralizedGradesService: CentralizedGradesService,
     @Inject(forwardRef(() => CriterionRollupService))
     private readonly criterionRollupService: CriterionRollupService,
+    private readonly saberAutoEvaluationService: SaberAutoEvaluationService,
     private readonly currentAcademicYearService: CurrentAcademicYearService,
+    @Optional() private readonly evaluationGovernance?: EvaluationGovernanceService,
   ) {}
+
+  private async assertActivityGradeWritable(activity: Activity): Promise<void> {
+    if (!this.evaluationGovernance) return;
+    await this.evaluationGovernance.assertDateWritable(activity.academicYearId, activity.assignedDate);
+  }
 
   /**
    * Recalcula la nota centralizada del alumno tras valorar. SÍNCRONO + FAIL-SOFT.
@@ -271,6 +280,17 @@ export class ActivitiesService {
 
     // Soft delete
     await this.activitiesRepository.update(id, { isActive: false });
+
+    // Recalcular la nota ponderada de cada alumno que tuviera una valoración en esta
+    // actividad: sin esto, final_grade se queda desincronizado (sigue contando la
+    // actividad ya borrada) hasta que algo más vuelva a disparar un recálculo.
+    const affectedStudentIds = (activity.assessments || [])
+      .filter((a) => a.isAssessed)
+      .map((a) => a.studentId);
+    for (const studentId of affectedStudentIds) {
+      await this.recalcActivityGradeSafe(id, studentId);
+      await this.deriveActivityCriteriaSafe(id, studentId);
+    }
   }
 
   // ==================== VALORACIONES ====================
@@ -284,6 +304,7 @@ export class ActivitiesService {
   ): Promise<ActivityAssessment> {
     // Verificar que la actividad existe y el profesor tiene acceso
     const activity = await this.findOne(activityId);
+    await this.assertActivityGradeWritable(activity);
     if (activity.teacherId !== teacherId) {
       throw new ForbiddenException('No tienes permisos para valorar esta actividad');
     }
@@ -340,6 +361,7 @@ export class ActivitiesService {
     userId?: string,
   ): Promise<ActivityAssessment[]> {
     const activity = await this.findOne(activityId);
+    await this.assertActivityGradeWritable(activity);
     if (activity.teacherId !== teacherId) {
       throw new ForbiddenException('No tienes permisos para valorar esta actividad');
     }
@@ -396,6 +418,16 @@ export class ActivitiesService {
       const saved = await this.assessmentsRepository.save(assessment);
       updatedAssessments.push(saved);
 
+      // Mismo recálculo que assessStudentByUserId (fila a fila) — sin esto, el
+      // Magic Box dejaba centralized_grades/criterios LOMLOE desincronizados.
+      try {
+        await this.recalcActivityGradeSafe(activityId, assessment.studentId);
+        await this.autoEvaluateSaberesSafe(activityId, assessment.studentId, saved.value);
+        await this.deriveActivityCriteriaSafe(activityId, assessment.studentId);
+      } catch (e) {
+        this.logger.warn(`Recalculo bulk falló (activity=${activityId}, student=${assessment.studentId}): ${(e as any)?.message}`);
+      }
+
       // Crear notificación si corresponde según configuración de emoji
       if (activity.notifyFamilies && this.shouldNotifyFamily(activity, bulkAssessDto.value)) {
         await this.createFamilyNotification(saved.id, assessment.studentId);
@@ -436,7 +468,7 @@ export class ActivitiesService {
       statistics.emojiDistribution = emojiCounts;
     } else if (activity.valuationType === ActivityValuationType.SCORE) {
       const scores = assessments
-        .filter(a => a.isAssessed && a.value)
+        .filter(a => a.isAssessed && a.value !== null && a.value !== undefined)
         .map(a => parseFloat(a.value))
         .filter(score => !isNaN(score));
 
@@ -763,8 +795,8 @@ export class ActivitiesService {
     // Verificar si tiene asignaturas en el grupo
     const assignmentQuery = await this.classGroupsRepository
       .createQueryBuilder('classGroup')
-      .innerJoin('subject_assignments', 'sa', 'sa.classGroupId = classGroup.id')
-      .where('sa.teacherId = :teacherId', { teacherId })
+      .innerJoin('subject_assignments', 'sa', 'sa."classGroupId" = classGroup.id')
+      .where('sa."teacherId" = :teacherId', { teacherId })
       .andWhere('classGroup.id = :classGroupId', { classGroupId })
       .getCount();
 
@@ -902,6 +934,7 @@ export class ActivitiesService {
 
     // SP-D2a: recálculo síncrono fail-soft de la nota ponderada centralizada.
     await this.recalcActivityGradeSafe(activityId, studentId);
+    await this.autoEvaluateSaberesSafe(activityId, studentId, result.value);
     await this.deriveActivityCriteriaSafe(activityId, studentId);
 
     return result;
@@ -938,6 +971,33 @@ export class ActivitiesService {
       });
     } catch (e) {
       this.logger.warn(`Derivación de criterios (activity=${activityId}, student=${studentId}) falló: ${e?.message}`);
+    }
+  }
+
+  // Motor de auto-evaluación de saberes: deriva el nivel de logro de los saberes
+  // etiquetados a la actividad a partir del valor de la valoración (emoji o score).
+  private async autoEvaluateSaberesSafe(activityId: string, studentId: string, value: string): Promise<void> {
+    try {
+      const activity = await this.activitiesRepository.findOne({ where: { id: activityId } });
+      if (!activity) return;
+      let overallPercentage: number | null = null;
+      let overallLevelValue: 'NOT_ACHIEVED' | 'IN_PROGRESS' | 'ACHIEVED' | undefined;
+      if (activity.valuationType === ActivityValuationType.EMOJI) {
+        overallLevelValue = value === EmojiValue.HAPPY ? 'ACHIEVED' : value === EmojiValue.NEUTRAL ? 'IN_PROGRESS' : 'NOT_ACHIEVED';
+      } else if (activity.valuationType === ActivityValuationType.SCORE && activity.maxScore) {
+        overallPercentage = (Number(value) / activity.maxScore) * 100;
+      } else {
+        return;
+      }
+      await this.saberAutoEvaluationService.autoEvaluateForWork({
+        workId: activityId,
+        workType: 'activity',
+        studentId,
+        overallPercentage,
+        overallLevelValue,
+      });
+    } catch (e) {
+      this.logger.warn(`Auto-evaluación de saberes (activity=${activityId}, student=${studentId}) falló: ${(e as any)?.message}`);
     }
   }
 
@@ -1400,18 +1460,8 @@ export class ActivitiesService {
         .slice(0, limit);
 
     } catch (error) {
-      console.error('Error fetching recent system activity:', error);
-      // En caso de error, devolver algunos datos mock para que no falle completamente
-      return [
-        {
-          type: 'system_info',
-          title: 'Sistema activo',
-          description: 'MW Panel está funcionando correctamente',
-          timestamp: new Date(),
-          icon: 'CheckCircleOutlined',
-          color: 'green',
-        }
-      ];
+      this.logger.error(`No se pudo obtener la actividad reciente: ${error.message}`);
+      throw error;
     }
   }
 

@@ -112,9 +112,9 @@ const ALERT_CONFIG = {
   },
   upcoming_exam: {
     icon: <ExclamationCircleOutlined />,
-    color: '#722ed1', // purple - más llamativo para exámenes
-    bgColor: '#f9f0ff',
-    borderColor: '#d3adf7'
+    color: '#6D9F83', // Verde salvia para destacar exámenes
+    bgColor: '#F2F6F1',
+    borderColor: '#DCE7D9'
   }
 };
 
@@ -128,6 +128,7 @@ const PRIORITY_CONFIG = {
 
 const ImportantNotices: React.FC = () => {
   const [alertData, setAlertData] = useState<AlertSummary | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [processingAlerts, setProcessingAlerts] = useState<Set<string>>(new Set());
@@ -144,33 +145,13 @@ const ImportantNotices: React.FC = () => {
 
   const loadAlerts = async () => {
     try {
-      console.log('ImportantNotices: Loading alerts...');
+      setLoadError(null);
       const response = await apiClient.get('/families/alerts');
-      console.log('ImportantNotices: Alerts loaded:', response.data);
       setAlertData(response.data);
     } catch (error) {
       console.error('ImportantNotices: Error loading alerts:', error);
-      // Set comprehensive fallback data to ensure component renders safely
-      setAlertData({
-        alerts: [],
-        totalAlerts: 0,
-        unviewedAlerts: 0,
-        criticalAlerts: 0,
-        alertsByType: {
-          pending_tasks: 0,
-          low_subject_grade: 0,
-          low_task_grade: 0,
-          unjustified_absence: 0,
-          upcoming_exam: 0
-        },
-        statistics: {
-          total: 0,
-          low_grade: 0,
-          attendance_issue: 0,
-          missing_task: 0,
-          upcoming_exam: 0
-        }
-      });
+      setAlertData(null);
+      setLoadError('No se han podido cargar los avisos. El panel no asumirá que no existen alertas.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -376,14 +357,28 @@ const ImportantNotices: React.FC = () => {
     );
   }
 
-  // No mostrar el componente si no hay alertas
-  if (!alertData || totalAlerts === 0) {
-    return null;
-  }
-
   const unviewedAlerts = (alertData?.alerts || []).filter(alert => !alert.isViewed);
   const viewedAlerts = (alertData?.alerts || []).filter(alert => alert.isViewed);
   const totalAlerts = alertData?.totalAlerts || (alertData?.alerts || []).length || 0;
+
+  if (loadError) {
+    return (
+      <Card className="mb-6">
+        <Alert
+          type="error"
+          showIcon
+          message="Avisos no disponibles"
+          description={loadError}
+          action={<Button size="small" onClick={loadAlerts}>Reintentar</Button>}
+        />
+      </Card>
+    );
+  }
+
+  // No mostrar el componente si la carga real confirma que no hay alertas.
+  if (!alertData || totalAlerts === 0) {
+    return null;
+  }
 
   return (
     <motion.div
@@ -461,8 +456,8 @@ const ImportantNotices: React.FC = () => {
           </Col>
           
           <Col xs={12} sm={6} md={4}>
-            <div className="text-center p-3 bg-purple-50 rounded">
-              <div className="text-2xl font-bold text-purple-600">
+            <div className="text-center p-3 bg-emerald-50 rounded">
+              <div className="text-2xl font-bold text-emerald-700">
                 {alertData?.alertsByType?.upcoming_exam || 0}
               </div>
               <div className="text-sm text-gray-600">Test Yourself</div>

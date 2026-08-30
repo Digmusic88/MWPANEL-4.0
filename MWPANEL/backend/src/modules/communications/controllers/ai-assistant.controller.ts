@@ -7,6 +7,7 @@ import {
   Request,
   BadRequestException,
   ForbiddenException,
+  HttpException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
@@ -98,6 +99,7 @@ export class AIAssistantController {
       return response;
     } catch (error) {
       console.error('Error in AI message composition:', error);
+      if (error instanceof HttpException) throw error;
       throw new BadRequestException('Error al componer mensaje automático');
     }
   }
@@ -154,6 +156,7 @@ export class AIAssistantController {
       return response;
     } catch (error) {
       console.error('Error in AI response generation:', error);
+      if (error instanceof HttpException) throw error;
       throw new BadRequestException('Error al generar respuesta automática');
     }
   }

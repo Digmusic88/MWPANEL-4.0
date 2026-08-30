@@ -108,6 +108,7 @@ import { Task } from '../tasks/entities/task.entity';
 import { Family, FamilyStudent } from '../users/entities/family.entity';
 import { SubjectAssignment } from '../students/entities/subject-assignment.entity';
 import { Teacher } from '../teachers/entities/teacher.entity';
+import { AiUsageDaily } from './entities/ai-usage-daily.entity';
 import { SystemSetting } from '../settings/entities/system-setting.entity';
 
 @Module({
@@ -147,6 +148,7 @@ import { SystemSetting } from '../settings/entities/system-setting.entity';
 
       // Envíos programados
       ScheduledMessage,
+      AiUsageDaily,
 
       // Entidades relacionadas
       User,
@@ -260,12 +262,10 @@ export class CommunicationsModule implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    console.log('🎂 CommunicationsModule: BirthdayAutomationService initialized and cron jobs activated!');
     this.logger.log('🎂 CommunicationsModule OnModuleInit called - initializing BirthdayAutomationService');
     
     // Forzar una referencia al servicio para asegurar instanciación
     if (this.birthdayAutomationService) {
-      console.log('🎂 BirthdayAutomationService reference confirmed in OnModuleInit');
       this.logger.log('🎂 BirthdayAutomationService successfully injected and referenced');
     } else {
       console.error('❌ BirthdayAutomationService is null/undefined in OnModuleInit!');

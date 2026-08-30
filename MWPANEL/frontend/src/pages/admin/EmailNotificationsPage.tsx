@@ -7,6 +7,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import {
   Card,
   Tabs,
@@ -15,8 +16,6 @@ import {
   message,
   Row,
   Col,
-  Statistic,
-  Table,
   Tag,
   Button,
   Modal,
@@ -54,8 +53,9 @@ import emailNotificationsService, {
   EmailStats,
   SendTestEmailDto,
 } from '../../services/emailNotificationsService';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { TabPane } = Tabs;
 const { TextArea } = Input;
 const { RangePicker } = DatePicker;
@@ -334,15 +334,11 @@ const EmailNotificationsPage: React.FC = () => {
   ] : [];
 
   return (
-    <div style={{ padding: '24px' }}>
-      <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-        <Col span={24}>
-          <Title level={2}>
-            <MailOutlined style={{ marginRight: 8 }} />
-            Sistema de Notificaciones por Email
-          </Title>
-        </Col>
-      </Row>
+    <Page>
+      <PageHeader
+        title="Sistema de Notificaciones por Email"
+        icon={<MailOutlined />}
+      />
 
       <Tabs activeKey={activeTab} onChange={setActiveTab}>
         {/* Dashboard */}
@@ -358,44 +354,36 @@ const EmailNotificationsPage: React.FC = () => {
           <Spin spinning={loading}>
             <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
               <Col xs={24} sm={12} md={6}>
-                <Card>
-                  <Statistic
-                    title="Total Emails"
-                    value={stats?.total || 0}
-                    prefix={<MailOutlined />}
-                    valueStyle={{ color: '#1890ff' }}
-                  />
-                </Card>
+                <StatCard
+                  title="Total Emails"
+                  value={stats?.total || 0}
+                  icon={<MailOutlined />}
+                  tone="blue"
+                />
               </Col>
               <Col xs={24} sm={12} md={6}>
-                <Card>
-                  <Statistic
-                    title="Enviados"
-                    value={stats?.sent || 0}
-                    prefix={<CheckCircleOutlined />}
-                    valueStyle={{ color: '#52c41a' }}
-                  />
-                </Card>
+                <StatCard
+                  title="Enviados"
+                  value={stats?.sent || 0}
+                  icon={<CheckCircleOutlined />}
+                  tone="green"
+                />
               </Col>
               <Col xs={24} sm={12} md={6}>
-                <Card>
-                  <Statistic
-                    title="Fallidos"
-                    value={stats?.failed || 0}
-                    prefix={<ExclamationCircleOutlined />}
-                    valueStyle={{ color: '#ff4d4f' }}
-                  />
-                </Card>
+                <StatCard
+                  title="Fallidos"
+                  value={stats?.failed || 0}
+                  icon={<ExclamationCircleOutlined />}
+                  tone="red"
+                />
               </Col>
               <Col xs={24} sm={12} md={6}>
-                <Card>
-                  <Statistic
-                    title="Pendientes"
-                    value={stats?.pending || 0}
-                    prefix={<ClockCircleOutlined />}
-                    valueStyle={{ color: '#faad14' }}
-                  />
-                </Card>
+                <StatCard
+                  title="Pendientes"
+                  value={stats?.pending || 0}
+                  icon={<ClockCircleOutlined />}
+                  tone="amber"
+                />
               </Col>
             </Row>
 
@@ -478,7 +466,7 @@ const EmailNotificationsPage: React.FC = () => {
               </Button>
             }
           >
-            <Table
+            <DataTable
               columns={templateColumns}
               dataSource={templates}
               rowKey="id"
@@ -499,7 +487,7 @@ const EmailNotificationsPage: React.FC = () => {
           key="history"
         >
           <Card title="Historial de Notificaciones">
-            <Table
+            <DataTable
               columns={notificationColumns}
               dataSource={notifications}
               rowKey="id"
@@ -592,7 +580,7 @@ const EmailNotificationsPage: React.FC = () => {
                     maxHeight: '500px',
                     overflow: 'auto',
                   }}
-                  dangerouslySetInnerHTML={{ __html: previewContent.html }}
+                  dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewContent.html) }}
                 />
               </TabPane>
               <TabPane tab="Texto Plano" key="text">
@@ -739,7 +727,7 @@ Saludos,
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

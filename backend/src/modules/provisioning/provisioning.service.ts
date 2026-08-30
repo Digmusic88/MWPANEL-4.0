@@ -36,7 +36,9 @@ export class ProvisioningService {
     this.inFlight.add(studentId);
     try {
       const s = (await this.ds.query(
-        `SELECT first_name AS "firstName", last_name AS "lastName", to_char(birth_date,'YYYY-MM-DD') AS "birthDate", mwpanel_student_id AS "mwpanelStudentId", family_id AS "familyId"
+        `SELECT first_name AS "firstName", last_name AS "lastName",
+                document_number AS "documentNumber", to_char(birth_date,'YYYY-MM-DD') AS "birthDate",
+                mwpanel_student_id AS "mwpanelStudentId", family_id AS "familyId"
          FROM secretaria.students WHERE id=$1`, [studentId]))[0];
       if (!s) throw new BadRequestException('Alumno no encontrado');
       if (s.mwpanelStudentId) return { status: 'already', mwpanelStudentId: s.mwpanelStudentId };
@@ -51,7 +53,7 @@ export class ProvisioningService {
 
       for (let suffix = 0; suffix <= 5; suffix++) {
         const { dto, blockers } = buildEnrollmentDto(
-          { firstName: s.firstName, lastName: s.lastName, birthDate: s.birthDate },
+          { firstName: s.firstName, lastName: s.lastName, birthDate: s.birthDate, documentNumber: s.documentNumber },
           guardians,
           { educationalLevelId, enrollmentNumber, studentPassword: randomPassword(), primaryPassword: randomPassword(), secondaryPassword: randomPassword(), emailSuffix: suffix || undefined },
         );

@@ -29,10 +29,17 @@ export class SecretariaAuthGuard implements CanActivate {
       throw new UnauthorizedException('Token inválido');
     }
     const userId = payload.sub || payload.id;
+    if (!userId) throw new UnauthorizedException('Token inválido');
     // El usuario debe tener un rol de Secretaría asignado
     const roles = await this.staffRoles.find({ where: { userId } });
     if (roles.length === 0) throw new ForbiddenException('No tienes acceso a Secretaría');
-    req.user = { id: userId, email: payload.email, secretariaRoles: roles.map(r => r.role) };
+    req.user = {
+      id: userId,
+      email: payload.email,
+      secretariaRoles: roles.map(r => r.role),
+      impersonatedBy: payload.impBy || null,
+      authType: 'jwt',
+    };
 
     const required = this.reflector.getAllAndOverride<SecretariaRole[]>(SECRETARIA_ROLES, [ctx.getHandler(), ctx.getClass()]);
     if (!required || required.length === 0) return true;

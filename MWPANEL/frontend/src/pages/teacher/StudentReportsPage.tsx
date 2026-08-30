@@ -7,7 +7,6 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Card,
   Select,
   Space,
   Typography,
@@ -31,8 +30,9 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { StudentReportsDashboard, ReportEditorDrawer } from '../../components/student-reports';
 import useStudentReports from '../../hooks/useStudentReports';
 import apiClient from '../../services/apiClient';
+import { Page, PageHeader } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { confirm } = Modal;
 
 // ===== TYPES =====
@@ -216,103 +216,95 @@ const StudentReportsPage: React.FC = () => {
   }
 
   return (
-    <div className="student-reports-page p-4">
-      {/* Breadcrumb */}
-      <Breadcrumb className="mb-4">
-        <Breadcrumb.Item>
-          <Link to="/teacher">
-            <HomeOutlined /> Inicio
-          </Link>
-        </Breadcrumb.Item>
-        <Breadcrumb.Item>
-          <Link to="/teacher/students">
-            <UserOutlined /> Estudiantes
-          </Link>
-        </Breadcrumb.Item>
-        <Breadcrumb.Item>
-          <FileTextOutlined /> Reportes
-        </Breadcrumb.Item>
-      </Breadcrumb>
+    <Page>
+      <div className="student-reports-page">
+        {/* Breadcrumb */}
+        <Breadcrumb className="mb-4">
+          <Breadcrumb.Item>
+            <Link to="/teacher">
+              <HomeOutlined /> Inicio
+            </Link>
+          </Breadcrumb.Item>
+          <Breadcrumb.Item>
+            <Link to="/teacher/students">
+              <UserOutlined /> Estudiantes
+            </Link>
+          </Breadcrumb.Item>
+          <Breadcrumb.Item>
+            <FileTextOutlined /> Reportes
+          </Breadcrumb.Item>
+        </Breadcrumb>
 
-      {/* Header */}
-      <Card className="mb-4">
-        <div className="flex items-center justify-between flex-wrap gap-4">
-          <div>
-            <Title level={3} className="mb-1">
-              Visión 360º - {student.firstName} {student.lastName}
-            </Title>
-            <Space>
-              <Text type="secondary">{student.enrollmentNumber}</Text>
-              {student.classGroup && (
-                <Text type="secondary">• {student.classGroup.name}</Text>
-              )}
+        {/* Header */}
+        <PageHeader
+          title={`Visión 360º - ${student.firstName} ${student.lastName}`}
+          subtitle={`${student.enrollmentNumber}${student.classGroup ? ' • ' + student.classGroup.name : ''}`}
+          actions={
+            <Space wrap>
+              <Select
+                value={selectedYearId}
+                onChange={setSelectedYearId}
+                style={{ width: 150 }}
+                placeholder="Año académico"
+              >
+                {academicYears.map((year) => (
+                  <Select.Option key={year.id} value={year.id}>
+                    {year.name} {year.isCurrent && '(Actual)'}
+                  </Select.Option>
+                ))}
+              </Select>
+
+              <Button icon={<ReloadOutlined />} onClick={handleRefresh}>
+                Actualizar
+              </Button>
+
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={handleCreateReport}
+              >
+                Nuevo Reporte
+              </Button>
             </Space>
-          </div>
+          }
+        />
 
-          <Space wrap>
-            <Select
-              value={selectedYearId}
-              onChange={setSelectedYearId}
-              style={{ width: 150 }}
-              placeholder="Año académico"
-            >
-              {academicYears.map((year) => (
-                <Select.Option key={year.id} value={year.id}>
-                  {year.name} {year.isCurrent && '(Actual)'}
-                </Select.Option>
-              ))}
-            </Select>
+        {/* Dashboard */}
+        <StudentReportsDashboard
+          studentId={student.id}
+          studentName={`${student.firstName} ${student.lastName}`}
+          reports={reports}
+          groupedBySubject={groupedBySubject}
+          groupedByTag={groupedByCustomTag}
+          loading={loading}
+          onViewReport={handleViewReport}
+          onEditReport={handleEditReport}
+          showCreateButton={false}
+          onCreateReport={handleCreateReport}
+        />
 
-            <Button icon={<ReloadOutlined />} onClick={handleRefresh}>
-              Actualizar
-            </Button>
-
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={handleCreateReport}
-            >
-              Nuevo Reporte
-            </Button>
-          </Space>
-        </div>
-      </Card>
-
-      {/* Dashboard */}
-      <StudentReportsDashboard
-        studentId={student.id}
-        studentName={`${student.firstName} ${student.lastName}`}
-        reports={reports}
-        groupedBySubject={groupedBySubject}
-        groupedByTag={groupedByCustomTag}
-        loading={loading}
-        onViewReport={handleViewReport}
-        onEditReport={handleEditReport}
-        showCreateButton={false}
-        onCreateReport={handleCreateReport}
-      />
-
-      {/* Editor Drawer */}
-      <ReportEditorDrawer
-        open={drawerOpen}
-        onClose={() => {
-          setDrawerOpen(false);
-          setEditingReport(null);
-        }}
-        onSave={handleSaveReport}
-        student={{
-          id: student.id,
-          firstName: student.firstName,
-          lastName: student.lastName,
-          enrollmentNumber: student.enrollmentNumber,
-        }}
-        teacherSubjects={subjectsAndCategories?.subjects || []}
-        customCategories={subjectsAndCategories?.customCategories || []}
-        editingReport={editingReport}
-        loading={saving}
-        loadingSubjects={loadingSubjects}
-      />
-    </div>
+        {/* Editor Drawer */}
+        <ReportEditorDrawer
+          open={drawerOpen}
+          onClose={() => {
+            setDrawerOpen(false);
+            setEditingReport(null);
+          }}
+          onSave={handleSaveReport}
+          student={{
+            id: student.id,
+            firstName: student.firstName,
+            lastName: student.lastName,
+            enrollmentNumber: student.enrollmentNumber,
+          }}
+          teacherSubjects={subjectsAndCategories?.subjects || []}
+          customCategories={subjectsAndCategories?.customCategories || []}
+          editingReport={editingReport}
+          loading={saving}
+          loadingSubjects={loadingSubjects}
+        />
+      </div>
+    </Page>
   );
 };
 

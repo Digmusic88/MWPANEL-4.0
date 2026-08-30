@@ -4,7 +4,7 @@
  * @función: Hook para grabación de audio con MediaRecorder API
  */
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 
 export type RecorderState = 'idle' | 'recording' | 'locked' | 'error';
 
@@ -44,8 +44,13 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number>(0);
-  const resolveStopRef = useRef<((result: { blob: Blob; mimeType: string } | null) => void) | null>(null);
+  const resolveStopRef = useRef<
+    ((result: { blob: Blob; mimeType: string } | null) => void) | null
+  >(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const mountedRef = useRef(true);
+  const startPendingRef = useRef(false);
+  const stopPendingRef = useRef(false);
 
   const releaseWakeLock = useCallback(() => {
     if (wakeLockRef.current) {
@@ -60,16 +65,31 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       timerRef.current = null;
     }
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current.getTracks().forEach(t => t.stop());
       streamRef.current = null;
     }
     releaseWakeLock();
   }, [releaseWakeLock]);
 
   const startRecording = useCallback(async (): Promise<boolean> => {
+    if (
+      startPendingRef.current ||
+      stopPendingRef.current ||
+      (mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== 'inactive')
+    ) {
+      return false;
+    }
+    startPendingRef.current = true;
+    let requestedStream: MediaStream | null = null;
     try {
       setError(null);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      requestedStream = stream;
+      if (!mountedRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return false;
+      }
       streamRef.current = stream;
 
       const mimeType = getSupportedMimeType();
@@ -78,7 +98,7 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       mediaRecorderRef.current = mediaRecorder;
       chunksRef.current = [];
 
-      mediaRecorder.ondataavailable = (e) => {
+      mediaRecorder.ondataavailable = e => {
         if (e.data && e.data.size > 0) {
           chunksRef.current.push(e.data);
         }
@@ -89,12 +109,17 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
         const blob = new Blob(chunksRef.current, { type: finalMime });
         chunksRef.current = [];
         cleanup();
+        if (mediaRecorderRef.current === mediaRecorder) {
+          mediaRecorderRef.current = null;
+        }
+        stopPendingRef.current = false;
         if (resolveStopRef.current) {
-          resolveStopRef.current(blob.size > 0 ? { blob, mimeType: finalMime } : null);
+          resolveStopRef.current(
+            blob.size > 0 ? { blob, mimeType: finalMime } : null
+          );
           resolveStopRef.current = null;
-        } else {
-          // El navegador detuvo el grabador por su cuenta (stream terminado, etc.)
-          // Resetear estado para que la UI no quede bloqueada en 'locked'
+        }
+        if (mountedRef.current) {
           setState('idle');
         }
       };
@@ -111,17 +136,37 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       // Mantener pantalla encendida durante la grabación (Wake Lock API)
       if ('wakeLock' in navigator) {
         try {
-          wakeLockRef.current = await (navigator as any).wakeLock.request('screen');
+          const wakeLock = (await (navigator as any).wakeLock.request(
+            'screen'
+          )) as WakeLockSentinel;
+          if (
+            !mountedRef.current ||
+            mediaRecorderRef.current !== mediaRecorder ||
+            mediaRecorder.state === 'inactive'
+          ) {
+            void wakeLock.release().catch(() => {});
+          } else {
+            wakeLockRef.current = wakeLock;
+          }
         } catch {
           // Wake Lock no disponible en este contexto (no HTTPS o sin soporte) — no es crítico
         }
       }
 
-      return true;
+      return (
+        mountedRef.current &&
+        mediaRecorderRef.current === mediaRecorder &&
+        mediaRecorder.state !== 'inactive'
+      );
     } catch (err: unknown) {
+      requestedStream?.getTracks().forEach(track => track.stop());
+      cleanup();
+      if (!mountedRef.current) return false;
       const e = err as { name?: string };
       if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
-        setError('Permiso de micrófono denegado. Actívalo en la configuración del navegador.');
+        setError(
+          'Permiso de micrófono denegado. Actívalo en la configuración del navegador.'
+        );
       } else if (e.name === 'NotFoundError') {
         setError('No se encontró ningún micrófono.');
       } else {
@@ -129,12 +174,22 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       }
       setState('error');
       return false;
+    } finally {
+      startPendingRef.current = false;
     }
   }, [cleanup]);
 
-  const stopAndGetBlob = useCallback((): Promise<{ blob: Blob; mimeType: string } | null> => {
-    return new Promise((resolve) => {
+  const stopAndGetBlob = useCallback((): Promise<{
+    blob: Blob;
+    mimeType: string;
+  } | null> => {
+    return new Promise(resolve => {
       const mr = mediaRecorderRef.current;
+
+      if (stopPendingRef.current) {
+        resolve(null);
+        return;
+      }
 
       // MediaRecorder ya está inactivo (el navegador detuvo el stream por su cuenta)
       // Intentar recuperar los datos grabados hasta ahora
@@ -142,7 +197,10 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
         cleanup();
         setState('idle');
         if (chunksRef.current.length > 0) {
-          const mimeType = (mr && mr.mimeType) ? mr.mimeType : (getSupportedMimeType() || 'audio/webm');
+          const mimeType =
+            mr && mr.mimeType
+              ? mr.mimeType
+              : getSupportedMimeType() || 'audio/webm';
           const blob = new Blob(chunksRef.current, { type: mimeType });
           chunksRef.current = [];
           resolve(blob.size > 0 ? { blob, mimeType } : null);
@@ -153,8 +211,16 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       }
 
       resolveStopRef.current = resolve;
-      mr.stop();
-      setState('idle');
+      stopPendingRef.current = true;
+      try {
+        mr.stop();
+      } catch {
+        stopPendingRef.current = false;
+        resolveStopRef.current = null;
+        cleanup();
+        setState('idle');
+        resolve(null);
+      }
     });
   }, [cleanup]);
 
@@ -164,24 +230,64 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
 
   const cancelRecording = useCallback(() => {
     const mr = mediaRecorderRef.current;
+    let waitingForStop = false;
     if (mr && mr.state !== 'inactive') {
       // Ignorar el resultado del stop
       resolveStopRef.current = () => {};
-      mr.stop();
+      stopPendingRef.current = true;
+      try {
+        mr.stop();
+        waitingForStop = true;
+      } catch {
+        stopPendingRef.current = false;
+      }
     }
     cleanup();
     chunksRef.current = [];
-    setState('idle');
+    if (!waitingForStop) {
+      mediaRecorderRef.current = null;
+      stopPendingRef.current = false;
+      setState('idle');
+    }
     setDuration(0);
   }, [cleanup]);
 
   const resetRecorder = useCallback(() => {
+    startPendingRef.current = false;
+    stopPendingRef.current = false;
     cleanup();
     setState('idle');
     setDuration(0);
     setError(null);
     chunksRef.current = [];
     mediaRecorderRef.current = null;
+  }, [cleanup]);
+
+  useEffect(() => {
+    // React StrictMode mounts, cleans up and mounts effects again in development.
+    // Restore the flag on every setup so that check does not disable recording.
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      startPendingRef.current = false;
+      stopPendingRef.current = false;
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        if (recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch {
+            // El navegador puede haber detenido ya el grabador durante el desmontaje.
+          }
+        }
+      }
+      resolveStopRef.current?.(null);
+      resolveStopRef.current = null;
+      chunksRef.current = [];
+      cleanup();
+    };
   }, [cleanup]);
 
   return {

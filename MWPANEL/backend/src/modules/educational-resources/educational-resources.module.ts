@@ -13,6 +13,7 @@ import { ResourceFolder } from './entities/resource-folder.entity';
 import { Subject } from '../students/entities/subject.entity';
 import { EducationalLevel } from '../students/entities/educational-level.entity';
 import { Student } from '../students/entities/student.entity';
+import { Course } from '../students/entities/course.entity';
 import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
 import { AcademicYearsModule } from '../academic-years/academic-years.module';
 
@@ -30,6 +31,7 @@ import { AcademicYearsModule } from '../academic-years/academic-years.module';
       ResourceFolder,
       Subject,
       EducationalLevel,
+      Course,
       Student,
     ]),
   ],

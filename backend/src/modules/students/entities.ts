@@ -7,6 +7,7 @@ export class Student {
   @Column({ name: 'family_id', nullable: true }) familyId: string;
   @Column({ name: 'first_name', nullable: true }) firstName: string;
   @Column({ name: 'last_name', nullable: true }) lastName: string;
+  @Column({ name: 'document_number', nullable: true }) documentNumber: string;
   @Column({ name: 'birth_date', type: 'date', nullable: true }) birthDate: string;
   @Column({ name: 'birth_place', nullable: true }) birthPlace: string;
   @Column({ nullable: true }) email: string;

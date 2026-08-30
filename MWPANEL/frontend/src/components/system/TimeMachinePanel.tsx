@@ -1,16 +1,12 @@
 import React, { useState, useEffect } from 'react'
-import { Card, Row, Col, Button, Table, Progress, Statistic, Alert, Space, Tag, Typography, Modal, notification, Tooltip } from 'antd'
+import { Card, Row, Col, Button, Table, Progress, Statistic, Alert, Space, Tag, Typography, notification } from 'antd'
 import { 
   DatabaseOutlined, 
-  CloudDownloadOutlined, 
   PlayCircleOutlined, 
   CheckCircleOutlined, 
   ExclamationCircleOutlined,
-  SettingOutlined,
-  HistoryOutlined,
   SafetyOutlined,
-  ReloadOutlined,
-  FileTextOutlined
+  ReloadOutlined
 } from '@ant-design/icons'
 import apiClient from '@/services/apiClient'
 
@@ -59,14 +55,8 @@ interface BackupListResponse {
   backups: BackupItem[]
   stats: {
     total: number
-    byType: Array<{
-      type: string
-      count: number
-      totalSize: number
-      latest: string | null
-      oldest: string | null
-    }>
-    totalSizeMB: number
+    totalBackups: number
+    byType: Record<string, number>
   }
   timestamp: string
 }
@@ -76,16 +66,14 @@ const TimeMachinePanel: React.FC = () => {
   const [status, setStatus] = useState<BackupStatus | null>(null)
   const [backups, setBackups] = useState<BackupListResponse | null>(null)
   const [createLoading, setCreateLoading] = useState(false)
-  const [cronLogs, setCronLogs] = useState<string[]>([])
-  const [showLogs, setShowLogs] = useState(false)
+  const [verifyLoading, setVerifyLoading] = useState<string | null>(null)
 
   const loadStatus = async () => {
     try {
       setLoading(true)
       const response = await apiClient.get('/settings/time-machine/status')
-      console.log('🔍 Time Machine status response:', response.data)
-      // Handle both response formats: direct data or wrapped in success/data
-      const statusData = response.data?.data || response.data
+      const statusData = response.data?.data
+      if (!response.data?.success || !statusData) throw new Error('Respuesta de estado no válida')
       setStatus(statusData)
     } catch (error) {
       console.error('Error loading Time Machine status:', error)
@@ -101,9 +89,10 @@ const TimeMachinePanel: React.FC = () => {
   const loadBackups = async () => {
     try {
       const response = await apiClient.get('/settings/time-machine/backups')
-      console.log('🔍 Time Machine backups response:', response.data)
-      // Handle both response formats: direct data or wrapped in success/data
-      const backupsData = response.data?.data?.backups || response.data?.backups || response.data || []
+      const backupsData = response.data?.data
+      if (!response.data?.success || !backupsData || !Array.isArray(backupsData.backups)) {
+        throw new Error('Respuesta de copias no válida')
+      }
       setBackups(backupsData)
     } catch (error) {
       console.error('Error loading backups:', error)
@@ -114,26 +103,16 @@ const TimeMachinePanel: React.FC = () => {
     }
   }
 
-  const loadCronLogs = async () => {
-    try {
-      // TODO: Implement cron-logs endpoint in backend
-      // const response = await apiClient.get('/settings/time-machine/cron-logs')
-      // setCronLogs(response.data.logs || [])
-      setCronLogs(['Cron logs endpoint not implemented yet'])
-    } catch (error) {
-      console.error('Error loading cron logs:', error)
-      setCronLogs(['Error loading cron logs'])
-    }
-  }
-
   const createManualBackup = async (type: 'hourly' | 'daily' | 'weekly' | 'monthly') => {
     try {
       setCreateLoading(true)
       const response = await apiClient.post(`/settings/time-machine/backup/${type}`)
+      const backup = response.data?.data?.backup
+      if (!response.data?.success || !backup?.filename) throw new Error('El servidor no confirmó la copia')
       
       notification.success({
         message: 'Backup Creado',
-        description: `Backup ${type} creado exitosamente: ${response.data.backup?.size || 'N/A'}`
+        description: `Backup ${type} creado correctamente: ${backup.size}`
       })
 
       // Reload data
@@ -150,23 +129,24 @@ const TimeMachinePanel: React.FC = () => {
     }
   }
 
-  const verifyBackup = async (backupPath?: string) => {
+  const verifyBackup = async (backup: BackupItem) => {
     try {
-      // TODO: Implement verify endpoint in backend
-      // const response = await apiClient.post('/settings/time-machine/verify', 
-      //   backupPath ? { backupPath } : {}
-      // )
-      
-      notification.info({
-        message: 'Función no disponible',
-        description: 'La verificación de backups se implementará en una próxima versión'
+      setVerifyLoading(backup.path)
+      const response = await apiClient.post(`/settings/time-machine/verify/${backup.type}/${backup.timestamp}`)
+      const result = response.data?.data
+      if (!response.data?.success || !result?.valid) throw new Error('La copia no superó la verificación')
+      notification.success({
+        message: 'Integridad verificada',
+        description: `${result.checkedFiles.length} archivos comprobados correctamente. Esto valida los archivos, no sustituye una prueba de restauración.`
       })
     } catch (error) {
       console.error('Error verifying backup:', error)
       notification.error({
         message: 'Error de Verificación',
-        description: 'No se pudieron verificar los backups'
+        description: 'La copia no superó la comprobación de integridad'
       })
+    } finally {
+      setVerifyLoading(null)
     }
   }
 
@@ -207,6 +187,12 @@ const TimeMachinePanel: React.FC = () => {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
   }
 
+  const formatBackupTimestamp = (timestamp: string) => {
+    const match = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$/.exec(timestamp)
+    if (!match) return timestamp
+    return `${match[3]}/${match[2]}/${match[1]} ${match[4]}:${match[5]}:${match[6]}`
+  }
+
   const backupColumns = [
     {
       title: 'Tipo',
@@ -227,7 +213,21 @@ const TimeMachinePanel: React.FC = () => {
       dataIndex: 'timestamp',
       key: 'timestamp',
       render: (timestamp: string) => (
-        <Text code>{timestamp}</Text>
+        <Text code>{formatBackupTimestamp(timestamp)}</Text>
+      )
+    },
+    {
+      title: 'Comprobación',
+      key: 'verify',
+      render: (_: unknown, backup: BackupItem) => (
+        <Button
+          size="small"
+          icon={<SafetyOutlined />}
+          loading={verifyLoading === backup.path}
+          onClick={() => verifyBackup(backup)}
+        >
+          Verificar integridad
+        </Button>
       )
     },
     {
@@ -268,12 +268,12 @@ const TimeMachinePanel: React.FC = () => {
       
       <Paragraph>
         Sistema avanzado de copias de seguridad automáticas con rotación estilo Time Machine.
-        Mantiene 7 copias de cada tipo: hourly, daily, weekly, monthly.
+        Rotación automática: 24 horarias, 4 diarias, 4 semanales y 3 mensuales.
       </Paragraph>
 
       {/* Status Overview */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-        <Col span={6}>
+        <Col xs={24} sm={12} xl={6}>
           <Card>
             <Statistic
               title="Estado del Contenedor"
@@ -283,7 +283,7 @@ const TimeMachinePanel: React.FC = () => {
             />
           </Card>
         </Col>
-        <Col span={6}>
+        <Col xs={24} sm={12} xl={6}>
           <Card>
             <Statistic
               title="Base de Datos"
@@ -293,7 +293,7 @@ const TimeMachinePanel: React.FC = () => {
             />
           </Card>
         </Col>
-        <Col span={6}>
+        <Col xs={24} sm={12} xl={6}>
           <Card>
             <Statistic
               title="Espacio Disponible"
@@ -303,7 +303,7 @@ const TimeMachinePanel: React.FC = () => {
             <Text type="secondary">Usado: {status?.diskSpace?.used || 'N/A'}</Text>
           </Card>
         </Col>
-        <Col span={6}>
+        <Col xs={24} sm={12} xl={6}>
           <Card>
             <Statistic
               title="Trabajos Cron"
@@ -322,7 +322,7 @@ const TimeMachinePanel: React.FC = () => {
       {status?.latestBackup && (
         <Alert
           message={`Último Backup: ${status.latestBackup?.type?.toUpperCase() || 'N/A'}`}
-          description={`Creado ${status.latestBackup?.age || 'N/A'} - ${status.latestBackup?.timestamp ? new Date(status.latestBackup.timestamp).toLocaleString('es-ES') : 'N/A'}`}
+          description={`Creado ${status.latestBackup?.age || 'N/A'} — ${formatBackupTimestamp(status.latestBackup.timestamp)}`}
           type="info"
           showIcon
           style={{ marginBottom: 24 }}
@@ -335,7 +335,7 @@ const TimeMachinePanel: React.FC = () => {
           {Object.entries(status?.backupStats || {}).map(([key, value]) => {
             if (key === 'total') {
               return (
-                <Col span={6} key={key}>
+                <Col xs={24} sm={12} xl={6} key={key}>
                   <Card size="small">
                     <Statistic
                       title="Total"
@@ -352,7 +352,7 @@ const TimeMachinePanel: React.FC = () => {
             const percentage = (backupType.count / backupType.retention) * 100
             
             return (
-              <Col span={6} key={key}>
+              <Col xs={24} sm={12} xl={6} key={key}>
                 <Card size="small">
                   <Statistic
                     title={key.toUpperCase()}
@@ -384,12 +384,6 @@ const TimeMachinePanel: React.FC = () => {
             Backup Manual (Hourly)
           </Button>
           <Button
-            icon={<SafetyOutlined />}
-            onClick={() => verifyBackup()}
-          >
-            Verificar Backups
-          </Button>
-          <Button
             icon={<ReloadOutlined />}
             onClick={() => {
               loadStatus()
@@ -397,15 +391,6 @@ const TimeMachinePanel: React.FC = () => {
             }}
           >
             Actualizar
-          </Button>
-          <Button
-            icon={<FileTextOutlined />}
-            onClick={() => {
-              loadCronLogs()
-              setShowLogs(true)
-            }}
-          >
-            Ver Logs Cron
           </Button>
         </Space>
       </Card>
@@ -426,33 +411,6 @@ const TimeMachinePanel: React.FC = () => {
         />
       </Card>
 
-      {/* Cron Logs Modal */}
-      <Modal
-        title="Logs del Sistema Cron"
-        open={showLogs}
-        onCancel={() => setShowLogs(false)}
-        footer={[
-          <Button key="close" onClick={() => setShowLogs(false)}>
-            Cerrar
-          </Button>
-        ]}
-        width={800}
-      >
-        <div style={{ 
-          backgroundColor: '#000', 
-          color: '#00ff00', 
-          padding: 16, 
-          borderRadius: 4,
-          fontFamily: 'monospace',
-          fontSize: '12px',
-          maxHeight: 400,
-          overflow: 'auto'
-        }}>
-          {cronLogs.map((log, index) => (
-            <div key={index}>{log}</div>
-          ))}
-        </div>
-      </Modal>
     </div>
   )
 }

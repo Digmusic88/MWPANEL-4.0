@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useMemo, createContext, useContext } from 'react';
 import {
   Layout, Menu, Button, Form, Input, Card, Typography, message, Alert, Table, Modal,
-  Select, InputNumber, Tag, Space, Tooltip, Statistic, Row, Col, Popconfirm, Switch, Checkbox, Dropdown, Empty, Progress, Drawer, Calendar, Badge, Grid, Tabs, Radio, Divider, Collapse,
+  Select, InputNumber, Tag, Space, Tooltip, Statistic, Row, Col, Popconfirm, Switch, Checkbox, Dropdown, Empty, Progress, Drawer, Calendar, Badge, Grid, Tabs, Radio, Divider, Collapse, Popover,
 } from 'antd';
 import {
   DashboardOutlined, TeamOutlined, UserAddOutlined, EuroOutlined, LogoutOutlined,
@@ -18,6 +18,9 @@ import { useRoomPresence } from './realtime/useRoomPresence';
 import { PresenceBar } from './components/PresenceBar';
 import { EditingBadge } from './components/EditingBadge';
 import MockResultsPanel from './components/MockResultsPanel';
+import { IntakeNotifications } from './components/IntakeNotifications';
+import { TeacherIntegrationKeys } from './components/TeacherIntegrationKeys';
+import { canManageIntegrationApiKeys } from './integration-api-keys';
 
 const { Header, Sider, Content } = Layout;
 const { Title, Text, Paragraph } = Typography;
@@ -46,7 +49,7 @@ function Login({ onLogin }: { onLogin: (u: any) => void }) {
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
       background: '#FAFAF8', backgroundImage: 'radial-gradient(circle at 1px 1px, #E2DDD8 1px, transparent 0)', backgroundSize: '28px 28px' }}>
-      <Card style={{ width: 390, boxShadow: '0 8px 24px -4px rgba(30,30,48,0.10), 0 4px 12px -2px rgba(30,30,48,0.06)' }}>
+      <Card style={{ width: 'min(390px, calc(100vw - 24px))', boxShadow: '0 8px 24px -4px rgba(30,30,48,0.10), 0 4px 12px -2px rgba(30,30,48,0.06)' }}>
         <div style={{ textAlign: 'center', marginBottom: 20 }}>
           <img src="/logo-secretaria.png" alt="Mundo World" style={{ width: 56, height: 56, objectFit: 'contain', marginBottom: 12 }} />
           <Title level={3} style={{ marginBottom: 0 }}>Secretaría</Title>
@@ -56,7 +59,7 @@ function Login({ onLogin }: { onLogin: (u: any) => void }) {
           message="Entra con tu cuenta de MW Panel"
           description="Usa el mismo correo y contraseña que en la plataforma. Necesitas tener permiso de Secretaría." />
         <Form layout="vertical" onFinish={submit}>
-          <Form.Item name="email" label="Correo" rules={[{ required: true }]}><Input autoComplete="username" /></Form.Item>
+          <Form.Item name="email" label="Correo" rules={[{ required: true }, { type: 'email', message: 'Introduce un correo válido' }]}><Input type="email" autoComplete="username" /></Form.Item>
           <Form.Item name="password" label="Contraseña" rules={[{ required: true }]}><Input.Password autoComplete="current-password" /></Form.Item>
           <Button type="primary" htmlType="submit" loading={loading} block>Entrar</Button>
         </Form>
@@ -467,11 +470,15 @@ function Reuniones({ user }: { user?: any }) {
   const [detail, setDetail] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
+  const [itemEditOpen, setItemEditOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<any>(null);
+  const [itemSaving, setItemSaving] = useState(false);
   const [form] = Form.useForm();
   const [itemForm] = Form.useForm();
+  const [editItemForm] = Form.useForm();
   const loadList = async () => { const { data } = await api.get('/meetings'); setSheets(data); if (!sel && data.length) setSel(data[0].id); };
   const loadDetail = async (id: string) => { const { data } = await api.get(`/meetings/${id}`); setDetail(data); };
-  useLiveQuery(['meetings'], loadList);
+  useLiveQuery(['meetings'], () => { loadList(); if (sel) loadDetail(sel); });
   useEffect(() => { loadList(); api.get('/teachers').then(r => setTeachers(r.data)).catch(() => {}); }, []);
   useEffect(() => { if (sel) loadDetail(sel); }, [sel]);
   const openNew = () => { setEditing(null); form.resetFields(); form.setFieldsValue({ meetingDate: new Date().toISOString().slice(0, 10) }); setOpen(true); };
@@ -479,12 +486,62 @@ function Reuniones({ user }: { user?: any }) {
   const saveSheet = async (v: any) => { try { if (editing) await api.patch(`/meetings/${editing.id}`, v); else { const r = await api.post('/meetings', v); setSel(r.data.id); } message.success('Reunión guardada'); setOpen(false); loadList(); if (editing) loadDetail(editing.id); } catch (e: any) { message.error(e?.response?.data?.message || 'Error'); } };
   const removeSheet = async (id: string) => { try { await api.delete(`/meetings/${id}`); message.success('Reunión eliminada'); setSel(undefined); setDetail(null); loadList(); } catch { message.error('Error'); } };
   const addItem = async (v: any) => { if (!sel) return; try { await api.post(`/meetings/${sel}/items`, v); itemForm.resetFields(); loadDetail(sel); loadList(); } catch { message.error('Error'); } };
+  const openItemEdit = (it: any) => {
+    setEditingItem(it);
+    editItemForm.resetFields();
+    editItemForm.setFieldsValue({
+      itemTitle: it.itemTitle,
+      itemDescription: it.itemDescription || undefined,
+      priority: it.priority || 'medium',
+      dueDate: it.dueDate || undefined,
+      assigneeTeacherIds: Array.isArray(it.assigneeTeacherIds)
+        ? it.assigneeTeacherIds
+        : it.assigneeTeacherId ? [it.assigneeTeacherId] : [],
+    });
+    setItemEditOpen(true);
+  };
+  const closeItemEdit = () => { setItemEditOpen(false); setEditingItem(null); editItemForm.resetFields(); };
+  const saveItem = async (v: any) => {
+    if (!editingItem) return;
+    setItemSaving(true);
+    try {
+      await api.patch(`/meetings/items/${editingItem.id}`, {
+        ...v,
+        itemTitle: v.itemTitle.trim(),
+        itemDescription: v.itemDescription || null,
+        dueDate: v.dueDate || null,
+        assigneeTeacherIds: v.assigneeTeacherIds || [],
+      });
+      message.success('Punto actualizado');
+      closeItemEdit();
+      if (sel) await Promise.all([loadDetail(sel), loadList()]);
+    } catch (e: any) {
+      message.error(e?.response?.data?.message || 'No se pudo actualizar el punto');
+    } finally {
+      setItemSaving(false);
+    }
+  };
   const toggleItem = async (it: any) => { try { await api.patch(`/meetings/items/${it.id}/toggle`, null, { params: { done: String(!it.isCompleted) } }); loadDetail(sel!); loadList(); } catch { message.error('Error'); } };
   const removeItem = async (id: string) => { try { await api.delete(`/meetings/items/${id}`); loadDetail(sel!); loadList(); } catch { message.error('Error'); } };
   const s = detail?.sheet;
   const items = detail?.items || [];
   const done = items.filter((i: any) => i.isCompleted).length;
   const progress = items.length ? Math.round(done / items.length * 100) : 0;
+  const editAssigneeOptions = useMemo(() => {
+    const options = teachers.map(t => ({ value: t.id, label: t.fullName }));
+    const knownIds = new Set(options.map(option => option.value));
+    const assignedPeople = Array.isArray(editingItem?.assignees)
+      ? editingItem.assignees
+      : editingItem?.assigneeTeacherId
+        ? [{ id: editingItem.assigneeTeacherId, fullName: editingItem.assigneeName }]
+        : [];
+    for (const person of assignedPeople) {
+      if (!knownIds.has(person.id)) {
+        options.push({ value: person.id, label: `${person.fullName || person.id} (inactivo)` });
+      }
+    }
+    return options;
+  }, [teachers, editingItem]);
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -492,7 +549,7 @@ function Reuniones({ user }: { user?: any }) {
         {canManage && <Button type="primary" icon={<PlusOutlined />} onClick={openNew}>Nueva reunión</Button>}
       </div>
       <Ayuda title="Orden del día con seguimiento de acuerdos">
-        Cada <b>reunión</b> tiene su <b>orden del día</b>: añade los puntos/acuerdos y <b>márcalos</b> conforme se completan; la barra muestra el <b>progreso</b>.
+        Cada <b>reunión</b> tiene su <b>orden del día</b>: añade los puntos/acuerdos, asigna <b>uno o varios responsables</b>, <b>edítalos</b> cuando lo necesites y <b>márcalos</b> conforme se completan; la barra muestra el <b>progreso</b>.
         {canManage ? ' Crea reuniones con «Nueva reunión».' : ' Puedes añadir puntos y marcarlos como completados.'}
       </Ayuda>
       <Row gutter={[16, 16]}>
@@ -529,19 +586,24 @@ function Reuniones({ user }: { user?: any }) {
                         </div>
                         {it.itemDescription && <div style={{ fontSize: 12, color: '#6B6B7B', whiteSpace: 'pre-wrap' }}>{it.itemDescription}</div>}
                         <Space size={8} style={{ fontSize: 12, color: '#9B9BAB' }}>
-                          {it.assigneeName && <span>👤 {it.assigneeName}</span>}
+                          {(it.assigneeNames?.length || it.assigneeName) && (
+                            <span>👥 {(it.assigneeNames?.length ? it.assigneeNames : [it.assigneeName]).join(', ')}</span>
+                          )}
                           {it.dueDate && <span>📅 {fmtDate(it.dueDate)}</span>}
                         </Space>
                       </div>
-                      <Popconfirm title="¿Quitar punto?" onConfirm={() => removeItem(it.id)}><Button size="small" type="text" danger>✕</Button></Popconfirm>
+                      <Space size={0}>
+                        <Button size="small" type="text" onClick={() => openItemEdit(it)}>Editar</Button>
+                        <Popconfirm title="¿Quitar punto?" onConfirm={() => removeItem(it.id)}><Button size="small" type="text" danger>✕</Button></Popconfirm>
+                      </Space>
                     </div>
                   ))}
               </div>
               <Form form={itemForm} layout="vertical" onFinish={addItem} style={{ borderTop: '1px solid #EDE9E4', paddingTop: 10 }}>
                 <Row gutter={8}>
-                  <Col xs={24} md={10}><Form.Item name="itemTitle" rules={[{ required: true, message: 'Título del punto' }]} style={{ marginBottom: 8 }}><Input placeholder="Nuevo punto del orden del día" /></Form.Item></Col>
+                  <Col xs={24} md={10}><Form.Item name="itemTitle" rules={[{ required: true, whitespace: true, message: 'Título del punto' }]} style={{ marginBottom: 8 }}><Input placeholder="Nuevo punto del orden del día" /></Form.Item></Col>
                   <Col xs={12} md={5}><Form.Item name="priority" initialValue="medium" style={{ marginBottom: 8 }}><Select options={Object.entries(PRIO_META).map(([k, v]) => ({ value: k, label: v.label }))} /></Form.Item></Col>
-                  <Col xs={12} md={6}><Form.Item name="assigneeTeacherId" style={{ marginBottom: 8 }}><Select allowClear showSearch optionFilterProp="label" placeholder="Responsable" options={teachers.map(t => ({ value: t.id, label: t.fullName }))} /></Form.Item></Col>
+                  <Col xs={12} md={6}><Form.Item name="assigneeTeacherIds" style={{ marginBottom: 8 }}><Select mode="multiple" allowClear showSearch optionFilterProp="label" maxTagCount="responsive" placeholder="Responsables" options={teachers.map(t => ({ value: t.id, label: t.fullName }))} /></Form.Item></Col>
                   <Col xs={24} md={3}><Button type="primary" htmlType="submit" block>Añadir</Button></Col>
                 </Row>
                 <Form.Item name="dueDate" style={{ marginBottom: 0 }}><Input type="date" style={{ maxWidth: 180 }} /></Form.Item>
@@ -555,6 +617,33 @@ function Reuniones({ user }: { user?: any }) {
           <Form.Item name="title" label="Título" rules={[{ required: true }]}><Input placeholder="Ej.: Reunión de claustro 18/06" /></Form.Item>
           <Form.Item name="meetingDate" label="Fecha" rules={[{ required: true }]}><Input type="date" /></Form.Item>
           <Form.Item name="description" label="Notas / contexto"><Input.TextArea rows={3} /></Form.Item>
+        </Form>
+      </Modal>
+      <Modal title="Editar punto del orden del día" open={itemEditOpen} onCancel={closeItemEdit}
+        onOk={() => editItemForm.submit()} okText="Guardar cambios" confirmLoading={itemSaving}>
+        <Form form={editItemForm} layout="vertical" onFinish={saveItem}>
+          <Form.Item name="itemTitle" label="Título" rules={[{ required: true, whitespace: true, message: 'Escribe el título del punto' }]}>
+            <Input placeholder="Punto del orden del día" />
+          </Form.Item>
+          <Form.Item name="itemDescription" label="Descripción / notas">
+            <Input.TextArea rows={3} placeholder="Información adicional (opcional)" />
+          </Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} sm={12}>
+              <Form.Item name="priority" label="Prioridad" rules={[{ required: true }]}>
+                <Select options={Object.entries(PRIO_META).map(([k, value]) => ({ value: k, label: value.label }))} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item name="dueDate" label="Fecha límite">
+                <Input type="date" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="assigneeTeacherIds" label="Responsables">
+            <Select mode="multiple" allowClear showSearch optionFilterProp="label" maxTagCount="responsive"
+              placeholder="Selecciona una o varias personas" options={editAssigneeOptions} />
+          </Form.Item>
         </Form>
       </Modal>
     </div>
@@ -860,6 +949,9 @@ function FichaAlumno({ studentId, open, onClose }: { studentId?: string; open: b
   const screens = Grid.useBreakpoint();
   const [data, setData] = useState<any>(null);
   const [mock, setMock] = useState<any>(null);
+  const [mockLoading, setMockLoading] = useState(false);
+  const [mockError, setMockError] = useState(false);
+  const mockRequestRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [bank, setBank] = useState<any>(null);
   const [bankForm] = Form.useForm();
@@ -873,13 +965,36 @@ function FichaAlumno({ studentId, open, onClose }: { studentId?: string; open: b
       bankForm.resetFields();
     }
   };
+  const loadMockResults = async (mockUserId: number) => {
+    const requestId = ++mockRequestRef.current;
+    setMock(null);
+    setMockError(false);
+    setMockLoading(true);
+    try {
+      const { data } = await api.get(`/mocks/results/${mockUserId}`);
+      if (requestId === mockRequestRef.current) setMock(data);
+    } catch {
+      if (requestId === mockRequestRef.current) setMockError(true);
+    } finally {
+      if (requestId === mockRequestRef.current) setMockLoading(false);
+    }
+  };
   useEffect(() => {
     if (!open || !studentId) return;
-    setData(null); setMock(null); setLoading(true);
-    api.get(`/students/${studentId}/ficha`).then(async r => {
-      setData(r.data);
-      if (r.data?.student?.mockUserId) { try { const m = await api.get(`/mocks/results/${r.data.student.mockUserId}`); setMock(m.data); } catch {} }
-    }).finally(() => setLoading(false));
+    let cancelled = false;
+    mockRequestRef.current++;
+    setData(null); setMock(null); setMockError(false); setMockLoading(false); setLoading(true);
+    (async () => {
+      try {
+        const { data } = await api.get(`/students/${studentId}/ficha`);
+        if (cancelled) return;
+        setData(data);
+        if (data?.student?.mockUserId) await loadMockResults(data.student.mockUserId);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; mockRequestRef.current++; };
   }, [open, studentId]);
   useEffect(() => { if (open && studentId) loadBank(); }, [open, studentId]);
   const saveBank = async (v: any) => {
@@ -963,6 +1078,7 @@ function FichaAlumno({ studentId, open, onClose }: { studentId?: string; open: b
         </div>
 
         {card('Datos personales', <div style={{ fontSize: 13, lineHeight: 1.9 }}>
+          <div><b>DNI / NIE / NIF / pasaporte:</b> {s.documentNumber || '—'}</div>
           <div><b>Fecha nac.:</b> {fmtDate(s.birthDate)}{s.birthPlace ? <> · <b>Lugar:</b> {s.birthPlace}</> : null}</div>
           <div><b>Colegio:</b> {s.school || '—'} · <b>Curso:</b> {s.grade || '—'}</div>
           <div><b>Dirección:</b> {[s.address, s.postalCode, s.city].filter(Boolean).join(', ') || '—'}</div>
@@ -1099,6 +1215,11 @@ function FichaAlumno({ studentId, open, onClose }: { studentId?: string; open: b
 
         {card(<span>Resultados de exámenes Mock {s.mockUserId ? '' : <Tag style={{ marginLeft: 6 }}>no enlazado</Tag>}</span>,
           !s.mockUserId ? <Text type="secondary">Este alumno no está enlazado con Cambridge Mocks (enlázalo en «Resultados Mock»).</Text> :
+          mockLoading ? <Text type="secondary">Cargando resultados…</Text> :
+          mockError ? <Alert type="error" showIcon
+            message="No se pudieron cargar los resultados de Cambridge Mocks"
+            description="La vinculación del alumno se conserva. Reinténtalo o avisa a administración si el problema continúa."
+            action={<Button size="small" onClick={() => loadMockResults(s.mockUserId)}>Reintentar</Button>} /> :
           <MockResultsPanel data={mock} />)}
 
         {card('Documentación', data.documents.length ? (
@@ -1957,6 +2078,121 @@ function Matriculas({ user }: { user?: any }) {
             ]} />
         </Card>
       )}
+    </div>
+  );
+}
+
+// ----------------------------- PREINSCRIPCIONES -----------------------------
+// Sección dedicada (no sustituye el filtro por estado de "Matrículas") para que el personal
+// vea de un vistazo las preinscripciones nuevas pendientes de revisar/confirmar/admitir,
+// agrupadas por alumno (un alumno puede tener varias, una por programa).
+function PreinscripcionesView({ onCountChange }: { onCountChange?: (n: number) => void }) {
+  const [rows, setRows] = useState<any[]>([]);
+  const [years, setYears] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
+  const load = async () => {
+    setLoading(true);
+    try {
+      const activeYear = years.find((y: any) => y.isActive)?.id;
+      const params: any = { status: 'preinscrito' };
+      if (activeYear) params.academicYearId = activeYear;
+      const { data } = await api.get('/enrollments', { params });
+      setRows(data);
+      onCountChange?.(data.length);
+    } catch { message.error('No se pudieron cargar las preinscripciones'); }
+    finally { setLoading(false); }
+  };
+  useLiveQuery(['enrollments'], load);
+  useEffect(() => { api.get('/catalog/years').then(r => setYears(r.data)).catch(() => {}); }, []);
+  useEffect(() => { if (years.length) load(); }, [years]);
+
+  // Agrupa las matrículas en preinscrito por alumno: una fila por alumno con sus programas pendientes.
+  const grouped = useMemo(() => {
+    const byStudent = new Map<string, any>();
+    for (const r of rows) {
+      let g = byStudent.get(r.studentId);
+      if (!g) {
+        g = {
+          studentId: r.studentId,
+          studentName: r.studentName,
+          contactoNombre: r.contactoNombre,
+          contactoTelefono: r.contactoTelefono,
+          contactoEmail: r.contactoEmail,
+          enrolledAt: r.enrolledAt,
+          items: [] as any[],
+        };
+        byStudent.set(r.studentId, g);
+      }
+      g.items.push(r);
+      if (r.enrolledAt && (!g.enrolledAt || new Date(r.enrolledAt) > new Date(g.enrolledAt))) g.enrolledAt = r.enrolledAt;
+    }
+    return Array.from(byStudent.values())
+      .sort((a, b) => new Date(b.enrolledAt || 0).getTime() - new Date(a.enrolledAt || 0).getTime());
+  }, [rows]);
+
+  const closeDrawer = () => { setDrawerOpen(false); setEditingStudentId(null); };
+
+  return (
+    <div>
+      <Title level={3}>Preinscripciones</Title>
+      <Ayuda title="Nuevas preinscripciones pendientes de revisar">
+        Alumnos con alguna solicitud en estado <Tag color={STATUS_META.preinscrito.color} style={{ margin: 0 }}>{STATUS_META.preinscrito.label}</Tag> pendiente
+        de confirmar/admitir (llegadas por el formulario web o de papel). Pulsa <b>Revisar</b> para abrir la ficha completa del
+        alumno/familia y, si procede, cambiar su estado a <b>Matriculado</b>.
+      </Ayuda>
+      <Card>
+        {grouped.length === 0 && !loading ? (
+          <Empty description="No hay preinscripciones pendientes" />
+        ) : (
+          <SearchableTable rowKey="studentId" dataSource={grouped} loading={loading} pagination={{ pageSize: 15 }}
+            columns={[
+              { title: 'Alumno', dataIndex: 'studentName' },
+              { title: 'Programa(s)', dataIndex: 'items', render: (items: any[]) => (
+                  <Space size={4} wrap>{items.map((it: any) => <Tag key={it.id} color="gold">{it.serviceName}</Tag>)}</Space>
+                ) },
+              { title: 'Contacto', key: 'contacto', render: (_, r: any) => (
+                  (r.contactoNombre || r.contactoTelefono || r.contactoEmail) ? (
+                    <div style={{ fontSize: 13, lineHeight: 1.5 }}>
+                      {r.contactoNombre && <div>{r.contactoNombre}</div>}
+                      {r.contactoTelefono && <div>{r.contactoTelefono}</div>}
+                      {r.contactoEmail && <div>{r.contactoEmail}</div>}
+                    </div>
+                  ) : <Text type="secondary">sin contacto</Text>
+                ) },
+              { title: 'Solicitud', dataIndex: 'enrolledAt', render: (d: string) => fmtDate(d),
+                sorter: (a: any, b: any) => new Date(a.enrolledAt || 0).getTime() - new Date(b.enrolledAt || 0).getTime() },
+              { title: 'Notas', dataIndex: 'items', render: (items: any[]) => {
+                  const withNotes = items.filter((it: any) => it.notes);
+                  if (!withNotes.length) return <Text type="secondary">—</Text>;
+                  return (
+                    <Popover placement="left" title="Notas de la solicitud" content={
+                      <div style={{ maxWidth: 320 }}>
+                        {withNotes.map((it: any) => (
+                          <div key={it.id} style={{ marginBottom: 8 }}>
+                            <b>{it.serviceName}:</b>
+                            <div style={{ whiteSpace: 'pre-wrap' }}>{it.notes}</div>
+                          </div>
+                        ))}
+                      </div>
+                    }>
+                      <Button size="small" icon={<QuestionCircleOutlined />}>Ver notas</Button>
+                    </Popover>
+                  );
+                } },
+              { title: '', key: 'actions', render: (_, r: any) => (
+                  <Button type="primary" size="small" onClick={() => { setEditingStudentId(r.studentId); setDrawerOpen(true); }}>Revisar</Button>
+                ) },
+            ]} />
+        )}
+      </Card>
+      <InscripcionDrawer
+        open={drawerOpen}
+        editingStudentId={editingStudentId}
+        onClose={closeDrawer}
+        onSaved={() => { closeDrawer(); load(); }}
+      />
     </div>
   );
 }
@@ -3224,7 +3460,7 @@ function Horarios({ user }: { user?: any }) {
                       <Tooltip key={e.id} title={`${e.groupName}${e.serviceName ? ` · ${e.serviceName}` : ''} · ${e.startTime}–${e.endTime}${e.room ? ` · Aula ${e.room}` : ''}${e.teacherName ? ` · ${e.teacherName}` : ''}${over ? ' · ⚠ solapa con otra clase en esta aula' : ''}${canEdit ? ' · clic para editar' : ''}`}>
                         <div onClick={() => canEdit && openEdit(e)} style={{
                           position: 'absolute', top, height, left: `calc(${lane * w}% + 1px)`, width: `calc(${w}% - 2px)`,
-                          background: over ? '#fff1f0' : (pastel(effColor, 0.86) || '#fff'), borderLeft: `3px solid ${color}`,
+                          background: over ? '#fff1f0' : (pastel(effColor ?? undefined, 0.86) || '#fff'), borderLeft: `3px solid ${color}`,
                           border: over ? '1px solid #ff4d4f' : '1px solid #eee', borderLeftWidth: 3, borderRadius: 4,
                           padding: '1px 4px', overflow: 'hidden', fontSize: 11, lineHeight: 1.25, cursor: canEdit ? 'pointer' : 'default',
                         }}>
@@ -4575,7 +4811,10 @@ function Importador() {
 
 function InscripcionPdf() {
   const [file, setFile] = React.useState<File | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [preview, setPreview] = React.useState<any>(null);
+  const [previewError, setPreviewError] = React.useState<string | null>(null);
+  const [previewErrorCode, setPreviewErrorCode] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [years, setYears] = React.useState<any[]>([]);
   const [yearId, setYearId] = React.useState<string | undefined>();
@@ -4588,17 +4827,67 @@ function InscripcionPdf() {
     const active = r.data.find((y: any) => y.isActive); if (active) setYearId(active.id);
   }); }, []);
 
+  const clearPreview = () => {
+    setPreview(null);
+    setLinkExisting(false);
+    setMergeInto(null);
+    form.resetFields();
+  };
+
+  const onFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = event.target.files?.[0] || null;
+    clearPreview();
+    setPreviewError(null);
+    setPreviewErrorCode(null);
+
+    if (!selected) {
+      setFile(null);
+      return;
+    }
+
+    const hasPdfExtension = selected.name.toLowerCase().endsWith('.pdf');
+    const hasPdfMime = !selected.type || selected.type.toLowerCase() === 'application/pdf';
+    if (!hasPdfExtension || !hasPdfMime) {
+      setFile(null);
+      setPreviewError('El archivo debe ser un PDF válido (.pdf).');
+      setPreviewErrorCode('FILE_TYPE');
+      event.target.value = '';
+      return;
+    }
+
+    if (selected.size > 10 * 1024 * 1024) {
+      setFile(null);
+      setPreviewError('El PDF supera el tamaño máximo permitido de 10 MB.');
+      setPreviewErrorCode('FILE_TOO_LARGE');
+      event.target.value = '';
+      return;
+    }
+
+    setFile(selected);
+  };
+
   const doPreview = async () => {
     if (!file) return;
+    clearPreview();
+    setPreviewError(null);
+    setPreviewErrorCode(null);
     setLoading(true);
     try {
       const fd = new FormData(); fd.append('file', file);
-      const r = await api.post('/inscription/preview', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      const r = await api.post('/inscription/preview', fd);
+      if (r.data?.code === 'WEB_INTAKE_PDF') {
+        setPreviewErrorCode(r.data.code);
+        setPreviewError(r.data.message);
+        return;
+      }
       setPreview(r.data);
-      setLinkExisting(false); // cada preview reinicia la decisión de duplicado
-      setMergeInto(null);     // y la de completar ficha existente
       form.setFieldsValue(r.data); // rellena el formulario editable
-    } catch (e: any) { message.error(e?.response?.data?.message || 'No se pudo leer el PDF'); }
+    } catch (e: any) {
+      clearPreview();
+      const backendMessage = e?.response?.data?.message;
+      setPreviewErrorCode(e?.response?.data?.code || 'PDF_ERROR');
+      setPreviewError(typeof backendMessage === 'string' ? backendMessage : 'No se pudo leer el PDF');
+    }
     finally { setLoading(false); }
   };
 
@@ -4610,7 +4899,8 @@ function InscripcionPdf() {
       const confirmedDuplicateId = linkExisting ? (preview?.duplicateCandidateId || null) : null;
       const r = await api.post('/inscription/commit', { payload: edited, academicYearId: yearId, confirmedDuplicateId, mergeIntoStudentId: mergeInto });
       message.success(r.data.merged ? 'Ficha del alumno completada (sin duplicar)' : r.data.created ? 'Alumno preinscrito creado' : 'El alumno ya existía: no se creó duplicado');
-      setPreview(null); setFile(null); setLinkExisting(false); setMergeInto(null); form.resetFields();
+      clearPreview(); setFile(null); setPreviewError(null); setPreviewErrorCode(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (e: any) { message.error(e?.response?.data?.message || 'No se pudo crear el alta'); }
     finally { setLoading(false); }
   };
@@ -4618,10 +4908,21 @@ function InscripcionPdf() {
   return (
     <div>
       <Alert type="info" showIcon style={{ marginBottom: 12 }}
-        message="Sube la inscripción PDF rellenada; revisa y corrige los datos extraídos antes de confirmar. El alta queda como 'preinscrito' en ESCUELA." />
+        message="Importación desde la plantilla digital antigua"
+        description="Sube la plantilla PDF rellenada y revisa los datos extraídos antes de confirmar. Las inscripciones recibidas desde la pasarela web se revisan desde su notificación, no desde este importador." />
       <Space direction="vertical" style={{ width: '100%' }}>
-        <input type="file" accept=".pdf" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+        <input ref={fileInputRef} type="file" accept=".pdf,application/pdf" disabled={loading} onChange={onFileChange} />
         <Button type="primary" loading={loading} disabled={!file} onClick={doPreview}>Previsualizar</Button>
+        {previewError && (
+          <Alert
+            type={previewErrorCode === 'WEB_INTAKE_PDF' ? 'info' : 'error'}
+            showIcon
+            message={previewErrorCode === 'WEB_INTAKE_PDF'
+              ? 'Inscripción recibida desde la pasarela web'
+              : 'No se pudo previsualizar la inscripción'}
+            description={previewError}
+          />
+        )}
       </Space>
       {preview && (
         <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
@@ -4661,6 +4962,7 @@ function InscripcionPdf() {
           <Divider orientation="left">Alumno</Divider>
           <Form.Item name={['student','firstName']} label="Nombre"><Input /></Form.Item>
           <Form.Item name={['student','lastName']} label="Apellidos"><Input /></Form.Item>
+          <Form.Item name={['student','documentNumber']} label="DNI / NIE / NIF / pasaporte del alumno"><Input autoComplete="off" maxLength={64} /></Form.Item>
           <Form.Item name={['student','birthDate']} label="Fecha nacimiento (YYYY-MM-DD)"><Input /></Form.Item>
           <Form.Item name={['student','address']} label="Dirección"><Input /></Form.Item>
           <Form.Item name={['student','medicalText']} label="Datos médicos (se cifran)"><Input.TextArea rows={3} /></Form.Item>
@@ -4908,7 +5210,7 @@ function HorarioAulas() {
                         style={{ border: '1px solid #EDE9E4', verticalAlign: 'top', padding: 2, minWidth: 96, background: overKey === k ? '#EEF5FA' : '#fff', borderLeft: r === shownRooms[0] ? '3px solid #8a8174' : undefined }}>
                         {cp.blocks.map((b: any) => (
                           <div key={b.id} draggable onDragStart={(e) => { e.stopPropagation(); setDrag(b); }} onDragEnd={() => { setDrag(null); setOverKey(null); }}
-                            style={{ minHeight: cp.blocks.length === 1 ? cp.span * 38 - 6 : 36, borderLeft: `3px solid ${effGroupColor(b.color, b.groupName, b.programName) || b.serviceColor || '#579172'}`, background: pastel(effGroupColor(b.color, b.groupName, b.programName), 0.86) || '#F5F2ED', borderRadius: 4, padding: '2px 4px', marginBottom: 2, cursor: 'grab' }}>
+                            style={{ minHeight: cp.blocks.length === 1 ? cp.span * 38 - 6 : 36, borderLeft: `3px solid ${effGroupColor(b.color, b.groupName, b.programName) || b.serviceColor || '#579172'}`, background: pastel(effGroupColor(b.color, b.groupName, b.programName) ?? undefined, 0.86) || '#F5F2ED', borderRadius: 4, padding: '2px 4px', marginBottom: 2, cursor: 'grab' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 2, alignItems: 'center' }}>
                               <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.groupName}</b>
                               <Dropdown trigger={['click']} menu={{ items: [{ key: 'p', label: 'Cambiar profesor' }, { key: 'd', label: 'Quitar del horario' }], onClick: ({ key }: any) => key === 'p' ? openTeacher(b) : delBlock(b.id) }}>
@@ -4963,12 +5265,81 @@ const ORG_STATUS: any = {
   pendiente: { bg: '#e6f0fa', border: '#9cc0e0', label: 'Pendiente' },
 };
 const orgStat = (s: string) => ORG_STATUS[s] || { bg: '#F5F2ED', border: '#E2DDD8', label: s };
+const ACTIVE_ENROLLMENT_STATUSES = new Set(['matriculado', 'preinscrito', 'lista_espera', 'pendiente']);
+const activeEnrollmentId = (enrollment: any): string => String(enrollment?.id || enrollment?.enrollmentId || '');
+const activeEnrollmentGroupNames = (enrollment: any): string[] => {
+  const names = Array.isArray(enrollment?.groupNames) ? enrollment.groupNames : [];
+  const withFallback = names.length ? names : enrollment?.groupName ? [enrollment.groupName] : [];
+  return Array.from(new Set(withFallback.map((name: any) => String(name || '').trim()).filter(Boolean)));
+};
+const activeEnrollmentGroupsLabel = (enrollment: any): string => {
+  const names = activeEnrollmentGroupNames(enrollment);
+  return names.length ? names.join(', ') : 'Sin grupo';
+};
+const uniqueActiveEnrollments = (value: any): any[] => {
+  const seen = new Set<string>();
+  return (Array.isArray(value) ? value : []).filter((enrollment: any) => {
+    const id = activeEnrollmentId(enrollment);
+    if (!id || seen.has(id) || (enrollment?.status && !ACTIVE_ENROLLMENT_STATUSES.has(enrollment.status))) return false;
+    seen.add(id);
+    return true;
+  });
+};
+
+function EnrollmentBajaModal({ target, saving, onCancel, onConfirm }:
+  { target: any; saving: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const groupNames = target ? activeEnrollmentGroupNames(target) : [];
+  return (
+    <Modal
+      title="Dar de baja del servicio"
+      open={!!target}
+      onCancel={onCancel}
+      onOk={onConfirm}
+      okText="Dar de baja"
+      cancelText="Cancelar"
+      okButtonProps={{ danger: true }}
+      confirmLoading={saving}
+      closable={!saving}
+      maskClosable={!saving}
+    >
+      {target && (
+        <>
+          <Alert
+            type="warning"
+            showIcon
+            message={target.studentName}
+            description={(
+              <div>
+                <div>Servicio: <b>{target.serviceName || 'Sin nombre'}</b></div>
+                <div>{groupNames.length > 1 ? 'Grupos' : 'Grupo'}: <b>{activeEnrollmentGroupsLabel(target)}</b></div>
+              </div>
+            )}
+            style={{ marginBottom: 12 }}
+          />
+          <Paragraph>
+            La baja afecta a la <b>matrícula completa de este servicio</b>
+            {groupNames.length ? <> y, por tanto, a <b>todos los grupos indicados</b></> : null}.
+            El alumno dejará de aparecer en sus tableros activos, pero se conservará el historial.
+          </Paragraph>
+          <Alert
+            type="info"
+            showIcon
+            message="Los recibos y cargos se revisan por separado"
+            description="Dar de baja la matrícula no anula ni elimina los recibos o cargos pendientes que ya existan."
+          />
+        </>
+      )}
+    </Modal>
+  );
+}
+
 const DOW_SHORT = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const fmtSlots = (slots: any[]) => (slots && slots.length)
   ? slots.map((s: any) => `${DOW_SHORT[s.weekday]} ${s.start}–${s.end}${s.room ? ` (${s.room})` : ''}`).join(' · ')
   : 'Sin horario';
 
-function Organizacion() {
+function Organizacion({ onSearchChange, canEditEnrollments }:
+  { onSearchChange: (value: string) => void; canEditEnrollments: boolean }) {
   const q = useSearch();
   const [services, setServices] = useState<any[]>([]);
   const [serviceId, setServiceId] = useState<string | undefined>();
@@ -4977,6 +5348,8 @@ function Organizacion() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<string | null>(null);
   const [dragCol, setDragCol] = useState<string | null>(null);
+  const [bajaTarget, setBajaTarget] = useState<any>(null);
+  const [bajaSaving, setBajaSaving] = useState(false);
 
   const load = async () => {
     if (!serviceId) return;
@@ -5022,6 +5395,20 @@ function Organizacion() {
     if (c === null) return;
     try { await api.patch(`/enrollments/${s.enrollmentId}`, { notes: c }); load(); } catch { message.error('Error'); }
   };
+  const confirmBaja = async () => {
+    if (!bajaTarget) return;
+    setBajaSaving(true);
+    try {
+      await api.patch(`/enrollments/${activeEnrollmentId(bajaTarget)}`, { status: 'baja' });
+      message.success(`Baja registrada en ${bajaTarget.serviceName}`);
+      setBajaTarget(null);
+      void load().catch(() => message.warning('La baja se registró, pero no se pudo refrescar el tablero. Pulsa «Actualizar».'));
+    } catch (e: any) {
+      message.error(e?.response?.data?.message || 'No se pudo dar de baja la matrícula');
+    } finally {
+      setBajaSaving(false);
+    }
+  };
 
   const columns = [{ id: null, name: 'Sin grupo / Bolsa', schedule: [], _unassigned: true }, ...data.groups];
   const studentsOf = (gid: string | null) => data.students.filter((s: any) => (s.groupId || null) === (gid || null) && matchesText(s, q));
@@ -5036,8 +5423,29 @@ function Organizacion() {
         const occupied = nonWait.length; // las plazas en lista de espera NO ocupan plaza
         const over = g.capacity && occupied > g.capacity;
         const isOver = overCol === String(g.id);
-        const colBg = g._unassigned ? '#ece1fb' : (pastel(effGroupColor(g.color, g.name, g.programName), 0.85) || '#fff');
-        const cardMenu = (s: any, g: any) => ({
+        const colBg = g._unassigned ? '#ece1fb' : (pastel(effGroupColor(g.color, g.name, g.programName) ?? undefined, 0.85) || '#fff');
+        const cardMenu = (s: any, g: any) => {
+          const activeEnrollments = uniqueActiveEnrollments(s.activeEnrollments);
+          const bajaItems = canEditEnrollments && activeEnrollments.length ? [
+            { type: 'divider' as const },
+            {
+              type: 'group' as const,
+              label: 'Dar de baja de un servicio',
+              children: activeEnrollments.map((en: any) => ({
+                key: `baja_${activeEnrollmentId(en)}`,
+                danger: true,
+                label: (
+                  <span style={{ display: 'block', maxWidth: 300, whiteSpace: 'normal', lineHeight: 1.3 }}>
+                    {en.serviceName || 'Servicio'} · {activeEnrollmentGroupsLabel(en)}
+                    {en.status !== 'matriculado' && (
+                      <span style={{ marginLeft: 6, fontSize: 10, opacity: 0.75 }}>({orgStat(en.status).label})</span>
+                    )}
+                  </span>
+                ),
+              })),
+            },
+          ] : [];
+          return ({
           items: [
             { key: 'comment', label: s.comment ? 'Editar comentario' : 'Añadir comentario' },
             { type: 'divider' as const },
@@ -5046,13 +5454,19 @@ function Organizacion() {
             { key: 'st_lista_espera', label: 'A lista de espera' },
             { type: 'divider' as const },
             ...columns.filter((c: any) => (c.id || null) !== (g.id || null)).map((c: any) => ({ key: 'mv_' + (c.id || 'null'), label: c._unassigned ? 'Quitar de grupo' : `Mover a ${c.name}` })),
+            ...bajaItems,
           ],
           onClick: ({ key }: any) => {
             if (key === 'comment') setComment(s);
             else if (key.startsWith('st_')) setStatus(s.enrollmentId, key.slice(3));
             else if (key.startsWith('mv_')) move(s.enrollmentId, key === 'mv_null' ? null : key.slice(3));
+            else if (key.startsWith('baja_')) {
+              const enrollment = activeEnrollments.find((en: any) => activeEnrollmentId(en) === key.slice(5));
+              if (enrollment) setBajaTarget({ ...enrollment, studentName: s.studentName });
+            }
           },
         });
+        };
         return (
           <div key={String(g.id)}
             onDragOver={(e) => { e.preventDefault(); setOverCol(String(g.id)); }}
@@ -5162,14 +5576,34 @@ function Organizacion() {
         <b>Arrastra un alumno</b> a un grupo (o usa el menú <b>⋯</b>) y se refleja en <b>Matrículas, Asistencia, panel del profesor y pagos</b>.
         Colores por estado: <Tag color="green">✓ Matriculado</Tag> <Tag color="gold">Preinscrito</Tag> <Tag color="orange">Lista de espera</Tag> <Tag color="blue">Pendiente</Tag>.
         Desde <b>⋯</b> puedes <b>matricular</b>, cambiar estado o <b>añadir un comentario</b> (aparece un 💬; pasa el ratón para leerlo).
+        {canEditEnrollments
+          ? <> También puedes consultar los <b>servicios y grupos activos</b> de ese alumno y <b>dar de baja</b> uno directamente desde la tarjeta.</>
+          : null}
         Para <b>reordenar las columnas</b>, arrastra la cabecera del grupo (icono ⠿) y suéltala sobre la posición deseada.
       </Ayuda>}
-      <Space wrap style={{ marginBottom: 12 }}>
-        <Text>Servicio:</Text>
-        <Select value={serviceId} onChange={setServiceId} style={{ width: 220 }} options={services.map((s: any) => ({ value: s.id, label: s.name }))} />
-        {!isDanza && <Button onClick={load} loading={loading}>Actualizar</Button>}
-      </Space>
-      {isDanza ? <DanzaKanban /> : kanban}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+        <Space wrap>
+          <Text>Servicio:</Text>
+          <Select value={serviceId} onChange={setServiceId} style={{ width: 220 }} options={services.map((s: any) => ({ value: s.id, label: s.name }))} />
+          {!isDanza && <Button onClick={load} loading={loading}>Actualizar</Button>}
+        </Space>
+        <Input
+          allowClear
+          aria-label="Buscar alumnos en grupos y alumnos"
+          prefix={<SearchOutlined style={{ color: '#9B9BAB' }} />}
+          placeholder="Buscar alumno…"
+          value={q}
+          onChange={(e) => onSearchChange(e.target.value)}
+          style={{ width: 280, maxWidth: '100%' }}
+        />
+      </div>
+      {isDanza ? <DanzaKanban canEditEnrollments={canEditEnrollments} /> : kanban}
+      <EnrollmentBajaModal
+        target={bajaTarget}
+        saving={bajaSaving}
+        onCancel={() => { if (!bajaSaving) setBajaTarget(null); }}
+        onConfirm={confirmBaja}
+      />
     </div>
   );
 }
@@ -5629,7 +6063,7 @@ function DanzaBoard() {
 // Misma apariencia que el tablero de Inglés (columnas pastel de ancho fijo con scroll horizontal,
 // «bolsa» fijada a la izquierda, tarjetas por estado, reordenado de columnas) adaptada a Danza:
 // un alumno puede estar en varios grupos con DÍAS concretos, sin capacidad/programa/profesor.
-function DanzaKanban() {
+function DanzaKanban({ canEditEnrollments }: { canEditEnrollments: boolean }) {
   const q = useSearch();
   const DOW = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
   const [years, setYears] = useState<any[]>([]);
@@ -5643,6 +6077,8 @@ function DanzaKanban() {
   const [pickGroup, setPickGroup] = useState<{ student: any; fromGroupId: string | null } | null>(null);
   const [pickTargetId, setPickTargetId] = useState<string | undefined>();
   const [pickMode, setPickMode] = useState<'mover' | 'anadir'>('mover');
+  const [bajaTarget, setBajaTarget] = useState<any>(null);
+  const [bajaSaving, setBajaSaving] = useState(false);
   const activeYear = () => years.find(y => y.isActive);
   const load = async () => {
     const y = activeYear(); if (!y) return;
@@ -5655,6 +6091,20 @@ function DanzaKanban() {
 
   const setStatus = async (enrollmentId: string, status: string) => { try { await api.patch(`/enrollments/${enrollmentId}`, { status }); load(); } catch { message.error('Error'); } };
   const setComment = async (s: any) => { const c = window.prompt('Comentario sobre ' + s.studentName + ':', s.comment || ''); if (c === null) return; try { await api.patch(`/enrollments/${s.enrollmentId}`, { notes: c }); load(); } catch { message.error('Error'); } };
+  const confirmBaja = async () => {
+    if (!bajaTarget) return;
+    setBajaSaving(true);
+    try {
+      await api.patch(`/enrollments/${activeEnrollmentId(bajaTarget)}`, { status: 'baja' });
+      message.success(`Baja registrada en ${bajaTarget.serviceName}`);
+      setBajaTarget(null);
+      await load();
+    } catch (e: any) {
+      message.error(e?.response?.data?.message || 'No se pudo dar de baja la matrícula');
+    } finally {
+      setBajaSaving(false);
+    }
+  };
   const quitarGrupo = async (enrollmentId: string, groupId: string) => { try { await api.delete('/danza/assignments', { params: { enrollmentId, groupId } }); load(); } catch { message.error('Error'); } };
   const openDays = (group: any, student: any, originGroupId: string | null) => setDaysModal({ group, student, originGroupId });
   const openPickGroup = (s: any, fromGroupId: string | null) => { setPickTargetId(undefined); setPickMode('mover'); setPickGroup({ student: s, fromGroupId }); };
@@ -5702,26 +6152,55 @@ function DanzaKanban() {
     const list = isPool ? bolsa : inGroup(g);
     const isOver = overCol === String(g.id);
     const gColor = isPool ? null : effGroupColor(g.color, g.name, undefined);
-    const colBg = isPool ? '#ece1fb' : (pastel(gColor, 0.85) || '#fff');
+    const colBg = isPool ? '#ece1fb' : (pastel(gColor ?? undefined, 0.85) || '#fff');
     const slots = isPool ? [] : groupSlots(g, list);
-    const cardMenu = (s: any) => ({
-      items: [
-        { key: 'comment', label: s.comment ? 'Editar comentario' : 'Añadir comentario' },
-        { key: 'assignGroup', label: isPool ? 'Asignar a grupo…' : 'Mover / asignar a otro grupo…' },
-        ...(isPool ? [] : [{ key: 'days', label: 'Editar días' }, { key: 'quit', label: 'Quitar del grupo' }]),
+    const cardMenu = (s: any) => {
+      // La misma tarjeta puede aparecer en varias franjas. Se deduplica por matrícula para que
+      // el atajo de baja aparezca una sola vez dentro de cada menú.
+      const activeEnrollments = uniqueActiveEnrollments(s.activeEnrollments);
+      const bajaItems = canEditEnrollments && activeEnrollments.length ? [
         { type: 'divider' as const },
-        { key: 'st_matriculado', label: '✓ Matricular' },
-        { key: 'st_preinscrito', label: 'Marcar preinscrito' },
-        { key: 'st_lista_espera', label: 'A lista de espera' },
-      ],
-      onClick: ({ key }: any) => {
-        if (key === 'comment') setComment(s);
-        else if (key === 'assignGroup') openPickGroup(s, isPool ? null : g.id);
-        else if (key === 'days') openDays(g, s, null);
-        else if (key === 'quit') quitarGrupo(s.enrollmentId, g.id);
-        else if (key.startsWith('st_')) setStatus(s.enrollmentId, key.slice(3));
-      },
-    });
+        {
+          type: 'group' as const,
+          label: 'Dar de baja de un servicio',
+          children: activeEnrollments.map((en: any) => ({
+            key: `baja_${activeEnrollmentId(en)}`,
+            danger: true,
+            label: (
+              <span style={{ display: 'block', maxWidth: 300, whiteSpace: 'normal', lineHeight: 1.3 }}>
+                {en.serviceName || 'Servicio'} · {activeEnrollmentGroupsLabel(en)}
+                {en.status !== 'matriculado' && (
+                  <span style={{ marginLeft: 6, fontSize: 10, opacity: 0.75 }}>({orgStat(en.status).label})</span>
+                )}
+              </span>
+            ),
+          })),
+        },
+      ] : [];
+      return {
+        items: [
+          { key: 'comment', label: s.comment ? 'Editar comentario' : 'Añadir comentario' },
+          { key: 'assignGroup', label: isPool ? 'Asignar a grupo…' : 'Mover / asignar a otro grupo…' },
+          ...(isPool ? [] : [{ key: 'days', label: 'Editar días' }, { key: 'quit', label: 'Quitar del grupo' }]),
+          { type: 'divider' as const },
+          { key: 'st_matriculado', label: '✓ Matricular' },
+          { key: 'st_preinscrito', label: 'Marcar preinscrito' },
+          { key: 'st_lista_espera', label: 'A lista de espera' },
+          ...bajaItems,
+        ],
+        onClick: ({ key }: any) => {
+          if (key === 'comment') setComment(s);
+          else if (key === 'assignGroup') openPickGroup(s, isPool ? null : g.id);
+          else if (key === 'days') openDays(g, s, null);
+          else if (key === 'quit') quitarGrupo(s.enrollmentId, g.id);
+          else if (key.startsWith('st_')) setStatus(s.enrollmentId, key.slice(3));
+          else if (key.startsWith('baja_')) {
+            const enrollment = activeEnrollments.find((en: any) => activeEnrollmentId(en) === key.slice(5));
+            if (enrollment) setBajaTarget({ ...enrollment, studentName: s.studentName });
+          }
+        },
+      };
+    };
     // suffix asegura claves únicas cuando un alumno aparece en varias sub-columnas (varios días) del mismo grupo.
     const renderCard = (s: any, suffix = '') => {
       const stat = orgStat(s.status);
@@ -5842,6 +6321,9 @@ function DanzaKanban() {
         Mismo tablero que Inglés, adaptado a Danza: un alumno puede estar en <b>varios grupos</b> con <b>días</b> distintos.
         La columna <b>«Sin asignar»</b> (izquierda) son los alumnos sin días. <b>Arrastra</b> un alumno a un grupo (o usa el menú <b>⋯ → Asignar</b>) y elige los <b>días</b>.
         Cada tarjeta muestra los <b>días</b> del alumno en ese grupo. La <b>mensualidad</b> sale del total de días (tramos) y el <b>maillot</b> si el grupo lo cobra.
+        {canEditEnrollments
+          ? <> Desde <b>⋯ → Dar de baja de un servicio</b> puedes consultar todos sus servicios y grupos activos y tramitar la baja sin abrir la ficha del alumno.</>
+          : null}
         Reordena las columnas arrastrando la cabecera (icono ⠿).
       </Ayuda>
       <Space wrap style={{ marginBottom: 12 }}>
@@ -5872,6 +6354,12 @@ function DanzaKanban() {
           Después elegirás los días en el grupo de destino.
         </Paragraph>
       </Modal>
+      <EnrollmentBajaModal
+        target={bajaTarget}
+        saving={bajaSaving}
+        onCancel={() => { if (!bajaSaving) setBajaTarget(null); }}
+        onConfirm={confirmBaja}
+      />
     </div>
   );
 }
@@ -6225,6 +6713,7 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [search, setSearch] = useState('');   // buscador único global (cabecera)
+  const [preinscripcionesCount, setPreinscripcionesCount] = useState(0); // badge del menú "Preinscripciones"
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.lg;
   const { present: globalPresent } = useRoomPresence('global');
@@ -6232,6 +6721,14 @@ export default function App() {
     if (getToken()) api.get('/auth/me').then(r => setUser(r.data)).catch(() => clearToken()).finally(() => setReady(true));
     else setReady(true);
   }, []);
+  // Refresca el contador de preinscripciones pendientes al montar y en cada cambio de vista
+  // (entrar o salir de "Preinscripciones" tras confirmar alguna la actualiza sin necesitar polling).
+  useEffect(() => {
+    if (!user) return;
+    api.get('/enrollments', { params: { status: 'preinscrito' } })
+      .then(r => setPreinscripcionesCount((r.data || []).length))
+      .catch(() => {});
+  }, [user, view]);
   if (!ready) return null;
   if (!user) return <Login onLogin={setUser} />;
   const logout = () => { clearToken(); setUser(null); };
@@ -6239,7 +6736,7 @@ export default function App() {
   // Control de acceso por rol: el menú y las vistas se filtran según el rol.
   const roles: string[] = user.secretariaRoles || [];
   const isAdmin = roles.includes('secretaria_admin');
-  const TEACHER_VIEWS = ['chat', 'asistencia', 'tareas', 'examenes', 'horarios', 'nivel', 'reuniones', 'cuaderno']; // docente ('dashboard'/Estadísticas global oculto)
+  const TEACHER_VIEWS = ['chat', 'asistencia', 'tareas', 'examenes', 'horarios', 'nivel', 'reuniones', 'cuaderno', 'integraciones']; // docente ('dashboard'/Estadísticas global oculto)
   // Etiquetas/iconos de cada vista. Los datos "de configurar una vez" (grupos, programas,
   // tarifas, profesores, importar, equipo, curso) NO están en el menú: viven en pestañas
   // dentro de "Configuración".
@@ -6247,6 +6744,7 @@ export default function App() {
     dashboard: { icon: <DashboardOutlined />, label: 'Estadísticas' },
     organizacion: { icon: <AppstoreOutlined />, label: 'Organización' },
     eventos: { icon: <CalendarOutlined />, label: 'Calendario y eventos' },
+    preinscripciones: { icon: <UserAddOutlined />, label: 'Preinscripciones' },
     alumnos: { icon: <TeamOutlined />, label: 'Alumnos' },
     matriculas: { icon: <UserAddOutlined />, label: 'Matrículas' },
     familias: { icon: <TeamOutlined />, label: 'Familias' },
@@ -6270,28 +6768,40 @@ export default function App() {
     syncmocks: { icon: <SyncOutlined />, label: 'Sync Mocks' },
     reuniones: { icon: <FormOutlined />, label: 'Reuniones' },
     chat: { icon: <TeamOutlined />, label: 'Grupos de chat' },
+    integraciones: { icon: <SettingOutlined />, label: 'Integraciones y API' },
     config: { icon: <SettingOutlined />, label: 'Configuración' },
   };
   const GROUPS = [
     // 'dashboard' (Estadísticas global) oculto temporalmente del menú; para reactivarlo, añádelo de nuevo aquí (ruta y componente <Dashboard> siguen intactos).
     { key: 'g_resumen', icon: <DashboardOutlined />, label: 'Resumen', children: ['organizacion', 'apoyo', 'danza', 'eventos'] },
-    { key: 'g_alumnado', icon: <TeamOutlined />, label: 'Alumnado', children: ['alumnos', 'matriculas', 'familias', 'bajas', 'nivel', 'documentacion'] },
+    { key: 'g_alumnado', icon: <TeamOutlined />, label: 'Alumnado', children: ['preinscripciones', 'alumnos', 'matriculas', 'familias', 'bajas', 'nivel', 'documentacion'] },
     { key: 'g_economico', icon: <EuroOutlined />, label: 'Económico', children: ['pagos', 'morosidad', 'remesas', 'rifas', 'taper', 'informes'] },
-    { key: 'g_docencia', icon: <FormOutlined />, label: 'Docencia', children: ['asistencia', 'tareas', 'cuaderno', 'horarios', 'examenes', 'mock', 'syncmocks', 'reuniones', 'chat'] },
+    { key: 'g_docencia', icon: <FormOutlined />, label: 'Docencia', children: ['asistencia', 'tareas', 'cuaderno', 'horarios', 'examenes', 'mock', 'syncmocks', 'reuniones', 'chat', 'integraciones'] },
   ];
   const ALL_KEYS = [...GROUPS.flatMap(g => g.children), 'config'];
   // ¿Es solo profesor (sin rol de gestión)? → menú docente reducido
   const isOnlyTeacher = roles.includes('secretaria_teacher')
     && !roles.some(r => ['secretaria_admin', 'secretaria_staff', 'direccion'].includes(r));
+  const hasManagementRole = roles.some(r => ['secretaria_admin', 'secretaria_staff', 'direccion'].includes(r));
+  const canEditEnrollments = roles.some(r => ['secretaria_admin', 'secretaria_staff'].includes(r));
   // Configuración: admin/staff/dirección (las pestañas internas sensibles se limitan a admin). Profesor: no.
   const canSyncMocks = roles.some(r => ['secretaria_admin', 'direccion'].includes(r));
   const allowedKeys = new Set<string>(
-    isOnlyTeacher ? TEACHER_VIEWS : ALL_KEYS
+    isOnlyTeacher ? TEACHER_VIEWS : hasManagementRole ? ALL_KEYS : []
   );
+  // Las claves son personales del profesor. Los perfiles híbridos conservan
+  // la vista; un usuario exclusivamente de gestión no debe verla.
+  if (!canManageIntegrationApiKeys(roles)) allowedKeys.delete('integraciones');
   // syncmocks solo es accesible para secretaria_admin y direccion
   if (!canSyncMocks) allowedKeys.delete('syncmocks');
   const groupItems = GROUPS.map(g => {
-    const children = g.children.filter(k => allowedKeys.has(k)).map(k => ({ key: k, icon: LABELS[k].icon, label: LABELS[k].label }));
+    const children = g.children.filter(k => allowedKeys.has(k)).map(k => ({
+      key: k,
+      icon: LABELS[k].icon,
+      label: k === 'preinscripciones'
+        ? <span>Preinscripciones <Badge count={preinscripcionesCount} style={{ marginLeft: 6 }} /></span>
+        : LABELS[k].label,
+    }));
     return children.length ? { key: g.key, icon: g.icon, label: g.label, children } : null;
   }).filter(Boolean) as any[];
   const items = [...groupItems];
@@ -6322,7 +6832,7 @@ export default function App() {
       <Layout>
         <Header style={{ background: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #eee', padding: '0 16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-            {isMobile && <Button icon={<MenuOutlined />} onClick={() => setNavOpen(true)} />}
+            {isMobile && <Button aria-label="Abrir menú" icon={<MenuOutlined />} onClick={() => setNavOpen(true)} />}
             {isMobile && <span style={{ fontWeight: 700, fontSize: 16, fontFamily: "'Lora', Georgia, serif", color: '#1E1E30' }}>Secretaría</span>}
             <Input
               allowClear
@@ -6334,10 +6844,11 @@ export default function App() {
             />
           </div>
           <Space>
-            {!isOnlyTeacher && <Tooltip title="Historial de cambios"><Button icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)} /></Tooltip>}
+            {hasManagementRole && <IntakeNotifications />}
+            {!isOnlyTeacher && <Tooltip title="Historial de cambios"><Button aria-label="Abrir historial de cambios" icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)} /></Tooltip>}
             {screens.md && <Text type="secondary">{user.email}</Text>}
             <PresenceBar present={globalPresent} />
-            <Button icon={<LogoutOutlined />} onClick={logout}>{screens.sm ? 'Salir' : ''}</Button>
+            <Button aria-label="Cerrar sesión" icon={<LogoutOutlined />} onClick={logout}>{screens.sm ? 'Salir' : ''}</Button>
           </Space>
         </Header>
         {isImpersonating() && (
@@ -6347,10 +6858,11 @@ export default function App() {
           </div>
         )}
         <Content style={{ padding: isMobile ? '12px 8px' : 20, background: '#FAFAF8' }}>
-          {safeView === 'organizacion' && <Organizacion />}
+          {safeView === 'organizacion' && <Organizacion onSearchChange={setSearch} canEditEnrollments={canEditEnrollments} />}
           {safeView === 'dashboard' && <Dashboard user={user} />}
           {safeView === 'alumnos' && <Alumnos user={user} />}
           {safeView === 'bajas' && <Bajas user={user} />}
+          {safeView === 'preinscripciones' && <PreinscripcionesView onCountChange={setPreinscripcionesCount} />}
           {safeView === 'matriculas' && <Matriculas user={user} />}
           {safeView === 'pagos' && <Pagos />}
           {safeView === 'morosidad' && <Morosidad />}
@@ -6378,6 +6890,7 @@ export default function App() {
           {safeView === 'eventos' && <Eventos />}
           {safeView === 'reuniones' && <Reuniones user={user} />}
           {safeView === 'cuaderno' && <Cuaderno user={user} />}
+          {safeView === 'integraciones' && <TeacherIntegrationKeys />}
           {safeView === 'equipo' && <Equipo />}
           {safeView === 'config' && <Configuracion user={user} />}
         </Content>

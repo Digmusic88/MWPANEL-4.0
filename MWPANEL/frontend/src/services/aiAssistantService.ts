@@ -77,116 +77,13 @@ class AIAssistantService {
     }
   }
 
-  // Simular escritura estilo Gemini con efectos avanzados
-  async simulateTyping(
+  // Entrega la respuesta completa sin retrasos artificiales.
+  async deliverResponse(
     content: string,
     onUpdate: (text: string, isComplete: boolean) => void,
-    speed: number = 50
+    _speed: number = 50
   ): Promise<void> {
-    return new Promise((resolve) => {
-      let currentIndex = 0;
-      const characters = content.split('');
-      const cursorChar = '▊'; // Cursor parpadeante tipo Gemini
-      
-      const typeNextChar = () => {
-        if (currentIndex < characters.length) {
-          const currentText = characters.slice(0, currentIndex + 1).join('');
-          
-          // Mostrar texto con cursor parpadeante
-          onUpdate(currentText + cursorChar, false);
-          currentIndex++;
-          
-          // Velocidad variable con pausas en puntuación
-          let delay = speed;
-          const currentChar = characters[currentIndex - 1];
-          
-          if (currentChar === '.' || currentChar === '!' || currentChar === '?') {
-            delay = speed * 3; // Pausa larga después de puntos
-          } else if (currentChar === ',' || currentChar === ';') {
-            delay = speed * 2; // Pausa media después de comas
-          } else if (currentChar === ' ') {
-            delay = speed * 0.5; // Espacio más rápido
-          } else {
-            delay = speed + Math.random() * 20; // Variación natural
-          }
-          
-          setTimeout(typeNextChar, delay);
-        } else {
-          // Animación final del cursor y texto completo
-          let cursorVisible = true;
-          let blinkCount = 0;
-          const maxBlinks = 6;
-          
-          const blinkCursor = () => {
-            if (blinkCount < maxBlinks) {
-              const finalText = cursorVisible ? content + cursorChar : content;
-              onUpdate(finalText, false);
-              cursorVisible = !cursorVisible;
-              blinkCount++;
-              setTimeout(blinkCursor, 300);
-            } else {
-              // Texto final sin cursor
-              onUpdate(content, true);
-              resolve();
-            }
-          };
-          
-          blinkCursor();
-        }
-      };
-      
-      // Iniciar con cursor parpadeante
-      onUpdate(cursorChar, false);
-      setTimeout(typeNextChar, 200);
-    });
-  }
-
-  // Nueva función para animación de escritura con chunks de palabras (alternativa)
-  async simulateTypingByWords(
-    content: string,
-    onUpdate: (text: string, isComplete: boolean) => void,
-    speed: number = 80
-  ): Promise<void> {
-    return new Promise((resolve) => {
-      let currentIndex = 0;
-      const words = content.split(' ');
-      const cursorChar = '▊';
-      
-      const typeNextWord = () => {
-        if (currentIndex < words.length) {
-          const currentText = words.slice(0, currentIndex + 1).join(' ');
-          onUpdate(currentText + cursorChar, false);
-          currentIndex++;
-          
-          // Velocidad adaptativa según la longitud de la palabra
-          const wordLength = words[currentIndex - 1]?.length || 0;
-          const delay = speed + (wordLength * 10) + Math.random() * 30;
-          
-          setTimeout(typeNextWord, delay);
-        } else {
-          // Efecto final con cursor parpadeante
-          let cursorVisible = true;
-          let blinkCount = 0;
-          
-          const blinkCursor = () => {
-            if (blinkCount < 4) {
-              const finalText = cursorVisible ? content + cursorChar : content;
-              onUpdate(finalText, false);
-              cursorVisible = !cursorVisible;
-              blinkCount++;
-              setTimeout(blinkCursor, 250);
-            } else {
-              onUpdate(content, true);
-              resolve();
-            }
-          };
-          
-          blinkCursor();
-        }
-      };
-      
-      typeNextWord();
-    });
+    onUpdate(content, true);
   }
 
   // Plantillas rápidas predefinidas

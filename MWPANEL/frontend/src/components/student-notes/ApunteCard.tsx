@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { apiUrl } from '../../config/api';
 import {
   Card,
   Typography,
@@ -11,6 +12,7 @@ import {
   Avatar,
   Divider,
   Progress,
+  message,
 } from 'antd';
 import {
   HeartOutlined,
@@ -61,6 +63,9 @@ const DrawingImageComponent: React.FC<DrawingImageComponentProps> = ({ noteId, t
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let createdBlobUrl: string | null = null;
+
     const loadImage = async () => {
       try {
         setIsLoading(true);
@@ -73,8 +78,10 @@ const DrawingImageComponent: React.FC<DrawingImageComponentProps> = ({ noteId, t
           try {
             const { state } = JSON.parse(authData);
             token = state.accessToken;
-          } catch (error) {
-            console.warn('🎨 Failed to parse auth data:', error);
+          } catch {
+            setError('La sesión de autenticación no es válida');
+            setIsLoading(false);
+            return;
           }
         }
 
@@ -85,22 +92,18 @@ const DrawingImageComponent: React.FC<DrawingImageComponentProps> = ({ noteId, t
         }
 
         // Hacer fetch autenticado y crear blob URL (como VoicePlayer)
-        const apiUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/${noteId}/stream`;
+        const streamUrl = apiUrl(`/student-notes/${noteId}/stream`);
         
-        console.log('🎨 DrawingImageComponent: Realizando fetch autenticado a:', apiUrl);
-        
-        const response = await fetch(apiUrl, {
+        const response = await fetch(streamUrl, {
+          signal: controller.signal,
           headers: {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
         });
 
-        console.log('🎨 Response status:', response.status, 'OK:', response.ok);
-
         if (!response.ok) {
           if (response.status === 401) {
-            console.warn('🎨 Token expirado - limpiando sesión...');
             localStorage.removeItem('mw-panel-auth');
             window.location.href = '/login';
             return;
@@ -109,28 +112,24 @@ const DrawingImageComponent: React.FC<DrawingImageComponentProps> = ({ noteId, t
         }
 
         const blob = await response.blob();
-        console.log('🎨 Blob recibido, size:', blob.size, 'type:', blob.type);
-        
-        const blobUrl = URL.createObjectURL(blob);
-        setImageUrl(blobUrl);
-        console.log('🎨 Image: Blob URL creada desde backend stream:', blobUrl);
+        if (controller.signal.aborted) return;
+        createdBlobUrl = URL.createObjectURL(blob);
+        setImageUrl(createdBlobUrl);
 
       } catch (error) {
-        console.error('🎨 Error al obtener imagen autenticada:', error);
-        setError(`Error de autenticación: ${error.message}`);
+        if (!controller.signal.aborted) {
+          setError(`Error de autenticación: ${error instanceof Error ? error.message : 'Error desconocido'}`);
+        }
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
 
     loadImage();
 
-    // Cleanup blob URL on unmount
     return () => {
-      if (imageUrl && imageUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(imageUrl);
-        console.log('🎨 Blob URL limpiada');
-      }
+      controller.abort();
+      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
     };
   }, [noteId]);
 
@@ -178,8 +177,7 @@ const DrawingImageComponent: React.FC<DrawingImageComponentProps> = ({ noteId, t
         alt={title}
         className="w-full h-32 object-cover rounded-lg border hover:opacity-90 transition-opacity"
         style={{ maxHeight: viewMode === 'grid' ? '128px' : '96px' }}
-        onError={(e) => {
-          console.error('🎨 Error al cargar imagen desde blob URL:', e);
+        onError={() => {
           setError('Error al mostrar imagen');
         }}
       />
@@ -240,8 +238,7 @@ const PresentationThumbnailComponent: React.FC<PresentationThumbnailComponentPro
           setError('No hay diapositivas en la presentación');
         }
 
-      } catch (error) {
-        console.error('🎨 Error al extraer primera diapositiva:', error);
+      } catch {
         setError('Error al procesar la presentación');
       } finally {
         setIsLoading(false);
@@ -254,7 +251,7 @@ const PresentationThumbnailComponent: React.FC<PresentationThumbnailComponentPro
   if (isLoading) {
     return (
       <div className="relative group cursor-pointer" onClick={() => onView()}>
-        <div className="flex items-center justify-center bg-gradient-to-br from-pink-50 to-purple-50 rounded-lg border h-32">
+        <div className="flex items-center justify-center bg-[#F4F8F5] rounded-lg border border-[#DCE7D9] h-32">
           <div className="text-center text-gray-500">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-pink-500 mx-auto mb-2"></div>
             <div className="text-sm">Cargando presentación...</div>
@@ -271,7 +268,7 @@ const PresentationThumbnailComponent: React.FC<PresentationThumbnailComponentPro
   if (error || !firstSlide) {
     return (
       <div className="relative group cursor-pointer" onClick={() => onView()}>
-        <div className="flex items-center justify-center bg-gradient-to-br from-pink-50 to-purple-50 rounded-lg border h-32">
+        <div className="flex items-center justify-center bg-[#F4F8F5] rounded-lg border border-[#DCE7D9] h-32">
           <div className="text-center text-gray-500">
             <FileImageOutlined className="text-4xl mb-2 text-pink-400" />
             <div className="text-sm">Presentación</div>
@@ -291,7 +288,7 @@ const PresentationThumbnailComponent: React.FC<PresentationThumbnailComponentPro
     <div className="relative group cursor-pointer" onClick={() => onView()}>
       <div className="bg-white rounded-lg border h-32 overflow-hidden shadow-sm">
         {/* Simular una diapositiva con el contenido de la primera */}
-        <div className="h-full p-3 bg-gradient-to-br from-white to-gray-50 flex flex-col justify-center">
+        <div className="h-full p-3 bg-gray-50 flex flex-col justify-center">
           <div className="text-center">
             {firstSlide.title && (
               <div className="text-sm font-semibold text-gray-800 mb-1 line-clamp-2">
@@ -352,8 +349,8 @@ const typeColors = {
   [NoteType.VOICE]: '#52c41a',
   [NoteType.DRAWING]: '#fa8c16',
   [NoteType.PRESENTATION]: '#eb2f96',
-  [NoteType.MIXED]: '#722ed1',
-  [NoteType.MINDMAP]: '#9254de',
+  [NoteType.MIXED]: '#6D9F83',
+  [NoteType.MINDMAP]: '#83AE96',
 };
 
 // Etiquetas personalizadas por tipo de nota
@@ -385,15 +382,7 @@ const ApunteCard: React.FC<NoteCardProps> = ({
       key: 'view',
       icon: <EyeOutlined />,
       label: 'Ver completo',
-      onClick: () => {
-        window.console.error('🚨🚨🚨 MENU CLICKED - INDESTRUCTIBLE');
-        try {
-          onView(note);
-        } catch (error) {
-          window.console.error('🚨🚨🚨 ERROR EN MENU onView - INDESTRUCTIBLE:', error);
-          throw error;
-        }
-      },
+      onClick: () => onView(note),
     },
     {
       key: 'edit',
@@ -424,26 +413,16 @@ const ApunteCard: React.FC<NoteCardProps> = ({
       label: 'Descargar',
       disabled: !note.hasAttachment && !note.driveFileId && !note.webContentLink && note.type !== 'presentation',
       onClick: async () => {
-        console.log('🔍 DEBUG DOWNLOAD:', {
-          noteId: note.id,
-          type: note.type,
-          hasAttachment: note.hasAttachment,
-          driveFileId: note.driveFileId,
-          webContentLink: note.webContentLink,
-          fileName: note.fileName
-        });
         try {
           // Verificar si tiene archivo para descargar O es una presentación
           if (!note.driveFileId && !note.webContentLink && note.type !== 'presentation') {
-            console.warn('No hay archivo para descargar');
+            message.warning('Este apunte no contiene un archivo descargable');
             return;
           }
 
           // Para presentaciones, generar PowerPoint
           if (note.type === 'presentation') {
-            console.log('📊 Generating PowerPoint for presentation:', note.id);
-            // TODO: Implementar generación de PowerPoint
-            const presentationUrl = `${process.env.REACT_APP_API_URL || 'https://plataforma.mundoworld.school/api'}/student-notes/${note.id}/export/powerpoint`;
+            const presentationUrl = apiUrl(`/student-notes/${note.id}/export/powerpoint`);
             
             // Obtener token del localStorage
             let token = null;
@@ -453,12 +432,12 @@ const ApunteCard: React.FC<NoteCardProps> = ({
                 const { state } = JSON.parse(authData);
                 token = state.accessToken;
               } catch (error) {
-                console.warn('📊 Failed to parse auth data:', error);
+                message.error('No se pudo validar la sesión');
               }
             }
 
             if (!token) {
-              console.error('No authentication token found');
+              message.error('La sesión ha caducado. Vuelve a iniciar sesión.');
               return;
             }
 
@@ -487,12 +466,12 @@ const ApunteCard: React.FC<NoteCardProps> = ({
             document.body.removeChild(link);
             window.URL.revokeObjectURL(url);
             
-            console.log('✅ PowerPoint download completed');
+            message.success('Presentación descargada');
             return;
           }
 
           // Usar el endpoint de streaming del backend para descarga
-          const downloadUrl = `${process.env.REACT_APP_API_URL || 'https://plataforma.mundoworld.school/api'}/student-notes/${note.id}/stream`;
+          const downloadUrl = apiUrl(`/student-notes/${note.id}/stream`);
           
           // Obtener token del localStorage (mismo método que DrawingImageComponent)
           let token = null;
@@ -502,12 +481,12 @@ const ApunteCard: React.FC<NoteCardProps> = ({
               const { state } = JSON.parse(authData);
               token = state.accessToken;
             } catch (error) {
-              console.warn('🔍 Failed to parse auth data:', error);
+              message.error('No se pudo validar la sesión');
             }
           }
 
           if (!token) {
-            console.error('No authentication token found');
+            message.error('La sesión ha caducado. Vuelve a iniciar sesión.');
             return;
           }
 
@@ -537,10 +516,10 @@ const ApunteCard: React.FC<NoteCardProps> = ({
           document.body.removeChild(link);
           window.URL.revokeObjectURL(url);
           
-          console.log('✅ Download completed successfully');
+          message.success('Archivo descargado');
           
         } catch (error) {
-          console.error('Error al descargar archivo:', error);
+          message.error(error instanceof Error ? error.message : 'Error al descargar el archivo');
         }
       },
     },
@@ -557,14 +536,14 @@ const ApunteCard: React.FC<NoteCardProps> = ({
         
         // Validate note ID
         if (!note?.id || typeof note.id !== 'string') {
-          alert('Error: ID de nota inválido. No se puede eliminar.');
+          message.error('No se puede eliminar: identificador de nota inválido');
           return;
         }
         
         // Validate UUID format
         const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
         if (!uuidRegex.test(note.id)) {
-          alert('Error: ID de nota no válido.');
+          message.error('No se puede eliminar: identificador de nota no válido');
           return;
         }
         
@@ -622,39 +601,17 @@ const ApunteCard: React.FC<NoteCardProps> = ({
     const hasAudioLink = !!note.webContentLink;
     
     if (!isVoiceNote || !hasAudioLink) {
-      console.log('🎵 ApunteCard: No se puede renderizar VoicePlayer:', {
-        type: note.type,
-        isAudio: note.isAudio,
-        isVoiceNote,
-        hasWebContentLink: hasAudioLink,
-        webContentLink: note.webContentLink
-      });
       return null;
     }
 
     // Usar el endpoint de streaming del backend en lugar de URLs directas de Google Drive
-    const audioUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/${note.id}/stream`;
+    const audioUrl = apiUrl(`/student-notes/${note.id}/stream`);
     
-    console.log('🎵 ApunteCard: Renderizando VoicePlayer con streaming proxy:', {
-      noteId: note.id,
-      streamingUrl: audioUrl,
-      originalGoogleDriveUrl: note.webContentLink
-    });
-
     const handleDownload = async () => {
       try {
-        // Usar el endpoint de streaming del backend para descargas también
-        const link = document.createElement('a');
-        link.href = audioUrl;
-        link.download = note.fileName || `nota-voz-${note.id}.mp3`;
-        
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        
-        console.log('Descarga iniciada para nota de voz via streaming proxy:', note.id);
-      } catch (error) {
-        console.error('Error al descargar nota de voz:', error);
+        await studentNotesApi.downloadStream(note.id, note.fileName || `nota-voz-${note.id}.mp3`);
+      } catch {
+        message.error('Error al descargar la nota de voz');
       }
     };
 
@@ -672,25 +629,12 @@ const ApunteCard: React.FC<NoteCardProps> = ({
   };
 
   const renderDrawingViewer = () => {
-    console.log('🎨 ApunteCard: Intentando renderizar DrawingViewer');
     const isDrawingNote = note.type === NoteType.DRAWING;
     const hasImageLink = !!note.webContentLink;
     
     if (!isDrawingNote || !hasImageLink) {
-      console.log('🎨 ApunteCard: No se puede renderizar DrawingViewer:', {
-        type: note.type,
-        isDrawing: note.isDrawing,
-        isDrawingNote,
-        hasWebContentLink: hasImageLink,
-        webContentLink: note.webContentLink
-      });
       return null;
     }
-
-    console.log('🎨 ApunteCard: Renderizando DrawingViewer con streaming proxy:', {
-      noteId: note.id,
-      originalGoogleDriveUrl: note.webContentLink
-    });
 
     return (
       <div className="mt-3">
@@ -705,21 +649,11 @@ const ApunteCard: React.FC<NoteCardProps> = ({
   };
 
   const renderPresentationViewer = () => {
-    console.log('🎨 ApunteCard: Intentando renderizar PresentationViewer');
     const isPresentationNote = note.type === NoteType.PRESENTATION;
     
     if (!isPresentationNote) {
-      console.log('🎨 ApunteCard: No se puede renderizar PresentationViewer:', {
-        type: note.type,
-        isPresentationNote,
-      });
       return null;
     }
-
-    console.log('🎨 ApunteCard: Renderizando PresentationViewer:', {
-      noteId: note.id,
-      content: note.content?.substring(0, 100) + '...'
-    });
 
     return (
       <div className="mt-3">
@@ -770,16 +704,7 @@ const ApunteCard: React.FC<NoteCardProps> = ({
             />
           </Dropdown>,
         ]}
-        onClick={() => {
-          window.console.error('🚨🚨🚨 CARD CLICKED - INDESTRUCTIBLE');
-          window.console.log('📋 Note data:', note);
-          try {
-            onView(note);
-          } catch (error) {
-            window.console.error('🚨🚨🚨 ERROR EN onView - INDESTRUCTIBLE:', error);
-            throw error;
-          }
-        }}
+        onClick={() => onView(note)}
       >
         {/* Header con tipo y fecha */}
         <div className="flex justify-between items-center mb-3">
@@ -821,21 +746,12 @@ const ApunteCard: React.FC<NoteCardProps> = ({
         ) : note.type === NoteType.MINDMAP ? (
           // Preview mejorado para mapas mentales con visualización de estructura
           <div 
-            className="text-sm mb-3 p-3 rounded border overflow-hidden bg-gradient-to-r from-purple-50 to-indigo-50 border-purple-200 cursor-pointer hover:bg-gradient-to-r hover:from-purple-100 hover:to-indigo-100"
+            className="text-sm mb-3 p-3 rounded border overflow-hidden bg-[#EEF7F1] border-[#DCE7D9] cursor-pointer hover:bg-[#E3F0E7]"
             style={{ maxHeight: '80px' }}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              console.log('🧠 Click en preview de Mind Map detectado!');
-              console.log('🧠 Nota ID:', note.id);
-              console.log('🧠 Nota type:', note.type);
-              console.log('🧠 onView function:', typeof onView);
-              try {
-                onView(note);
-                console.log('🧠 onView(note) llamado exitosamente');
-              } catch (error) {
-                console.error('❌ Error llamando onView:', error);
-              }
+              onView(note);
             }}
             role="button"
             tabIndex={0}
@@ -846,9 +762,7 @@ const ApunteCard: React.FC<NoteCardProps> = ({
               try {
                 mindMapData = note.metadata?.mindMapData?.nodeData || 
                              (note.content ? JSON.parse(note.content) : null);
-              } catch (e) {
-                console.log('No se pudieron parsear datos del Mind Map para preview');
-              }
+              } catch {}
 
               if (mindMapData && mindMapData.topic) {
                 // Mostrar preview con estructura
@@ -859,22 +773,22 @@ const ApunteCard: React.FC<NoteCardProps> = ({
                   <div className="flex items-center space-x-3 h-full">
                     {/* Nodo central */}
                     <div className="flex-shrink-0">
-                      <div className="w-8 h-8 bg-purple-600 rounded-full flex items-center justify-center">
+                      <div className="w-8 h-8 bg-emerald-600 rounded-full flex items-center justify-center">
                         <BranchesOutlined className="text-white text-sm" />
                       </div>
                     </div>
                     
                     {/* Información del Mind Map */}
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs text-purple-700 font-medium truncate">
+                      <div className="text-xs text-emerald-800 font-medium truncate">
                         {mindMapData.topic}
                       </div>
                       {hasChildren && (
-                        <div className="text-xs text-purple-500 mt-1">
+                        <div className="text-xs text-emerald-600 mt-1">
                           {childrenCount} nodo{childrenCount !== 1 ? 's' : ''} hijo{childrenCount !== 1 ? 's' : ''}
                         </div>
                       )}
-                      <div className="text-xs text-purple-400">
+                      <div className="text-xs text-emerald-500">
                         Clic para visualizar
                       </div>
                     </div>
@@ -886,11 +800,11 @@ const ApunteCard: React.FC<NoteCardProps> = ({
                           {mindMapData.children.slice(0, 3).map((_: any, index: number) => (
                             <div 
                               key={index}
-                              className="w-2 h-2 bg-purple-400 rounded-full"
+                              className="w-2 h-2 bg-emerald-400 rounded-full"
                             />
                           ))}
                           {childrenCount > 3 && (
-                            <div className="text-xs text-purple-400">+{childrenCount - 3}</div>
+                            <div className="text-xs text-emerald-500">+{childrenCount - 3}</div>
                           )}
                         </div>
                       </div>
@@ -902,11 +816,11 @@ const ApunteCard: React.FC<NoteCardProps> = ({
                 return (
                   <div className="flex items-center justify-center h-full">
                     <div className="text-center">
-                      <BranchesOutlined className="text-2xl text-purple-600 mb-2" />
-                      <div className="text-xs text-purple-700 font-medium">
+                      <BranchesOutlined className="text-2xl text-emerald-700 mb-2" />
+                      <div className="text-xs text-emerald-800 font-medium">
                         Mind Map
                       </div>
-                      <div className="text-xs text-purple-500 mt-1">
+                      <div className="text-xs text-emerald-600 mt-1">
                         Haz clic para visualizar
                       </div>
                     </div>
@@ -921,12 +835,9 @@ const ApunteCard: React.FC<NoteCardProps> = ({
             className="text-sm mb-3 text-gray-600 bg-gray-50 p-3 rounded border overflow-hidden"
             style={{ maxHeight: '80px' }}
           >
-            <div 
-              className="prose prose-sm max-w-none line-clamp-3"
-              dangerouslySetInnerHTML={{ 
-                __html: note.content.replace(/<[^>]*>/g, ' ').substring(0, 150) + '...' 
-              }}
-            />
+            <div className="prose prose-sm max-w-none line-clamp-3">
+              {note.content.replace(/<[^>]*>/g, ' ').substring(0, 150) + '...'}
+            </div>
             <div className="text-xs text-blue-600 mt-1 flex items-center">
               <FileTextOutlined className="mr-1" />
               Documento HTML
@@ -988,15 +899,7 @@ const ApunteCard: React.FC<NoteCardProps> = ({
     <Card
       className={`${note.isFavorite ? 'border-red-200' : ''}`}
       hoverable
-      onClick={() => {
-        window.console.error('🚨🚨🚨 LIST CARD CLICKED - INDESTRUCTIBLE'); 
-        try {
-          onView(note);
-        } catch (error) {
-          window.console.error('🚨🚨🚨 ERROR EN LIST onView - INDESTRUCTIBLE:', error);
-          throw error;
-        }
-      }}
+      onClick={() => onView(note)}
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-4 flex-1">

@@ -137,7 +137,7 @@ const ResourceList: React.FC<ResourceListProps> = ({
       case 'PDF':
         return <FileTextOutlined {...iconProps} style={{ ...iconProps.style, color: '#ff4d4f' }} />;
       case 'VIDEO':
-        return <VideoCameraOutlined {...iconProps} style={{ ...iconProps.style, color: '#722ed1' }} />;
+        return <VideoCameraOutlined {...iconProps} style={{ ...iconProps.style, color: '#6D9F83' }} />;
       case 'IMAGE':
         return <PictureOutlined {...iconProps} style={{ ...iconProps.style, color: '#13c2c2' }} />;
       case 'AUDIO':

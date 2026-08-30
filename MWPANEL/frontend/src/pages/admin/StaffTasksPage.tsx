@@ -9,13 +9,10 @@ import {
   Card,
   Row,
   Col,
-  Statistic,
   Button,
-  Input,
   Select,
   DatePicker,
   Space,
-  Typography,
   message,
   Spin,
   Empty,
@@ -27,13 +24,11 @@ import {
 } from 'antd';
 import {
   PlusOutlined,
-  SearchOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
   ExclamationCircleOutlined,
   SyncOutlined,
   TeamOutlined,
-  FilterOutlined,
   ReloadOutlined,
   UnorderedListOutlined,
   AppstoreOutlined,
@@ -51,8 +46,8 @@ import { useStaffDashboardStats, useStaffUsers } from '@/hooks/useStaffDashboard
 import { StaffTaskCard, StaffTaskList, StaffTaskForm, StaffTaskDetail, StaffProgressCard, StaffTaskArchive } from '@/components/staff';
 import type { StaffTask, StaffTaskStatus, StaffTaskPriority, CreateStaffTaskDto, UpdateStaffTaskDto } from '@/types/staff';
 import { useAuth } from '@/hooks/useAuth';
+import { Page, PageHeader, StatCard, FilterBar } from '@/components/ui';
 
-const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 
 const StaffTasksPage: React.FC = () => {
@@ -167,109 +162,88 @@ const StaffTasksPage: React.FC = () => {
 
   if (tasksError) {
     return (
-      <div className="p-6">
-        <div className="mb-6">
-          <Title level={2} className="mb-2">
-            <TeamOutlined className="mr-2" />
-            Tareas del Claustro
-          </Title>
-          <Alert
-            message="Error al cargar las tareas"
-            description="Ocurrio un error al cargar las tareas del claustro. Por favor, intente de nuevo."
-            type="error"
-            showIcon
-            action={
-              <Button onClick={() => refetchTasks()} icon={<ReloadOutlined />}>
-                Reintentar
-              </Button>
-            }
-          />
-        </div>
-      </div>
+      <Page>
+        <PageHeader title="Tareas del Claustro" icon={<TeamOutlined />} />
+        <Alert
+          message="Error al cargar las tareas"
+          description="Ocurrio un error al cargar las tareas del claustro. Por favor, intente de nuevo."
+          type="error"
+          showIcon
+          action={
+            <Button onClick={() => refetchTasks()} icon={<ReloadOutlined />}>
+              Reintentar
+            </Button>
+          }
+        />
+      </Page>
     );
   }
 
   return (
-    <div className="p-6">
+    <Page>
       {/* Header */}
-      <div className="mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <Title level={2} className="mb-2">
-            <TeamOutlined className="mr-2" />
-            Tareas del Claustro
-          </Title>
-          <Text type="secondary">
-            Gestiona las tareas administrativas del equipo docente
-          </Text>
-        </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={handleCreateTask}
-          size="large"
-        >
-          Nueva Tarea
-        </Button>
-      </div>
+      <PageHeader
+        title="Tareas del Claustro"
+        subtitle="Gestiona las tareas administrativas del equipo docente"
+        icon={<TeamOutlined />}
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={handleCreateTask}
+            size="large"
+          >
+            Nueva Tarea
+          </Button>
+        }
+      />
 
       {/* Statistics Cards */}
       {statsLoading ? (
-        <div className="mb-6 flex justify-center">
+        <div className="flex justify-center">
           <Spin size="large" />
         </div>
       ) : stats ? (
-        <Row gutter={[16, 16]} className="mb-6">
+        <Row gutter={[16, 16]}>
           <Col xs={24} sm={12} lg={6}>
-            <Card hoverable>
-              <Statistic
-                title="Total de Tareas"
-                value={stats.tasks.total}
-                prefix={<UnorderedListOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              title="Total de Tareas"
+              value={stats.tasks.total}
+              icon={<UnorderedListOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card hoverable>
-              <Statistic
-                title="Completadas"
-                value={stats.tasks.completed}
-                prefix={<CheckCircleOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-                suffix={
-                  <Text type="secondary" style={{ fontSize: '14px' }}>
-                    ({stats.tasks.completionRate}%)
-                  </Text>
-                }
-              />
-            </Card>
+            <StatCard
+              title="Completadas"
+              value={stats.tasks.completed}
+              icon={<CheckCircleOutlined />}
+              tone="green"
+              subLabel={`(${stats.tasks.completionRate}%)`}
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card hoverable>
-              <Statistic
-                title="En Progreso"
-                value={stats.tasks.inProgress}
-                prefix={<SyncOutlined spin />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              title="En Progreso"
+              value={stats.tasks.inProgress}
+              icon={<SyncOutlined spin />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card hoverable>
-              <Statistic
-                title={
-                  <Space>
-                    Vencidas
-                    {stats.tasks.overdue > 0 && (
-                      <Badge count={stats.tasks.overdue} style={{ backgroundColor: '#ff4d4f' }} />
-                    )}
-                  </Space>
-                }
-                value={stats.tasks.overdue}
-                prefix={<ExclamationCircleOutlined />}
-                valueStyle={{ color: stats.tasks.overdue > 0 ? '#ff4d4f' : '#8c8c8c' }}
-              />
-            </Card>
+            <StatCard
+              title={
+                <Space>
+                  Vencidas
+                  {stats.tasks.overdue > 0 && (
+                    <Badge count={stats.tasks.overdue} style={{ backgroundColor: '#ff4d4f' }} />
+                  )}
+                </Space>
+              }
+              value={stats.tasks.overdue}
+              icon={<ExclamationCircleOutlined />}
+              tone={stats.tasks.overdue > 0 ? 'red' : 'blue'}
+            />
           </Col>
         </Row>
       ) : null}
@@ -295,107 +269,81 @@ const StaffTasksPage: React.FC = () => {
               <>
                 {/* Filters */}
                 <Card className="mb-6">
-        <Row gutter={[16, 16]} align="middle">
-          <Col xs={24} sm={12} md={6}>
-            <Input
-              placeholder="Buscar tareas..."
-              prefix={<SearchOutlined />}
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              allowClear
-            />
-          </Col>
-          <Col xs={12} sm={6} md={4}>
-            <Select
-              placeholder="Estado"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              allowClear
-              style={{ width: '100%' }}
-            >
-              <Select.Option value="pending">
-                <Tag color="gold">Pendiente</Tag>
-              </Select.Option>
-              <Select.Option value="in_progress">
-                <Tag color="blue">En progreso</Tag>
-              </Select.Option>
-              <Select.Option value="completed">
-                <Tag color="green">Completada</Tag>
-              </Select.Option>
-            </Select>
-          </Col>
-          <Col xs={12} sm={6} md={4}>
-            <Select
-              placeholder="Prioridad"
-              value={priorityFilter}
-              onChange={setPriorityFilter}
-              allowClear
-              style={{ width: '100%' }}
-            >
-              <Select.Option value="high">
-                <Tag color="red">Alta</Tag>
-              </Select.Option>
-              <Select.Option value="medium">
-                <Tag color="orange">Media</Tag>
-              </Select.Option>
-              <Select.Option value="low">
-                <Tag color="default">Baja</Tag>
-              </Select.Option>
-            </Select>
-          </Col>
-          <Col xs={24} sm={12} md={4}>
-            <Select
-              placeholder="Asignado a"
-              value={assignedToFilter}
-              onChange={setAssignedToFilter}
-              allowClear
-              showSearch
-              optionFilterProp="children"
-              style={{ width: '100%' }}
-            >
-              {(staffUsers || []).map(user => (
-                <Select.Option key={user.id} value={user.id}>
-                  {user.profile?.firstName ? `${user.profile.firstName} ${user.profile.lastName || ''}`.trim() : user.email}
-                </Select.Option>
-              ))}
-            </Select>
-          </Col>
-          <Col xs={24} sm={12} md={6}>
-            <RangePicker
-              placeholder={['Fecha desde', 'Fecha hasta']}
-              value={dateRange}
-              onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
-              style={{ width: '100%' }}
-            />
-          </Col>
-        </Row>
-        <Row className="mt-4" justify="space-between" align="middle">
-          <Col>
-            <Space>
-              <Button onClick={clearFilters} icon={<FilterOutlined />}>
-                Limpiar Filtros
-              </Button>
-              <Button onClick={() => refetchTasks()} icon={<ReloadOutlined />}>
-                Actualizar
-              </Button>
-            </Space>
-          </Col>
-          <Col>
-            <Space>
-              <Button
-                icon={<AppstoreOutlined />}
-                type={viewMode === 'grid' ? 'primary' : 'default'}
-                onClick={() => setViewMode('grid')}
-              />
-              <Button
-                icon={<UnorderedListOutlined />}
-                type={viewMode === 'list' ? 'primary' : 'default'}
-                onClick={() => setViewMode('list')}
-              />
-            </Space>
-          </Col>
-        </Row>
-      </Card>
+                  <FilterBar
+                    search={{ value: searchTerm, onChange: setSearchTerm, placeholder: 'Buscar tareas...' }}
+                    onClear={clearFilters}
+                  >
+                    <Select
+                      placeholder="Estado"
+                      value={statusFilter}
+                      onChange={setStatusFilter}
+                      allowClear
+                      style={{ width: 160 }}
+                    >
+                      <Select.Option value="pending">
+                        <Tag color="gold">Pendiente</Tag>
+                      </Select.Option>
+                      <Select.Option value="in_progress">
+                        <Tag color="blue">En progreso</Tag>
+                      </Select.Option>
+                      <Select.Option value="completed">
+                        <Tag color="green">Completada</Tag>
+                      </Select.Option>
+                    </Select>
+                    <Select
+                      placeholder="Prioridad"
+                      value={priorityFilter}
+                      onChange={setPriorityFilter}
+                      allowClear
+                      style={{ width: 160 }}
+                    >
+                      <Select.Option value="high">
+                        <Tag color="red">Alta</Tag>
+                      </Select.Option>
+                      <Select.Option value="medium">
+                        <Tag color="orange">Media</Tag>
+                      </Select.Option>
+                      <Select.Option value="low">
+                        <Tag color="default">Baja</Tag>
+                      </Select.Option>
+                    </Select>
+                    <Select
+                      placeholder="Asignado a"
+                      value={assignedToFilter}
+                      onChange={setAssignedToFilter}
+                      allowClear
+                      showSearch
+                      optionFilterProp="children"
+                      style={{ width: 200 }}
+                    >
+                      {(staffUsers || []).map(user => (
+                        <Select.Option key={user.id} value={user.id}>
+                          {user.profile?.firstName ? `${user.profile.firstName} ${user.profile.lastName || ''}`.trim() : user.email}
+                        </Select.Option>
+                      ))}
+                    </Select>
+                    <RangePicker
+                      placeholder={['Fecha desde', 'Fecha hasta']}
+                      value={dateRange}
+                      onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
+                    />
+                    <Button onClick={() => refetchTasks()} icon={<ReloadOutlined />}>
+                      Actualizar
+                    </Button>
+                    <Space>
+                      <Button
+                        icon={<AppstoreOutlined />}
+                        type={viewMode === 'grid' ? 'primary' : 'default'}
+                        onClick={() => setViewMode('grid')}
+                      />
+                      <Button
+                        icon={<UnorderedListOutlined />}
+                        type={viewMode === 'list' ? 'primary' : 'default'}
+                        onClick={() => setViewMode('list')}
+                      />
+                    </Space>
+                  </FilterBar>
+                </Card>
 
       {/* Tasks Grid/List */}
       {tasksLoading ? (
@@ -487,7 +435,7 @@ const StaffTasksPage: React.FC = () => {
         onEdit={handleEditTask}
         currentUserId={currentUserId}
       />
-    </div>
+    </Page>
   );
 };
 

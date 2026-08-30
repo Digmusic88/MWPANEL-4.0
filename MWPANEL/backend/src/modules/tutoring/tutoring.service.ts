@@ -242,13 +242,13 @@ export class TutoringService {
       .createQueryBuilder('student')
       .leftJoinAndSelect('student.user', 'user')
       .leftJoinAndSelect('user.profile', 'profile')
-      .leftJoin('tutoring_students', 'ts', 'ts.studentId = student.id AND ts.isActive = true')
+      .leftJoin('tutoring_students', 'ts', 'ts."studentId" = student.id AND ts."isActive" = true')
       .where('user.isActive = true')
       .andWhere('ts.id IS NULL');
 
     if (groupId) {
       // Si se especifica un grupo, también incluir estudiantes ya asignados a ese grupo
-      query.orWhere('ts.tutoringGroupId = :groupId', { groupId });
+      query.orWhere('ts."tutoringGroupId" = :groupId', { groupId });
     }
 
     return query.orderBy('profile.firstName', 'ASC').getMany();

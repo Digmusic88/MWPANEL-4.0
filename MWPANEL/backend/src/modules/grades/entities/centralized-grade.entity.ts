@@ -42,7 +42,7 @@ export enum GradePeriod {
 export interface GradeBreakdown {
   component: GradeComponent;
   rawScore: number;                   // Puntuación original
-  normalizedScore: number;            // Puntuación normalizada (0-10)
+  normalizedScore: number;            // Puntuación normalizada interna (0-100)
   weight: number;                     // Peso del componente
   weightedScore: number;              // Puntuación ponderada
   itemCount: number;                  // Número de ítems evaluados
@@ -57,7 +57,7 @@ export interface GradeMetrics {
   pendingItems: number;               // Ítems pendientes
   averageScore: number;               // Puntuación promedio
   standardDeviation: number;          // Desviación estándar
-  trend: 'improving' | 'declining' | 'stable'; // Tendencia
+  trend: 'improving' | 'declining' | 'stable' | 'insufficient_data'; // Tendencia observada
   lastUpdateDate: Date;               // Última actualización
   dataQuality: number;                // Calidad de los datos (0-1)
 }
@@ -68,6 +68,7 @@ export interface AIInsights {
   improvementAreas: string[];         // Áreas de mejora sugeridas
   competencyAlignment: {              // Alineación con competencias
     [competencyCode: string]: {
+      level: string;
       score: number;
       confidence: number;
       evidence: string[];
@@ -272,14 +273,14 @@ export class CentralizedGrade {
    * Calcula la variación respecto al período anterior
    */
   getGradeVariation(): number | null {
-    if (!this.previousGrade) return null;
+    if (this.previousGrade === null || this.previousGrade === undefined) return null;
     return this.finalGrade - this.previousGrade;
   }
 
   /**
    * Obtiene la tendencia de calificación
    */
-  getTrend(): 'improving' | 'declining' | 'stable' {
+  getTrend(): 'improving' | 'declining' | 'stable' | 'insufficient_data' {
     return this.metrics.trend;
   }
 

@@ -18,7 +18,6 @@ export class EmployeeNumberService {
     const currentYear = new Date().getFullYear();
     const prefix = `EMP-${currentYear}-`;
     
-    console.log(`🔍 [EmployeeNumberService] Generating number for year ${currentYear}, prefix: ${prefix}`);
 
     // Buscar el último número del año actual
     const lastTeacher = await this.teachersRepository
@@ -29,7 +28,6 @@ export class EmployeeNumberService {
       .orderBy('teacher.employeeNumber', 'DESC')
       .getOne();
       
-    console.log(`🔍 [EmployeeNumberService] Last teacher with ${prefix} format:`, lastTeacher?.employeeNumber || 'none');
 
     let nextNumber = 1;
 
@@ -47,7 +45,6 @@ export class EmployeeNumberService {
     const formattedNumber = nextNumber.toString().padStart(4, '0');
     const finalNumber = `${prefix}${formattedNumber}`;
     
-    console.log(`🔍 [EmployeeNumberService] Final generated number: ${finalNumber}`);
     
     return finalNumber;
   }

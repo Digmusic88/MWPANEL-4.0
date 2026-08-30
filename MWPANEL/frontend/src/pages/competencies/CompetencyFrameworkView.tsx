@@ -42,7 +42,7 @@ const { Option } = Select;
 const COMPETENCY_COLORS = {
   'CCL': '#3B82F6',   // Competencia en comunicación lingüística - Azul
   'CP': '#10B981',    // Competencia plurilingüe - Verde
-  'STEM': '#8B5CF6',  // Competencia matemática y en ciencia, tecnología e ingeniería - Morado
+  'STEM': '#5E8F78',  // Competencia matemática y en ciencia, tecnología e ingeniería - Verde salvia
   'CD': '#F59E0B',    // Competencia digital - Amarillo
   'CPSAA': '#EF4444', // Competencia personal, social y de aprender a aprender - Rojo
   'CC': '#F97316',    // Competencia ciudadana - Naranja

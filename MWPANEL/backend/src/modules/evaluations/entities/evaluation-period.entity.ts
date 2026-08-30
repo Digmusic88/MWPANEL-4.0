@@ -17,6 +17,13 @@ export enum PeriodType {
   EXTRAORDINARY = 'extraordinary',
 }
 
+export enum EvaluationPeriodState {
+  DRAFT = 'draft',
+  REVIEW = 'review',
+  PUBLISHED = 'published',
+  CLOSED = 'closed',
+}
+
 @Entity('evaluation_periods')
 export class EvaluationPeriod {
   @PrimaryGeneratedColumn('uuid')
@@ -42,6 +49,24 @@ export class EvaluationPeriod {
 
   @Column({ default: true })
   isActive: boolean;
+
+  @Column({ type: 'varchar', length: 20, default: EvaluationPeriodState.DRAFT })
+  workflowState: EvaluationPeriodState;
+
+  @Column({ type: 'timestamp', nullable: true })
+  closedAt: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  closedByUserId: string | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  reopenedAt: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  reopenedByUserId: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  reopenReason: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

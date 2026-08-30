@@ -64,23 +64,12 @@ export class ModerationService {
     dto: CreateModerationReportDto,
     reportedBy?: User
   ): Promise<ModerationReport> {
-    console.log('🚨 MODERATION: Creating report for note:', dto.noteId);
-    console.log('🚨 MODERATION: Comment ID:', dto.commentId || 'none');
-    console.log('🚨 MODERATION: DTO:', JSON.stringify(dto));
-    console.log('🚨 MODERATION: Method START - Debugging version running!');
-    console.log('🚨 MODERATION: reportedBy:', reportedBy ? reportedBy.email : 'none');
-    
-    // Verificar que la nota existe
-    console.log('🔍 MODERATION: Fetching note with relations...');
     const note = await this.noteRepository.findOne({
       where: { id: dto.noteId },
       relations: ['author', 'author.profile']
     });
 
-    console.log('🔍 MODERATION: Note fetch result:', note ? `found: ${note.title}` : 'not found');
-
     if (!note) {
-      console.log('❌ MODERATION: Note not found, throwing NotFoundException');
       throw new NotFoundException('Nota no encontrada');
     }
 
@@ -89,25 +78,19 @@ export class ModerationService {
     let reportedUserId: string = note.authorId; // Por defecto, reportar al autor de la nota
     
     if (dto.commentId) {
-      console.log('🔍 MODERATION: Fetching comment with relations...');
       comment = await this.commentRepository.findOne({
         where: { id: dto.commentId },
         relations: ['user', 'user.profile', 'sharedNote']
       });
 
       if (!comment) {
-        console.log('❌ MODERATION: Comment not found, throwing NotFoundException');
         throw new NotFoundException('Comentario no encontrado');
       }
 
       // Para comentarios, reportar al autor del comentario
       reportedUserId = comment.userId;
-      console.log('✅ MODERATION: Comment found, reporting comment author:', comment.user?.email);
     } else {
-      console.log('✅ MODERATION: No comment specified, reporting note author:', note.author?.email);
     }
-
-    console.log('✅ MODERATION: Target user ID for report:', reportedUserId);
 
     // La restricción única de base de datos previene reportes duplicados
 
@@ -131,10 +114,6 @@ export class ModerationService {
         targetUserId: reportedUserId
       }
     });
-
-    // Primero verificar si ya existe un reporte para esta nota
-    console.log(`🔍 MODERATION: Checking for existing report for note ${dto.noteId}`);
-    console.log(`🔍 MODERATION: Note UUID type: ${typeof dto.noteId}`);
     
     // Verificar reportes duplicados considerando comentarios
     const whereCondition = dto.commentId 
@@ -146,38 +125,25 @@ export class ModerationService {
       relations: ['note', 'note.author', 'comment', 'comment.user']
     });
 
-    console.log(`🔍 MODERATION: Existing report check result: ${existingReport ? `found ${existingReport.id} with status ${existingReport.status}` : 'not found'}`);
-    console.log(`🔍 MODERATION: Raw query result:`, existingReport);
-
     if (existingReport) {
-      console.log(`⏭️ MODERATION: Report already exists for note ${dto.noteId}, returning existing report ${existingReport.id}`);
       return existingReport;
     }
-
-    console.log(`✅ MODERATION: No existing report found, proceeding to create new report for note ${dto.noteId}`);
 
     let savedReport;
     try {
       savedReport = await this.moderationReportRepository.save(report);
-      console.log('✅ MODERATION: Report created successfully:', savedReport.id);
     } catch (error) {
-      console.log(`🔍 MODERATION ERROR CAUGHT! Type: ${error.constructor.name}`);
-      console.log(`🔍 MODERATION ERROR: Code: ${error.code}, Constraint: ${error.constraint}`);
-      console.log(`🔍 MODERATION ERROR: Message: ${error.message}`);
       
       // Si es error de duplicado, probablemente fue creado entre nuestra verificación y el save
       if (error.code === '23505' || error.message?.includes('duplicate key value violates unique constraint')) {
-        console.log(`⏭️ MODERATION: Duplicate constraint detected, fetching the existing report`);
         const existingReport = await this.moderationReportRepository.findOne({
           where: { noteId: dto.noteId },
           relations: ['note', 'note.author']
         });
         if (existingReport) {
-          console.log(`✅ MODERATION: Found existing report ${existingReport.id}, returning it`);
           return existingReport;
         }
       }
-      console.log(`🚨 MODERATION: Re-throwing error: ${error.message}`);
       throw error; // Re-lanzar otros errores
     }
 
@@ -303,18 +269,8 @@ export class ModerationService {
     const config = await this.getConfig();
     const shouldNotifyUsers = config?.notifyUsersOnAction ?? false;
 
-    console.log(`🔍 MODERATION NOTIFICATION CONFIG:`, {
-      shouldNotifyUsers,
-      configNotifyUsersOnAction: config?.notifyUsersOnAction,
-      hasAuthor: !!report.note.author,
-      authorEmail: report.note.author?.email,
-      dtoNotifyAuthor: dto.notifyAuthor,
-      action: dto.action
-    });
-
     // Notificar al autor basándose en la configuración
     if (report.note.author && shouldNotifyUsers) {
-      console.log(`📧 PATH 1: Notifying due to config enabled`);
       // Si la configuración está habilitada, notificar para todas las acciones importantes
       if (dto.action === ModerationAction.WARN_USER || 
           dto.action === ModerationAction.DELETE || 
@@ -323,14 +279,10 @@ export class ModerationService {
         await this.notifyAuthorOfAction(report.note.author, updatedReport, dto.action);
       }
     } else if (report.note.author && dto.notifyAuthor) {
-      console.log(`📧 PATH 2: Notifying due to explicit notifyAuthor=true`);
       // Si la configuración está deshabilitada, solo notificar si se solicita explícitamente
       await this.notifyAuthorOfAction(report.note.author, updatedReport, dto.action);
     } else {
-      console.log(`❌ NO NOTIFICATION: shouldNotifyUsers=${shouldNotifyUsers}, hasAuthor=${!!report.note.author}, notifyAuthor=${dto.notifyAuthor}`);
     }
-
-    console.log(`✅ MODERATION: Action ${dto.action} applied to report ${reportId} by ${moderator.email}`);
 
     return updatedReport;
   }
@@ -461,8 +413,6 @@ export class ModerationService {
    * Configurar auto-moderación
    */
   async updateAutoModerationConfig(dto: AutoModerationConfigDto): Promise<ModerationConfig> {
-    this.logger.debug(`🔧 CONFIG UPDATE: Received DTO: ${JSON.stringify(dto)}`);
-    
     let config = await this.moderationConfigRepository.findOne({ where: {} });
     
     if (!config) {
@@ -473,12 +423,7 @@ export class ModerationService {
     if (dto.enabled !== undefined) config.autoModerationEnabled = dto.enabled;
     if (dto.bannedWords) config.bannedWords = dto.bannedWords;
     
-    this.logger.debug(`🔧 SUSPICIOUS PHRASES CHECK: dto.suspiciousPhrases exists: ${!!dto.suspiciousPhrases}`);
-    this.logger.debug(`🔧 SUSPICIOUS PHRASES CHECK: dto.suspiciousPhrases value: ${JSON.stringify(dto.suspiciousPhrases)}`);
-    
     if (dto.suspiciousPhrases !== undefined) {
-      this.logger.debug(`🔧 SUSPICIOUS PHRASES: Updating with ${dto.suspiciousPhrases.length} phrases`);
-      this.logger.debug(`🔧 SUSPICIOUS PHRASES: Content: ${JSON.stringify(dto.suspiciousPhrases)}`);
       config.suspiciousPhrases = dto.suspiciousPhrases;
     }
     if (dto.sensitivity !== undefined) config.sensitivity = dto.sensitivity;
@@ -490,10 +435,7 @@ export class ModerationService {
     if (dto.notifyUsersOnAction !== undefined) config.notifyUsersOnAction = dto.notifyUsersOnAction;
     if (dto.maxModerationHours !== undefined) config.maxModerationHours = dto.maxModerationHours;
 
-    this.logger.debug(`🔧 CONFIG BEFORE SAVE: suspiciousPhrases = ${JSON.stringify(config.suspiciousPhrases)}`);
     const savedConfig = await this.moderationConfigRepository.save(config);
-    this.logger.debug(`🔧 CONFIG AFTER SAVE: suspiciousPhrases = ${JSON.stringify(savedConfig.suspiciousPhrases)}`);
-    
     return savedConfig;
   }
 
@@ -513,8 +455,6 @@ export class ModerationService {
       return;
     }
 
-    console.log('🤖 MODERATION: Applying auto-moderation to report:', report.id);
-
     const note = await this.noteRepository.findOne({
       where: { id: report.noteId },
       relations: ['author']
@@ -528,7 +468,6 @@ export class ModerationService {
       report.status = ModerationStatus.APPROVED;
       report.moderatorComments = 'Auto-aprobado: Usuario confiable';
       await this.moderationReportRepository.save(report);
-      console.log('✅ MODERATION: Auto-approved trusted user content');
       return;
     }
 
@@ -548,18 +487,11 @@ export class ModerationService {
     config: ModerationConfig
   ): Promise<void> {
     try {
-      console.log('🔵 AZURE MODERATION: Starting Azure Content Safety analysis...');
       
       const content = `${note.title} ${note.content || ''}`;
       const moderationResult: ContentModerationResult = await this.azureContentSafetyService.moderateText(content, {
         language: 'spa',
         categories: ['Hate', 'Sexual', 'Violence', 'SelfHarm']
-      });
-
-      console.log('🔵 AZURE MODERATION: Result:', {
-        isContentFlagged: moderationResult.isContentFlagged,
-        confidence: moderationResult.confidence,
-        categories: moderationResult.categories
       });
 
       // Aplicar sensibilidad configurada (1-10)
@@ -584,7 +516,6 @@ export class ModerationService {
         };
 
         await this.moderationReportRepository.save(report);
-        console.log('⚠️ AZURE MODERATION: Content flagged by Azure Content Safety');
         return;
       }
 
@@ -605,11 +536,9 @@ export class ModerationService {
         };
 
         await this.moderationReportRepository.save(report);
-        console.log('🔍 AZURE MODERATION: Manual review recommended');
       }
 
     } catch (error) {
-      console.error('❌ AZURE MODERATION: Error during Azure moderation:', error);
       // Continuar con moderación local en caso de error
     }
   }
@@ -641,7 +570,6 @@ export class ModerationService {
       report.moderatorComments = `${azureComment} | Local: Palabras prohibidas detectadas: ${foundBannedWords.join(', ')}`;
       
       await this.moderationReportRepository.save(report);
-      console.log('⚠️ LOCAL MODERATION: Auto-flagged for banned words:', foundBannedWords);
     } else if (foundSuspiciousPhrases.length > 0) {
       // Solo aumentar prioridad para frases sospechosas, no auto-flaggear
       report.priority = Math.max(2, report.priority); // Prioridad media-alta
@@ -649,7 +577,6 @@ export class ModerationService {
       report.moderatorComments = `${azureComment} | Local: Frases sospechosas detectadas: ${foundSuspiciousPhrases.join(', ')}`;
       
       await this.moderationReportRepository.save(report);
-      console.log('🔍 LOCAL MODERATION: Suspicious phrases detected:', foundSuspiciousPhrases);
     }
   }
 
@@ -657,54 +584,32 @@ export class ModerationService {
    * Escanear contenido existente en busca de problemas
    */
   async scanExistingContent(): Promise<{ scanned: number; flagged: number }> {
-    console.log('🔍 MODERATION: Starting content scan...');
-    console.error('🚨 DEBUGGING: scanExistingContent method EJECUTÁNDOSE - VERSIÓN NUEVA');
     
     let config;
     try {
-      console.log('🔧 CONFIG: Getting moderation config...');
       config = await this.getConfig();
-      console.log('🔧 CONFIG: Auto-moderation enabled:', config?.autoModerationEnabled);
-      console.log('🔧 CONFIG: Banned words count:', config?.bannedWords?.length || 0);
     } catch (error) {
-      console.error('❌ CONFIG ERROR:', error);
       throw error;
     }
     
     if (!config?.autoModerationEnabled) {
-      console.log('❌ MODERATION: Auto-moderation disabled, returning');
       return { scanned: 0, flagged: 0 };
     }
-
-    console.log('🔍 MODERATION: Fetching notes with shared notes and comments...');
     const notes = await this.noteRepository.find({
       relations: ['author', 'sharedNotes', 'sharedNotes.comments'],
       order: { createdAt: 'DESC' },
       take: 1000 // Limitar para evitar sobrecarga
     });
-
-    console.log(`🔍 MODERATION: Found ${notes.length} notes to scan`);
     let flagged = 0;
 
     for (const note of notes) {
-      console.log(`🔍 CHECKING: Note ${note.id} - title: "${note.title}"`);
-      console.log(`🔍 CHECKING: Note ID type: ${typeof note.id}, length: ${note.id.length}`);
-      
-      // Verificar si ya tiene reportes de cualquier tipo (pending, flagged, approved, rejected)
-      console.log(`🔍 QUERY: Looking for existing report with noteId: ${note.id}`);
       const existingReport = await this.moderationReportRepository.findOne({
         where: { noteId: note.id }
       });
 
-      console.log(`🔍 EXISTING REPORT: Note ${note.id} - found: ${!!existingReport}, status: ${existingReport?.status || 'N/A'}`);
-      console.log(`🔍 EXISTING REPORT: Raw result:`, existingReport ? `ID: ${existingReport.id}, noteId: ${existingReport.noteId}` : 'null');
-
       if (existingReport) {
-        console.log(`⏭️ SKIP: Note ${note.id} already has report with status: ${existingReport.status}`);
         continue;
       }
-
-      console.log(`✅ PROCEED: No existing report found for note ${note.id}, checking content...`);
 
       // Incluir contenido de comentarios de notas compartidas en el escaneo
       const commentsContent = note.sharedNotes?.flatMap(sharedNote => 
@@ -722,7 +627,6 @@ export class ModerationService {
 
       if (foundBannedWords.length > 0 || foundSuspiciousPhrases.length > 0) {
         const problems = [...foundBannedWords, ...foundSuspiciousPhrases];
-        console.log(`🚨 PROBLEMS FOUND for note ${note.id}: ${problems.join(', ')}`);
         
         // Crear reporte directamente sin usar createReport para evitar verificaciones complejas
         try {
@@ -743,24 +647,18 @@ export class ModerationService {
 
           const savedReport = await this.moderationReportRepository.save(report);
           flagged++;
-          console.log(`🚨 CREATED: Report ${savedReport.id} for note ${note.id} with problems: ${problems.join(', ')}`);
           
         } catch (error) {
-          console.log(`⚠️ ERROR creating report for note ${note.id}: ${error.message}`);
           
           // Si es error de duplicado, es porque ya existe el reporte
           if (error.code === '23505' || error.message?.includes('duplicate key value violates unique constraint')) {
-            console.log(`🔄 SKIP: Report already exists for note ${note.id} (detected during save)`);
             // No contar como flagged porque ya existía
           } else {
-            console.log(`❌ REAL ERROR for note ${note.id}:`, error);
             throw error; // Re-throw errores reales para debugging
           }
         }
       }
     }
-
-    console.log(`✅ MODERATION: Scan completed. Scanned: ${notes.length}, Flagged: ${flagged}`);
     return { scanned: notes.length, flagged };
   }
 
@@ -904,18 +802,11 @@ export class ModerationService {
         actionUrl: '/student-notes/user/moderation-warnings'
       });
       await notificationRepository.save(notification);
-
-      console.log(`📧 NOTIFICATION: Sent ${action} notification to user ${author.email}`);
-
-      // Notificar a los padres si el usuario es un estudiante
-      console.log(`🔍 CHECKING PARENT NOTIFICATION: author.role=${author.role}, isStudent=${author.role === 'student'}`);
       if (author.role === 'student') {
-        console.log(`🚀 CALLING PARENT NOTIFICATION for student ${author.email}`);
         await this.notifyParentsOfStudentModeration(author, action, report.moderatorComments, report);
       }
 
     } catch (error) {
-      console.error('❌ NOTIFICATION: Error sending moderation notification:', error);
       // No lanzar error para no interrumpir el flujo de moderación
     }
   }
@@ -930,7 +821,6 @@ export class ModerationService {
     report: ModerationReport
   ): Promise<void> {
     try {
-      console.log(`🔍 PARENT NOTIFICATION: Starting notification process for student ${student.id} (${student.email})`);
       
       // Buscar al estudiante con su información completa
       const studentEntity = await this.dataSource
@@ -942,15 +832,7 @@ export class ModerationService {
         .andWhere('user.role = :role', { role: 'student' })
         .getOne();
 
-      console.log(`🔍 PARENT NOTIFICATION: Student entity query result:`, {
-        found: !!studentEntity,
-        studentId: studentEntity?.id,
-        userId: studentEntity?.id,
-        userEmail: studentEntity?.email
-      });
-
       if (!studentEntity) {
-        console.log(`❌ PARENT NOTIFICATION: Student entity not found for user ${student.id}`);
         return;
       }
 
@@ -966,13 +848,7 @@ export class ModerationService {
         .where('student.id = :studentId', { studentId: studentEntity?.id })
         .getMany();
 
-      console.log(`🔍 PARENT NOTIFICATION: Family relationships query result:`, {
-        familiesFound: families?.length || 0,
-        studentId: studentEntity?.id
-      });
-
       if (!families || families.length === 0) {
-        console.log(`❌ PARENT NOTIFICATION: No family relationships found for student ${studentEntity?.id}`);
         return;
       }
 
@@ -1024,12 +900,9 @@ export class ModerationService {
             actionUrl: '/family/moderation-warnings'
           });
           await notificationRepository.save(notification);
-
-          console.log(`📧 PARENT NOTIFICATION: Sent to ${parent.profile?.firstName || ''} ${parent.profile?.lastName || ''} (${parent.id}) for student ${student.profile?.firstName || ''} ${student.profile?.lastName || ''}`);
         }
       }
     } catch (error) {
-      console.error('❌ PARENT NOTIFICATION: Error notifying parents of student moderation:', error);
     }
   }
 
@@ -1045,7 +918,6 @@ export class ModerationService {
       });
 
       if (moderators.length === 0) {
-        console.warn('⚠️ NOTIFICATION: No moderators found to notify');
         return;
       }
 
@@ -1056,7 +928,6 @@ export class ModerationService {
       });
 
       if (!reportWithDetails) {
-        console.error('❌ NOTIFICATION: Report not found for notification');
         return;
       }
 
@@ -1102,10 +973,7 @@ Accede al panel de moderación para revisar este reporte.`;
 
       await notificationRepository.save(notifications);
 
-      console.log(`📧 NOTIFICATION: Notified ${moderators.length} moderators about new report ${report.id}`);
-
     } catch (error) {
-      console.error('❌ NOTIFICATION: Error notifying moderators:', error);
       // No lanzar error para no interrumpir el flujo de moderación
     }
   }
@@ -1140,8 +1008,6 @@ Accede al panel de moderación para revisar este reporte.`;
       return { processed: 0, autoApproved: 0, notified: 0 };
     }
 
-    console.log(`🕒 MODERATION: Processing expired reports (maxHours: ${config.maxModerationHours})`);
-
     // Calcular fecha límite
     const maxHours = config.maxModerationHours;
     const cutoffDate = new Date();
@@ -1158,7 +1024,6 @@ Accede al panel de moderación para revisar este reporte.`;
       .getMany();
 
     if (expiredReports.length === 0) {
-      console.log('✅ MODERATION: No expired reports found');
       return { processed: 0, autoApproved: 0, notified: 0 };
     }
 
@@ -1178,17 +1043,12 @@ Accede al panel de moderación para revisar este reporte.`;
 
           await this.moderationReportRepository.save(report);
           autoApproved++;
-
-          console.log(`✅ MODERATION: Auto-approved low priority expired report ${report.id}`);
         } else {
           // Para reportes de alta prioridad, notificar a moderadores urgentemente
           await this.notifyModeratorsUrgentExpiredReport(report, maxHours);
           notified++;
-
-          console.log(`🚨 MODERATION: Notified moderators about high priority expired report ${report.id}`);
         }
       } catch (error) {
-        console.error(`❌ MODERATION: Error processing expired report ${report.id}:`, error);
       }
     }
 
@@ -1197,8 +1057,6 @@ Accede al panel de moderación para revisar este reporte.`;
       autoApproved,
       notified
     };
-
-    console.log(`✅ MODERATION: Processed ${result.processed} expired reports:`, result);
     return result;
   }
 
@@ -1244,10 +1102,7 @@ Accede al panel de moderación para revisar este reporte.`;
 
       await notificationRepository.save(urgentNotifications);
 
-      console.log(`🚨 NOTIFICATION: Sent urgent notifications to ${moderators.length} moderators about expired report ${report.id}`);
-
     } catch (error) {
-      console.error('❌ NOTIFICATION: Error sending urgent expired report notification:', error);
     }
   }
 
@@ -1270,7 +1125,6 @@ Accede al panel de moderación para revisar este reporte.`;
           deletedAt: new Date().toISOString()
         };
         await this.noteRepository.save(note);
-        console.log(`🗑️ NOTE: Note ${note.id} marked as deleted by moderation`);
         break;
       
       case ModerationAction.FLAG:
@@ -1282,7 +1136,6 @@ Accede al panel de moderación para revisar este reporte.`;
           flaggedAt: new Date().toISOString()
         };
         await this.noteRepository.save(note);
-        console.log(`🚩 NOTE: Note ${note.id} flagged by moderation`);
         break;
       
       case ModerationAction.APPROVE:
@@ -1297,7 +1150,6 @@ Accede al panel de moderación para revisar este reporte.`;
           hiddenReason: 'Contenido inapropiado confirmado por moderación'
         };
         await this.noteRepository.save(note);
-        console.log(`✅ NOTE: Note ${note.id} hidden due to approved moderation report`);
         break;
       
       case ModerationAction.REJECT:
@@ -1311,7 +1163,6 @@ Accede al panel de moderación para revisar este reporte.`;
           reviewNotes: 'Contenido revisado y considerado apropiado'
         };
         await this.noteRepository.save(note);
-        console.log(`❌ NOTE: Note ${note.id} marked as safe after rejected moderation report`);
         break;
       
       case ModerationAction.WARN_USER:
@@ -1323,7 +1174,6 @@ Accede al panel de moderación para revisar este reporte.`;
           warnedAt: new Date().toISOString()
         };
         await this.noteRepository.save(note);
-        console.log(`⚠️ NOTE: Note ${note.id} marked with user warning`);
         break;
     }
   }
@@ -1398,11 +1248,9 @@ Accede al panel de moderación para revisar este reporte.`;
    */
   async processFlaggedReports(): Promise<{ processed: number; warned: number }> {
     try {
-      console.log('🤖 AUTO-PROCESSING: Starting flagged reports processing...');
       
       const config = await this.getConfig();
       if (!config?.autoModerationEnabled || !config?.notifyUsersOnAction) {
-        console.log('❌ AUTO-PROCESSING: Auto-moderation or notifications disabled');
         return { processed: 0, warned: 0 };
       }
 
@@ -1416,8 +1264,6 @@ Accede al panel de moderación para revisar este reporte.`;
         order: { priority: 'ASC', createdAt: 'ASC' },
         take: 50 // Procesar máximo 50 por vez para evitar sobrecarga
       });
-
-      console.log(`🤖 AUTO-PROCESSING: Found ${flaggedReports.length} flagged reports to process`);
 
       if (flaggedReports.length === 0) {
         return { processed: 0, warned: 0 };
@@ -1477,28 +1323,22 @@ Accede al panel de moderación para revisar este reporte.`;
           const updatedReport = await this.moderationReportRepository.save(report);
           processed++;
 
-          console.log(`🤖 AUTO-PROCESSING: Applied ${actionToTake} to report ${report.id} (priority: ${report.priority})`);
-
           // Notificar al autor si corresponde
           if (report.note.author && config.notifyUsersOnAction) {
             if (actionToTake === ModerationAction.WARN_USER || 
                 actionToTake === ModerationAction.FLAG) {
               await this.notifyAuthorOfAction(report.note.author, updatedReport, actionToTake);
-              console.log(`📧 AUTO-PROCESSING: Sent notification to ${report.note.author.email} for action ${actionToTake}`);
             }
           }
 
         } catch (error) {
-          console.error(`❌ AUTO-PROCESSING: Error processing report ${report.id}:`, error);
         }
       }
 
       const result = { processed, warned };
-      console.log(`✅ AUTO-PROCESSING: Completed. Processed: ${processed}, Warned: ${warned}`);
       return result;
 
     } catch (error) {
-      console.error('❌ AUTO-PROCESSING: Error in processFlaggedReports:', error);
       return { processed: 0, warned: 0 };
     }
   }
@@ -1508,28 +1348,21 @@ Accede al panel de moderación para revisar este reporte.`;
    * Se ejecuta como parte del cron job de moderación automática
    */
   async scanExistingComments(): Promise<{ scanned: number; flagged: number }> {
-    console.log('🔍 COMMENT SCAN: Starting individual comment scanning...');
     
     const config = await this.getConfig();
     if (!config?.autoModerationEnabled) {
-      console.log('❌ COMMENT SCAN: Auto-moderation disabled, returning');
       return { scanned: 0, flagged: 0 };
     }
-
-    console.log('🔍 COMMENT SCAN: Fetching all comments with relations...');
     const comments = await this.commentRepository.find({
       relations: ['user', 'user.profile', 'sharedNote', 'sharedNote.note'],
       order: { createdAt: 'DESC' },
       take: 1000 // Limitar para evitar sobrecarga
     });
-
-    console.log(`🔍 COMMENT SCAN: Found ${comments.length} comments to scan`);
     let flagged = 0;
     let scanned = 0;
 
     for (const comment of comments) {
       scanned++;
-      console.log(`🔍 CHECKING COMMENT: ${comment.id} by ${comment.user?.email} - content preview: "${comment.content?.substring(0, 50)}..."`);
       
       // Verificar si ya existe un reporte para este comentario específico
       const existingReport = await this.moderationReportRepository.findOne({
@@ -1540,7 +1373,6 @@ Accede al panel de moderación para revisar este reporte.`;
       });
 
       if (existingReport) {
-        console.log(`⏭️ SKIP COMMENT: ${comment.id} already has report with status: ${existingReport.status}`);
         continue;
       }
 
@@ -1557,7 +1389,6 @@ Accede al panel de moderación para revisar este reporte.`;
 
       if (foundBannedWords.length > 0 || foundSuspiciousPhrases.length > 0) {
         const problems = [...foundBannedWords, ...foundSuspiciousPhrases];
-        console.log(`🚨 PROBLEMS FOUND in comment ${comment.id}: ${problems.join(', ')}`);
         
         try {
           // Crear reporte específico para el comentario
@@ -1582,16 +1413,12 @@ Accede al panel de moderación para revisar este reporte.`;
           const savedReport = await this.moderationReportRepository.save(report);
           flagged++;
           
-          console.log(`✅ COMMENT FLAGGED: Created report ${savedReport.id} for comment ${comment.id}`);
-          
         } catch (error) {
-          console.error(`❌ COMMENT SCAN ERROR: Failed to create report for comment ${comment.id}:`, error);
         }
       }
     }
 
     const result = { scanned, flagged };
-    console.log(`✅ COMMENT SCAN: Completed. Scanned: ${scanned}, Flagged: ${flagged}`);
     return result;
   }
 

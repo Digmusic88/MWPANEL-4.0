@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # PostgreSQL Database - Optimizado para producción
   postgres:
@@ -9,7 +7,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-mwpanel}
       POSTGRES_USER: ${DB_USER:-mwpanel}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=es_ES.UTF-8"
     volumes:
       - pgdata_prod:/var/lib/postgresql/data
@@ -110,11 +108,19 @@ services:
       PORT: 3000
       TZ: Europe/Madrid
       DATABASE_URL: postgresql://${DB_USER:-mwpanel}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-mwpanel}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-mwpanel}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_NAME: ${DB_NAME:-mwpanel}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      SECRETARIA_API_URL: ${SECRETARIA_API_URL:-http://mw-secretaria-api:3010/api}
+      SECRETARIA_SERVICE_USER_ID: ${SECRETARIA_SERVICE_USER_ID:-}
       CORS_ORIGIN: https://${DOMAIN}
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
       RATE_LIMIT_WINDOW: ${RATE_LIMIT_WINDOW:-15}
@@ -127,7 +133,7 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       # Email Provider Configuration (Resend)
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-resend}
-      RESEND_API_KEY: ${RESEND_API_KEY:-re_4i33V69C_8cBXkLJ3jT4gNg4zKurTcSHS}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-no-reply@mundoworld.school}
       EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Mundo World School}
       # Google Drive Configuration
@@ -173,6 +179,7 @@ services:
       dockerfile: Dockerfile.prod
       args:
         VITE_API_URL: https://${DOMAIN}/api
+        VITE_SECRETARIA_URL: ${VITE_SECRETARIA_URL:-https://secretaria.mundoworld.school}
     container_name: mw-panel-frontend-prod
     restart: unless-stopped
 
@@ -252,7 +259,7 @@ services:
         trap exit TERM;
         while :; do
           certbot renew --webroot --webroot-path=/usr/share/nginx/html --quiet;
-          sleep 12h & wait $$$$;
+          sleep 12h & wait $$!;
         done
       "
     restart: unless-stopped
@@ -263,7 +270,10 @@ services:
   watchtower:
     image: containrrr/watchtower:latest
     container_name: mw-panel-watchtower
-    restart: unless-stopped
+    # Desactivado por defecto: el proyecto usa imágenes locales que Watchtower
+    # no puede actualizar y montar docker.sock le daría privilegios de root.
+    profiles: [manual-updates]
+    restart: "no"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:

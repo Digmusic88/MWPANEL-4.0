@@ -75,27 +75,31 @@ class DuaExportService {
   private async downloadExcelFile(data: any): Promise<void> {
     try {
       // Importar dinámicamente la librería para Excel
-      const XLSX = await this.loadXLSXLibrary();
+      const { Workbook } = await import('exceljs');
       
       // Crear workbook
-      const workbook = XLSX.utils.book_new();
+      const workbook = new Workbook();
 
       // Agregar hojas de cálculo
       if (data.worksheets && Array.isArray(data.worksheets)) {
         data.worksheets.forEach((worksheet: any) => {
-          const ws = XLSX.utils.json_to_sheet(worksheet.data);
-          XLSX.utils.book_append_sheet(workbook, ws, worksheet.name);
+          this.appendWorksheet(workbook, worksheet.name, worksheet.data);
         });
       } else {
         // Hoja principal con resumen
         const summaryData = this.prepareSummaryForExcel(data);
-        const ws = XLSX.utils.json_to_sheet(summaryData);
-        XLSX.utils.book_append_sheet(workbook, ws, 'Resumen DUA');
+        this.appendWorksheet(workbook, 'Resumen DUA', summaryData);
       }
 
       // Generar archivo y descargar
       const fileName = `reporte-dua-${new Date().toISOString().split('T')[0]}.xlsx`;
-      XLSX.writeFile(workbook, fileName);
+      const buffer = await workbook.xlsx.writeBuffer();
+      this.downloadBlob(
+        new Blob([buffer as BlobPart], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }),
+        fileName,
+      );
 
     } catch (error) {
       console.error('Error al generar archivo Excel:', error);
@@ -109,7 +113,7 @@ class DuaExportService {
   private async downloadPDFFile(data: any): Promise<void> {
     try {
       // Importar dinámicamente la librería para PDF
-      const jsPDF = await this.loadJsPDFLibrary();
+      const { jsPDF } = await import('jspdf');
       
       // Crear documento PDF
       const doc = new jsPDF();
@@ -228,47 +232,28 @@ class DuaExportService {
     return summary;
   }
 
-  /**
-   * Cargar librería XLSX dinámicamente
-   */
-  private async loadXLSXLibrary(): Promise<any> {
-    try {
-      // Intentar cargar desde CDN
-      if (!(window as any).XLSX) {
-        await this.loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
-      }
-      return (window as any).XLSX;
-    } catch (error) {
-      throw new Error('No se pudo cargar la librería para generar archivos Excel');
-    }
+  private appendWorksheet(workbook: import('exceljs').Workbook, rawName: string, rows: any[]): void {
+    const name = String(rawName || 'Hoja')
+      .replace(/[\\/*?:[\]]/g, '-')
+      .slice(0, 31) || 'Hoja';
+    const worksheet = workbook.addWorksheet(name);
+    const safeRows = Array.isArray(rows) ? rows : [];
+    const headers = Array.from(new Set(safeRows.flatMap(row => Object.keys(row || {}))));
+    if (headers.length === 0) return;
+    worksheet.columns = headers.map(header => ({ header, key: header, width: 22 }));
+    worksheet.addRows(safeRows);
+    worksheet.getRow(1).font = { bold: true };
   }
 
-  /**
-   * Cargar librería jsPDF dinámicamente
-   */
-  private async loadJsPDFLibrary(): Promise<any> {
-    try {
-      // Intentar cargar desde CDN
-      if (!(window as any).jsPDF) {
-        await this.loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
-      }
-      return (window as any).jsPDF.jsPDF;
-    } catch (error) {
-      throw new Error('No se pudo cargar la librería para generar archivos PDF');
-    }
-  }
-
-  /**
-   * Cargar script dinámicamente
-   */
-  private loadScript(src: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = src;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error(`Failed to load script: ${src}`));
-      document.head.appendChild(script);
-    });
+  private downloadBlob(blob: Blob, fileName: string): void {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
   }
 
   /**

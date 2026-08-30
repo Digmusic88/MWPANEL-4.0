@@ -8,14 +8,10 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  Card,
   Tabs,
   Typography,
   Spin,
   message,
-  Row,
-  Col,
-  Table,
   Tag,
   Button,
   Modal,
@@ -33,6 +29,7 @@ import {
 } from 'antd';
 import { useAuthStore } from '@store/authStore';
 import BulkMessageModal from '../../components/communications/BulkMessageModal';
+import { Page, PageHeader, SectionCard, DataTable } from '@/components/ui';
 import {
   UserOutlined,
   TeamOutlined,
@@ -50,7 +47,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import type { TransferDirection } from 'antd/es/transfer';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { TabPane } = Tabs;
 const { Option } = Select;
 
@@ -145,17 +142,14 @@ const CommunicationConfigPage: React.FC = () => {
         },
       });
 
-      console.log('📡 Configs API response status:', response.status);
 
       if (response.ok) {
         const data = await response.json();
-        console.log('⚙️ Configs loaded:', data.length);
         setConfigs(data);
       } else {
         const errorText = await response.text();
         console.error('❌ Configs API error:', response.status, errorText);
         if (response.status === 404) {
-          console.log('ℹ️ No configurations found yet');
           setConfigs([]);
         } else {
           message.error(`Error al cargar configuraciones: ${response.status}`);
@@ -183,11 +177,9 @@ const CommunicationConfigPage: React.FC = () => {
         },
       });
 
-      console.log('📡 Teachers API response status:', response.status);
 
       if (response.ok) {
         const data = await response.json();
-        console.log('👩‍🏫 Teachers loaded:', data.length);
         setTeachers(data);
       } else {
         const errorText = await response.text();
@@ -214,11 +206,9 @@ const CommunicationConfigPage: React.FC = () => {
         },
       });
 
-      console.log('📡 Class groups API response status:', response.status);
 
       if (response.ok) {
         const data = await response.json();
-        console.log('🏫 Class groups loaded:', data.length);
         setClassGroups(data);
       } else {
         const errorText = await response.text();
@@ -245,11 +235,9 @@ const CommunicationConfigPage: React.FC = () => {
         },
       });
 
-      console.log('📡 Families API response status:', response.status);
 
       if (response.ok) {
         const data = await response.json();
-        console.log('👨‍👩‍👧‍👦 Families loaded:', data.length);
         setFamilies(data);
       } else {
         const errorText = await response.text();
@@ -395,6 +383,9 @@ const CommunicationConfigPage: React.FC = () => {
           family: { color: 'purple', text: 'Familia', icon: <MessageOutlined /> },
         };
         const config = typeMap[type as keyof typeof typeMap];
+        if (!config) {
+          return <Tag>{type}</Tag>;
+        }
         return (
           <Tag color={config.color} icon={config.icon}>
             {config.text}
@@ -502,84 +493,77 @@ const CommunicationConfigPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: '24px' }}>
-      <Row gutter={[16, 16]}>
-        <Col span={24}>
-          <Card>
-            <Row justify="space-between" align="middle" style={{ marginBottom: '16px' }}>
-              <Col>
-                <Title level={2}>
-                  <MessageOutlined /> Configuración de Comunicaciones
-                </Title>
-                <Text type="secondary">
-                  Gestiona los permisos de comunicación entre profesores y familias
-                </Text>
-              </Col>
-              <Col>
-                <Space>
-                  <Button
-                    type="primary"
-                    icon={<PlusOutlined />}
-                    onClick={() => {
-                      setEditingConfig(null);
-                      form.resetFields();
-                      setConfigModalVisible(true);
-                    }}
-                  >
-                    Nueva Configuración
-                  </Button>
-                  <Button
-                    type="default"
-                    icon={<TeamOutlined />}
-                    onClick={() => {
-                      bulkForm.resetFields();
-                      setTransferTargetKeys([]);
-                      setBulkModalVisible(true);
-                    }}
-                  >
-                    Configuración Masiva
-                  </Button>
-                  <Button
-                    type="primary"
-                    icon={<SendOutlined />}
-                    onClick={() => setBulkMessageModalVisible(true)}
-                    style={{ background: '#52c41a', borderColor: '#52c41a' }}
-                  >
-                    Enviar Mensaje Bulk
-                  </Button>
-                  <Button
-                    icon={<ReloadOutlined />}
-                    onClick={fetchConfigs}
-                  >
-                    Recargar
-                  </Button>
-                </Space>
-              </Col>
-            </Row>
+    <>
+      <Page>
+        <PageHeader
+          title="Configuración de Comunicaciones"
+          subtitle="Gestiona los permisos de comunicación entre profesores y familias"
+          icon={<MessageOutlined />}
+          actions={
+            <Space>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => {
+                  setEditingConfig(null);
+                  form.resetFields();
+                  setConfigModalVisible(true);
+                }}
+              >
+                Nueva Configuración
+              </Button>
+              <Button
+                type="default"
+                icon={<TeamOutlined />}
+                onClick={() => {
+                  bulkForm.resetFields();
+                  setTransferTargetKeys([]);
+                  setBulkModalVisible(true);
+                }}
+              >
+                Configuración Masiva
+              </Button>
+              <Button
+                type="primary"
+                icon={<SendOutlined />}
+                onClick={() => setBulkMessageModalVisible(true)}
+                style={{ background: '#52c41a', borderColor: '#52c41a' }}
+              >
+                Enviar Mensaje Bulk
+              </Button>
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={fetchConfigs}
+              >
+                Recargar
+              </Button>
+            </Space>
+          }
+        />
 
-            <Alert
-              message="Información"
-              description="Las configuraciones determinan qué profesores pueden comunicarse con qué familias. Las configuraciones por grupo de clase permiten que el profesor contacte con todas las familias de los estudiantes de ese grupo."
-              type="info"
-              showIcon
-              style={{ marginBottom: '16px' }}
-            />
+        <SectionCard>
+          <Alert
+            message="Información"
+            description="Las configuraciones determinan qué profesores pueden comunicarse con qué familias. Las configuraciones por grupo de clase permiten que el profesor contacte con todas las familias de los estudiantes de ese grupo."
+            type="info"
+            showIcon
+            style={{ marginBottom: '16px' }}
+          />
 
-            <Table
-              columns={columns}
-              dataSource={configs}
-              rowKey="id"
-              loading={loading}
-              pagination={{
-                pageSize: 10,
-                showSizeChanger: true,
-                showQuickJumper: true,
-                showTotal: (total, range) => `${range[0]}-${range[1]} de ${total} configuraciones`,
-              }}
-            />
-          </Card>
-        </Col>
-      </Row>
+          <DataTable
+            columns={columns}
+            dataSource={configs}
+            rowKey="id"
+            loading={loading}
+            pagination={{
+              pageSize: 10,
+              showSizeChanger: true,
+              showQuickJumper: true,
+              showTotal: (total, range) => `${range[0]}-${range[1]} de ${total} configuraciones`,
+            }}
+          />
+        </SectionCard>
+      </Page>
 
       {/* Modal para crear/editar configuración individual */}
       <Modal
@@ -652,7 +636,7 @@ const CommunicationConfigPage: React.FC = () => {
             >
               {families.map(family => (
                 <Option key={family.id} value={family.id}>
-                  {family.primaryContact.profile.firstName} {family.primaryContact.profile.lastName}
+                  {family.primaryContact?.profile?.firstName || ''} {family.primaryContact?.profile?.lastName || ''}
                 </Option>
               ))}
             </Select>
@@ -794,7 +778,7 @@ const CommunicationConfigPage: React.FC = () => {
           message.success('¡Mensaje enviado exitosamente!');
         }}
       />
-    </div>
+    </>
   );
 };
 

@@ -1,192 +1,551 @@
-import React, { useState, useRef, useEffect } from 'react';
-import {
-  Button,
-  Popover,
-  Tooltip,
-  Space,
-  Divider,
-  ColorPicker,
-  Select,
-  Modal,
-  Input,
-} from 'antd';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import DOMPurify from 'dompurify';
+import { Button, Input, Modal, Popover, Select, Tooltip } from 'antd';
 import {
   BoldOutlined,
-  ItalicOutlined,
-  UnderlineOutlined,
-  StrikethroughOutlined,
-  OrderedListOutlined,
-  UnorderedListOutlined,
-  LinkOutlined,
+  ClearOutlined,
   FontSizeOutlined,
-  FontColorsOutlined,
-  SmileOutlined,
+  ItalicOutlined,
+  LinkOutlined,
+  OrderedListOutlined,
   SendOutlined,
+  SmileOutlined,
+  StrikethroughOutlined,
+  UnderlineOutlined,
+  UnorderedListOutlined,
 } from '@ant-design/icons';
-import { Color } from 'antd/es/color-picker';
-
-const { Option } = Select;
+import './messaging-editor.css';
 
 interface MessagingEditorProps {
   value?: string;
   onChange?: (value: string) => void;
-  onSend?: (content: string) => void;
-  onKeyPress?: (e: React.KeyboardEvent) => void;
+  onSend?: (content: string) => void | boolean | Promise<void | boolean>;
+  onKeyPress?: (event: React.KeyboardEvent) => void;
   placeholder?: string;
+  ariaLabel?: string;
   disabled?: boolean;
   className?: string;
   minHeight?: number;
   maxHeight?: number;
   sending?: boolean;
   hideSendButton?: boolean;
+  allowSendWhenEmpty?: boolean;
+  attachmentAction?: ReactNode;
+  voiceAction?: ReactNode;
+  recordingActive?: boolean;
 }
 
+type FormatCommand =
+  | 'bold'
+  | 'italic'
+  | 'underline'
+  | 'strikeThrough'
+  | 'insertUnorderedList'
+  | 'insertOrderedList';
+
+const EMPTY_FORMATS: Record<FormatCommand, boolean> = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strikeThrough: false,
+  insertUnorderedList: false,
+  insertOrderedList: false,
+};
+
+const FONT_SIZES = [
+  { label: 'Pequeño', value: '2' },
+  { label: 'Normal', value: '3' },
+  { label: 'Grande', value: '4' },
+  { label: 'Muy grande', value: '5' },
+];
+
+const EMOJI_CATEGORIES: Array<{ name: string; emojis: string[] }> = [
+  {
+    name: 'Más usados',
+    emojis: [
+      '👍',
+      '❤️',
+      '😊',
+      '👏',
+      '🎉',
+      '✅',
+      '🙏',
+      '😂',
+      '🤔',
+      '😍',
+      '💪',
+      '📚',
+      '📝',
+      '🏫',
+      '⭐',
+      '🔥',
+    ],
+  },
+  {
+    name: 'Caras y emociones',
+    emojis: [
+      '😀',
+      '😃',
+      '😄',
+      '😁',
+      '😆',
+      '😅',
+      '🤣',
+      '😂',
+      '🙂',
+      '🙃',
+      '😉',
+      '😊',
+      '😇',
+      '🥰',
+      '😍',
+      '🤩',
+      '😘',
+      '😋',
+      '😜',
+      '🤪',
+      '🤗',
+      '🤭',
+      '🤫',
+      '🤔',
+      '🤨',
+      '😐',
+      '😑',
+      '😶',
+      '😏',
+      '😒',
+      '🙄',
+      '😬',
+      '😌',
+      '😔',
+      '😪',
+      '😴',
+      '😷',
+      '🤒',
+      '🤕',
+      '🤢',
+      '🥵',
+      '🥶',
+      '🥴',
+      '😵',
+      '🤯',
+      '🥳',
+      '😎',
+      '🤓',
+      '🧐',
+      '😕',
+      '🙁',
+      '😮',
+      '😲',
+      '😳',
+      '🥺',
+      '😨',
+      '😰',
+      '😢',
+      '😭',
+      '😱',
+      '😖',
+      '😞',
+      '😩',
+      '😤',
+      '😡',
+    ],
+  },
+  {
+    name: 'Gestos y personas',
+    emojis: [
+      '👍',
+      '👎',
+      '👌',
+      '🤌',
+      '✌️',
+      '🤞',
+      '🤟',
+      '🤘',
+      '🤙',
+      '👈',
+      '👉',
+      '👆',
+      '👇',
+      '☝️',
+      '✋',
+      '🤚',
+      '🖐️',
+      '🖖',
+      '👋',
+      '🤝',
+      '🙏',
+      '✍️',
+      '💪',
+      '👏',
+      '🙌',
+      '👐',
+      '🤲',
+      '🫶',
+      '👀',
+      '🧠',
+      '👶',
+      '🧒',
+      '👨',
+      '👩',
+      '🧓',
+      '👮',
+      '🕵️',
+      '👷',
+      '👸',
+      '🧑‍🏫',
+      '👨‍🏫',
+      '👩‍🏫',
+      '🧑‍🎓',
+      '👨‍🎓',
+      '👩‍🎓',
+      '🧑‍💻',
+    ],
+  },
+  {
+    name: 'Símbolos y objetos',
+    emojis: [
+      '❤️',
+      '🧡',
+      '💛',
+      '💚',
+      '💙',
+      '💜',
+      '🖤',
+      '🤍',
+      '💔',
+      '💕',
+      '💖',
+      '💯',
+      '💥',
+      '💫',
+      '💬',
+      '⭐',
+      '✨',
+      '⚡',
+      '🔥',
+      '🎉',
+      '🎊',
+      '✅',
+      '❌',
+      '❓',
+      '❗',
+      '✔️',
+      '☑️',
+      '🔔',
+      '⏰',
+      '🔒',
+      '🔑',
+      '📌',
+      '📎',
+      '✏️',
+      '📝',
+      '📅',
+      '📊',
+      '📈',
+      '📉',
+      '📚',
+      '📖',
+      '✉️',
+      '📦',
+      '🎁',
+    ],
+  },
+];
+
+export const isMeaningfulMessageHtml = (html: string): boolean => {
+  if (!html) return false;
+  const plainText = html
+    .replace(/<br\s*\/?>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;|&#160;|&ZeroWidthSpace;/gi, ' ')
+    .replace(/[\s\u200B\u200C\u200D\uFEFF]/g, '');
+  return plainText.length > 0;
+};
+
+const MESSAGE_HTML_TAGS = [
+  'p',
+  'br',
+  'div',
+  'span',
+  'strong',
+  'b',
+  'em',
+  'i',
+  'u',
+  's',
+  'strike',
+  'ul',
+  'ol',
+  'li',
+  'a',
+  'font',
+];
+
+const MESSAGE_HTML_ATTRIBUTES = ['href', 'target', 'rel', 'size'];
+
+export const sanitizeMessageHtml = (html: string): string => {
+  const sanitized = DOMPurify.sanitize(html || '', {
+    ALLOWED_TAGS: MESSAGE_HTML_TAGS,
+    ALLOWED_ATTR: MESSAGE_HTML_ATTRIBUTES,
+    FORBID_TAGS: [
+      'img',
+      'video',
+      'audio',
+      'iframe',
+      'object',
+      'embed',
+      'svg',
+      'math',
+      'style',
+      'script',
+    ],
+    FORBID_ATTR: ['style', 'color'],
+    ALLOW_DATA_ATTR: false,
+  });
+
+  // Some lightweight DOM implementations preserve an empty forbidden media
+  // element after stripping its attributes. Remove those inert remnants too so
+  // pasted tracking pixels never become part of a message.
+  return sanitized.replace(
+    /<(img|video|audio|iframe|object|embed|svg|math|style|script)\b[^>]*>(?:[\s\S]*?<\/\1\s*>)?/gi,
+    ''
+  );
+};
+
 const MessagingEditor: React.FC<MessagingEditorProps> = ({
-  value = "",
+  value = '',
   onChange,
   onSend,
   onKeyPress,
-  placeholder = "Escribe tu mensaje...",
+  placeholder = 'Escribe tu mensaje…',
+  ariaLabel = 'Mensaje',
   disabled = false,
-  className = "",
+  className = '',
   minHeight = 60,
   maxHeight = 200,
   sending = false,
   hideSendButton = false,
+  allowSendWhenEmpty = false,
+  attachmentAction,
+  voiceAction,
+  recordingActive = false,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
-  const isFocusedRef = useRef(false);
-  const [showToolbar, setShowToolbar] = useState(false);
-  const [selection, setSelection] = useState<Range | null>(null);
-  const [internalValue, setInternalValue] = useState(value);
-  // Modal de enlace (sustituye al prompt nativo, que no funciona bien en móvil)
+  const fieldId = useId().replace(/:/g, '');
+  const selectionRef = useRef<Range | null>(null);
+  const isSubmittingRef = useRef(false);
+  const [isFocused, setIsFocused] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formatPanelOpen, setFormatPanelOpen] = useState(false);
+  const [internalValue, setInternalValue] = useState(() =>
+    sanitizeMessageHtml(value)
+  );
+  const [activeFormats, setActiveFormats] = useState(EMPTY_FORMATS);
   const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkText, setLinkText] = useState('');
 
-  // Solo sincronizar innerHTML desde el prop cuando el editor NO tiene foco.
-  // Si el editor tiene foco, el usuario está escribiendo y resetear innerHTML
-  // desplazaría el cursor al principio, bloqueando la inserción de nuevas líneas.
+  const interactionDisabled = disabled || sending || submitting;
+  const empty = !isMeaningfulMessageHtml(internalValue);
+  const canSend =
+    Boolean(onSend) && !interactionDisabled && (!empty || allowSendWhenEmpty);
+
   useEffect(() => {
-    if (editorRef.current && !isFocusedRef.current && value !== editorRef.current.innerHTML) {
-      editorRef.current.innerHTML = value;
-      // Actualizar también internalValue para que isEmpty se calcule correctamente
-      setInternalValue(value);
-    }
+    const editor = editorRef.current;
+    if (!editor) return;
+    const safeValue = sanitizeMessageHtml(value);
+    if (safeValue === editor.innerHTML) return;
+    editor.innerHTML = safeValue;
+    setInternalValue(safeValue);
   }, [value]);
 
-  const saveSelection = () => {
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
-      setSelection(sel.getRangeAt(0));
-    }
-  };
-
-  const restoreSelection = () => {
-    if (selection) {
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(selection);
-    }
-  };
-
-  const execCommand = (command: string, value?: string) => {
-    restoreSelection();
-    document.execCommand(command, false, value);
-    updateContent();
-    focusEditor();
-  };
-
-  const updateContent = () => {
-    if (editorRef.current) {
-      const content = editorRef.current.innerHTML;
-      setInternalValue(content);
-      onChange?.(content);
-    }
-  };
-
-  const focusEditor = () => {
-    editorRef.current?.focus();
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    // Enter solo para nueva línea - NO enviar mensaje
-    // Usuario debe hacer click en el botón de envío para enviar
-    onKeyPress?.(e);
-  };
-
-  // También actualizar contenido en keyUp para mejor compatibilidad con móviles
-  const handleKeyUp = () => {
-    updateContent();
-    saveSelection();
-  };
-
-  const handleSend = () => {
-    if (editorRef.current && onSend) {
-      const content = editorRef.current.innerHTML.trim();
-      if (content && content !== '<br>' && content !== '<div><br></div>') {
-        onSend(content);
-        // Clear editor after sending
-        editorRef.current.innerHTML = '';
-        setInternalValue('');
-        onChange?.('');
+  const refreshActiveFormats = useCallback(() => {
+    if (
+      typeof document === 'undefined' ||
+      typeof document.queryCommandState !== 'function'
+    )
+      return;
+    const next = { ...EMPTY_FORMATS };
+    (Object.keys(next) as FormatCommand[]).forEach(command => {
+      try {
+        next[command] = document.queryCommandState(command);
+      } catch {
+        next[command] = false;
       }
+    });
+    setActiveFormats(next);
+  }, []);
+
+  const saveSelection = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const currentSelection = window.getSelection();
+    if (
+      !currentSelection ||
+      currentSelection.rangeCount === 0 ||
+      !editorRef.current
+    )
+      return;
+    const range = currentSelection.getRangeAt(0);
+    if (editorRef.current.contains(range.commonAncestorContainer)) {
+      selectionRef.current = range.cloneRange();
     }
+    refreshActiveFormats();
+  }, [refreshActiveFormats]);
+
+  const restoreSelection = useCallback(() => {
+    if (!selectionRef.current || typeof window === 'undefined') return;
+    const currentSelection = window.getSelection();
+    currentSelection?.removeAllRanges();
+    currentSelection?.addRange(selectionRef.current);
+  }, []);
+
+  const updateContent = useCallback(() => {
+    if (!editorRef.current) return;
+    const content = editorRef.current.innerHTML;
+    setInternalValue(content);
+    onChange?.(content);
+  }, [onChange]);
+
+  const focusEditor = useCallback(() => {
+    editorRef.current?.focus();
+  }, []);
+
+  const execCommand = useCallback(
+    (command: string, commandValue?: string) => {
+      if (
+        interactionDisabled ||
+        typeof document === 'undefined' ||
+        typeof document.execCommand !== 'function'
+      )
+        return;
+      restoreSelection();
+      document.execCommand(command, false, commandValue);
+      updateContent();
+      refreshActiveFormats();
+      focusEditor();
+    },
+    [
+      focusEditor,
+      interactionDisabled,
+      refreshActiveFormats,
+      restoreSelection,
+      updateContent,
+    ]
+  );
+
+  const clearEditor = useCallback(() => {
+    if (editorRef.current) editorRef.current.innerHTML = '';
+    setInternalValue('');
+    onChange?.('');
+  }, [onChange]);
+
+  const handleSend = useCallback(async () => {
+    if (!canSend || !onSend || isSubmittingRef.current) return;
+    const sanitizedContent = sanitizeMessageHtml(
+      editorRef.current?.innerHTML.trim() ?? ''
+    );
+    const content = isMeaningfulMessageHtml(sanitizedContent)
+      ? sanitizedContent
+      : '';
+    isSubmittingRef.current = true;
+    setSubmitting(true);
+    try {
+      try {
+        const result = await onSend(content);
+        if (result !== false) {
+          clearEditor();
+          setFormatPanelOpen(false);
+        }
+      } catch (submitError) {
+        console.error('Error submitting message:', submitError);
+      }
+    } finally {
+      isSubmittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, [canSend, clearEditor, onSend]);
+
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    const isComposing = event.nativeEvent.isComposing || event.keyCode === 229;
+    if (
+      !isComposing &&
+      event.key === 'Enter' &&
+      (event.ctrlKey || event.metaKey) &&
+      !hideSendButton
+    ) {
+      event.preventDefault();
+      void handleSend();
+    }
+    onKeyPress?.(event);
   };
 
   const handleFocus = () => {
-    isFocusedRef.current = true;
-    setShowToolbar(true);
+    setIsFocused(true);
+    saveSelection();
   };
 
-  const handleBlur = (e: React.FocusEvent) => {
-    // Only hide toolbar if not clicking on toolbar buttons
-    if (!e.relatedTarget?.closest('.messaging-editor-toolbar')) {
-      isFocusedRef.current = false;
-      setShowToolbar(false);
-    }
-  };
-
-  const isCommandActive = (command: string): boolean => {
-    return document.queryCommandState(command);
+  const handleBlur = () => {
+    setIsFocused(false);
+    updateContent();
   };
 
   const insertEmoji = (emoji: string) => {
-    restoreSelection();
-    document.execCommand('insertText', false, emoji);
-    updateContent();
-    focusEditor();
+    execCommand('insertText', emoji);
   };
 
-  const insertLink = () => {
-    // Guardar la selección actual (al abrir el modal el editor pierde el foco)
+  const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (interactionDisabled || typeof document.execCommand !== 'function')
+      return;
+    event.preventDefault();
+    const clipboardHtml = event.clipboardData.getData('text/html');
+    const clipboardText = event.clipboardData.getData('text/plain');
+    if (clipboardHtml) {
+      document.execCommand(
+        'insertHTML',
+        false,
+        sanitizeMessageHtml(clipboardHtml)
+      );
+    } else {
+      document.execCommand('insertText', false, clipboardText);
+    }
+    updateContent();
+  };
+
+  const openLinkModal = () => {
     saveSelection();
-    const selectedText = (window.getSelection()?.toString() || '').trim();
+    const selectedText =
+      typeof window === 'undefined'
+        ? ''
+        : (window.getSelection()?.toString() || '').trim();
     setLinkText(selectedText);
     setLinkUrl('');
     setLinkModalOpen(true);
   };
 
   const confirmLink = () => {
-    let url = (linkUrl || '').trim();
-    if (!url) {
-      setLinkModalOpen(false);
-      return;
+    let normalizedUrl = linkUrl.trim();
+    if (!normalizedUrl) return;
+    if (
+      !/^https?:\/\//i.test(normalizedUrl) &&
+      !/^mailto:/i.test(normalizedUrl)
+    ) {
+      normalizedUrl = `https://${normalizedUrl}`;
     }
-    // Normalizar: si no tiene protocolo, anteponer https://
-    if (!/^https?:\/\//i.test(url) && !/^mailto:/i.test(url)) {
-      url = 'https://' + url;
-    }
+
     restoreSelection();
-    const sel = window.getSelection();
-    const hasSelection = sel && sel.toString().trim().length > 0;
-    if (hasSelection) {
-      // Convertir el texto seleccionado en enlace
-      document.execCommand('createLink', false, url);
+    const currentSelection =
+      typeof window === 'undefined' ? null : window.getSelection();
+    if (currentSelection?.toString().trim()) {
+      document.execCommand('createLink', false, normalizedUrl);
     } else {
-      // Insertar un enlace nuevo con el texto indicado (o la propia URL)
-      const text = (linkText || url).replace(/"/g, '&quot;');
-      document.execCommand('insertHTML', false, `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>&nbsp;`);
+      const anchor = document.createElement('a');
+      anchor.href = normalizedUrl;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      anchor.textContent = linkText.trim() || normalizedUrl;
+      document.execCommand('insertHTML', false, `${anchor.outerHTML}&nbsp;`);
     }
     updateContent();
     setLinkModalOpen(false);
@@ -195,339 +554,296 @@ const MessagingEditor: React.FC<MessagingEditorProps> = ({
     focusEditor();
   };
 
-  const changeFontSize = (size: string) => {
-    execCommand('fontSize', size);
+  const clearFormatting = () => {
+    execCommand('removeFormat');
+    execCommand('unlink');
   };
 
-  const changeTextColor = (color: Color) => {
-    execCommand('foreColor', color.toHexString());
-  };
+  const toolbarButton = (
+    command: FormatCommand,
+    label: string,
+    icon: ReactNode
+  ) => (
+    <Tooltip title={label} key={command}>
+      <Button
+        type={activeFormats[command] ? 'primary' : 'text'}
+        icon={icon}
+        className='messaging-editor__tool'
+        aria-label={label}
+        aria-pressed={activeFormats[command]}
+        disabled={interactionDisabled}
+        onMouseDown={event => {
+          event.preventDefault();
+          saveSelection();
+        }}
+        onClick={() => execCommand(command)}
+      />
+    </Tooltip>
+  );
 
-  // Emojis Unicode nativos: el dispositivo los renderiza con su propia fuente de emojis.
-  const emojiCategories: { name: string; emojis: string[] }[] = [
-    {
-      name: 'Caras y emociones',
-      emojis: ['😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩','😘','😗','😚','😙','😋','😛','😜','🤪','😝','🤑','🤗','🤭','🤫','🤔','🤐','🤨','😐','😑','😶','😏','😒','🙄','😬','🤥','😌','😔','😪','🤤','😴','😷','🤒','🤕','🤢','🤮','🤧','🥵','🥶','🥴','😵','🤯','🤠','🥳','😎','🤓','🧐','😕','😟','🙁','☹️','😮','😯','😲','😳','🥺','😦','😧','😨','😰','😥','😢','😭','😱','😖','😣','😞','😓','😩','😫','🥱','😤','😡','😠','🤬','😈','👿','💀','💩','🤡','👻','👽','🤖'],
-    },
-    {
-      name: 'Gestos y personas',
-      emojis: ['👍','👎','👌','🤌','🤏','✌️','🤞','🤟','🤘','🤙','👈','👉','👆','👇','☝️','✋','🤚','🖐️','🖖','👋','🤝','🙏','✍️','💪','🦾','👏','🙌','👐','🤲','🫶','👀','👁️','👅','👄','🧠','🦷','👶','🧒','👦','👧','🧑','👨','👩','🧓','👴','👵','👮','🕵️','💂','👷','🤴','👸','👰','🤵','🧑‍🏫','👨‍🏫','👩‍🏫','🧑‍🎓','👨‍🎓','👩‍🎓','🧑‍💻','👨‍💻','👩‍💻','🤰','🤱','🧑‍🍼'],
-    },
-    {
-      name: 'Corazones y símbolos',
-      emojis: ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖','💘','💝','💟','♥️','💯','💢','💥','💫','💦','💨','🕳️','💬','💭','🗯️','⭐','🌟','✨','⚡','🔥','🎉','🎊','✅','❌','❓','❗','‼️','⁉️','💲','➕','➖','✔️','☑️','🔔','🔕','⏰','⏳','⌛','🔒','🔓','🔑','📌','📎','✏️','🖊️','📝','📅','📆','🗓️','📊','📈','📉'],
-    },
-    {
-      name: 'Animales y naturaleza',
-      emojis: ['🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐨','🐯','🦁','🐮','🐷','🐸','🐵','🐔','🐧','🐦','🐤','🦆','🦉','🦄','🐝','🐛','🦋','🐌','🐞','🐢','🐍','🐙','🦑','🦀','🐠','🐟','🐬','🐳','🐋','🦈','🌳','🌲','🌴','🌵','🌷','🌸','🌹','🌻','🌼','🌺','🍀','🍁','🍂','🌍','🌙','☀️','⭐','🌈','☁️','⛅','🌧️','⛄','❄️','🔥','💧','🌊'],
-    },
-    {
-      name: 'Comida y bebida',
-      emojis: ['🍏','🍎','🍐','🍊','🍋','🍌','🍉','🍇','🍓','🫐','🍈','🍒','🍑','🥭','🍍','🥥','🥝','🍅','🥑','🥦','🥕','🌽','🌶️','🥔','🍠','🥐','🍞','🥖','🧀','🥚','🍳','🥞','🧇','🥓','🍔','🍟','🍕','🌭','🥪','🌮','🌯','🥙','🍝','🍜','🍲','🍣','🍱','🍙','🍚','🍦','🍰','🎂','🧁','🍫','🍬','🍭','🍩','🍪','☕','🍵','🥤','🧃','🍷','🍺','🥂','🍾'],
-    },
-    {
-      name: 'Actividades, viajes y objetos',
-      emojis: ['⚽','🏀','🏈','⚾','🎾','🏐','🏉','🎱','🏓','🏸','🥅','⛳','🏆','🥇','🥈','🥉','🎮','🎲','🧩','🎯','🎨','🎭','🎬','🎤','🎧','🎵','🎶','🎸','🎹','🥁','🚗','🚕','🚌','🚓','🚑','🚒','🚲','🛴','✈️','🚀','🛸','⛵','🚤','🏠','🏡','🏫','🏥','🏦','💻','🖥️','⌨️','🖱️','📱','☎️','📞','📷','📹','🔋','💡','🔦','📚','📖','✉️','📩','📨','📦','🎁','🏳️','🏴','🚩','🏁'],
-    },
-  ];
-
-  const fontSizes = [
-    { label: 'Pequeño', value: '2' },
-    { label: 'Normal', value: '3' },
-    { label: 'Grande', value: '4' },
-    { label: 'Muy grande', value: '5' },
-  ];
-
-  const toolbarContent = (
-    <div className="messaging-editor-toolbar" style={{ display: 'inline-flex', minWidth: 'min-content' }}>
-      <Space split={<Divider type="vertical" />} size="small" style={{ flexWrap: 'nowrap' }}>
-        {/* Text formatting */}
-        <Space size="small">
-          <Tooltip title="Negrita (Ctrl+B)">
-            <Button
-              size="small"
-              type={isCommandActive('bold') ? 'primary' : 'text'}
-              icon={<BoldOutlined />}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => execCommand('bold')}
-            />
-          </Tooltip>
-          <Tooltip title="Cursiva (Ctrl+I)">
-            <Button
-              size="small"
-              type={isCommandActive('italic') ? 'primary' : 'text'}
-              icon={<ItalicOutlined />}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => execCommand('italic')}
-            />
-          </Tooltip>
-          <Tooltip title="Subrayado (Ctrl+U)">
-            <Button
-              size="small"
-              type={isCommandActive('underline') ? 'primary' : 'text'}
-              icon={<UnderlineOutlined />}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => execCommand('underline')}
-            />
-          </Tooltip>
-          <Tooltip title="Tachado">
-            <Button
-              size="small"
-              type={isCommandActive('strikeThrough') ? 'primary' : 'text'}
-              icon={<StrikethroughOutlined />}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => execCommand('strikeThrough')}
-            />
-          </Tooltip>
-        </Space>
-
-        {/* Lists */}
-        <Space size="small">
-          <Tooltip title="Lista con viñetas">
-            <Button
-              size="small"
-              type={isCommandActive('insertUnorderedList') ? 'primary' : 'text'}
-              icon={<UnorderedListOutlined />}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => execCommand('insertUnorderedList')}
-            />
-          </Tooltip>
-          <Tooltip title="Lista numerada">
-            <Button
-              size="small"
-              type={isCommandActive('insertOrderedList') ? 'primary' : 'text'}
-              icon={<OrderedListOutlined />}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => execCommand('insertOrderedList')}
-            />
-          </Tooltip>
-        </Space>
-
-        {/* Font options */}
-        <Space size="small">
-          <Tooltip title="Tamaño de fuente">
-            <Select
-              size="small"
-              defaultValue="3"
-              style={{ width: 80 }}
-              onSelect={changeFontSize}
-              onMouseDown={(e) => e.preventDefault()}
-            >
-              {fontSizes.map((size) => (
-                <Option key={size.value} value={size.value}>
-                  {size.label}
-                </Option>
-              ))}
-            </Select>
-          </Tooltip>
-          <Tooltip title="Color del texto">
-            <ColorPicker
-              size="small"
-              onChangeComplete={changeTextColor}
-              onOpenChange={() => saveSelection()}
-              trigger="click"
-            >
-              <Button
-                size="small"
-                icon={<FontColorsOutlined />}
-                onMouseDown={(e) => e.preventDefault()}
-              />
-            </ColorPicker>
-          </Tooltip>
-        </Space>
-
-        {/* Link and emoji */}
-        <Space size="small">
-          <Tooltip title="Insertar enlace">
-            <Button
-              size="small"
-              icon={<LinkOutlined />}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={insertLink}
-            />
-          </Tooltip>
-          <Popover
-            content={
-              <div style={{ width: 296, maxHeight: 300, overflowY: 'auto', padding: 4 }}>
-                {emojiCategories.map((cat) => (
-                  <div key={cat.name} style={{ marginBottom: 8 }}>
-                    <div style={{ fontSize: 11, color: '#8c8c8c', margin: '4px 2px', fontWeight: 600 }}>{cat.name}</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 2 }}>
-                      {cat.emojis.map((emoji, index) => (
-                        <button
-                          key={`${cat.name}-${index}`}
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => insertEmoji(emoji)}
-                          style={{
-                            border: 'none', background: 'transparent', cursor: 'pointer',
-                            fontSize: 22, lineHeight: '32px', height: 32, borderRadius: 6, padding: 0,
-                          }}
-                          onMouseEnter={(e) => ((e.currentTarget as HTMLButtonElement).style.background = '#f0f0f0')}
-                          onMouseLeave={(e) => ((e.currentTarget as HTMLButtonElement).style.background = 'transparent')}
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            }
-            title="Emojis"
-            trigger="click"
-          >
-            <Button
-              size="small"
-              icon={<SmileOutlined />}
-              onMouseDown={(e) => e.preventDefault()}
-            />
-          </Popover>
-        </Space>
-      </Space>
+  const emojiPicker = (
+    <div
+      className='messaging-editor__emoji-picker'
+      aria-label='Selector de emojis'
+    >
+      {EMOJI_CATEGORIES.map(category => (
+        <section
+          key={category.name}
+          className='messaging-editor__emoji-section'
+        >
+          <div className='messaging-editor__emoji-title'>{category.name}</div>
+          <div className='messaging-editor__emoji-grid'>
+            {category.emojis.map((emoji, index) => (
+              <button
+                key={`${category.name}-${emoji}-${index}`}
+                type='button'
+                className='messaging-editor__emoji'
+                aria-label={`Insertar ${emoji}`}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => insertEmoji(emoji)}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
     </div>
   );
 
-  const isEmpty = !internalValue || internalValue.trim() === '' || internalValue === '<br>' || internalValue === '<div><br></div>';
-
   return (
-    <div className={`messaging-editor ${className}`} style={{ maxWidth: '100%', overflow: 'hidden' }}>
-      {/* Toolbar - deslizable horizontalmente (una sola fila) para no ocupar alto en móvil */}
-      {showToolbar && (
-        <div className="mb-2 p-2 bg-gray-50 border border-gray-200 rounded-t-lg"
-          style={{ overflowX: 'auto', overflowY: 'hidden', WebkitOverflowScrolling: 'touch', whiteSpace: 'nowrap' }}>
-          {toolbarContent}
+    <div
+      className={`messaging-editor${isFocused ? ' messaging-editor--focused' : ''}${recordingActive ? ' messaging-editor--recording' : ''} ${className}`.trim()}
+    >
+      {formatPanelOpen && !recordingActive && (
+        <div
+          id={`${fieldId}-format-panel`}
+          className='messaging-editor__format-panel'
+          role='toolbar'
+          aria-label='Formato del mensaje'
+        >
+          <div
+            className='messaging-editor__format-group'
+            aria-label='Estilo del texto'
+          >
+            {toolbarButton('bold', 'Negrita (Ctrl+B)', <BoldOutlined />)}
+            {toolbarButton('italic', 'Cursiva (Ctrl+I)', <ItalicOutlined />)}
+            {toolbarButton(
+              'underline',
+              'Subrayado (Ctrl+U)',
+              <UnderlineOutlined />
+            )}
+            {toolbarButton(
+              'strikeThrough',
+              'Tachado',
+              <StrikethroughOutlined />
+            )}
+          </div>
+          <div
+            className='messaging-editor__format-separator'
+            aria-hidden='true'
+          />
+          <div className='messaging-editor__format-group' aria-label='Listas'>
+            {toolbarButton(
+              'insertUnorderedList',
+              'Lista con viñetas',
+              <UnorderedListOutlined />
+            )}
+            {toolbarButton(
+              'insertOrderedList',
+              'Lista numerada',
+              <OrderedListOutlined />
+            )}
+          </div>
+          <div
+            className='messaging-editor__format-separator'
+            aria-hidden='true'
+          />
+          <div
+            className='messaging-editor__format-group'
+            aria-label='Opciones adicionales'
+          >
+            <Tooltip title='Tamaño del texto'>
+              <Select
+                className='messaging-editor__font-size'
+                aria-label='Tamaño del texto'
+                defaultValue='3'
+                options={FONT_SIZES}
+                disabled={interactionDisabled}
+                onMouseDown={saveSelection}
+                onSelect={size => execCommand('fontSize', size)}
+              />
+            </Tooltip>
+            <Tooltip title='Insertar enlace'>
+              <Button
+                type='text'
+                icon={<LinkOutlined />}
+                className='messaging-editor__tool'
+                aria-label='Insertar enlace'
+                disabled={interactionDisabled}
+                onMouseDown={event => {
+                  event.preventDefault();
+                  saveSelection();
+                }}
+                onClick={openLinkModal}
+              />
+            </Tooltip>
+            <Tooltip title='Quitar formato'>
+              <Button
+                type='text'
+                icon={<ClearOutlined />}
+                className='messaging-editor__tool'
+                aria-label='Quitar formato'
+                disabled={interactionDisabled}
+                onMouseDown={event => {
+                  event.preventDefault();
+                  saveSelection();
+                }}
+                onClick={clearFormatting}
+              />
+            </Tooltip>
+          </div>
         </div>
       )}
 
-      <div className="relative">
-        {/* Editor */}
+      <div className='messaging-editor__body' hidden={recordingActive}>
         <div
           ref={editorRef}
-          contentEditable={!disabled}
-          suppressContentEditableWarning={true}
-          onInput={updateContent}
-          onKeyDown={handleKeyDown}
-          onKeyUp={handleKeyUp}
-          onFocus={handleFocus}
-          onBlur={(e) => {
-            handleBlur(e);
-            updateContent(); // Actualizar al perder foco (importante para móviles)
-          }}
-          onMouseUp={saveSelection}
-          onTouchEnd={updateContent} // Soporte táctil para móviles
-          className={`
-            w-full px-3 py-3 border border-gray-300 rounded-lg
-            focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
-            overflow-y-auto resize-none transition-all duration-200
-            ${showToolbar ? 'rounded-t-none border-t-0' : ''}
-            ${disabled ? 'bg-gray-100 cursor-not-allowed' : 'bg-white hover:border-blue-300'}
-            ${isEmpty && !showToolbar ? 'text-gray-400' : 'text-gray-900'}
-          `}
-          style={{
-            minHeight: `${minHeight}px`,
-            maxHeight: `${maxHeight}px`,
-            paddingRight: !hideSendButton ? '48px' : undefined,
-          }}
+          contentEditable={!interactionDisabled}
+          suppressContentEditableWarning
+          role='textbox'
+          aria-label={ariaLabel}
+          aria-multiline='true'
+          aria-disabled={interactionDisabled}
+          aria-busy={submitting || sending}
           data-placeholder={placeholder}
+          className='messaging-editor__input'
+          style={{ minHeight, maxHeight }}
+          onInput={updateContent}
+          onPaste={handlePaste}
+          onKeyDown={handleKeyDown}
+          onKeyUp={() => {
+            updateContent();
+            saveSelection();
+          }}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
+          onMouseUp={saveSelection}
+          onTouchEnd={saveSelection}
         />
+      </div>
 
-        {/* Placeholder mejorado cuando está vacío */}
-        {isEmpty && !showToolbar && (
-          <div className="absolute top-3 left-3 text-gray-400 pointer-events-none flex items-center gap-2" style={{ right: '48px' }}>
-            <SendOutlined style={{ fontSize: '14px', opacity: 0.6 }} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{placeholder}</span>
+      <div className='messaging-editor__action-bar'>
+        <div
+          className='messaging-editor__non-recording-actions'
+          aria-hidden={recordingActive || undefined}
+        >
+          <Tooltip
+            title={formatPanelOpen ? 'Ocultar formatos' : 'Mostrar formatos'}
+          >
+            <Button
+              type={formatPanelOpen ? 'primary' : 'text'}
+              icon={<FontSizeOutlined />}
+              className='messaging-editor__action'
+              aria-label={
+                formatPanelOpen ? 'Ocultar formatos' : 'Mostrar formatos'
+              }
+              aria-expanded={formatPanelOpen}
+              aria-controls={`${fieldId}-format-panel`}
+              disabled={interactionDisabled}
+              onClick={() => {
+                saveSelection();
+                setFormatPanelOpen(open => !open);
+              }}
+            />
+          </Tooltip>
+          <Popover
+            content={emojiPicker}
+            title='Emojis'
+            trigger='click'
+            placement='topLeft'
+          >
+            <Tooltip title='Insertar emoji'>
+              <Button
+                type='text'
+                icon={<SmileOutlined />}
+                className='messaging-editor__action'
+                aria-label='Insertar emoji'
+                disabled={interactionDisabled}
+                onMouseDown={saveSelection}
+              />
+            </Tooltip>
+          </Popover>
+        </div>
+
+        {attachmentAction && (
+          <div
+            className='messaging-editor__attachment-action'
+            hidden={recordingActive}
+          >
+            {attachmentAction}
           </div>
         )}
 
-        {/* Botón de envío — siempre visible, deshabilitado cuando está vacío */}
-        {!hideSendButton && (
-          <div style={{ position: 'absolute', bottom: '8px', right: '8px', flexShrink: 0 }}>
+        {voiceAction && (
+          <div className='messaging-editor__voice-action'>{voiceAction}</div>
+        )}
+
+        {!recordingActive && !hideSendButton && (
+          <span className='messaging-editor__shortcut' aria-hidden='true'>
+            Ctrl + Enter para enviar
+          </span>
+        )}
+
+        {!recordingActive && !hideSendButton && (
+          <Tooltip title='Enviar mensaje (Ctrl/Cmd + Enter)'>
             <Button
-              type="primary"
-              size="small"
+              type='primary'
+              shape='circle'
               icon={<SendOutlined />}
+              className='messaging-editor__send'
+              aria-label='Enviar mensaje'
               loading={sending}
+              disabled={!canSend}
               onClick={handleSend}
-              disabled={isEmpty || sending}
-              className="shadow-lg"
-              style={{ backgroundColor: isEmpty || sending ? undefined : '#579172', borderColor: isEmpty || sending ? undefined : '#579172' }}
             />
-          </div>
+          </Tooltip>
         )}
       </div>
 
-      <style jsx>{`
-        .messaging-editor [contenteditable] {
-          outline: none;
-          line-height: 1.5;
-        }
-        
-        .messaging-editor [contenteditable] p {
-          margin: 0;
-          padding: 0;
-        }
-        
-        .messaging-editor [contenteditable] ul,
-        .messaging-editor [contenteditable] ol {
-          margin: 8px 0;
-          padding-left: 20px;
-        }
-        
-        .messaging-editor [contenteditable] li {
-          margin: 4px 0;
-        }
-        
-        .messaging-editor [contenteditable] a {
-          color: #1890ff;
-          text-decoration: underline;
-        }
-
-        .messaging-editor [contenteditable]:empty {
-          color: transparent;
-        }
-        
-        .messaging-editor .relative {
-          position: relative;
-        }
-        
-        .messaging-editor .absolute {
-          position: absolute;
-        }
-      `}</style>
-
-      {/* Modal de enlace — sustituye al prompt nativo (que no abre bien en móvil) */}
       <Modal
-        title="Insertar enlace"
+        title='Insertar enlace'
         open={linkModalOpen}
         onOk={confirmLink}
         onCancel={() => setLinkModalOpen(false)}
-        okText="Insertar"
-        cancelText="Cancelar"
+        okText='Insertar'
+        cancelText='Cancelar'
+        okButtonProps={{ disabled: !linkUrl.trim() }}
         zIndex={2200}
         destroyOnClose
-        width={420}
+        width={440}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div>
-            <div style={{ marginBottom: 4, fontSize: 12, color: '#6b7280' }}>Dirección (URL)</div>
-            <Input
-              autoFocus
-              placeholder="https://ejemplo.com"
-              value={linkUrl}
-              onChange={(e) => setLinkUrl(e.target.value)}
-              onPressEnter={confirmLink}
-            />
-          </div>
-          <div>
-            <div style={{ marginBottom: 4, fontSize: 12, color: '#6b7280' }}>Texto a mostrar (opcional)</div>
-            <Input
-              placeholder="Texto del enlace"
-              value={linkText}
-              onChange={(e) => setLinkText(e.target.value)}
-              onPressEnter={confirmLink}
-            />
-          </div>
+        <div className='messaging-editor__link-fields'>
+          <label htmlFor={`${fieldId}-link-url`}>Dirección (URL)</label>
+          <Input
+            id={`${fieldId}-link-url`}
+            autoFocus
+            inputMode='url'
+            placeholder='https://ejemplo.com'
+            value={linkUrl}
+            onChange={event => setLinkUrl(event.target.value)}
+            onPressEnter={confirmLink}
+          />
+          <label htmlFor={`${fieldId}-link-text`}>
+            Texto a mostrar (opcional)
+          </label>
+          <Input
+            id={`${fieldId}-link-text`}
+            placeholder='Texto del enlace'
+            value={linkText}
+            onChange={event => setLinkText(event.target.value)}
+            onPressEnter={confirmLink}
+          />
         </div>
       </Modal>
     </div>

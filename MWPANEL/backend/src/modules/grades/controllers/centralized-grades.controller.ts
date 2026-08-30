@@ -40,6 +40,7 @@ import { UserRole } from '../../users/entities/user.entity';
 import { CentralizedGradesService, GradeCalculationRequest } from '../services/centralized-grades.service';
 import { CentralizedGrade, GradePeriod, GradeStatus } from '../entities/centralized-grade.entity';
 import { GradeConfiguration, GradeComponent } from '../entities/grade-configuration.entity';
+import { toLomloeNumericGrade } from '../../../common/utils/grade-scale';
 
 // DTOs
 class CreateGradeConfigurationDto {
@@ -168,6 +169,7 @@ export class CentralizedGradesController {
     @Param('id', ParseUUIDPipe) configurationId: string,
     @Request() req: any,
   ): Promise<void> {
+    await this.assertTeacherOwnsConfiguration(req.user, configurationId);
     return this.centralizedGradesService.deleteGradeConfiguration(configurationId, req.user.id);
   }
 
@@ -187,10 +189,6 @@ export class CentralizedGradesController {
     @Body(ValidationPipe) calculateDto: CalculateGradeDto,
     @Request() req: any,
   ): Promise<any> {
-    console.log('🔍 CALCULATE ENDPOINT - Received DTO:', JSON.stringify(calculateDto, null, 2));
-    console.log('🔍 CALCULATE ENDPOINT - StudentId:', calculateDto.studentId);
-    console.log('🔍 CALCULATE ENDPOINT - SubjectAssignmentId:', calculateDto.subjectAssignmentId);
-    
     await this.assertTeacherOwnsAssignment(req.user, calculateDto.subjectAssignmentId);
 
     const request: GradeCalculationRequest = {
@@ -287,13 +285,6 @@ export class CentralizedGradesController {
     );
   }
 
-  @Get('test')
-  @Roles(UserRole.TEACHER, UserRole.ADMIN)
-  async testEndpoint(): Promise<any> {
-    console.log('🔥 TEST ENDPOINT REACHED!');
-    return { success: true, message: 'Controller is working!' };
-  }
-
   @Post('recalculate-real/:subjectAssignmentId')
   @Roles(UserRole.TEACHER, UserRole.ADMIN)
   @ApiOperation({
@@ -307,8 +298,6 @@ export class CentralizedGradesController {
     @Request() req: any,
     @Query('period') period?: GradePeriod,
   ): Promise<any> {
-    console.log(`🔥 RECALCULATE REAL GRADES: ${subjectAssignmentId} (period=${period || 'continuous'})`);
-
     // Nit-6: validar el periodo antes de que llegue a la columna enum de Postgres.
     if (period && !Object.values(GradePeriod).includes(period)) {
       throw new BadRequestException(`Periodo inválido: ${period}`);
@@ -317,17 +306,12 @@ export class CentralizedGradesController {
     await this.assertTeacherOwnsAssignment(req.user, subjectAssignmentId);
 
     try {
-      // Primero eliminar calificaciones simuladas/incorrectas existentes
-      await this.centralizedGradesService.deleteSimulatedGrades(subjectAssignmentId);
-      
       // Obtener todos los estudiantes de esta asignación
       const students = await this.centralizedGradesService.getStudentsForSubjectAssignment(subjectAssignmentId);
       
       const results = [];
       for (const student of students) {
         try {
-          console.log(`🔥 Recalculating for student: ${student.id}`);
-          
           // Forzar recálculo real desde fuentes de datos. El periodo (trimestre)
           // hace que getMode resuelva el modo LOMLOE de ESE trimestre (derive/replace);
           // sin periodo → CONTINUOUS → parallel (comportamiento histórico, sin regresión).
@@ -343,10 +327,10 @@ export class CentralizedGradesController {
             studentId: student.id,
             success: true,
             finalGrade: result.centralizedGrade.finalGrade,
+            lomloeGrade: toLomloeNumericGrade(result.centralizedGrade.finalGrade),
             dataQuality: result.dataQuality,
           });
         } catch (error) {
-          console.error(`❌ Error recalculating for student ${student.id}:`, error.message);
           results.push({
             studentId: student.id,
             success: false,
@@ -365,7 +349,6 @@ export class CentralizedGradesController {
         results,
       };
     } catch (error) {
-      console.error(`❌ Error in recalculateRealGrades:`, error.message);
       throw error;
     }
   }
@@ -388,28 +371,13 @@ export class CentralizedGradesController {
     @Query('order') order?: 'ASC' | 'DESC',
     @Request() req?: any,
   ): Promise<any> {
-    console.log(`🚀🚀🚀 CENTRALIZED GRADES CONTROLLER CALLED! 🚀🚀🚀`);
-    console.log(`🎯 User role: ${req?.user?.role}, User ID: ${req?.user?.id}`);
-    console.log(`🎯 SubjectAssignmentId: ${subjectAssignmentId}`);
-    console.log(`🎯 Period: ${period}`);
-    console.log(`🎯 Request headers:`, req?.headers?.authorization ? 'Present' : 'Missing');
     try {
       await this.assertTeacherOwnsAssignment(req.user, subjectAssignmentId);
-      console.log(`🎯 CONTROLLER: getClassCentralizedGrades called with subjectAssignmentId: ${subjectAssignmentId}`);
 
       const grades = await this.centralizedGradesService.getClassCentralizedGrades(
         subjectAssignmentId,
         period,
       );
-
-      console.log(`🎯 CONTROLLER: Service returned ${grades.length} grades`);
-      console.log(`🎯 CONTROLLER: First grade sample:`, grades[0] ? {
-        id: grades[0].id,
-        hasStudent: !!grades[0].student,
-        hasUser: !!grades[0].student?.user,
-        hasProfile: !!grades[0].student?.user?.profile,
-        hasSubject: !!grades[0].subject
-      } : 'No grades found');
 
     // Aplicar ordenación si se especifica
     if (sortBy) {
@@ -429,8 +397,6 @@ export class CentralizedGradesController {
         grades: grades.map((grade, index) => this.mapGradeToClassRow(grade, index)),
       };
     } catch (error) {
-      console.error(`❌ CONTROLLER: Error in getClassCentralizedGrades:`, error.message);
-      console.error(`❌ CONTROLLER: Error stack:`, error.stack);
       throw error;
     }
   }
@@ -449,15 +415,11 @@ export class CentralizedGradesController {
     @Query('period') period?: GradePeriod,
     @Request() req?: any,
   ): Promise<any> {
-    console.log(`🎯 CONTROLLER: getTeacherGradesSummary called with teacherId: ${teacherId}, user role: ${req?.user?.role}, user teacherId: ${req?.user?.teacherId}`);
-    
     // Verificar que el profesor puede acceder a estos datos
     if (req.user.role === UserRole.TEACHER && req.user.teacherId !== teacherId) {
-      console.log(`❌ CONTROLLER: Permission denied - user teacherId ${req.user.teacherId} !== requested teacherId ${teacherId}`);
       throw new ForbiddenException('Solo puedes acceder a tus propias calificaciones');
     }
 
-    console.log(`✅ CONTROLLER: Permission check passed, calling service...`);
     return this.centralizedGradesService.getTeacherGradesSummary(teacherId, period);
   }
 
@@ -502,6 +464,7 @@ export class CentralizedGradesController {
     @Body(ValidationPipe) publishDto: PublishGradesDto,
     @Request() req: any,
   ): Promise<any> {
+    await this.assertTeacherOwnsGrades(req.user, publishDto.gradeIds);
     const results = await this.centralizedGradesService.publishGrades(
       publishDto.gradeIds,
       req.user.id,
@@ -529,6 +492,7 @@ export class CentralizedGradesController {
     @Body() body: { gradeIds: string[]; visible: boolean },
     @Request() req: any,
   ): Promise<any> {
+    await this.assertTeacherOwnsGrades(req.user, body.gradeIds || []);
     const result = await this.centralizedGradesService.setGradesVisibility(
       body.gradeIds || [],
       req.user.id,
@@ -559,6 +523,7 @@ export class CentralizedGradesController {
     @Body() body: { status: GradeStatus; comments?: string },
     @Request() req: any,
   ): Promise<CentralizedGrade> {
+    await this.assertTeacherOwnsGrades(req.user, [gradeId]);
     return this.centralizedGradesService.updateGradeStatus(
       gradeId,
       body.status,
@@ -586,9 +551,10 @@ export class CentralizedGradesController {
   @ApiResponse({ status: 200, description: 'Comentarios actualizados exitosamente' })
   async updateGradeComments(
     @Param('gradeId', ParseUUIDPipe) gradeId: string,
-    @Body() body: { teacherComments?: string; internalNotes?: string },
+    @Body() body: { teacherComments?: string; internalNotes?: string; reason?: string },
     @Request() req: any,
   ): Promise<CentralizedGrade> {
+    await this.assertTeacherOwnsGrades(req.user, [gradeId]);
     return this.centralizedGradesService.updateGradeComments(gradeId, body, req.user.id);
   }
 
@@ -680,6 +646,28 @@ export class CentralizedGradesController {
     }
   }
 
+  /** RGPD: un profesor solo modifica calificaciones generadas para sus materias. */
+  private async assertTeacherOwnsGrades(user: any, gradeIds: string[]): Promise<void> {
+    if (user?.role === UserRole.TEACHER) {
+      const ok = await this.centralizedGradesService.verifyTeacherOwnsGrades(user.teacherId, gradeIds);
+      if (!ok) {
+        throw new ForbiddenException('No tienes acceso a una o más de estas calificaciones');
+      }
+    }
+  }
+
+  private async assertTeacherOwnsConfiguration(user: any, configurationId: string): Promise<void> {
+    if (user?.role === UserRole.TEACHER) {
+      const ok = await this.centralizedGradesService.verifyTeacherOwnsConfiguration(
+        user.teacherId,
+        configurationId,
+      );
+      if (!ok) {
+        throw new ForbiddenException('No tienes acceso a esta configuración de calificaciones');
+      }
+    }
+  }
+
   private async verifyStudentAccess(studentId: string, user: any): Promise<void> {
     // Implementar verificación de permisos según el rol
     switch (user.role) {
@@ -719,21 +707,14 @@ export class CentralizedGradesController {
   private mapGradeToClassRow(grade: any, index?: number) {
     try {
       // SP-D2a: finalGrade YA está en 0-100; sin ×10.
-      const displayGrade = Number(grade.finalGrade) || 0;
-      const numericGrade = displayGrade;
-
-      let hasValidGrade = false;
-      if (numericGrade > 0) {
-        hasValidGrade = true;
-        if (grade.breakdown && Array.isArray(grade.breakdown)) {
-          const hasSimulatedData = grade.breakdown.some((b: any) =>
-            b.sourceIds && Array.isArray(b.sourceIds) &&
-            b.sourceIds.some((id: any) => typeof id === 'string' && id.startsWith('task') && id.length < 10),
-          );
-          if (hasSimulatedData) hasValidGrade = false;
-        }
-      }
-      if (!numericGrade || numericGrade === 0) hasValidGrade = false;
+      const numericGrade = Number(grade.finalGrade);
+      const hasValidGrade = grade.finalGrade !== null
+        && grade.finalGrade !== undefined
+        && Number.isFinite(numericGrade)
+        && numericGrade >= 0
+        && numericGrade <= 100;
+      const displayGrade = hasValidGrade ? numericGrade : null;
+      const lomloeGrade = hasValidGrade ? toLomloeNumericGrade(numericGrade) : null;
 
       return {
         studentId: grade.studentId || 'unknown',
@@ -745,9 +726,10 @@ export class CentralizedGradesController {
               : grade.student?.user?.email || `Student ${grade.studentId}`),
           enrollmentNumber: (grade as any).studentEnrollment || grade.student?.enrollmentNumber || 'N/A',
         },
-        finalGrade: hasValidGrade ? displayGrade : null,
-        achievementLevel: hasValidGrade ? 'Testing' : 'Sin datos',
-        isPassing: hasValidGrade ? displayGrade >= 50 : false,
+        finalGrade: displayGrade,
+        lomloeGrade,
+        achievementLevel: lomloeGrade === null ? 'Sin datos' : this.getLomloeAchievementLevel(lomloeGrade),
+        isPassing: hasValidGrade ? numericGrade >= 50 : false,
         trend: hasValidGrade ? 'stable' : 'unknown',
         lastUpdate: grade.updatedAt,
         needsAttention: !hasValidGrade,
@@ -759,6 +741,7 @@ export class CentralizedGradesController {
         studentId: 'error',
         student: { id: 'error', fullName: 'Error loading student', enrollmentNumber: 'ERROR' },
         finalGrade: 0,
+        lomloeGrade: null,
         achievementLevel: 'Error',
         isPassing: false,
         trend: 'unknown',
@@ -769,37 +752,53 @@ export class CentralizedGradesController {
     }
   }
 
+  private getLomloeAchievementLevel(grade: number): string {
+    if (grade >= 9) return 'Sobresaliente';
+    if (grade >= 7) return 'Notable';
+    if (grade >= 6) return 'Bien';
+    if (grade >= 5) return 'Suficiente';
+    return 'Insuficiente';
+  }
+
   private calculateClassStatistics(grades: CentralizedGrade[]): any {
     if (grades.length === 0) {
       return {
-        classAverage: 0,
-        passingRate: 0,
-        excellentRate: 0,
+        classAverage: null,
+        passingRate: null,
+        excellentRate: null,
         needsAttentionCount: 0,
+        totalStudents: 0,
+        gradedStudents: 0,
       };
     }
 
-    const finalGrades = grades.map(g => typeof g.finalGrade === 'number' ? g.finalGrade : Number(g.finalGrade) || 0);
+    const finalGrades = grades
+      .map(grade => grade.finalGrade)
+      .filter(value => value !== null && value !== undefined)
+      .map(value => Number(value))
+      .filter(value => Number.isFinite(value) && value >= 0 && value <= 100);
+    if (finalGrades.length === 0) {
+      return {
+        classAverage: null,
+        passingRate: null,
+        excellentRate: null,
+        needsAttentionCount: 0,
+        totalStudents: grades.length,
+        gradedStudents: 0,
+      };
+    }
     const classAverage = finalGrades.reduce((sum, grade) => sum + grade, 0) / finalGrades.length;
-    const passingCount = grades.filter(g => {
-      const grade = typeof g.finalGrade === 'number' ? g.finalGrade : Number(g.finalGrade) || 0;
-      return grade >= 50;
-    }).length;
-    const excellentCount = grades.filter(g => {
-      const grade = typeof g.finalGrade === 'number' ? g.finalGrade : Number(g.finalGrade) || 0;
-      return grade >= 90;
-    }).length;
-    const needsAttentionCount = grades.filter(g => {
-      const grade = typeof g.finalGrade === 'number' ? g.finalGrade : Number(g.finalGrade) || 0;
-      return grade < 50;
-    }).length;
+    const passingCount = finalGrades.filter(grade => grade >= 50).length;
+    const excellentCount = finalGrades.filter(grade => grade >= 90).length;
+    const needsAttentionCount = finalGrades.filter(grade => grade < 50).length;
 
     return {
       classAverage: Math.round(classAverage * 100) / 100,
-      passingRate: Math.round((passingCount / grades.length) * 100),
-      excellentRate: Math.round((excellentCount / grades.length) * 100),
+      passingRate: Math.round((passingCount / finalGrades.length) * 100),
+      excellentRate: Math.round((excellentCount / finalGrades.length) * 100),
       needsAttentionCount,
       totalStudents: grades.length,
+      gradedStudents: finalGrades.length,
     };
   }
 }

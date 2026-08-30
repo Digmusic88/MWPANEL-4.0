@@ -357,7 +357,6 @@ class PresentationExportService {
    */
   showExportProgress(current: number, total: number, message: string): void {
     const percent = Math.round((current / total) * 100);
-    console.log(`Exportando... ${percent}% - ${message}`);
     
     // Aquí podrías emitir eventos para actualizar UI
     const event = new CustomEvent('exportProgress', {

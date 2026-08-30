@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -73,13 +73,16 @@ export interface PdfCleanupOptions {
 }
 
 @Injectable()
-export class PdfManagerService {
+export class PdfManagerService implements OnModuleInit {
   private readonly logger = new Logger(PdfManagerService.name);
+  private readonly uploadsDir = path.resolve(
+    process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads'),
+  );
   private readonly pdfDirectories = [
-    '/opt/mw-panel/backend/uploads/reports',
-    '/opt/mw-panel/backend/uploads/certificates',
-    '/opt/mw-panel/backend/uploads/exports',
-    '/opt/mw-panel/backend/uploads/temp',
+    path.join(this.uploadsDir, 'reports'),
+    path.join(this.uploadsDir, 'certificates'),
+    path.join(this.uploadsDir, 'exports'),
+    path.join(this.uploadsDir, 'temp'),
     '/tmp/mw-panel-pdfs'
   ];
   private readonly tempDir = '/tmp/mw-panel-pdfs';
@@ -89,9 +92,9 @@ export class PdfManagerService {
   // In-memory registry for active PDF files
   private pdfRegistry = new Map<string, PdfFileInfo>();
 
-  constructor() {
-    this.initializePdfDirectories();
-    this.loadExistingPdfs();
+  async onModuleInit(): Promise<void> {
+    await this.initializePdfDirectories();
+    await this.loadExistingPdfs();
   }
 
   private async initializePdfDirectories() {
@@ -549,7 +552,7 @@ export class PdfManagerService {
   }
 
   async createTempPdf(content: Buffer, filename?: string, metadata?: Record<string, any>): Promise<string> {
-    const tempFilename = filename || `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}.pdf`;
+    const tempFilename = filename || `temp_${crypto.randomUUID()}.pdf`;
     const filepath = path.join(this.tempDir, tempFilename);
     
     await fs.writeFile(filepath, content);
@@ -562,32 +565,6 @@ export class PdfManagerService {
     let spaceSaved = 0;
 
     try {
-      // 1. Compress old PDFs
-      const largePdfs = Array.from(this.pdfRegistry.values())
-        .filter(pdf => pdf.size > 1024 * 1024 && pdf.type !== 'temp') // > 1MB, not temp
-        .filter(pdf => (Date.now() - pdf.lastAccessed.getTime()) > (7 * 24 * 60 * 60 * 1000)); // Not accessed in 7 days
-
-      for (const pdf of largePdfs.slice(0, 5)) { // Limit to 5 files per run
-        try {
-          const originalSize = pdf.size;
-          // This would use a PDF compression library in production
-          // For now, we'll simulate the optimization
-          optimizations.push(`Compressed ${pdf.filename}`);
-          spaceSaved += originalSize * 0.3; // Simulate 30% compression
-        } catch (error) {
-          this.logger.warn(`Failed to compress ${pdf.filename}:`, error);
-        }
-      }
-
-      // 2. Archive old reports
-      const oldReports = Array.from(this.pdfRegistry.values())
-        .filter(pdf => pdf.type === 'report')
-        .filter(pdf => (Date.now() - pdf.createdAt.getTime()) > (90 * 24 * 60 * 60 * 1000)); // 90 days old
-
-      if (oldReports.length > 0) {
-        optimizations.push(`Archived ${oldReports.length} old reports`);
-      }
-
       return {
         success: true,
         optimizations,

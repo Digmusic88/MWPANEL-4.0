@@ -160,23 +160,6 @@ export class GradesController {
     );
   }
 
-  @Get('teacher/test-debug/:classGroupId/:subjectId')
-  @Roles(UserRole.TEACHER)
-  async testDebugEndpoint(
-    @Param('classGroupId') classGroupId: string,
-    @Param('subjectId') subjectId: string,
-    @Request() req,
-  ) {
-    console.log('🚀 TEST DEBUG ENDPOINT HIT!');
-    return {
-      message: 'Test endpoint working',
-      userId: req.user.id,
-      teacherId: req.user.teacherId,
-      classGroupId,
-      subjectId
-    };
-  }
-
   @Get('teacher/class/:classGroupId/subject/:subjectId')
   @Roles(UserRole.TEACHER)
   @ApiOperation({ summary: 'Get grades for all students in a class for a specific subject' })
@@ -193,16 +176,11 @@ export class GradesController {
     @Param('subjectId', ParseUUIDPipe) subjectId: string,
     @Request() req,
   ) {
-    console.log('🔍 getClassGrades CONTROLLER START');
     
     try {
-      console.log('🔍 getClassGrades CONTROLLER - userId:', req.user.id);
-      console.log('🔍 getClassGrades CONTROLLER - classGroupId:', classGroupId);
-      console.log('🔍 getClassGrades CONTROLLER - subjectId:', subjectId);
       
       // First get the teacher ID from user ID  
       const teacher = await this.gradesService.getTeacherByUserId(req.user.id);
-      console.log('🔍 getClassGrades CONTROLLER - teacher found:', teacher.id);
       
       const result = await this.gradesService.getClassGrades(
         classGroupId,
@@ -210,25 +188,10 @@ export class GradesController {
         teacher.id,
       );
       
-      console.log('✅ getClassGrades CONTROLLER - success');
       return result;
     } catch (error) {
-      console.log('❌ getClassGrades CONTROLLER - error:', error.message);
       throw error;
     }
-  }
-
-  @Get('teacher/debug')
-  @Roles(UserRole.TEACHER)
-  async debugTeacher(@Request() req) {
-    return {
-      teacherId: req.user.teacherId,
-      userId: req.user.id,
-      userRole: req.user.role,
-      userEmail: req.user.email,
-      hasTeacherId: !!req.user.teacherId,
-      message: 'Debug info for teacher'
-    };
   }
 
   @Get('teacher/my-classes')
@@ -239,23 +202,10 @@ export class GradesController {
     description: 'Teacher classes summary retrieved successfully',
   })
   async getTeacherClassesSummary(@Request() req) {
-    // Use teacherId directly from JWT token if available, otherwise fallback to user lookup
-    console.log('🔍 Controller Debug - req.user object:', {
-      id: req.user.id,
-      email: req.user.email,
-      role: req.user.role,
-      teacherId: req.user.teacherId,
-      hasTeacherId: !!req.user.teacherId
-    });
-    
     const teacherId = req.user.teacherId || null;
-    console.log('🔍 Controller Debug - teacherId extracted:', teacherId);
-    
     if (teacherId) {
-      console.log('✅ Using getTeacherClassesSummaryByTeacherId with teacherId:', teacherId);
       return this.gradesService.getTeacherClassesSummaryByTeacherId(teacherId);
     } else {
-      console.log('❌ Falling back to getTeacherClassesSummary with userId:', req.user.id);
       return this.gradesService.getTeacherClassesSummary(req.user.id);
     }
   }
@@ -293,6 +243,7 @@ export class GradesController {
     description: 'School grades overview retrieved successfully',
   })
   async getSchoolGradesOverview(
+    @Request() req,
     @Query('levelId') levelId?: string,
     @Query('courseId') courseId?: string,
     @Query('classGroupId') classGroupId?: string,
@@ -301,11 +252,14 @@ export class GradesController {
       levelId,
       courseId,
       classGroupId,
-    });
+    }, req.user.id);
   }
 
   @Get('export/student/:studentId')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY)
+  // RGPD: FAMILY excluido — este PDF legado imprime Grupo/Nivel sin redacción y
+  // esquiva RgpdGroupingInterceptor (@Res crudo). Las familias usan el boletín
+  // canónico gateado /academic-records/reports/* (con _priv). Ver auditoría 2026-07-09.
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Export student grades as PDF' })
   @ApiParam({ name: 'studentId', description: 'Student ID' })
   @ApiQuery({ name: 'period', required: false, description: 'Academic period' })
@@ -372,7 +326,7 @@ export class GradesController {
     status: 200, 
     description: 'Grades summary retrieved successfully',
   })
-  async getGradesSummary() {
-    return this.gradesService.getSchoolGradesOverview({});
+  async getGradesSummary(@Request() req) {
+    return this.gradesService.getSchoolGradesOverview({}, req.user.id);
   }
 }

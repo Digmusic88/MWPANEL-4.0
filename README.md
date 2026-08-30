@@ -1,65 +1,69 @@
 # Secretaría — Mundo World
 
-Plataforma de gestión administrativa para centros educativos, desarrollada como módulo integrado de **MW Panel**, el sistema de gestión escolar de Mundo World School (Navarra, España).
+Aplicación administrativa de `secretaria.mundoworld.school`, conectada con MW
+Panel mediante la misma identidad y base PostgreSQL. La raíz de este repositorio
+contiene Secretaría y `MWPANEL/` contiene el panel académico.
 
-Sustituye la gestión manual en Excel de matrículas, pagos y domiciliaciones bancarias por un sistema centralizado, con la misma base de usuarios, autenticación y datos que el resto de la plataforma escolar.
+## Estado
 
-## ¿Qué resuelve?
+El sistema está operativo y consolidado. Secretaría usa el schema `secretaria`
+y consulta las entidades académicas compartidas del schema `public`; MW Panel
+continúa siendo el propietario de usuarios, profesores y estructura académica.
+Las migraciones de Secretaría están en `migrations/` y el contrato entre ambas
+aplicaciones está documentado en `docs/CONTRATO_MWPANEL.md`.
 
-Los centros educativos de tamaño pequeño y mediano suelen gestionar matrículas, cuotas, listas de espera y remesas SEPA en hojas de cálculo dispersas, sin trazabilidad ni validación. Secretaría centraliza ese flujo:
+## Componentes
 
-- Alumnos y familias
-- Matrículas y listas de espera
-- Pagos y cuotas por servicio/programa
-- Domiciliaciones SEPA (remesas XML pain.008)
-- Horarios
-- Documentación administrativa
-- Dashboard e informes
+- `backend/`: API NestJS y pruebas con Node Test Runner.
+- `frontend/`: aplicación React, TypeScript, Vite y Ant Design.
+- `migrations/`: evolución incremental del schema `secretaria` y de contratos
+  compartidos.
+- `scripts/`: comprobaciones de contrato y tareas operativas versionables.
+- `docs/`: arquitectura, contratos y procedimientos vigentes.
+- `MWPANEL/`: código fuente, pruebas, migraciones y despliegue de MW Panel.
 
-## Stack técnico
+## Integración con Hermes
 
-- **Frontend:** React 18 + TypeScript + Vite (Ant Design / Tailwind), con soporte PWA
-- **Backend:** NestJS + TypeScript + TypeORM
-- **Base de datos:** PostgreSQL (schema dedicado `secretaria`, cross-schema con MW Panel)
-- **Autenticación:** JWT compartido con MW Panel, roles propios (`secretaria_admin`, `secretaria_staff`, `direccion`)
-- **Despliegue:** Docker, detrás de nginx, con Cloudflare
+Un profesor puede generar una API key compartida desde cualquiera de los dos
+paneles. La misma clave permite a Hermes descubrir y leer, en modo de solo
+lectura, los recursos docentes habilitados en MW Panel y Secretaría.
 
-## Estado del proyecto
+Consulta [la guía completa de la API de Hermes](docs/HERMES_API.md) para las
+rutas, cabeceras, recursos, límites, rotación y ampliación futura.
 
-> **Fase 0 (descubrimiento): completada.** Ver [`docs/INTEGRACION_MWPANEL.md`](docs/INTEGRACION_MWPANEL.md).
-> Desarrollo activo, en fase de definición de datos para arrancar Fase 1.
+## Desarrollo y validación
 
-### Roadmap por fases
-
-- [x] Fase 0 — Descubrimiento + documentación de integración
-- [ ] Fase 1 — Schema `secretaria`, migraciones, roles y datos semilla
-- [ ] Fase 2 — Alumnos/familias + matrículas/listas de espera
-- [ ] Fase 3 — Importador desde Excel (dry-run + informe de anomalías)
-- [ ] Fase 4 — Pagos + dashboard
-- [ ] Fase 5 — SEPA (XML pain.008 + devoluciones)
-- [ ] Fase 6 — Horarios
-- [ ] Fase 7 — Documentación + pruebas
-- [ ] Fase 8 — Rifas, cierre de curso, informes
-- [ ] Fase 9 — Hardening, backups, RGPD, producción
-
-## Preguntas abiertas (necesarias para Fase 1)
-
-1. Horarios: tabla común `secretaria.schedule_slots` vs. adaptador a `schedule_sessions` de MW Panel
-2. Tarifas reales por servicio/programa para el seed de `fee_schedules`
-3. Formato de remesa bancaria: XML pain.008 (SEPA Core) vs. CSV del banco
-4. Acceso de familias a sus pagos desde MW Panel: ¿en esta versión o se pospone?
-5. DNI de tutores para mandatos SEPA: ¿obligatorio ya o se incorpora después?
-
-## Importar el Excel de prueba (Fase 3)
+Cada aplicación administra sus dependencias por separado:
 
 ```bash
-scp "Datos y Pagos 25-26.xlsx" usuario@IP_DEL_SERVIDOR:/opt/mw-secretaria/import/
+cd backend
+npm ci
+npm test
+npm run build
+
+cd ../frontend
+npm ci
+npm run build
 ```
 
-## Autor
+Después de aplicar migraciones en un entorno compartido, ejecuta:
 
-Desarrollado y mantenido por [@Digmusic88](https://github.com/Digmusic88), como parte de la plataforma MW Panel para Mundo World School.
+```bash
+./scripts/contract-check.sh
+```
 
-## Licencia
+MW Panel dispone de sus propios comandos en `MWPANEL/backend/package.json` y
+`MWPANEL/frontend/package.json`.
 
-MIT — ver [LICENSE](LICENSE).
+La topología del servidor, el orden de migraciones y el procedimiento reversible
+de release se describen en [la guía de despliegue compartida](MWPANEL/DEPLOY.md).
+
+## Seguridad y consolidación
+
+Los ficheros `.env`, credenciales, cookies, sesiones, backups, dumps, uploads y
+documentos con datos personales no pertenecen al repositorio. Usa únicamente
+las plantillas `*.example` y suministra los secretos desde el entorno de cada
+despliegue.
+
+Consulta [los criterios del snapshot consolidado](CONSOLIDATION.md) antes de
+publicar o reconstruir el árbol Git.

@@ -40,6 +40,7 @@ import {
   Input,
 } from 'antd';
 import { useResponsive } from '@hooks/useResponsive';
+import { backendAssetUrl } from '@/config/api';
 import {
   ReloadOutlined,
   FilterOutlined,
@@ -125,7 +126,7 @@ const TASK_TYPE_CONFIG = {
   assignment: { icon: <FileTextOutlined />, label: 'Tarea', color: '#1890ff' },
   homework: { icon: <BookOutlined />, label: 'Deberes', color: '#52c41a' },
   exam: { icon: <ExperimentOutlined />, label: 'Test Yourself', color: '#f5222d' },
-  project: { icon: <ReadOutlined />, label: 'Proyecto', color: '#722ed1' },
+  project: { icon: <ReadOutlined />, label: 'Proyecto', color: '#6D9F83' },
   quiz: { icon: <SearchOutlined />, label: 'Cuestionario', color: '#fa8c16' },
   research: { icon: <ReadOutlined />, label: 'Investigación', color: '#13c2c2' },
   presentation: { icon: <VideoCameraOutlined />, label: 'Presentación', color: '#eb2f96' },
@@ -289,7 +290,7 @@ const TeacherTodoDashboard: React.FC = () => {
   const handleSaveGrade = async (submissionId: string, values: any) => {
     try {
       setSavingGrade(true);
-      await apiClient.patch(`/tasks/submissions/${submissionId}/grade`, {
+      await apiClient.post(`/tasks/submissions/${submissionId}/grade`, {
         score: values.score,
         feedback: values.feedback,
         gradedAt: new Date().toISOString()
@@ -1124,7 +1125,7 @@ const TeacherTodoDashboard: React.FC = () => {
                               <Button 
                                 size="small" 
                                 type="link" 
-                                onClick={() => window.open(`https://plataforma.mundoworld.school${attachment.filePath}`, '_blank')}
+                                onClick={() => window.open(backendAssetUrl(attachment.filePath), '_blank', 'noopener,noreferrer')}
                               >
                                 Ver
                               </Button>

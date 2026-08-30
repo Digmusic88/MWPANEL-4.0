@@ -16,6 +16,7 @@ import { StaffMeetingFiltersDto } from '../dto/staff-filters.dto';
 import { resolveMeetingStatusFilter, statusChangeRequiresAdmin, buildAgendaReorder, attachLiveState, getMeetingLiveState } from '../utils/staff-meeting.utils';
 import { EmailService } from '../../communications/services/email.service';
 import { EmailPriority } from '../../communications/entities/email-notification.entity';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 @Injectable()
 export class StaffMeetingsService {
@@ -53,14 +54,14 @@ export class StaffMeetingsService {
     const isCancelled = statusMessage === 'cancelada';
     const headerColor = statusMessage
       ? (isCancelled ? '#cf1322' : '#1677ff')
-      : (isReminder ? '#fa8c16' : '#560797');
+      : (isReminder ? '#D69245' : '#6D9F83');
     const headerText = statusMessage
       ? `📢 Reunión de claustro ${statusMessage}`
       : (isReminder ? '⏰ Recordatorio de reunión de claustro' : '📅 Nueva reunión de claustro');
 
     const agendaHtml = (agendaItems && agendaItems.length > 0)
       ? `<div style="margin-top:20px;">
-           <h3 style="color:#560797;font-size:15px;margin:0 0 8px;">📋 Orden del día</h3>
+           <h3 style="color:#47735C;font-size:15px;margin:0 0 8px;">📋 Orden del día</h3>
            <ol style="margin:0;padding-left:20px;color:#333;font-size:14px;line-height:1.7;">
              ${agendaItems.map((it) => `<li style="margin-bottom:6px;"><strong>${it.title || 'Punto'}</strong>${it.durationMinutes ? ` <span style="color:#8c8c8c;">(${it.durationMinutes} min)</span>` : ''}${it.description ? `<br/><span style="color:#595959;">${it.description}</span>` : ''}</li>`).join('')}
            </ol>
@@ -76,7 +77,7 @@ export class StaffMeetingsService {
           <p style="margin:0 0 12px;">Hola ${recipientName},</p>
           <p style="margin:0 0 16px;">${statusMessage ? `La reunión de claustro ha sido marcada como <strong>${statusMessage}</strong>. Estos son los detalles:` : (isReminder ? 'Te recordamos que tienes una reunión de claustro convocada:' : 'Se ha convocado una nueva reunión de claustro:')}</p>
           <div style="background:#faf5ff;border:1px solid #e9d8fd;border-radius:8px;padding:16px;">
-            <h3 style="margin:0 0 12px;color:#560797;font-size:17px;">${title}</h3>
+            <h3 style="margin:0 0 12px;color:#47735C;font-size:17px;">${title}</h3>
             <table style="width:100%;border-collapse:collapse;font-size:14px;">
               <tr><td style="padding:5px 0;width:130px;"><strong>📆 Fecha</strong></td><td style="padding:5px 0;text-transform:capitalize;">${fecha}</td></tr>
               <tr><td style="padding:5px 0;"><strong>🕐 Hora</strong></td><td style="padding:5px 0;">${hora}</td></tr>
@@ -84,10 +85,10 @@ export class StaffMeetingsService {
               ${creatorName ? `<tr><td style="padding:5px 0;"><strong>👤 Convocada por</strong></td><td style="padding:5px 0;">${creatorName}</td></tr>` : ''}
             </table>
           </div>
-          ${description ? `<div style="margin-top:16px;"><h3 style="color:#560797;font-size:15px;margin:0 0 6px;">📝 Descripción</h3><p style="margin:0;color:#333;font-size:14px;line-height:1.6;">${description}</p></div>` : ''}
+          ${description ? `<div style="margin-top:16px;"><h3 style="color:#47735C;font-size:15px;margin:0 0 6px;">📝 Descripción</h3><p style="margin:0;color:#333;font-size:14px;line-height:1.6;">${description}</p></div>` : ''}
           ${agendaHtml}
           <div style="margin-top:24px;text-align:center;">
-            <a href="https://plataforma.mundoworld.school/admin/staff/meetings" style="display:inline-block;background:#560797;color:#fff;text-decoration:none;padding:10px 22px;border-radius:6px;font-size:14px;">Ver en la plataforma</a>
+            <a href="${PUBLIC_PLATFORM_URL}/admin/staff/meetings" style="display:inline-block;background:#6D9F83;color:#fff;text-decoration:none;padding:10px 22px;border-radius:6px;font-size:14px;">Ver en la plataforma</a>
           </div>
           <p style="margin-top:24px;color:#8c8c8c;font-size:12px;">Mundo World School · Sistema de gestión del claustro</p>
         </div>

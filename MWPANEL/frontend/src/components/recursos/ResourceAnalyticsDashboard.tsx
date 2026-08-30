@@ -38,7 +38,6 @@ import {
   Cell,
 } from 'recharts';
 import { useQuery } from '@tanstack/react-query';
-import educationalResourcesService from '../../services/educationalResourcesService';
 import apiClient from '../../services/apiClient';
 import dayjs from 'dayjs';
 
@@ -63,9 +62,9 @@ interface AnalyticsData {
   }[];
   usage: {
     dailyAverage: number;
-    weeklyGrowth: number;
+    monthlyGrowth: number;
     mostActiveDay: string;
-    peakHour: number;
+    peakHour: number | null;
   };
 }
 
@@ -78,13 +77,10 @@ const ResourceAnalyticsDashboard: React.FC = () => {
 
   // Fetch real analytics data from the API
   const fetchAnalytics = async (): Promise<AnalyticsData> => {
-    console.log('📊 FRONTEND: Fetching real analytics data...');
     
     try {
       const response = await apiClient.get('/recursos/analytics');
       const backendData = response.data.data;
-      
-      console.log('📊 FRONTEND: Raw backend analytics:', backendData);
       
       // Transform backend data to match frontend interface
       const transformedData: AnalyticsData = {
@@ -98,54 +94,28 @@ const ResourceAnalyticsDashboard: React.FC = () => {
           color: resourceTypeColors[item.type as keyof typeof resourceTypeColors] || '#1890ff'
         })),
         resourcesBySubject: backendData.resourcesBySubject || [],
-        // Generate sample time series data based on real totals
-        viewsOverTime: Array.from({ length: 30 }, (_, i) => {
-          const baseViews = Math.floor(backendData.totalViews / 30) || 1;
-          const variance = Math.floor(baseViews * 0.3);
-          return {
-            date: dayjs().subtract(29 - i, 'days').format('DD/MM'),
-            views: Math.max(0, baseViews + Math.floor(Math.random() * variance * 2) - variance),
-            downloads: Math.max(0, Math.floor(baseViews * 0.2) + Math.floor(Math.random() * 10) - 5),
-          };
-        }),
+        viewsOverTime: backendData.viewsOverTime || [],
         topResources: (backendData.topResources || []).map((resource: any) => ({
           id: resource.id,
           title: resource.title,
           type: resource.type,
           views: resource.views,
           downloads: resource.downloads,
-          author: 'Sistema' // Backend doesn't include author in this endpoint
+          author: resource.author || 'No disponible'
         })),
         usage: {
           dailyAverage: backendData.usage?.dailyAverage || 0,
-          weeklyGrowth: backendData.usage?.monthlyGrowth || 0,
-          mostActiveDay: 'Martes', // Static for now, would need historical data
-          peakHour: 14, // Static for now, would need session tracking
+          monthlyGrowth: backendData.usage?.monthlyGrowth || 0,
+          mostActiveDay: backendData.usage?.mostActiveDay || 'No disponible',
+          peakHour: backendData.usage?.peakHour ?? null,
         },
       };
       
-      console.log('📊 FRONTEND: Transformed analytics:', transformedData);
       return transformedData;
       
     } catch (error) {
       console.error('❌ FRONTEND: Error fetching analytics:', error);
-      // Return empty analytics on error
-      return {
-        totalResources: 0,
-        totalViews: 0,
-        totalDownloads: 0,
-        totalAssignments: 0,
-        resourcesByType: [],
-        resourcesBySubject: [],
-        viewsOverTime: [],
-        topResources: [],
-        usage: {
-          dailyAverage: 0,
-          weeklyGrowth: 0,
-          mostActiveDay: 'N/A',
-          peakHour: 0,
-        },
-      };
+      throw error;
     }
   };
 
@@ -158,7 +128,7 @@ const ResourceAnalyticsDashboard: React.FC = () => {
 
   const resourceTypeColors = {
     PDF: '#ff4d4f',
-    VIDEO: '#722ed1',
+    VIDEO: '#6D9F83',
     IMAGE: '#13c2c2',
     HTML: '#fa8c16',
     DOCUMENT: '#1890ff',
@@ -314,7 +284,7 @@ const ResourceAnalyticsDashboard: React.FC = () => {
               title="Asignaciones"
               value={analytics.totalAssignments}
               prefix={<UsergroupAddOutlined />}
-              valueStyle={{ color: '#722ed1' }}
+              valueStyle={{ color: '#6D9F83' }}
             />
           </Card>
         </Col>
@@ -335,10 +305,16 @@ const ResourceAnalyticsDashboard: React.FC = () => {
                 </div>
               </div>
               <div>
-                <Text type="secondary">Crecimiento semanal</Text>
+                <Text type="secondary">Variación frente a los 30 días anteriores</Text>
                 <div>
-                  <Text strong style={{ fontSize: '18px', color: '#52c41a' }}>
-                    +{analytics.usage.weeklyGrowth}%
+                  <Text
+                    strong
+                    style={{
+                      fontSize: '18px',
+                      color: analytics.usage.monthlyGrowth >= 0 ? '#47735C' : '#b42318',
+                    }}
+                  >
+                    {analytics.usage.monthlyGrowth > 0 ? '+' : ''}{analytics.usage.monthlyGrowth}%
                   </Text>
                 </div>
               </div>
@@ -351,7 +327,9 @@ const ResourceAnalyticsDashboard: React.FC = () => {
               <div>
                 <Text type="secondary">Hora pico</Text>
                 <div>
-                  <Text strong>{analytics.usage.peakHour}:00h</Text>
+                  <Text strong>
+                    {analytics.usage.peakHour === null ? 'No disponible' : `${analytics.usage.peakHour}:00h`}
+                  </Text>
                 </div>
               </div>
             </Space>
@@ -402,28 +380,20 @@ const ResourceAnalyticsDashboard: React.FC = () => {
       <Row gutter={16} className="mb-6">
         <Col span={24}>
           <Card title="Actividad en el Tiempo" size="small">
-            <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={analytics.viewsOverTime}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="date" />
-                <YAxis />
-                <Tooltip />
-                <Line
-                  type="monotone"
-                  dataKey="views"
-                  stroke="#1890ff"
-                  strokeWidth={2}
-                  name="Vistas"
-                />
-                <Line
-                  type="monotone"
-                  dataKey="downloads"
-                  stroke="#52c41a"
-                  strokeWidth={2}
-                  name="Descargas"
-                />
-              </LineChart>
-            </ResponsiveContainer>
+            {analytics.viewsOverTime.length === 0 ? (
+              <Empty description="Aún no hay histórico diario disponible" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            ) : (
+              <ResponsiveContainer width="100%" height={300}>
+                <LineChart data={analytics.viewsOverTime}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="date" />
+                  <YAxis />
+                  <Tooltip />
+                  <Line type="monotone" dataKey="views" stroke="#6D9F83" strokeWidth={2} name="Vistas" />
+                  <Line type="monotone" dataKey="downloads" stroke="#9BBFA9" strokeWidth={2} name="Descargas" />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
           </Card>
         </Col>
       </Row>

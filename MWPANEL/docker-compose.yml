@@ -144,7 +144,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-mwpanel}
       POSTGRES_USER: ${DB_USER:-mwpanel}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-mwpanel123}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -189,24 +189,27 @@ services:
       PORT: 3000
       TZ: Europe/Madrid
       # Database - Lee de .env
-      DATABASE_URL: ${DATABASE_URL:-postgresql://mwpanel:mwpanel123@postgres:5432/mwpanel}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${DB_USER:-mwpanel}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-mwpanel}}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: ${DB_USER:-mwpanel}
-      DB_PASSWORD: ${DB_PASSWORD:-mwpanel123}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       DB_NAME: ${DB_NAME:-mwpanel}
       REDIS_URL: redis://redis:6379
       # JWT - Lee de .env (CRÍTICO)
       JWT_SECRET: ${JWT_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      SECRETARIA_API_URL: ${SECRETARIA_API_URL:-http://mw-secretaria-api:3010/api}
+      SECRETARIA_SERVICE_USER_ID: ${SECRETARIA_SERVICE_USER_ID:-}
       # Google Drive - Lee de .env (CRÍTICO - NO hardcodear)
-      GOOGLE_SERVICE_ACCOUNT_EMAIL: "mw-panel-drive-service@mw-panel-educativo.iam.gserviceaccount.com"
+      GOOGLE_SERVICE_ACCOUNT_EMAIL: ${GOOGLE_SERVICE_ACCOUNT_EMAIL:-}
       GOOGLE_SHARED_DRIVE_NAME: ${GOOGLE_SHARED_DRIVE_NAME}
       GOOGLE_SHARED_DRIVE_ID: ${GOOGLE_SHARED_DRIVE_ID}
-      GOOGLE_DELEGATED_USER_EMAIL: "info@mundoworld.school"
-      GOOGLE_DRIVE_FOLDER_ID: "root"
+      GOOGLE_DELEGATED_USER_EMAIL: ${GOOGLE_DELEGATED_USER_EMAIL:-}
+      GOOGLE_DRIVE_FOLDER_ID: ${GOOGLE_DRIVE_FOLDER_ID:-root}
       # Email - Lee de .env
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-resend}
       RESEND_API_KEY: ${RESEND_API_KEY}
@@ -222,9 +225,12 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
     volumes:
       - ./backend/uploads:/app/uploads
+      # Backups must survive image/container recreation.
+      - ./time-machine-backups:/app/time-machine-backups
+      - ./local-backups:/app/backups
       # CRÍTICO: Google Drive credentials SIEMPRE deben estar montadas
       # SIN este volumen, el sistema lanzará errores en lugar de generar archivos mock
-      - ./backend/google-credentials.json:/app/google-credentials.json
+      - ./backend/google-credentials.json:/app/google-credentials.json:ro
     depends_on:
       postgres:
         condition: service_healthy

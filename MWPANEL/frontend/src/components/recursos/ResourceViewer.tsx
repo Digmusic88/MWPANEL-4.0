@@ -354,10 +354,8 @@ const ResourceViewer: React.FC<ResourceViewerProps> = ({
                 sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
                 onLoad={() => {
                   // Suppress CSP console errors - they are expected with Google Drive embedding
-                  console.log(`PDF loaded successfully: ${resource.title}`);
                 }}
                 onError={(e) => {
-                  console.log('PDF preview fallback - this is normal behavior');
                   // CSP errors are expected and don't affect functionality
                 }}
               />
@@ -469,10 +467,8 @@ const ResourceViewer: React.FC<ResourceViewerProps> = ({
                 title={resource.title}
                 sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
                 onLoad={() => {
-                  console.log(`HTML content loaded: ${resource.title}`);
                 }}
                 onError={() => {
-                  console.log('HTML preview using fallback - normal behavior');
                 }}
               />
             </div>

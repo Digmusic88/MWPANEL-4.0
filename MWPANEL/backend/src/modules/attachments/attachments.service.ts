@@ -6,7 +6,7 @@ import {
   Inject,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, SelectQueryBuilder } from 'typeorm';
+import { In, Repository, SelectQueryBuilder } from 'typeorm';
 // Cache and Bull will be added later
 // import { CACHE_MANAGER } from '@nestjs/cache-manager';
 // import { Cache } from 'cache-manager';
@@ -35,6 +35,8 @@ import {
 import { GoogleDriveService } from '../educational-resources/services/google-drive.service';
 import { User, UserRole } from '../users/entities/user.entity';
 import { Task } from '../tasks/entities/task.entity';
+import { FamilyAccessService } from '../../common/family-access/family-access.service';
+import { Student } from '../students/entities/student.entity';
 
 @Injectable()
 export class AttachmentsService {
@@ -52,6 +54,7 @@ export class AttachmentsService {
     @InjectRepository(Task)
     private tasksRepository: Repository<Task>,
     private googleDriveService: GoogleDriveService,
+    private readonly familyAccess: FamilyAccessService,
     // Cache and queue will be added later
     // @Inject(CACHE_MANAGER) private cacheManager: Cache,
     // @InjectQueue('attachments') private attachmentsQueue: Queue,
@@ -72,22 +75,15 @@ export class AttachmentsService {
     // Normalize file name
     const normalizedFileName = this.normalizeFileName(file.originalname);
 
-    // Determine folder structure
-    const folderPath = await this.buildFolderPath(
-      createAttachmentDto.taskId,
-      userId,
-      createAttachmentDto,
-    );
-
     try {
       // Get task and subject information for proper folder structure
       const taskInfo = await this.getTaskInfo(createAttachmentDto.taskId);
       
       // Create proper folder structure for task attachments
       const folderId = await this.googleDriveService.ensureTaskAttachmentFolderStructure(
-        taskInfo.academicYear || '2024-2025',
-        taskInfo.subject || 'General',
-        taskInfo.title || 'Tarea Sin Título',
+        taskInfo.academicYear,
+        taskInfo.subject,
+        taskInfo.title,
         createAttachmentDto.isStudentSubmission || false,
         createAttachmentDto.isStudentSubmission ? taskInfo.studentName : undefined,
       );
@@ -102,19 +98,27 @@ export class AttachmentsService {
         file.mimetype,
         attachmentType as 'instruction' | 'resource' | 'submission',
         {
-          academicYear: taskInfo.academicYear || '2024-2025',
-          subject: taskInfo.subject || 'General',
-          taskTitle: taskInfo.title || 'Tarea Sin Título',
+          academicYear: taskInfo.academicYear,
+          subject: taskInfo.subject,
+          taskTitle: taskInfo.title,
           studentName: createAttachmentDto.isStudentSubmission ? taskInfo.studentName : undefined,
         }
       );
 
       // Check if this is a new version of existing file
-      const existingAttachment = await this.findExistingAttachment(
-        createAttachmentDto.taskId,
-        userId,
-        file.originalname,
-      );
+      const existingAttachment = metadata?.originalAttachmentId
+        ? await this.attachmentsRepository.findOne({
+            where: { id: metadata.originalAttachmentId, isActive: true },
+          })
+        : await this.findExistingAttachment(
+            createAttachmentDto.taskId,
+            userId,
+            file.originalname,
+          );
+
+      if (metadata?.originalAttachmentId && !existingAttachment) {
+        throw new NotFoundException('Attachment to version not found');
+      }
 
       if (existingAttachment) {
         // Create new version
@@ -123,6 +127,7 @@ export class AttachmentsService {
           driveFile,
           userId,
           createAttachmentDto.description,
+          file,
         );
       }
 
@@ -383,7 +388,7 @@ export class AttachmentsService {
     // if (cached) return cached;
 
     // Build folder structure
-    const structure = await this.buildFolderStructure(taskId, path);
+    const structure = await this.buildFolderStructure(taskId, userId, path);
 
     // Cache result (will be implemented later)
     // await this.cacheManager.set(cacheKey, structure, 300); // 5 minutes
@@ -508,16 +513,6 @@ export class AttachmentsService {
     return normalized;
   }
 
-  private async buildFolderPath(
-    taskId: string,
-    userId: string,
-    createAttachmentDto: CreateAttachmentDto,
-  ): Promise<string> {
-    // Implementation depends on your folder structure requirements
-    // This would build the path based on academic year, subject, task, etc.
-    return 'MW_Panel_Attachments'; // Placeholder
-  }
-
   private async findExistingAttachment(
     taskId: string,
     userId: string,
@@ -538,6 +533,7 @@ export class AttachmentsService {
     driveFile: any,
     userId: string,
     changeDescription?: string,
+    file?: Express.Multer.File,
   ): Promise<TaskAttachment> {
     const newVersionNumber = attachment.currentVersion + 1;
 
@@ -546,8 +542,8 @@ export class AttachmentsService {
       attachmentId: attachment.id,
       versionNumber: newVersionNumber,
       driveFileId: driveFile.fileId,
-      fileName: 'new_version', // driveFile doesn't have name property
-      fileSize: 0, // driveFile doesn't have size property  
+      fileName: file?.originalname || attachment.originalFileName,
+      fileSize: file?.size || attachment.fileSize,
       changeDescription,
       uploadedById: userId,
     });
@@ -556,8 +552,10 @@ export class AttachmentsService {
 
     // Update attachment with new version info
     attachment.driveFileId = driveFile.fileId;
-    attachment.fileName = 'updated_file'; // driveFile doesn't have name property
-    attachment.fileSize = 0; // driveFile doesn't have size property
+    attachment.fileName = file ? this.normalizeFileName(file.originalname) : attachment.fileName;
+    attachment.originalFileName = file?.originalname || attachment.originalFileName;
+    attachment.mimeType = file?.mimetype || attachment.mimeType;
+    attachment.fileSize = file?.size || attachment.fileSize;
     attachment.webViewLink = driveFile.webViewLink;
     attachment.downloadLink = driveFile.downloadLink;
     attachment.thumbnailUrl = null; // driveFile doesn't have thumbnailLink property
@@ -673,27 +671,41 @@ export class AttachmentsService {
 
   private async buildFolderStructure(
     taskId: string,
+    userId: string,
     path?: string,
   ): Promise<FolderStructureDto> {
-    // Implementation placeholder - would build actual folder structure
+    if (path && path !== 'root') {
+      throw new BadRequestException('Las subcarpetas todavía no están disponibles para esta tarea');
+    }
+    const [task, user, attachments] = await Promise.all([
+      this.getTaskWithRelations(taskId),
+      this.getUserWithRelations(userId),
+      this.attachmentsRepository.find({ where: { taskId, isActive: true } }),
+    ]);
+    const canUpload = user.role === UserRole.ADMIN
+      || user.role === UserRole.TEACHER
+      || user.role === UserRole.STUDENT;
+
     return {
       currentFolder: {
         id: 'root',
-        name: 'Archivos de la tarea',
+        name: task.title || 'Archivos de la tarea',
         type: 'folder',
+        fileCount: attachments.length,
+        totalSize: attachments.reduce((total, attachment) => total + Number(attachment.fileSize || 0), 0),
       },
       folders: [],
       breadcrumb: [
         {
           id: 'root',
-          name: 'Archivos de la tarea',
+          name: task.title || 'Archivos de la tarea',
         },
       ],
       permissions: {
-        canUpload: true,
-        canDelete: true,
-        canMove: true,
-        canCreateFolder: true,
+        canUpload,
+        canDelete: false,
+        canMove: false,
+        canCreateFolder: false,
       },
     };
   }
@@ -714,22 +726,25 @@ export class AttachmentsService {
         return;
 
       case UserRole.TEACHER:
-        // Teachers can view attachments in their subjects
-        if (task.teacherId === user.id) {
+        if (task.teacher?.user?.id === user.id || task.subjectAssignment?.teacher?.user?.id === user.id) {
           return;
         }
-        // Could also check if teacher teaches this subject
         break;
 
       case UserRole.STUDENT:
-        // Students can view their own submissions + teacher materials
-        // Need to check if student is enrolled in this task's class
-        return; // For now, allow - would need class enrollment check
+        if (this.getTaskStudents(task).some((student) => student.user?.id === user.id)) {
+          return;
+        }
+        break;
 
       case UserRole.FAMILY:
-        // Families can view their children's submissions + public materials
-        // Need to check family relationship
-        return; // For now, allow - would need family relationship check
+        if (task.visibleToFamilies) {
+          const checks = this.getTaskStudents(task).map((student) =>
+            this.familyAccess.canFamilyAccessStudent(user.id, student.id),
+          );
+          if ((await Promise.all(checks)).some(Boolean)) return;
+        }
+        break;
 
       default:
         throw new ForbiddenException('Invalid user role');
@@ -828,7 +843,7 @@ export class AttachmentsService {
       case UserRole.TEACHER:
         // Teachers can download all attachments in their subjects
         const task = await this.getTaskWithRelations(attachment.taskId);
-        if (task.teacherId === user.id) {
+        if (task.teacher?.user?.id === user.id || task.subjectAssignment?.teacher?.user?.id === user.id) {
           return;
         }
         break;
@@ -845,7 +860,16 @@ export class AttachmentsService {
         if (attachment.metadata.isTeacherMaterial) {
           return;
         }
-        // Would need to check family relationship for student submissions
+        if (attachment.metadata.isStudentSubmission) {
+          const task = await this.getTaskWithRelations(attachment.taskId);
+          if (!task.visibleToFamilies) break;
+          const student = this.getTaskStudents(task).find(
+            (candidate) => candidate.user?.id === attachment.uploadedById,
+          );
+          if (student && await this.familyAccess.canFamilyAccessStudent(user.id, student.id)) {
+            return;
+          }
+        }
         break;
 
       default:
@@ -905,7 +929,7 @@ export class AttachmentsService {
       case UserRole.TEACHER:
         // Teachers can comment on all attachments in their subjects
         const task = await this.getTaskWithRelations(attachment.taskId);
-        if (task.teacherId === user.id) {
+        if (task.teacher?.user?.id === user.id || task.subjectAssignment?.teacher?.user?.id === user.id) {
           return;
         }
         break;
@@ -950,7 +974,21 @@ export class AttachmentsService {
   private async getTaskWithRelations(taskId: string): Promise<Task> {
     const task = await this.tasksRepository.findOne({
       where: { id: taskId },
-      relations: ['teacher', 'subjectAssignment'] // Add relations as needed
+      relations: [
+        'teacher',
+        'teacher.user',
+        'subjectAssignment',
+        'subjectAssignment.teacher',
+        'subjectAssignment.teacher.user',
+        'subjectAssignment.classGroup',
+        'subjectAssignment.classGroup.students',
+        'subjectAssignment.classGroup.students.user',
+        'subjectAssignment.classGroups',
+        'subjectAssignment.classGroups.students',
+        'subjectAssignment.classGroups.students.user',
+        'subjectAssignment.students',
+        'subjectAssignment.students.user',
+      ],
     });
 
     if (!task) {
@@ -958,6 +996,17 @@ export class AttachmentsService {
     }
 
     return task;
+  }
+
+  private getTaskStudents(task: Task): Student[] {
+    const assignment = task.subjectAssignment;
+    if (!assignment) return [];
+    const students = [
+      ...(assignment.classGroup?.students || []),
+      ...(assignment.classGroups || []).flatMap((group) => group.students || []),
+      ...(assignment.students || []),
+    ];
+    return [...new Map(students.map((student) => [student.id, student])).values()];
   }
 
   /**
@@ -1056,14 +1105,15 @@ export class AttachmentsService {
     }, {} as Record<string, number>);
 
     // Get recent activity (audit logs)
-    const recentActivity = await this.auditRepository.find({
-      where: { 
-        attachmentId: { $in: attachments.map(a => a.id) } as any
-      },
-      relations: ['user'],
-      order: { createdAt: 'DESC' },
-      take: 10,
-    });
+    const attachmentIds = attachments.map((attachment) => attachment.id);
+    const recentActivity = attachmentIds.length > 0
+      ? await this.auditRepository.find({
+          where: { attachmentId: In(attachmentIds) },
+          relations: ['user', 'user.profile'],
+          order: { createdAt: 'DESC' },
+          take: 10,
+        })
+      : [];
 
     return {
       totalFiles,
@@ -1137,19 +1187,32 @@ export class AttachmentsService {
     academicYear: string;
     studentName?: string;
   }> {
-    // This would be implemented to fetch actual task data from the tasks module
-    // For now, returning placeholder data
-    
-    // In a real implementation, you would:
-    // 1. Inject the TasksRepository or TasksService
-    // 2. Fetch the task with related subject, academic year, etc.
-    // 3. Return the actual data
-    
+    const task = await this.tasksRepository.findOne({
+      where: { id: taskId },
+      relations: [
+        'academicYear',
+        'subjectAssignment',
+        'subjectAssignment.subject',
+        'subjectAssignment.academicYear',
+      ],
+    });
+
+    if (!task) {
+      throw new NotFoundException('Tarea no encontrada');
+    }
+
+    const academicYear = task.academicYear?.name ?? task.subjectAssignment?.academicYear?.name;
+    const subject = task.subjectAssignment?.subject?.name;
+    if (!academicYear || !subject) {
+      throw new BadRequestException(
+        'La tarea no tiene asignatura o curso académico asociados; no se puede crear una carpeta segura',
+      );
+    }
+
     return {
-      title: 'Tarea Ejemplo',
-      subject: 'Matemáticas',
-      academicYear: '2024-2025',
-      studentName: undefined, // Will be set based on isStudentSubmission
+      title: task.title,
+      subject,
+      academicYear,
     };
   }
 }

@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   Modal, Form, Input, Select, DatePicker, InputNumber, Switch, Segmented,
-  Space, Alert, message, Checkbox, Tag, Typography, Button,
+  Space, Alert, message, Checkbox, Tag, Typography, Button, Row, Col,
 } from 'antd';
 import { RobotOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import apiClient from '@services/apiClient';
 import { useRubrics } from '../../hooks/useRubrics';
+import useTaskRubrics from '../../hooks/useTaskRubrics';
+import { buildRubricText } from '../../utils/rubricText';
 
 const { TextArea } = Input;
 const { Option } = Select;
@@ -29,7 +31,9 @@ interface CreateWorkModalProps {
   open: boolean;
   onClose: () => void;
   defaultSubjectAssignmentId?: string;
-  onCreated?: () => void;
+  defaultCategoryId?: string | null;
+  onCreated?: (created?: any) => void;
+  restrictToType?: WorkType;
 }
 
 const WORK_TYPE_OPTIONS = [
@@ -71,6 +75,7 @@ export function buildWorkPayload(
       name: values.title,
       description: values.description,
       subjectAssignmentId: values.subjectAssignmentId,
+      categoryId: values.categoryId,
       classGroupId: assignment?.classGroup?.id,
       assignedDate: dayjs(values.assignedDate).format('YYYY-MM-DD'),
       reviewDate: values.reviewDate ? dayjs(values.reviewDate).format('YYYY-MM-DD') : undefined,
@@ -89,6 +94,7 @@ export function buildWorkPayload(
     description: values.description,
     taskType: isTest ? 'exam' : (values.taskType || 'assignment'),
     subjectAssignmentId: values.subjectAssignmentId,
+    categoryId: values.categoryId,
     assignedDate: dayjs(values.assignedDate).toISOString(),
     dueDate: dayjs(values.dueDate).toISOString(),
     valuationType: values.valuationType,
@@ -101,18 +107,35 @@ export function buildWorkPayload(
     ...(isTest && { isTestYourself: true, allowLateSubmission: false, visibleToFamilies: values.visibleToFamilies ?? false }),
     ...(hasTargets && { targetStudentIds }),
     ...(hasCriteria && { criterionIds }),
+    // El DTO del backend usa 'teachernotes' (minúsculas) — TasksPage.tsx tiene un bug
+    // latente donde su flujo de creación NO hace este remapeo (solo su flujo de
+    // edición sí), así que el campo se pierde silenciosamente al crear. Aquí SÍ se
+    // remapea correctamente en ambos casos.
+    ...(values.priority !== undefined && { priority: values.priority }),
+    ...(values.teacherNotes !== undefined && { teachernotes: values.teacherNotes }),
+    ...(values.instructions !== undefined && { instructions: values.instructions }),
   };
   return { endpoint: '/tasks', body };
 }
 
-const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaultSubjectAssignmentId, onCreated }) => {
+// Pure mapper: builds the POST body for the AI work-tagging suggestion endpoint.
+export function buildAiSuggestPayload(
+  subjectAssignmentId: string,
+  description: string | undefined,
+  rubricText: string | undefined,
+): Record<string, any> {
+  return { subjectAssignmentId, description, ...(rubricText && { rubricText }) };
+}
+
+const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaultSubjectAssignmentId, defaultCategoryId, onCreated, restrictToType }) => {
   const [form] = Form.useForm();
-  const [tipo, setTipo] = useState<WorkType>('tarea');
+  const [tipo, setTipo] = useState<WorkType>(restrictToType ?? 'tarea');
   const [assignments, setAssignments] = useState<SubjectAssignmentLite[]>([]);
   const [students, setStudents] = useState<StudentLite[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [criteriaGroups, setCriteriaGroups] = useState<Array<{ specificCompetency: { id: string; code: string; name: string }; criteria: Array<{ id: string; code: string; description: string }> }>>([]);
   const { rubrics, fetchRubrics } = useRubrics();
+  const { getRubric } = useTaskRubrics();
 
   const [aiLoading, setAiLoading] = useState(false);
   const [aiSuggestions, setAiSuggestions] = useState<{ basicKnowledgeId: string; code?: string; name: string; criterionIds: string[]; confidence: number }[]>([]);
@@ -121,11 +144,24 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
   const runAiAnalyze = async () => {
     const saId = form.getFieldValue('subjectAssignmentId');
     const description = form.getFieldValue('description');
+    const currentValuationType = form.getFieldValue('valuationType');
+    const currentRubricId = form.getFieldValue('rubricId');
     if (!saId) { message.warning('Selecciona primero la asignatura'); return; }
-    if (!description) { message.warning('Escribe la descripción o pega la rúbrica'); return; }
     setAiLoading(true);
     try {
-      const r = await apiClient.post('/criterion-knowledge/work-tagging/suggest', { subjectAssignmentId: saId, description });
+      let rubricText: string | undefined;
+      if (currentValuationType === 'rubric' && currentRubricId) {
+        const rubric = await getRubric(currentRubricId);
+        if (rubric) rubricText = buildRubricText(rubric);
+      }
+      if (!description && !rubricText) {
+        message.warning('Escribe la descripción o selecciona una rúbrica');
+        return;
+      }
+      const r = await apiClient.post(
+        '/criterion-knowledge/work-tagging/suggest',
+        buildAiSuggestPayload(saId, description, rubricText),
+      );
       const sugg = r.data.suggestions || [];
       setAiSuggestions(sugg);
       setAiChecked(Object.fromEntries(sugg.map((s: any) => [s.basicKnowledgeId, s.confidence >= 0.4])));
@@ -144,7 +180,7 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
 
   useEffect(() => {
     if (!open) return;
-    setTipo('tarea');
+    setTipo(restrictToType ?? 'tarea');
     form.resetFields();
     form.setFieldsValue({ valuationType: 'score', taskType: 'assignment', subjectAssignmentId: defaultSubjectAssignmentId });
     apiClient.get('/activities/teacher/subject-assignments')
@@ -191,9 +227,9 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
     const { endpoint, body } = buildWorkPayload(tipo, values, assignments);
     setSubmitting(true);
     try {
-      await apiClient.post(endpoint, body);
+      const res = await apiClient.post(endpoint, body);
       message.success('Trabajo creado correctamente');
-      onCreated?.();
+      onCreated?.(res.data);
       onClose();
     } catch (e: any) {
       const detail = e?.response?.data?.message || 'No se pudo crear el trabajo';
@@ -217,22 +253,28 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
       width={640}
       destroyOnClose
     >
-      <Segmented
-        block
-        options={WORK_TYPE_OPTIONS}
-        value={tipo}
-        onChange={(v) => {
-          const next = v as WorkType;
-          setTipo(next);
-          if (next === 'actividad' && form.getFieldValue('valuationType') === 'rubric') {
-            form.setFieldsValue({ valuationType: 'score', rubricId: undefined });
-          }
-        }}
-        style={{ marginBottom: 12 }}
-      />
+      {!restrictToType && (
+        <Segmented
+          block
+          options={WORK_TYPE_OPTIONS}
+          value={tipo}
+          onChange={(v) => {
+            const next = v as WorkType;
+            setTipo(next);
+            if (next === 'actividad' && form.getFieldValue('valuationType') === 'rubric') {
+              form.setFieldsValue({ valuationType: 'score', rubricId: undefined });
+            }
+          }}
+          style={{ marginBottom: 12 }}
+        />
+      )}
       <Alert type="info" showIcon message={TYPE_HELP[tipo]} style={{ marginBottom: 16 }} />
 
       <Form form={form} layout="vertical" preserve={false}>
+        <Form.Item name="categoryId" initialValue={defaultCategoryId} hidden>
+          <Input />
+        </Form.Item>
+
         <Form.Item
           name="subjectAssignmentId"
           label="Asignatura"
@@ -262,6 +304,33 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
                 <Option key={t.value} value={t.value}>{t.label}</Option>
               ))}
             </Select>
+          </Form.Item>
+        )}
+
+        {!isActividad && (
+          <Row gutter={16}>
+            <Col span={8}>
+              <Form.Item name="priority" label="Prioridad" initialValue="medium">
+                <Select>
+                  <Option value="low">Baja</Option>
+                  <Option value="medium">Media</Option>
+                  <Option value="high">Alta</Option>
+                  <Option value="urgent">Urgente</Option>
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+        )}
+
+        {!isActividad && (
+          <Form.Item name="instructions" label="Instrucciones">
+            <TextArea rows={3} placeholder="Instrucciones detalladas para completar la tarea" />
+          </Form.Item>
+        )}
+
+        {!isActividad && (
+          <Form.Item name="teacherNotes" label="Notas del profesor (solo para profesores)">
+            <TextArea rows={2} placeholder="Notas privadas, no visibles para familias/alumnos" />
           </Form.Item>
         )}
 

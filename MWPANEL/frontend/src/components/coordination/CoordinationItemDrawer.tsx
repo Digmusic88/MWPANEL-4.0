@@ -430,8 +430,8 @@ const CoordinationItemDrawer: React.FC<CoordinationItemDrawerProps> = ({
       case 'individual':
         return item.assigned_users?.some(u => u.id === user.id) || false;
       case 'department':
-        // TODO: Implement department logic
-        return true;
+        const userDepartment = (user as any)?.profile?.department;
+        return !!userDepartment && !!item.assigned_departments?.includes(userDepartment);
       default:
         return false;
     }

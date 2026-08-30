@@ -97,12 +97,10 @@ const TsxArtifactViewer: React.FC<TsxArtifactViewerProps> = ({
                         !sourceCode.includes('import React');
         
         if (needsFix) {
-          console.log('🔧 TsxArtifactViewer: Applying auto-fixes to existing resource');
           
           const autoFixResult = autoFixTsxCode(sourceCode);
           
           if (autoFixResult.wasFixed) {
-            console.log('🔧 Auto-fixes applied:', autoFixResult.fixesApplied);
             setSourceCode(autoFixResult.fixedCode!);
             setAutoFixApplied(true);
             
@@ -422,7 +420,7 @@ const TsxArtifactViewer: React.FC<TsxArtifactViewerProps> = ({
           }}
         >
           {/* Aquí se renderizaría el componente React real */}
-          <div className="flex items-center justify-center h-32 bg-gradient-to-r from-blue-50 to-purple-50 rounded-lg">
+          <div className="flex items-center justify-center h-32 bg-[#EEF7F1] rounded-lg">
             <div className="text-center">
               <CheckCircleOutlined className="text-green-500 text-3xl mb-2" />
               <Text>Componente renderizado exitosamente</Text>

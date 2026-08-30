@@ -12,7 +12,7 @@ describe('AuthController', () => {
   const mockAuthService = {
     login: jest.fn(),
     register: jest.fn(),
-    refreshToken: jest.fn(),
+    refreshTokens: jest.fn(),
     logout: jest.fn(),
     changePassword: jest.fn(),
   };
@@ -94,12 +94,12 @@ describe('AuthController', () => {
       const refreshDto = { refreshToken: 'refresh-token' };
       const newTokens = { access_token: 'new-access-token' };
 
-      mockAuthService.refreshToken.mockResolvedValue(newTokens);
+      mockAuthService.refreshTokens.mockResolvedValue(newTokens);
 
       const result = await controller.refresh(refreshDto);
 
       expect(result).toEqual(newTokens);
-      expect(mockAuthService.refreshToken).toHaveBeenCalledWith(refreshDto.refreshToken);
+      expect(mockAuthService.refreshTokens).toHaveBeenCalledWith(refreshDto.refreshToken);
     });
   });
 
@@ -140,5 +140,9 @@ describe('AuthController', () => {
         changePasswordDto,
       );
     });
+  });
+
+  it('no expone un login de emergencia paralelo al login real', () => {
+    expect((AuthController.prototype as any).adminEmergencyLogin).toBeUndefined();
   });
 });

@@ -13,6 +13,10 @@ import { LessonsService } from './services/lessons.service';
 import { TsxSecurityService } from './services/tsx-security.service';
 import { GoogleDriveService } from '../educational-resources/services/google-drive.service';
 import { LessonsGoogleDriveService } from './services/lessons-google-drive.service';
+import { SubjectAssignment } from '../students/entities/subject-assignment.entity';
+import { User } from '../users/entities/user.entity';
+import { Student } from '../students/entities/student.entity';
+import { FamilyStudent } from '../users/entities/family.entity';
 
 @Module({
   imports: [
@@ -21,7 +25,11 @@ import { LessonsGoogleDriveService } from './services/lessons-google-drive.servi
       LessonFolder,
       LessonResource,
       LessonResourceShare,
-      LessonResourceAccessLog
+      LessonResourceAccessLog,
+      SubjectAssignment,
+      User,
+      Student,
+      FamilyStudent,
     ]),
     MulterModule.register({
       dest: './uploads/lessons',

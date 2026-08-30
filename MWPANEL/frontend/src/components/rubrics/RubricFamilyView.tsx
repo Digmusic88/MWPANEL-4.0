@@ -78,7 +78,7 @@
  * - Timeline visual para progresión por criterios
  * 
  * LIMITACIONES CONOCIDAS:
- * - Performance levels hardcoded (no configurables)
+ * - El nivel global se deriva de los niveles configurados en la propia rúbrica
  * - Sin export/print functionality
  * - Sin comparación histórica entre evaluaciones
  * - Sin gráficos de tendencia temporal
@@ -180,17 +180,50 @@ const RubricFamilyView: React.FC<RubricFamilyViewProps> = ({
     };
   });
 
-  // Calcular estadísticas
-  const getPerformanceLevel = (percentage: number) => {
-    if (percentage >= 90) return { level: 'Excelente', color: '#52c41a', icon: '🌟' };
-    if (percentage >= 80) return { level: 'Muy Bueno', color: '#73d13d', icon: '🏆' };
-    if (percentage >= 70) return { level: 'Bueno', color: '#95de64', icon: '👍' };
-    if (percentage >= 60) return { level: 'Satisfactorio', color: '#faad14', icon: '👌' };
-    if (percentage >= 50) return { level: 'Aceptable', color: '#ffc53d', icon: '📚' };
-    return { level: 'Necesita Mejorar', color: '#ff7875', icon: '💪' };
+  // El descriptor pertenece a la rúbrica del profesor, no a umbrales globales
+  // inventados. Se aproxima la media ponderada al nivel configurado más cercano.
+  const getPerformanceLevel = () => {
+    const configuredLevels = [...rubric.levels]
+      .filter(level => Number.isFinite(Number(level.scoreValue)))
+      .sort((a, b) => Number(a.scoreValue) - Number(b.scoreValue));
+    if (!configuredLevels.length || !criteriaDetails.length) {
+      return { level: 'Resultado', color: '#6D9F83', icon: '📋' };
+    }
+
+    const positiveWeight = criteriaDetails.reduce(
+      (sum, criterion) => sum + Math.max(0, Number(criterion.criterionWeight) || 0),
+      0,
+    );
+    const averageScore = positiveWeight > 0
+      ? criteriaDetails.reduce(
+          (sum, criterion) => sum
+            + Number(criterion.selectedLevel.scoreValue)
+            * Math.max(0, Number(criterion.criterionWeight) || 0),
+          0,
+        ) / positiveWeight
+      : criteriaDetails.reduce(
+          (sum, criterion) => sum + Number(criterion.selectedLevel.scoreValue),
+          0,
+        ) / criteriaDetails.length;
+
+    const closestIndex = configuredLevels.reduce((bestIndex, level, index) => {
+      const currentDistance = Math.abs(Number(level.scoreValue) - averageScore);
+      const bestDistance = Math.abs(Number(configuredLevels[bestIndex].scoreValue) - averageScore);
+      return currentDistance < bestDistance ? index : bestIndex;
+    }, 0);
+    const level = configuredLevels[closestIndex];
+    const icons = ['📚', '👍', '🏆', '🌟'];
+    const iconIndex = configuredLevels.length === 1
+      ? 1
+      : Math.round((closestIndex / (configuredLevels.length - 1)) * (icons.length - 1));
+    return {
+      level: level.name,
+      color: level.color || '#6D9F83',
+      icon: icons[iconIndex],
+    };
   };
 
-  const performance = getPerformanceLevel(assessment.percentage);
+  const performance = getPerformanceLevel();
 
   // Obtener fortalezas y áreas de mejora
   const getStrengthsAndAreas = () => {
@@ -353,7 +386,7 @@ const RubricFamilyView: React.FC<RubricFamilyViewProps> = ({
         }
         open={detailModalVisible}
         onCancel={handleCloseModal}
-        width={1000}
+        width={Math.min(window.innerWidth - 32, 1400)}
         footer={[
           <Button key="close" onClick={handleCloseModal}>
             Cerrar
@@ -500,13 +533,11 @@ const RubricFamilyView: React.FC<RubricFamilyViewProps> = ({
             <Alert
               message="Sugerencias para seguir mejorando"
               description={
-                assessment.percentage >= 80 
-                  ? "¡Excelente trabajo! Continúa practicando para mantener este nivel de rendimiento."
-                  : assessment.percentage >= 60
-                  ? "Buen trabajo en general. Enfócate en las áreas de mejora identificadas para alcanzar un nivel superior."
-                  : "Hay potencial para mejorar. Practica más en las áreas identificadas y no dudes en pedir ayuda al profesor."
+                areasToImprove.length > 0
+                  ? 'Revisa las áreas señaladas y los comentarios del profesor para orientar los siguientes pasos.'
+                  : 'Mantén el trabajo realizado y consulta los comentarios del profesor para seguir avanzando.'
               }
-              type={assessment.percentage >= 80 ? 'success' : assessment.percentage >= 60 ? 'info' : 'warning'}
+              type={areasToImprove.length > 0 ? 'info' : 'success'}
               showIcon
               style={{ marginTop: '16px' }}
             />

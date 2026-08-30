@@ -219,60 +219,11 @@ export class AICacheService {
     themes: string[];
     difficulties: ('easy' | 'medium' | 'hard' | 'expert')[];
   }>): Promise<void> {
-    this.logger.log('Starting prefetch of common content patterns...');
-    
-    const prefetchPromises: Promise<void>[] = [];
-    
-    for (const pattern of patterns) {
-      for (const theme of pattern.themes) {
-        for (const difficulty of pattern.difficulties) {
-          const key = this.generateKey({
-            ageGroup: pattern.ageGroup,
-            theme,
-            difficulty,
-            contentType: 'words',
-            prefetch: true
-          });
-
-          // Only prefetch if not already cached
-          if (!this.has(key)) {
-            const promise = this.prefetchSinglePattern(pattern.ageGroup, theme, difficulty, key);
-            prefetchPromises.push(promise);
-          }
-        }
-      }
-    }
-
-    try {
-      await Promise.all(prefetchPromises);
-      this.logger.log(`Prefetch completed: ${prefetchPromises.length} patterns cached`);
-    } catch (error) {
-      this.logger.error('Error during prefetch:', error);
-    }
-  }
-
-  private async prefetchSinglePattern(
-    ageGroup: 'starter' | 'explorer' | 'master',
-    theme: string,
-    difficulty: 'easy' | 'medium' | 'hard' | 'expert',
-    key: string
-  ): Promise<void> {
-    try {
-      // This would be called by the anthropic service
-      // For now, we'll just set a placeholder
-      const placeholderData = {
-        theme,
-        ageGroup,
-        difficulty,
-        words: [], // Would be filled by actual AI generation
-        prefetched: true,
-        timestamp: Date.now()
-      };
-
-      await this.set(key, placeholderData, this.defaultTTL * 24); // Cache prefetched content longer
-    } catch (error) {
-      this.logger.error(`Failed to prefetch pattern ${ageGroup}/${theme}/${difficulty}:`, error);
-    }
+    // Prefetching must use the same real generator as an interactive request.
+    // Caching empty placeholders would make a cache hit look like a valid AI response.
+    this.logger.warn(
+      `AI cache prefetch skipped for ${patterns.length} pattern(s): no content generator is configured`,
+    );
   }
 
   /**

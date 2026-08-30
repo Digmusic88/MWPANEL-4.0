@@ -368,7 +368,7 @@ class PdfManagerService {
       temp: '#fa8c16',
       report: '#1890ff',
       certificate: '#52c41a',
-      export: '#722ed1',
+      export: '#6D9F83',
       backup: '#13c2c2'
     };
     return colors[type] || '#d9d9d9';

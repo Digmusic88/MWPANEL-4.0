@@ -6,3 +6,4 @@ export { GradeWithRubricDto, SelectedRubricCellDto, RubricGradeResponseDto } fro
 export { TaskQueryDto, StudentTaskQueryDto, FamilyTaskQueryDto } from './task-query.dto';
 export { TaskStatisticsDto, StudentTaskStatisticsDto, SubjectTaskSummaryDto } from './task-statistics.dto';
 export { AttachStudentNoteDto, AttachStudentNotesToSubmissionDto } from './attach-student-note.dto';
+export { UpdateTaskVisibilityDto } from './update-task-visibility.dto';

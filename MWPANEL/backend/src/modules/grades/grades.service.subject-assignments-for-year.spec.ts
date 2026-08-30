@@ -6,7 +6,7 @@ import { GradesService } from './grades.service';
 // el patrón de SP-C (criterion-assessment.period.spec.ts).
 function buildService(overrides: { studentRepository?: any; subjectAssignmentRepository?: any } = {}) {
   const studentRepository = overrides.studentRepository ?? { findOne: jest.fn() };
-  const subjectAssignmentRepository = overrides.subjectAssignmentRepository ?? { find: jest.fn() };
+  const subjectAssignmentRepository = overrides.subjectAssignmentRepository ?? createAssignmentRepository();
 
   const service = new (GradesService as any)(
     studentRepository, // studentRepository
@@ -23,14 +23,22 @@ function buildService(overrides: { studentRepository?: any; subjectAssignmentRep
   return { service, studentRepository, subjectAssignmentRepository };
 }
 
+function createAssignmentRepository(result: any[] = []) {
+  const qb = {
+    andWhere: jest.fn().mockReturnThis(),
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
+    getMany: jest.fn().mockResolvedValue(result),
+  };
+  return { createQueryBuilder: jest.fn().mockReturnValue(qb), qb };
+}
+
 describe('GradesService.getStudentSubjectAssignmentsForYear', () => {
   it('filtra por los classGroups del alumno y el año académico', async () => {
     const studentRepository = {
       findOne: jest.fn().mockResolvedValue({ id: 's1', classGroups: [{ id: 'cg1' }] }),
     };
-    const subjectAssignmentRepository = {
-      find: jest.fn().mockResolvedValue([{ id: 'sa1' }, { id: 'sa2' }]),
-    };
+    const subjectAssignmentRepository = createAssignmentRepository([{ id: 'sa1' }, { id: 'sa2' }]);
     const { service } = buildService({ studentRepository, subjectAssignmentRepository });
 
     const res = await service.getStudentSubjectAssignmentsForYear('s1', 'ay1');
@@ -40,44 +48,37 @@ describe('GradesService.getStudentSubjectAssignmentsForYear', () => {
       where: { id: 's1' },
       relations: ['classGroups'],
     });
-    expect(subjectAssignmentRepository.find).toHaveBeenCalledWith({
-      where: [{ classGroup: { id: 'cg1' }, academicYearId: 'ay1' }],
-      relations: ['subject'],
-    });
+    expect(subjectAssignmentRepository.qb.andWhere).toHaveBeenCalledWith('a.academicYearId = :ay', { ay: 'ay1' });
+    expect(subjectAssignmentRepository.qb.leftJoinAndSelect).toHaveBeenCalledWith('a.subject', 'subject');
   });
 
   it('sin academicYearId, filtra solo por classGroups', async () => {
     const studentRepository = {
       findOne: jest.fn().mockResolvedValue({ id: 's1', classGroups: [{ id: 'cg1' }, { id: 'cg2' }] }),
     };
-    const subjectAssignmentRepository = {
-      find: jest.fn().mockResolvedValue([{ id: 'sa1' }]),
-    };
+    const subjectAssignmentRepository = createAssignmentRepository([{ id: 'sa1' }]);
     const { service } = buildService({ studentRepository, subjectAssignmentRepository });
 
     const res = await service.getStudentSubjectAssignmentsForYear('s1');
 
     expect(res).toHaveLength(1);
-    expect(subjectAssignmentRepository.find).toHaveBeenCalledWith({
-      where: [{ classGroup: { id: 'cg1' } }, { classGroup: { id: 'cg2' } }],
-      relations: ['subject'],
-    });
+    expect(subjectAssignmentRepository.qb.leftJoinAndSelect).toHaveBeenCalledWith('a.subject', 'subject');
   });
 
   it('devuelve [] si el alumno no tiene classGroups', async () => {
     const studentRepository = { findOne: jest.fn().mockResolvedValue({ id: 's1', classGroups: [] }) };
-    const subjectAssignmentRepository = { find: jest.fn() };
+    const subjectAssignmentRepository = createAssignmentRepository();
     const { service } = buildService({ studentRepository, subjectAssignmentRepository });
 
     const res = await service.getStudentSubjectAssignmentsForYear('s1', 'ay1');
 
     expect(res).toEqual([]);
-    expect(subjectAssignmentRepository.find).not.toHaveBeenCalled();
+    expect(subjectAssignmentRepository.qb.getMany).toHaveBeenCalled();
   });
 
   it('devuelve [] si el alumno no existe', async () => {
     const studentRepository = { findOne: jest.fn().mockResolvedValue(null) };
-    const subjectAssignmentRepository = { find: jest.fn() };
+    const subjectAssignmentRepository = createAssignmentRepository();
     const { service } = buildService({ studentRepository, subjectAssignmentRepository });
 
     const res = await service.getStudentSubjectAssignmentsForYear('missing', 'ay1');

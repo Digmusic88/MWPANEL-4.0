@@ -82,13 +82,13 @@ const NotesStatistics: React.FC<NotesStatisticsProps> = ({
       type: NoteType.MIXED,
       label: 'Mixtos',
       icon: <SettingOutlined />,
-      color: '#722ed1',
+      color: '#6D9F83',
     },
     {
       type: NoteType.MINDMAP,
       label: 'Mind Maps',
       icon: <BranchesOutlined />,
-      color: '#9254de',
+      color: '#83AE96',
     },
   ];
 
@@ -265,8 +265,8 @@ const NotesStatistics: React.FC<NotesStatisticsProps> = ({
               <Statistic
                 title="Compañeros"
                 value={sharedStats.classmates}
-                prefix={<TeamOutlined style={{ color: '#722ed1' }} />}
-                valueStyle={{ color: '#722ed1' }}
+                prefix={<TeamOutlined style={{ color: '#6D9F83' }} />}
+                valueStyle={{ color: '#6D9F83' }}
               />
             </Card>
           </motion.div>

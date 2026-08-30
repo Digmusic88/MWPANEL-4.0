@@ -32,6 +32,7 @@ DANGLING=$(docker image prune -f 2>/dev/null | tail -1 || echo "0B")
 log "  Imágenes huérfanas: $DANGLING"
 CACHE=$(docker builder prune -af 2>/dev/null | tail -1 || echo "0B")
 log "  Build cache: $CACHE"
+MW_DISK_SUPPRESS_ALERT=1 /opt/mw-panel/scripts/disk-maintenance-daily.sh >> "$LOG" 2>&1 || true
 AFTER=$(usage_pct)
 log "  Disco tras poda: ${AFTER}%"
 

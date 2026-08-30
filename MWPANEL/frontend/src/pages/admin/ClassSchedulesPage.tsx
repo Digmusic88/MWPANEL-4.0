@@ -22,9 +22,10 @@ import {
 import ScheduleGrid, { ScheduleSession, ClassGroup } from '@/components/ScheduleGrid';
 import apiClient from '@/services/apiClient';
 import { useResponsive } from '../../hooks/useResponsive';
+import { Page, PageHeader } from '@/components/ui';
 import '@/styles/print.css';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 
 interface AcademicYear {
@@ -125,38 +126,20 @@ const ClassSchedulesPage: React.FC = () => {
   const selectedGroup = classGroups.find(group => group.id === selectedClassGroup);
 
   return (
-    <div style={{ padding: isMobile ? '12px' : '24px' }}>
-      <div style={{ marginBottom: '24px' }} className="no-print">
-        <Row justify="space-between" align={isMobile ? 'start' : 'middle'} gutter={[0, 16]}>
-          <Col xs={24} sm={24} md={16} lg={18}>
-            <Title 
-              level={isMobile ? 3 : 2} 
-              style={{ 
-                margin: 0, 
-                display: 'flex', 
-                alignItems: 'center', 
-                gap: '12px',
-                flexWrap: 'wrap' 
-              }}
-            >
-              <CalendarOutlined style={{ color: '#1890ff' }} />
-              {isMobile ? 'Horarios' : 'Horarios de Grupos de Clase'}
-            </Title>
-            <Text type="secondary" style={{ fontSize: isMobile ? '13px' : '14px' }}>
-              {isMobile 
-                ? 'Horarios por grupo académico' 
-                : 'Visualización gráfica de horarios por grupo académico'
-              }
-            </Text>
-          </Col>
-          <Col xs={24} sm={24} md={8} lg={6}>
-            <Space 
-              direction={isMobile ? 'vertical' : 'horizontal'} 
+    <Page>
+      <div className="no-print">
+        <PageHeader
+          title="Horarios de Clase"
+          subtitle="Visualización gráfica de horarios por grupo académico"
+          icon={<CalendarOutlined />}
+          actions={
+            <Space
+              direction={isMobile ? 'vertical' : 'horizontal'}
               style={{ width: '100%' }}
               size={isMobile ? 'middle' : 'small'}
             >
-              <Button 
-                icon={<ReloadOutlined />} 
+              <Button
+                icon={<ReloadOutlined />}
                 onClick={handleRefresh}
                 disabled={!selectedClassGroup}
                 block={isMobile}
@@ -164,8 +147,8 @@ const ClassSchedulesPage: React.FC = () => {
               >
                 Actualizar
               </Button>
-              <Button 
-                icon={<PrinterOutlined />} 
+              <Button
+                icon={<PrinterOutlined />}
                 onClick={handlePrint}
                 disabled={!sessions.length}
                 type="primary"
@@ -175,8 +158,8 @@ const ClassSchedulesPage: React.FC = () => {
                 Imprimir
               </Button>
             </Space>
-          </Col>
-        </Row>
+          }
+        />
       </div>
 
       {/* Filtros */}
@@ -350,7 +333,7 @@ const ClassSchedulesPage: React.FC = () => {
           </Row>
         </Card>
       )}
-    </div>
+    </Page>
   );
 };
 

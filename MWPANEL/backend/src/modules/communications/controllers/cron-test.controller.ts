@@ -22,7 +22,6 @@ export class CronTestController {
   @ApiOperation({ summary: 'Ejecutar manualmente la automatización de cumpleaños' })
   @ApiResponse({ status: 200, description: 'Automatización ejecutada correctamente' })
   async runBirthdayManual() {
-    console.log('🎂 Manual birthday automation triggered via controller');
     await this.birthdayAutomationService.checkBirthdayAutomations();
     return { 
       success: true, 
@@ -36,7 +35,6 @@ export class CronTestController {
   @ApiOperation({ summary: 'Procesar emails de cumpleaños directamente' })
   @ApiResponse({ status: 200, description: 'Emails procesados correctamente' })
   async processBirthdayEmails() {
-    console.log('📧 Processing birthday emails directly via controller');
     await this.emailService.processBirthdayAutomations();
     return { 
       success: true, 

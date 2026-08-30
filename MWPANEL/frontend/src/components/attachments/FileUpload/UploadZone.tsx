@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { Upload, Button, Progress, Card, Typography, Space, Tag, Alert } from 'antd';
+import { Upload, Button, Card, Typography, Tag, Alert, Spin } from 'antd';
 import { InboxOutlined, UploadOutlined, DeleteOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { UploadProps, UploadFile } from 'antd/es/upload/interface';
@@ -22,7 +22,6 @@ interface UploadZoneProps {
 
 interface UploadingFile {
   file: File;
-  progress: number;
   status: 'uploading' | 'completed' | 'error';
   error?: string;
 }
@@ -105,33 +104,19 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
     // Initialize uploading files state
     const uploadingItems: UploadingFile[] = validFiles.map(file => ({
       file,
-      progress: 0,
       status: 'uploading',
     }));
 
     setUploadingFiles(uploadingItems);
 
     try {
-      // Simulate progress for demonstration
-      // In real implementation, this would be handled by the upload service
-      const progressInterval = setInterval(() => {
-        setUploadingFiles(prev => 
-          prev.map(item => ({
-            ...item,
-            progress: Math.min(item.progress + Math.random() * 20, 95),
-          }))
-        );
-      }, 200);
-
       // Call the actual upload function
       await onUpload(validFiles);
 
       // Complete the upload
-      clearInterval(progressInterval);
       setUploadingFiles(prev =>
         prev.map(item => ({
           ...item,
-          progress: 100,
           status: 'completed',
         }))
       );
@@ -218,15 +203,11 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
                     <Tag color={getStatusColor(uploadFile.status)} size="small">
                       {uploadFile.status === 'completed' ? '✓' : 
                        uploadFile.status === 'error' ? '✗' : 
-                       `${Math.round(uploadFile.progress)}%`}
+                       'Subiendo…'}
                     </Tag>
                   </div>
                   {uploadFile.status === 'uploading' && (
-                    <Progress
-                      percent={uploadFile.progress}
-                      size="small"
-                      showInfo={false}
-                    />
+                    <Spin size="small" aria-label="Subida en curso" />
                   )}
                 </div>
               ))}
@@ -328,17 +309,13 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
                     <Tag color={getStatusColor(uploadFile.status)} size="small">
                       {uploadFile.status === 'completed' ? 'Completado' :
                        uploadFile.status === 'error' ? 'Error' :
-                       `${Math.round(uploadFile.progress)}%`}
+                       'Subiendo…'}
                     </Tag>
                   </div>
                 </div>
 
                 {uploadFile.status === 'uploading' && (
-                  <Progress
-                    percent={uploadFile.progress}
-                    size="small"
-                    status="active"
-                  />
+                  <Spin size="small" aria-label="Subida en curso" />
                 )}
 
                 {uploadFile.status === 'error' && uploadFile.error && (

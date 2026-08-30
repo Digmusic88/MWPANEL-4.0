@@ -94,7 +94,6 @@ const DrawingEditModal: React.FC<DrawingEditModalProps> = ({
             formData.append('subjectId', values.subjectId);
           }
 
-          console.log('🎨 Subiendo nueva imagen para dibujo:', note.id);
           
           // Usar endpoint de upload para reemplazar imagen
           const response = await apiClient.post('/student-notes/upload', formData, {
@@ -122,7 +121,6 @@ const DrawingEditModal: React.FC<DrawingEditModalProps> = ({
         tags: newTags,  // Enviar array directamente, no JSON string
       };
 
-      console.log('🎨 Actualizando metadatos de dibujo:', note.id, updateData);
 
       const response = await apiClient.put(`/student-notes/${note.id}`, updateData);
       
@@ -296,7 +294,7 @@ const DrawingEditModal: React.FC<DrawingEditModalProps> = ({
                       key={index}
                       closable
                       onClose={() => handleRemoveTag(tag)}
-                      color="purple"
+                      color="green"
                     >
                       {tag}
                     </Tag>

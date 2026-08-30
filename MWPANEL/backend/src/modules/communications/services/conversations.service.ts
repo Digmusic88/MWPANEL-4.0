@@ -490,7 +490,7 @@ export class ConversationsService {
 
     } catch (error) {
       console.error('Error validating family contact permissions:', error);
-      return [];
+      throw error;
     }
   }
 

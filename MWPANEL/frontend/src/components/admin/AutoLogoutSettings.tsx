@@ -61,17 +61,7 @@ const AutoLogoutSettings: React.FC = () => {
       setAutoLogoutEnabled(values.enabled);
       setAutoLogoutTimeout(timeoutMs);
 
-      console.log('⚙️ Auto-logout settings updated:', {
-        enabled: values.enabled,
-        timeout: values.timeout,
-        timeoutMs
-      });
-
-      // Aquí podrías hacer una llamada a la API para guardar en el backend si es necesario
-      // await apiClient.post('/admin/auto-logout-settings', values);
-
-      // Simular delay para mostrar loading
-      await new Promise(resolve => setTimeout(resolve, 500));
+      message.success('Configuración guardada en este navegador');
 
     } catch (error) {
       console.error('Error saving auto-logout settings:', error);

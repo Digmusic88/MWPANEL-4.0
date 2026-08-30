@@ -1,9 +1,10 @@
 // Parser del Excel "Datos y Pagos 25-26 OFICIAL". Solo transforma; no toca BD.
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 
 const clean = (v: any) => (v === undefined || v === null ? '' : String(v).trim());
 export const norm = (s: any) => clean(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
 const serialToDate = (n: any): string | null => {
+  if (n instanceof Date) return isNaN(n.getTime()) ? null : n.toISOString().slice(0, 10);
   // Serial Excel plausible (≈1920–2120). Evita teléfonos u otros números grandes.
   if (typeof n !== 'number' || n <= 7000 || n > 80000) return null;
   const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000);
@@ -70,20 +71,36 @@ export interface ParsedStudent {
   payments: { concept: string; period: string | null; paidAt: string | null; exento: boolean }[];
 }
 
-export function parseWorkbook(
+function cellValue(value: ExcelJS.CellValue): unknown {
+  if (value && typeof value === 'object') {
+    if ('result' in value) return value.result;
+    if ('text' in value) return value.text;
+    if ('richText' in value) return value.richText.map((part) => part.text).join('');
+  }
+  return value;
+}
+
+function worksheetRows(worksheet: ExcelJS.Worksheet): unknown[][] {
+  return worksheet.getSheetValues().slice(1).map((row) =>
+    Array.isArray(row) ? row.slice(1).map((value) => cellValue(value as ExcelJS.CellValue)) : [],
+  );
+}
+
+export async function parseWorkbook(
   buf: Buffer,
   mappings?: Record<string, Record<string, string>>,
-): { students: ParsedStudent[]; warnings: string[]; fuzzyMatched: FuzzyMatch[]; needsReview: ReviewItem[] } {
-  const wb = XLSX.read(buf, { type: 'buffer' });
+): Promise<{ students: ParsedStudent[]; warnings: string[]; fuzzyMatched: FuzzyMatch[]; needsReview: ReviewItem[] }> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as Parameters<typeof wb.xlsx.load>[0]);
   const warnings: string[] = [];
   const all: ParsedStudent[] = [];
   const fuzzyMatched: FuzzyMatch[] = [];
   const needsReview: ReviewItem[] = [];
 
   for (const c of ROSTERS) {
-    const ws = wb.Sheets[c.sheet];
+    const ws = wb.getWorksheet(c.sheet);
     if (!ws) { warnings.push(`Falta la hoja de listado "${c.sheet}" (${c.svc})`); continue; }
-    const rows: any[] = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+    const rows = worksheetRows(ws);
     let group: string | null = c.grouped ? null : null;
     let baja = false;
     const bajaNorm = norm(c.bajaStart);
@@ -117,9 +134,9 @@ export function parseWorkbook(
 
     // Pagos de este servicio
     const pc = PAYS[c.svc];
-    const pw = pc && wb.Sheets[pc.sheet];
+    const pw = pc && wb.getWorksheet(pc.sheet);
     if (!pw) { warnings.push(`Falta la hoja de pagos "${pc?.sheet}" (${c.svc})`); continue; }
-    const prows: any[][] = XLSX.utils.sheet_to_json(pw, { header: 1, blankrows: false, defval: '' });
+    const prows = worksheetRows(pw);
 
     // Inyectar mappings manuales: norm(paymentName) → ParsedStudent
     const svcMappings: Record<string, string> = mappings?.[c.svc] ?? {};
@@ -176,7 +193,7 @@ export function parseWorkbook(
   return { students: all, warnings, fuzzyMatched, needsReview };
 }
 
-export function summarize(parsed: ReturnType<typeof parseWorkbook>) {
+export function summarize(parsed: Awaited<ReturnType<typeof parseWorkbook>>) {
   const bySvc: any = {};
   for (const s of parsed.students) {
     const k = s.svc;

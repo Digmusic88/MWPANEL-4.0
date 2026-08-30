@@ -177,12 +177,12 @@ nginx/default.conf ✅ PROXY FIX
 
 ## 🔧 HERRAMIENTAS DE DESARROLLO
 
-### Scripts de Gestión
+### Comandos de gestión
 ```bash
-./start-all.sh           # Sistema completo
-./status.sh              # Health check
-./backup.sh              # Backup automático
-./stop-mwpanel.sh        # Shutdown graceful
+npm test                 # Pruebas de backend y frontend
+npm run build            # Compilación de ambas aplicaciones
+./scripts/backup.sh      # Backup operativo
+./scripts/check-monitoring.sh
 ```
 
 ### Comandos Críticos

@@ -1,11 +1,16 @@
-const SECRETARIA_API = process.env.SECRETARIA_API_URL || 'http://mw-secretaria-api:3010/api';
+import { SECRETARIA_API_URL } from '../../common/config/secretaria';
 
 export function buildUrl(base: string, path: string, query: Record<string, string | undefined>): string {
+  if (/^[a-z][a-z\d+.-]*:/i.test(path) || path.includes('..') || /[?#]/.test(path)) {
+    throw new Error('Ruta de Secretaría no permitida');
+  }
+  const normalizedBase = base.replace(/\/+$/, '');
+  const normalizedPath = path.replace(/^\/+/, '');
   const qs = Object.entries(query)
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
     .join('&');
-  return `${base}/${path}${qs ? `?${qs}` : ''}`;
+  return `${normalizedBase}/${normalizedPath}${qs ? `?${qs}` : ''}`;
 }
 
 export interface ForwardOpts {
@@ -15,12 +20,12 @@ export interface ForwardOpts {
 
 /** Reenvía una petición al backend de Secretaría con el JWT (crudo) del profesor. */
 export async function forwardToSecretaria(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'DELETE' | 'PATCH',
   path: string,
   token: string,
   opts: ForwardOpts = {},
 ): Promise<{ status: number; body: any }> {
-  const url = buildUrl(SECRETARIA_API, path, opts.query || {});
+  const url = buildUrl(SECRETARIA_API_URL, path, opts.query || {});
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {

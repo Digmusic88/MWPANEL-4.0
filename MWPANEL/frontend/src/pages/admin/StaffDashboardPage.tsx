@@ -9,7 +9,6 @@ import {
   Card,
   Row,
   Col,
-  Statistic,
   Button,
   Typography,
   Spin,
@@ -42,8 +41,9 @@ import { useMyStaffTasks } from '@/hooks/useStaffTasks';
 import { StaffProgressCard, StaffUserProgressCard, StaffTaskCard, StaffMeetingCard } from '@/components/staff';
 import type { StaffTaskStats } from '@/types/staff';
 import dayjs from 'dayjs';
+import { Page, PageHeader, StatCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 const StaffDashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -74,17 +74,12 @@ const StaffDashboardPage: React.FC = () => {
   }
 
   return (
-    <div className="p-6">
-      {/* Header */}
-      <div className="mb-6">
-        <Title level={2} className="mb-2">
-          <TeamOutlined className="mr-2" />
-          Dashboard del Claustro
-        </Title>
-        <Text type="secondary">
-          Resumen de tareas, reuniones y progreso del equipo docente
-        </Text>
-      </div>
+    <Page>
+      <PageHeader
+        title="Dashboard del Claustro"
+        subtitle="Resumen de tareas, reuniones y progreso del equipo docente"
+        icon={<TeamOutlined />}
+      />
 
       {/* Quick Actions */}
       <Row gutter={[16, 16]} className="mb-6">
@@ -124,7 +119,7 @@ const StaffDashboardPage: React.FC = () => {
             className="text-center"
             onClick={() => navigate('/admin/staff/meetings', { state: { openNew: true } })}
           >
-            <PlusOutlined style={{ fontSize: 32, color: '#722ed1', marginBottom: 8 }} />
+            <PlusOutlined style={{ fontSize: 32, color: '#6D9F83', marginBottom: 8 }} />
             <div>Nueva Reunion</div>
           </Card>
         </Col>
@@ -145,35 +140,35 @@ const StaffDashboardPage: React.FC = () => {
           <Card title="Reuniones" loading={statsLoading}>
             <Row gutter={[16, 16]}>
               <Col xs={12}>
-                <Statistic
+                <StatCard
                   title="Total"
                   value={stats?.meetings.total || 0}
-                  prefix={<CalendarOutlined />}
-                  valueStyle={{ color: '#1890ff' }}
+                  icon={<CalendarOutlined />}
+                  tone="blue"
                 />
               </Col>
               <Col xs={12}>
-                <Statistic
+                <StatCard
                   title="Completadas"
                   value={stats?.meetings.completed || 0}
-                  prefix={<CheckCircleOutlined />}
-                  valueStyle={{ color: '#52c41a' }}
+                  icon={<CheckCircleOutlined />}
+                  tone="green"
                 />
               </Col>
               <Col xs={12}>
-                <Statistic
+                <StatCard
                   title="Programadas"
                   value={stats?.meetings.scheduled || 0}
-                  prefix={<ClockCircleOutlined />}
-                  valueStyle={{ color: '#faad14' }}
+                  icon={<ClockCircleOutlined />}
+                  tone="amber"
                 />
               </Col>
               <Col xs={12}>
-                <Statistic
+                <StatCard
                   title="En Curso"
                   value={stats?.meetings.inProgress || 0}
-                  prefix={<SyncOutlined spin />}
-                  valueStyle={{ color: '#722ed1' }}
+                  icon={<SyncOutlined spin />}
+                  tone="green"
                 />
               </Col>
             </Row>
@@ -308,7 +303,7 @@ const StaffDashboardPage: React.FC = () => {
           )}
         </Col>
       </Row>
-    </div>
+    </Page>
   );
 };
 

@@ -97,13 +97,6 @@ export class CompetenciesController {
     return this.competenciesService.findSpecificCompetenciesBySubject(subjectId);
   }
 
-  @Get('specific/by-area/:areaId')
-  @ApiOperation({ summary: 'Obtener competencias específicas por área' })
-  @ApiParam({ name: 'areaId' })
-  findSpecificCompetenciesByArea(@Param('areaId') areaId: string) {
-    return this.competenciesService.findSpecificCompetenciesByArea(areaId);
-  }
-
   @Post('specific')
   @ApiOperation({ summary: 'Crear nueva competencia específica' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)

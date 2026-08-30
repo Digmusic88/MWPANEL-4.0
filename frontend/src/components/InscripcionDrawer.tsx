@@ -106,6 +106,7 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
         form.setFieldsValue({
           firstName: d.firstName,
           lastName: d.lastName,
+          studentDocumentNumber: d.documentNumber,
           birthDate: d.birthDate ? String(d.birthDate).slice(0, 10) : undefined,
           birthPlace: d.birthPlace,
           studentEmail: d.email,
@@ -145,7 +146,7 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
       setFamilyId(null);
       // Restaura el borrador de una inscripción nueva sin terminar (autoguardado)
       try {
-        const draft = localStorage.getItem('inscripcion_draft');
+        const draft = sessionStorage.getItem('inscripcion_draft');
         if (draft) {
           const v = JSON.parse(draft);
           form.setFieldsValue(v);
@@ -238,6 +239,7 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           student: {
             firstName: values.firstName,
             lastName: values.lastName,
+            documentNumber: values.studentDocumentNumber || null,
             birthDate: values.birthDate || null,
             birthPlace: values.birthPlace || null,
             email: values.studentEmail || null,
@@ -277,6 +279,7 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           student: {
             firstName: values.firstName,
             lastName: values.lastName || null,
+            documentNumber: values.studentDocumentNumber || null,
             birthDate: values.birthDate || null,
             birthPlace: values.birthPlace || null,
             email: values.studentEmail || null,
@@ -308,7 +311,7 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           } : undefined,
         });
         await saveIban(res?.data?.family?.id || null, values);
-        try { localStorage.removeItem('inscripcion_draft'); } catch { /* */ }
+        try { sessionStorage.removeItem('inscripcion_draft'); } catch { /* */ }
         message.success('Inscripción completada');
       }
       onClose();
@@ -355,7 +358,7 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
       {isEditMode && <EditingBadge present={present} targetKey="ficha" />}
 
       <Form form={form} layout="vertical" onFinish={handleSave}
-        onValuesChange={(_, all) => { if (!editingStudentId) { try { localStorage.setItem('inscripcion_draft', JSON.stringify(all)); } catch { /* */ } } }}>
+        onValuesChange={(_, all) => { if (!editingStudentId) { try { sessionStorage.setItem('inscripcion_draft', JSON.stringify(all)); } catch { /* */ } } }}>
 
         {/* ① ALUMNO */}
         <Divider orientation="left">① Alumno</Divider>
@@ -375,6 +378,13 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           <Alert type="info" showIcon style={{ marginBottom: 12 }}
             message="Nombre y apellidos provienen de MW Panel y no son editables aquí." />
         )}
+        <Row gutter={12}>
+          <Col xs={24} sm={12}>
+            <Form.Item name="studentDocumentNumber" label="DNI / NIE / NIF / pasaporte del alumno">
+              <Input autoComplete="off" maxLength={64} placeholder="Opcional" />
+            </Form.Item>
+          </Col>
+        </Row>
         <Row gutter={12}>
           <Col span={8}>
             <Form.Item name="birthDate" label="Fecha de nacimiento">

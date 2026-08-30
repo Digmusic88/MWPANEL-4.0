@@ -17,13 +17,11 @@ import {
   Select,
   Row,
   Col,
-  Statistic,
   Modal,
   Descriptions,
   Alert,
   Spin,
   Button,
-  Divider,
   Empty,
   Tooltip,
   Form,
@@ -35,7 +33,6 @@ import {
 } from 'antd';
 import {
   CalendarOutlined,
-  UserOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
   TeamOutlined,
@@ -58,12 +55,13 @@ import type {
 } from '../../../types/meetings';
 import SpacesManagementModal from '../../../components/meetings/SpacesManagementModal';
 import EditBookingModal from '../../../components/meetings/EditBookingModal';
+import { Page, PageHeader, StatCard } from '../../../components/ui';
 
 dayjs.extend(isoWeek);
 dayjs.extend(isBetween);
 dayjs.locale('es');
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
 
@@ -115,9 +113,9 @@ const TEACHER_COLORS = [
   '#52c41a', // Verde
   '#faad14', // Amarillo/Naranja
   '#f5222d', // Rojo
-  '#722ed1', // Púrpura
+  '#6D9F83', // Púrpura
   '#13c2c2', // Cyan
-  '#eb2f96', // Magenta
+  '#7A9E8B', // Verde salvia
   '#fa8c16', // Naranja
 ];
 
@@ -440,39 +438,34 @@ const AdminMeetingsCalendarDashboard: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: '24px' }}>
-      <Title level={2}>
-        <CalendarOutlined /> Dashboard de Reuniones - Vista Calendario
-      </Title>
-      <Text type="secondary">
-        Visualiza todos los slots de reuniones por profesor, fecha y estado de reserva
-      </Text>
-
-      <Divider />
-
-      {/* Botones de acción */}
-      <Card style={{ marginBottom: '16px' }}>
-        <Space size="middle">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setIsCreateModalVisible(true)}
-            size="large"
-          >
-            Crear Nuevo Período
-          </Button>
-          <Button
-            icon={<HomeOutlined />}
-            onClick={() => setIsSpacesModalVisible(true)}
-            size="large"
-          >
-            Gestionar Espacios
-          </Button>
-        </Space>
-      </Card>
+    <Page>
+      <PageHeader
+        title="Dashboard de Reuniones - Vista Calendario"
+        subtitle="Visualiza todos los slots de reuniones por profesor, fecha y estado de reserva"
+        icon={<CalendarOutlined />}
+        actions={
+          <Space size="middle">
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => setIsCreateModalVisible(true)}
+              size="large"
+            >
+              Crear Nuevo Período
+            </Button>
+            <Button
+              icon={<HomeOutlined />}
+              onClick={() => setIsSpacesModalVisible(true)}
+              size="large"
+            >
+              Gestionar Espacios
+            </Button>
+          </Space>
+        }
+      />
 
       {/* Filtros y Estadísticas */}
-      <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
+      <Row gutter={[16, 16]}>
         <Col xs={24} md={8}>
           <Card>
             <Space.Compact style={{ width: '100%' }}>
@@ -564,44 +557,38 @@ const AdminMeetingsCalendarDashboard: React.FC = () => {
 
       {/* Estadísticas */}
       {stats && (
-        <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
+        <Row gutter={[16, 16]}>
           <Col xs={12} sm={6}>
-            <Card>
-              <Statistic
-                title="Total Slots"
-                value={stats.totalSlots}
-                prefix={<CalendarOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Total Slots"
+              value={stats.totalSlots}
+              icon={<CalendarOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={12} sm={6}>
-            <Card>
-              <Statistic
-                title="Disponibles"
-                value={stats.availableSlots}
-                valueStyle={{ color: '#52c41a' }}
-                prefix={<CheckCircleOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Disponibles"
+              value={stats.availableSlots}
+              icon={<CheckCircleOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={12} sm={6}>
-            <Card>
-              <Statistic
-                title="Reservados"
-                value={stats.bookedSlots}
-                valueStyle={{ color: '#1890ff' }}
-                prefix={<ClockCircleOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Reservados"
+              value={stats.bookedSlots}
+              icon={<ClockCircleOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={12} sm={6}>
-            <Card>
-              <Statistic
-                title="Profesores"
-                value={stats.uniqueTeachers}
-                prefix={<TeamOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Profesores"
+              value={stats.uniqueTeachers}
+              icon={<TeamOutlined />}
+              tone="green"
+            />
           </Col>
         </Row>
       )}
@@ -915,7 +902,7 @@ const AdminMeetingsCalendarDashboard: React.FC = () => {
           fetchStats();
         }}
       />
-    </div>
+    </Page>
   );
 };
 

@@ -31,7 +31,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react'
-import { Layout, Menu, Avatar, Dropdown, Typography, Button, Space, Drawer, Badge, Alert as AntAlert, ConfigProvider } from 'antd'
+import { Layout, Menu, Avatar, Dropdown, Typography, Button, Space, Drawer, Badge, Alert as AntAlert, ConfigProvider, Tooltip, Popover } from 'antd'
 import { useModuleSettings } from '../../hooks/useModuleSettings'
 import { useClosureStatus } from '../../hooks/useClosureStatus'
 import { filterMenuByAllowedSections, isPathClosed } from '../../config/closureSections'
@@ -45,6 +45,7 @@ import {
   SettingOutlined,
   DashboardOutlined,
   TeamOutlined,
+  ProfileOutlined,
   BookOutlined,
   FileTextOutlined,
   BarChartOutlined,
@@ -88,7 +89,6 @@ import { useTeacherNotificationBadges } from '../../hooks/useTeacherNotification
 import { useUnreadBlogPosts } from '../../hooks/useUnreadBlogPosts'
 import { useUnreadGroupMessages } from '../../hooks/useUnreadGroupMessages'
 import { useResponsive } from '../../hooks/useResponsive'
-import ObjectDetector from '../debug/ObjectDetector'
 import BirthdayBanner from '../common/BirthdayBanner'
 import ActivityCenter from '../communications/ActivityCenter'
 import { useProfilePhoto } from '../../hooks/useProfilePhoto'
@@ -98,12 +98,131 @@ import { useFamilyTaskBadges } from '../../hooks/useFamilyTaskBadges'
 import AutoLogoutWarning from '../common/AutoLogoutWarning'
 import SystemBanner from '../common/SystemBanner'
 import ImpersonationBanner from '../common/ImpersonationBanner'
+import MobileBottomNav from './MobileBottomNav'
+import { buildMobileNavigationItems } from './mobileNavigation'
 
 const { Header, Sider, Content } = Layout
 const { Text } = Typography
 
 interface DashboardLayoutProps {
   children: React.ReactNode
+}
+
+const CollapsedFlyoutItems: React.FC<{
+  items: any[]
+  selectedKey: string
+  level?: number
+}> = ({ items, selectedKey, level = 0 }) => {
+  const [openKey, setOpenKey] = useState<string | null>(null)
+
+  const invokeItem = (item: any, event: React.MouseEvent) => {
+    item.onClick?.({ key: String(item.key), keyPath: [String(item.key)], domEvent: event })
+  }
+
+  return (
+    <div className="mw-collapsed-flyout-list" onMouseLeave={() => setOpenKey(null)}>
+      {items.filter(Boolean).map((item: any) => {
+        if (item.type === 'divider') return <div key={`divider-${level}`} className="mw-collapsed-flyout-divider" />
+        if (item.type === 'group') {
+          return (
+            <div key={String(item.key ?? `group-${level}`)} className="mw-collapsed-flyout-group">
+              {item.label && <div className="mw-collapsed-flyout-group__title">{item.label}</div>}
+              <CollapsedFlyoutItems items={item.children ?? []} selectedKey={selectedKey} level={level + 1} />
+            </div>
+          )
+        }
+
+        const key = String(item.key)
+        const hasChildren = Array.isArray(item.children) && item.children.length > 0
+        const expanded = hasChildren && openKey === key
+        return (
+          <div
+            key={key}
+            className={`mw-collapsed-flyout-item-wrap${expanded ? ' is-expanded' : ''}`}
+            onMouseEnter={() => setOpenKey(hasChildren ? key : null)}
+          >
+            <button
+              type="button"
+              className={`mw-collapsed-flyout-item${selectedKey === key ? ' is-selected' : ''}`}
+              style={{ paddingLeft: 12 + level * 8 }}
+              onClick={hasChildren ? () => setOpenKey(expanded ? null : key) : (event) => invokeItem(item, event)}
+              aria-expanded={hasChildren ? expanded : undefined}
+            >
+              {item.icon && <span className="mw-collapsed-flyout-item__icon">{item.icon}</span>}
+              <span className="mw-collapsed-flyout-item__label">{item.label}</span>
+              {hasChildren && <span className="mw-collapsed-flyout-item__arrow">›</span>}
+            </button>
+            {expanded && (
+              <div className="mw-collapsed-flyout-children">
+                <CollapsedFlyoutItems items={item.children} selectedKey={selectedKey} level={level + 1} />
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Menú específico para escritorio contraído.
+ * No utiliza inlineCollapsed: ese modo fuerza openKeys=[] internamente y no
+ * permite garantizar que sólo haya un popup visible. */
+const CollapsedSidebarMenu: React.FC<{
+  items: any[]
+  selectedKey: string
+}> = ({ items, selectedKey }) => {
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  const topLevelItems = items.flatMap((item: any) =>
+    item?.type === 'group' ? (item.children ?? []) : (item ? [item] : []),
+  ).filter((item: any) => item?.type !== 'divider')
+
+  const invokeItem = (item: any, event: React.MouseEvent) => {
+    item.onClick?.({ key: String(item.key), keyPath: [String(item.key)], domEvent: event })
+  }
+
+  return (
+    <nav className="mw-collapsed-nav" aria-label="Navegación principal">
+      {topLevelItems.map((item: any) => {
+        const key = String(item.key)
+        const hasChildren = Array.isArray(item.children) && item.children.length > 0
+        const button = (
+          <button
+            type="button"
+            className={`mw-collapsed-nav__button${selectedKey === key ? ' is-selected' : ''}`}
+            aria-label={typeof item.label === 'string' ? item.label : key}
+            aria-expanded={hasChildren ? openKey === key : undefined}
+            onClick={hasChildren ? undefined : (event) => invokeItem(item, event)}
+          >
+            <span className="mw-collapsed-nav__icon">{item.icon}</span>
+          </button>
+        )
+
+        if (!hasChildren) {
+          return <Tooltip key={key} title={item.label} placement="right">{button}</Tooltip>
+        }
+
+        return (
+          <Popover
+            key={key}
+            trigger="hover"
+            placement="rightTop"
+            open={openKey === key}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) setOpenKey(key)
+              else setOpenKey((current) => current === key ? null : current)
+            }}
+            mouseEnterDelay={0.06}
+            mouseLeaveDelay={0.12}
+            overlayClassName="mw-collapsed-nav__popup"
+            content={<CollapsedFlyoutItems items={item.children} selectedKey={selectedKey} />}
+            getPopupContainer={() => document.body}
+          >
+            {button}
+          </Popover>
+        )
+      })}
+    </nav>
+  )
 }
 
 import { useUnreadNotifications } from '../../hooks/useUnreadNotifications';
@@ -202,11 +321,9 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
     warningTime: warningTimeMs, // tiempo de advertencia proporcional
     enabled: autoLogoutEnabled && !!user,
     onWarning: () => {
-      console.log('⚠️ Auto-logout warning triggered')
       setShowLogoutWarning(true)
     },
     onIdle: () => {
-      console.log('⏰ Auto-logout triggered by inactivity')
       setShowLogoutWarning(false)
       autoLogout()
     },
@@ -244,10 +361,10 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
     const determineOpenKeys = () => {
       switch (user?.role) {
         case UserRole.ADMIN:
-          if (['enrollment', 'teachers', 'students', 'families'].includes(currentPage)) {
+          if (['teachers', 'students', 'families'].includes(currentPage)) {
             return ['users']
           }
-          if (['academic-years', 'class-groups', 'educational-levels', 'subjects', 'schedules', 'class-schedules', 'calendar'].includes(currentPage)) {
+          if (['academic-years', 'class-groups', 'educational-levels', 'subjects', 'organizacion-asignaturas', 'schedules', 'class-schedules', 'constructor-horarios', 'calendar'].includes(currentPage)) {
             return ['academic']
           }
           if (['evaluations', 'competencies', 'rubrics', 'shared-rubrics', 'grades', 'evaluation-periods', 'criterion-assessment', 'criterion-knowledge', 'curriculum-generation'].includes(currentPage)) {
@@ -272,7 +389,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
         case UserRole.TEACHER:
           // Keys for the new menu structure
           const planningPages = ['classes', 'schedule', 'calendar', 'lessons'];
-          const cuadernoPages = ['cuaderno', 'grades', 'centralized-grades', 'attendance', 'criterion-assessment', 'shared-rubrics', 'rubrics', 'evaluations', 'competencies', 'academia'];
+          const cuadernoPages = ['cuaderno', 'planificacion', 'grades', 'centralized-grades', 'attendance', 'criterion-assessment', 'shared-rubrics', 'rubrics', 'evaluations', 'evaluation-sessions', 'competencies', 'academia'];
           const studentPages = ['students', 'subject-students', 'activities', 'tasks', 'tasks-dashboard', 'dua', 'dua-accommodations', 'assignments', 'test-yourself', 'todo', 'daily-homework'];
           const communicationPages = ['messages', 'group-chats', 'meetings', 'coordination', 'blog', 'report-requests', 'tutor-reports', 'staff', 'auto-report'];
           const resourcesPages = ['educational-resources', 'shared-notes'];
@@ -412,7 +529,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
         <span
           className="transition-all duration-300 ease-in-out overflow-hidden"
           style={{
-            backgroundColor: safeUnreadBlogCount > 0 ? '#1890ff' : 'transparent',
+            backgroundColor: safeUnreadBlogCount > 0 ? 'var(--mw-primary)' : 'transparent',
             color: 'white',
             fontSize: '11px',
             height: '18px',
@@ -520,6 +637,8 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
           return isModuleEnabled('blog') && isModuleEnabledForRole('blog', currentUserRole);
         case 'reports':
           return isModuleEnabled('analytics') && isModuleEnabledForRole('analytics', currentUserRole);
+        case 'center-statistics':
+          return currentUserRole === UserRole.ADMIN;
         case 'coordination':
           return isModuleEnabled('coordination') && isModuleEnabledForRole('coordination', currentUserRole);
         case 'resources':
@@ -545,15 +664,19 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
         case 'dua-system':
         case 'dua-support':
           return isModuleEnabled('dua') && isModuleEnabledForRole('dua', currentUserRole);
+        case 'student-extra-data':
+          return isModuleEnabled('student_extra_data') && isModuleEnabledForRole('student_extra_data', currentUserRole);
         case 'tasks':
           return isModuleEnabled('tareas') && isModuleEnabledForRole('tareas', currentUserRole);
         case 'grades':
           return isModuleEnabled('notas') && isModuleEnabledForRole('notas', currentUserRole);
         case 'expediente':
+        case 'expediente-admin':
           return isModuleEnabled('expedientes') && isModuleEnabledForRole('expedientes', currentUserRole);
         case 'competencies':
           return isModuleEnabled('competencias') && isModuleEnabledForRole('competencias', currentUserRole);
         case 'attendance':
+        case 'attendance-analytics':
           return isModuleEnabled('asistencia') && isModuleEnabledForRole('asistencia', currentUserRole);
         case 'activities':
           return isModuleEnabled('actividades') && isModuleEnabledForRole('actividades', currentUserRole);
@@ -577,6 +700,8 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
             case 'blog-view':
               return isModuleEnabled('blog') && isModuleEnabledForRole('blog', currentUserRole);
             case 'coordination':
+              return isModuleEnabled('meetings') && isModuleEnabledForRole('meetings', currentUserRole);
+            case 'meetings':
               return isModuleEnabled('meetings') && isModuleEnabledForRole('meetings', currentUserRole);
             case 'reports':
               return isModuleEnabled('analytics') && isModuleEnabledForRole('analytics', currentUserRole);
@@ -662,16 +787,16 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
         return filterMenuByModules([
           ...baseItems,
           {
+            key: 'center-statistics',
+            icon: <BarChartOutlined />,
+            label: 'Estadísticas del centro',
+            onClick: () => safeNavigate('/admin/center-statistics', 'Estadísticas del centro'),
+          },
+          {
             key: 'users',
             icon: <TeamOutlined />,
             label: 'Gestión de Usuarios',
             children: [
-              {
-                key: 'enrollment',
-                icon: <FormOutlined />,
-                label: 'Inscripción',
-                onClick: () => safeNavigate('/admin/enrollment', 'Inscripción'),
-              },
               {
                 key: 'teachers',
                 icon: <UserOutlined />,
@@ -722,16 +847,10 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 onClick: createNavigation('/admin/subjects', 'Asignaturas'),
               },
               {
-                key: 'schedules',
-                icon: <ScheduleOutlined />,
-                label: 'Horarios',
-                onClick: () => safeNavigate('/admin/schedules', 'Horarios'),
-              },
-              {
-                key: 'class-schedules',
-                icon: <ScheduleOutlined />,
-                label: 'Horarios por Grupo',
-                onClick: () => safeNavigate('/admin/class-schedules', 'Horarios por Grupo'),
+                key: 'organizacion-asignaturas',
+                icon: <ApartmentOutlined />,
+                label: 'Organización de Asignaturas',
+                onClick: () => safeNavigate('/admin/organizacion-asignaturas', 'Organización de Asignaturas'),
               },
               {
                 key: 'calendar',
@@ -746,12 +865,6 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
             icon: <FileTextOutlined />,
             label: 'Sistema de Evaluación',
             children: [
-              {
-                key: 'evaluations',
-                icon: <SolutionOutlined />,
-                label: 'Evaluación Competencial',
-                onClick: () => safeNavigate('/admin/evaluations', 'Evaluación Competencial'),
-              },
               {
                 key: 'competencies',
                 icon: <BarChartOutlined />,
@@ -843,7 +956,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 label: unreadGroupCount > 0 ? (
                   <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                     Grupos de Chat
-                    <Badge count={unreadGroupCount} size="small" style={{ backgroundColor: '#722ed1' }} />
+                    <Badge count={unreadGroupCount} size="small" style={{ backgroundColor: 'var(--mw-primary)' }} />
                   </span>
                 ) : 'Grupos de Chat',
                 onClick: () => safeNavigate('/admin/group-chats', 'Grupos de Chat'),
@@ -903,12 +1016,6 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 label: 'Informes',
                 onClick: () => safeNavigate('/admin/reports', 'Informes'),
               },
-              {
-                key: 'facial-recognition',
-                label: 'Reconocimiento Facial',
-                icon: <CameraOutlined />,
-                onClick: () => safeNavigate('/admin/facial-recognition', 'Reconocimiento Facial'),
-              },
             ],
           },
           {
@@ -934,31 +1041,6 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
             icon: <FileTextOutlined />,
             label: 'Permisos de Informes',
             onClick: () => safeNavigate('/admin/report-access', 'Permisos de Informes'),
-          },
-          {
-            key: 'dua-system',
-            icon: <UserOutlined />,
-            label: 'Accesibilidad (DUA)',
-            children: [
-              {
-                key: 'dua-dashboard',
-                icon: <DashboardOutlined />,
-                label: 'Dashboard DUA',
-                onClick: () => safeNavigate('/admin/dua', 'Dashboard DUA'),
-              },
-              {
-                key: 'dua-accommodations',
-                icon: <HeartOutlined />,
-                label: 'Acomodaciones',
-                onClick: () => safeNavigate('/admin/dua/accommodations', 'Acomodaciones DUA'),
-              },
-              {
-                key: 'dua-adaptations',
-                icon: <ToolOutlined />,
-                label: 'Adaptaciones curriculares',
-                onClick: () => safeNavigate('/admin/dua/adaptations', 'Adaptaciones curriculares'),
-              },
-            ],
           },
           {
             key: 'resources',
@@ -1058,13 +1140,19 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
           {
             key: 'cuaderno-hub',
             icon: <FormOutlined />,
-            label: '📓 Cuaderno',
+            label: 'Cuaderno',
             children: [
               {
                 key: 'gradebook',
                 icon: <EditOutlined />,
                 label: 'Notas y Evaluación',
                 onClick: () => safeNavigate('/teacher/cuaderno', 'Cuaderno del Profesor'),
+              },
+              {
+                key: 'planificacion',
+                icon: <CalendarOutlined />,
+                label: 'Cuaderno Docente',
+                onClick: () => safeNavigate('/teacher/planificacion', 'Cuaderno Docente'),
               },
               createAttendanceMenuItem('attendance', 'Control de Asistencia', '/teacher/attendance'),
               ...(hasAcademia ? [{
@@ -1078,6 +1166,12 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 icon: <SolutionOutlined />,
                 label: 'Evaluación por Criterios',
                 onClick: () => safeNavigate('/teacher/criterion-assessment', 'Evaluación por Criterios'),
+              },
+              {
+                key: 't-evaluation-sessions',
+                icon: <AuditOutlined />,
+                label: 'Evaluaciones y actas',
+                onClick: () => safeNavigate('/teacher/evaluation-sessions', 'Evaluaciones y actas'),
               },
               {
                 key: 't-shared-rubrics',
@@ -1109,7 +1203,6 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 icon: <ApartmentOutlined />,
                 label: 'Gestión de Aula',
                 children: [
-                  { key: 'daily-homework', icon: <FormOutlined />, label: 'Deberes', onClick: () => safeNavigate('/teacher/daily-homework', 'Deberes') },
                   { key: 't-assignments', icon: <ShareAltOutlined />, label: 'Reparto de Recursos', onClick: () => safeNavigate('/teacher/assignments', 'Reparto de Recursos') },
                   { key: 't-todo', icon: <InboxOutlined />, label: 'Bandeja de Corrección', onClick: () => safeNavigate('/teacher/todo', 'Bandeja de Corrección') },
                 ]
@@ -1134,7 +1227,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 label: unreadGroupCount > 0 ? (
                   <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                     Grupos de Chat
-                    <Badge count={unreadGroupCount} size="small" style={{ backgroundColor: '#722ed1' }} />
+                    <Badge count={unreadGroupCount} size="small" style={{ backgroundColor: 'var(--mw-primary)' }} />
                   </span>
                 ) : 'Grupos de Chat',
                 onClick: () => safeNavigate('/teacher/group-chats', 'Grupos de Chat'),
@@ -1277,7 +1370,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
             label: unreadGroupCount > 0 ? (
               <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                 Grupos de Chat
-                <Badge count={unreadGroupCount} size="small" style={{ backgroundColor: '#722ed1' }} />
+                <Badge count={unreadGroupCount} size="small" style={{ backgroundColor: 'var(--mw-primary)' }} />
               </span>
             ) : 'Grupos de Chat',
             onClick: () => safeNavigate('/student/group-chats', 'Grupos de Chat'),
@@ -1317,31 +1410,19 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
             onClick: () => safeNavigate('/family/attendance', 'Asistencia'),
           },
           {
-            key: 'daily-homework',
-            icon: <CalendarOutlined />,
-            label: 'Seguimiento Diario',
-            onClick: () => safeNavigate('/family/daily-homework', 'Seguimiento Diario'),
-          },
-          {
-            key: 'activities',
-            icon: <BookOutlined />,
-            label: 'Actividades (Evaluación)',
-            onClick: () => safeNavigate('/family/activities', 'Actividades'),
-          },
-          {
-            key: 'tasks',
+            key: 'seguimiento',
             icon: <ProjectOutlined />,
             label: safeFamilyTasksCount > 0 ? (
               <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                <span>Tareas/Deberes</span>
+                <span>Seguimiento académico</span>
                 <Badge
                   count={safeFamilyTasksCount}
                   size="small"
                   style={{ backgroundColor: '#fa8c16', boxShadow: '0 0 0 1px #fff', flexShrink: 0 }}
                 />
               </span>
-            ) : 'Tareas/Deberes',
-            onClick: () => safeNavigate('/family/tasks', 'Tareas/Deberes'),
+            ) : 'Seguimiento académico',
+            onClick: () => safeNavigate('/family/seguimiento', 'Seguimiento académico'),
           },
           {
             key: 'student-notes',
@@ -1366,7 +1447,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
             label: unreadGroupCount > 0 ? (
               <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                 Grupos de Chat
-                <Badge count={unreadGroupCount} size="small" style={{ backgroundColor: '#722ed1' }} />
+                <Badge count={unreadGroupCount} size="small" style={{ backgroundColor: 'var(--mw-primary)' }} />
               </span>
             ) : 'Grupos de Chat',
             onClick: () => safeNavigate('/family/group-chats', 'Grupos de Chat'),
@@ -1448,37 +1529,15 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
     }
   }
 
-  // Mobile bottom navigation items per role
-  const getMobileNavItems = () => {
-    const path = location.pathname
-    switch (user?.role) {
-      case UserRole.STUDENT:
-        return [
-          { key: '/student', icon: <HomeOutlined />, label: 'Inicio', active: path === '/student' },
-          { key: '/student/tasks', icon: <FormOutlined />, label: 'Tareas', active: path.startsWith('/student/tasks'), badge: 0 },
-          { key: '/student/grades', icon: <BarChartOutlined />, label: 'Notas', active: path.startsWith('/student/grades') },
-          { key: '/student/messages', icon: <MessageOutlined />, label: 'Mensajes', active: path.startsWith('/student/messages'), badge: safeUnreadCount },
-          { key: '/student/calendar', icon: <CalendarOutlined />, label: 'Calendario', active: path.startsWith('/student/calendar') },
-        ]
-      case UserRole.FAMILY:
-        return [
-          { key: '/family', icon: <HomeOutlined />, label: 'Inicio', active: path === '/family' },
-          { key: '/family/attendance', icon: <SolutionOutlined />, label: 'Asistencia', active: path.startsWith('/family/attendance') },
-          { key: '/family/messages', icon: <MessageOutlined />, label: 'Mensajes', active: path.startsWith('/family/messages'), badge: safeUnreadCount },
-        ]
-      case UserRole.TEACHER:
-        return [
-          { key: '/teacher', icon: <HomeOutlined />, label: 'Inicio', active: path === '/teacher' },
-          { key: '/teacher/attendance', icon: <AuditOutlined />, label: 'Asistencia', active: path.startsWith('/teacher/attendance'), badge: safePendingCount },
-          { key: '/teacher/messages', icon: <MessageOutlined />, label: 'Mensajes', active: path.startsWith('/teacher/messages'), badge: safeUnreadCount },
-        ]
-      default:
-        return []
-    }
-  }
-
-  const mobileNavItems = getMobileNavItems()
+  const configuredMobileNavItems = buildMobileNavigationItems(user?.role, location.pathname, {
+    unreadMessages: safeUnreadCount,
+    pendingAttendance: safePendingCount,
+  })
+  const mobileNavItems = closureActive
+    ? configuredMobileNavItems.filter((item) => !isPathClosed(item.key, closure.allowedSections))
+    : configuredMobileNavItems
   const showMobileBottomNav = isMobile && mobileNavItems.length > 0
+  const isChatWorkspace = /\/(messages|communications|group-chats)\/?$/.test(location.pathname)
 
   // Handle auto-logout warning actions
   const handleExtendSession = () => {
@@ -1525,19 +1584,20 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
       {/* Main Navigation Menu — estilo visual de Secretaría (submenús más claros) */}
       <div className="flex-1 overflow-y-auto">
         <ConfigProvider
+          getPopupContainer={() => document.body}
           theme={{
             components: {
               Menu: {
                 itemBg: 'transparent',
-                itemSelectedBg: '#EEF5FA',
-                itemHoverBg: '#F2EEE9',
-                itemSelectedColor: '#2C5F8A',
-                itemColor: '#6B6B7B',
-                itemHoverColor: '#1E1E30',
+                itemSelectedBg: 'var(--mw-primary-light)',
+                itemHoverBg: 'var(--mw-surface-hover)',
+                itemSelectedColor: 'var(--mw-primary)',
+                itemColor: 'var(--mw-text-secondary)',
+                itemHoverColor: 'var(--mw-text)',
                 itemHeight: 38,
                 itemMarginInline: 8,
                 itemPaddingInline: 12,
-                groupTitleColor: '#9B9BAB',
+                groupTitleColor: 'var(--mw-text-muted)',
                 groupTitleFontSize: 10.5,
                 fontSize: 13,
                 subMenuItemBg: 'transparent',
@@ -1546,14 +1606,23 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
             },
           }}
         >
-          <Menu
-            mode="inline"
-            selectedKeys={[location.pathname]}
-            openKeys={openKeys}
-            onOpenChange={setOpenKeys}
-            style={{ border: 'none', height: '100%' }}
-            items={filterMenuByClosure(getMenuItems())}
-          />
+          {collapsed && !isMobile ? (
+            <CollapsedSidebarMenu
+              items={filterMenuByClosure(getMenuItems())}
+              selectedKey={location.pathname}
+            />
+          ) : (
+            <Menu
+              className="mw-sidebar-menu"
+              mode="inline"
+              selectedKeys={[location.pathname]}
+              openKeys={openKeys}
+              onOpenChange={setOpenKeys}
+              triggerSubMenuAction="click"
+              style={{ border: 'none', height: '100%' }}
+              items={filterMenuByClosure(getMenuItems())}
+            />
+          )}
         </ConfigProvider>
       </div>
 
@@ -1590,14 +1659,14 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 width: isMobile ? '24px' : '32px',
                 height: isMobile ? '24px' : '32px',
                 borderRadius: '50%',
-                backgroundColor: '#1890ff',
+                backgroundColor: 'var(--mw-info)',
                 display: hasPhoto ? 'none' : 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'white',
                 fontSize: '12px'
               }}>
-                👤
+                <UserOutlined />
               </div>
               <div 
                 className="flex-1 min-w-0 overflow-hidden transition-all duration-300 ease-in-out"
@@ -1649,14 +1718,11 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
       {/* Banner de impersonación - aparece cuando un admin está viendo otro panel */}
       <ImpersonationBanner />
 
-      {/* Debug detectors */}
-      <ObjectDetector data={unreadCount} context="DashboardLayout-unreadCount" />
-      <ObjectDetector data={pendingCount} context="DashboardLayout-pendingCount" />
-
       <Layout style={{ minHeight: '100vh', marginTop: isImpersonating ? 40 : 0 }}>
         {/* Desktop Sidebar */}
       {!isMobile && (
         <Sider
+          className={`mw-sidebar${collapsed ? ' mw-sidebar--collapsed' : ''}`}
           trigger={null}
           collapsible
           collapsed={collapsed}
@@ -1788,7 +1854,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                   size={isMobile ? 24 : 32}
                   icon={<UserOutlined />}
                   style={{
-                    backgroundColor: '#1890ff',
+                    backgroundColor: 'var(--mw-info)',
                     display: hasPhoto ? 'none' : 'inline-flex'
                   }}
                 />
@@ -1816,10 +1882,14 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
         <BirthdayBanner />
 
         <Content
-          className={`${isMobile ? 'p-3' : isTablet ? 'p-4' : 'p-6'} bg-gray-50`}
-          style={{ paddingBottom: showMobileBottomNav ? 'calc(60px + env(safe-area-inset-bottom, 0px))' : undefined }}
+          className={`${isMobile ? 'p-3' : isTablet ? 'p-4' : 'p-6'} bg-gray-50${isChatWorkspace ? ' mw-chat-content' : ''}`}
+          style={{
+            paddingBottom: showMobileBottomNav ? 'calc(98px + env(safe-area-inset-bottom, 0px))' : undefined,
+            minHeight: isChatWorkspace ? 0 : undefined,
+            overflow: isChatWorkspace ? 'hidden' : undefined,
+          }}
         >
-          <div className="fade-in">
+          <div className={`fade-in${isChatWorkspace ? ' mw-chat-content__inner' : ''}`}>
             {/* Dynamic greetings now handled by individual dashboard components */}
             {closureActive && (
               <AntAlert
@@ -1856,23 +1926,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
 
       {/* Mobile Bottom Navigation Bar */}
       {showMobileBottomNav && (
-        <nav className="mw-mobile-bottom-nav">
-          {mobileNavItems.map((item) => (
-            <div
-              key={item.key}
-              className={`mw-mobile-bottom-nav__item${item.active ? ' active' : ''}`}
-              onClick={() => safeNavigate(item.key)}
-            >
-              {(item.badge !== undefined && item.badge > 0) && (
-                <span className="mw-mobile-bottom-nav__badge">
-                  {item.badge > 99 ? '99+' : item.badge}
-                </span>
-              )}
-              <span className="mw-mobile-bottom-nav__icon">{item.icon}</span>
-              <span className="mw-mobile-bottom-nav__label">{item.label}</span>
-            </div>
-          ))}
-        </nav>
+        <MobileBottomNav items={mobileNavItems} onNavigate={safeNavigate} />
       )}
 
     </Layout>

@@ -2,7 +2,10 @@ import { DataSource } from 'typeorm';
 import { User, UserRole } from '../../modules/users/entities/user.entity';
 import { UserProfile } from '../../modules/users/entities/user-profile.entity';
 
-export const seedUsers = async (dataSource: DataSource): Promise<void> => {
+export const seedUsers = async (
+  dataSource: DataSource,
+  demoPassword: string,
+): Promise<void> => {
   const userRepository = dataSource.getRepository(User);
   const userProfileRepository = dataSource.getRepository(UserProfile);
 
@@ -10,7 +13,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     // Admin user
     {
       email: 'admin@mwpanel.com',
-      password: 'Admin123!',
+      password: demoPassword,
       role: UserRole.ADMIN,
       profile: {
         firstName: 'Administrador',
@@ -22,7 +25,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     // Teacher users
     {
       email: 'profesor@mwpanel.com',
-      password: 'Profesor123!',
+      password: demoPassword,
       role: UserRole.TEACHER,
       profile: {
         firstName: 'María',
@@ -33,7 +36,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     },
     {
       email: 'ana.lopez@mwpanel.com',
-      password: 'Profesor123!',
+      password: demoPassword,
       role: UserRole.TEACHER,
       profile: {
         firstName: 'Ana',
@@ -44,7 +47,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     },
     {
       email: 'carlos.ruiz@mwpanel.com',
-      password: 'Profesor123!',
+      password: demoPassword,
       role: UserRole.TEACHER,
       profile: {
         firstName: 'Carlos',
@@ -56,7 +59,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     // Student users
     {
       email: 'estudiante@mwpanel.com',
-      password: 'Estudiante123!',
+      password: demoPassword,
       role: UserRole.STUDENT,
       profile: {
         firstName: 'Ana',
@@ -67,7 +70,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     },
     {
       email: 'juan.perez@mwpanel.com',
-      password: 'Estudiante123!',
+      password: demoPassword,
       role: UserRole.STUDENT,
       profile: {
         firstName: 'Juan',
@@ -78,7 +81,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     },
     {
       email: 'sofia.martinez@mwpanel.com',
-      password: 'Estudiante123!',
+      password: demoPassword,
       role: UserRole.STUDENT,
       profile: {
         firstName: 'Sofía',
@@ -89,7 +92,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     },
     {
       email: 'pablo.fernandez@mwpanel.com',
-      password: 'Estudiante123!',
+      password: demoPassword,
       role: UserRole.STUDENT,
       profile: {
         firstName: 'Pablo',
@@ -101,7 +104,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     // Family users
     {
       email: 'familia@mwpanel.com',
-      password: 'Familia123!',
+      password: demoPassword,
       role: UserRole.FAMILY,
       profile: {
         firstName: 'Carmen',
@@ -112,7 +115,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     },
     {
       email: 'padre.garcia@mwpanel.com',
-      password: 'Familia123!',
+      password: demoPassword,
       role: UserRole.FAMILY,
       profile: {
         firstName: 'Miguel',
@@ -123,7 +126,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     },
     {
       email: 'madre.perez@mwpanel.com',
-      password: 'Familia123!',
+      password: demoPassword,
       role: UserRole.FAMILY,
       profile: {
         firstName: 'Elena',
@@ -132,10 +135,10 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
         dni: '01234567K',
       },
     },
-    // Nuevos usuarios creados por Claude
+    // Usuarios adicionales de demostración
     {
       email: 'lucia.morales@mwpanel.com',
-      password: 'Estudiante123!',
+      password: demoPassword,
       role: UserRole.STUDENT,
       profile: {
         firstName: 'Lucía',
@@ -151,7 +154,7 @@ export const seedUsers = async (dataSource: DataSource): Promise<void> => {
     },
     {
       email: 'roberto.morales@mwpanel.com',
-      password: 'Familia123!',
+      password: demoPassword,
       role: UserRole.FAMILY,
       profile: {
         firstName: 'Roberto',

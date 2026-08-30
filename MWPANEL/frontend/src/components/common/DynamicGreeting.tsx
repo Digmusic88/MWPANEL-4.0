@@ -53,7 +53,7 @@ const DynamicGreeting: React.FC<DynamicGreetingProps> = ({
       // Noche: 20:00 - 5:59
       return {
         greeting: 'Buenas noches',
-        icon: <MoonOutlined style={{ color: '#722ed1', fontSize: '1.2em', marginRight: '8px' }} />
+        icon: <MoonOutlined style={{ color: '#6D9F83', fontSize: '1.2em', marginRight: '8px' }} />
       };
     }
   };

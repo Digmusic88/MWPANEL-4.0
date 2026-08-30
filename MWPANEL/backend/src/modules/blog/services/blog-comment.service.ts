@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
-import { BlogComment, CommentStatus, BlogPost } from '../entities';
+import { BlogComment, CommentStatus, BlogPost, BlogPostStatus, BlogPostVisibility } from '../entities';
 import { CreateBlogCommentDto, UpdateBlogCommentDto } from '../dto';
 import { User, UserRole } from '../../users/entities/user.entity';
 import { NotificationService } from '../../communications/services/notification.service';
@@ -16,6 +16,33 @@ export class BlogCommentService {
     private postRepository: Repository<BlogPost>,
     private notificationService: NotificationService,
   ) {}
+
+  async findByPublicPost(postId: string): Promise<BlogComment[]> {
+    const post = await this.postRepository
+      .createQueryBuilder('post')
+      .where('post.id = :postId', { postId })
+      .andWhere('post.status = :status', { status: BlogPostStatus.PUBLISHED })
+      .andWhere('post.visibility = :visibility', { visibility: BlogPostVisibility.PUBLIC })
+      .andWhere('(post.publishDate IS NULL OR post.publishDate <= :now)', { now: new Date() })
+      .getOne();
+
+    if (!post) {
+      throw new NotFoundException('Blog post not found');
+    }
+
+    const comments = await this.findByPost(postId, false);
+    for (const comment of comments) {
+      if (comment.author) {
+        comment.author.email = undefined as unknown as string;
+      }
+      for (const reply of comment.replies || []) {
+        if (reply.author) {
+          reply.author.email = undefined as unknown as string;
+        }
+      }
+    }
+    return comments;
+  }
 
   async create(createCommentDto: CreateBlogCommentDto, author: User): Promise<BlogComment> {
     // Instagram-style: Solo familias pueden comentar (los alumnos solo ven)

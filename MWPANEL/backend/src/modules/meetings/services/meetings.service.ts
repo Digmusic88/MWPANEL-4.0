@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -38,6 +39,8 @@ import { EmailPriority } from '../../communications/entities/email-notification.
 
 @Injectable()
 export class MeetingsService {
+  private readonly logger = new Logger(MeetingsService.name);
+
   constructor(
     @InjectRepository(MeetingPeriod)
     private meetingPeriodsRepository: Repository<MeetingPeriod>,
@@ -276,13 +279,6 @@ export class MeetingsService {
   }
 
   async createBulkSlots(createDto: CreateBulkSlotsDto, teacherId: string): Promise<MeetingSlot[]> {
-    // Debug log to understand the data structure
-    console.log('=== SERVICE DEBUG BULK SLOTS ===');
-    console.log('createDto:', JSON.stringify(createDto, null, 2));
-    console.log('createDto.slots:', createDto.slots);
-    console.log('createDto.slots type:', typeof createDto.slots);
-    console.log('createDto.slots isArray:', Array.isArray(createDto.slots));
-    console.log('================================');
 
     // Defensive transformation - handle cases where slots might be stringified JSON
     let slotsArray: any[] = [];
@@ -305,12 +301,6 @@ export class MeetingsService {
     } else {
       throw new BadRequestException('Los slots deben ser un arreglo válido');
     }
-
-    console.log('=== AFTER TRANSFORMATION ===');
-    console.log('slotsArray:', slotsArray);
-    console.log('slotsArray length:', slotsArray.length);
-    console.log('slotsArray isArray:', Array.isArray(slotsArray));
-    console.log('============================');
 
     // Replace createDto.slots with the transformed array
     createDto.slots = slotsArray;
@@ -483,8 +473,6 @@ export class MeetingsService {
     // Obtener todas las familias del profesor
     const allFamilies = await this.getTeacherFamilies(teacherId);
 
-    console.log(`🔍 [Service] Total families for teacher: ${allFamilies.length}`);
-
     // Obtener todas las reservas del período para este profesor
     const bookingsInPeriod = await this.meetingBookingsRepository
       .createQueryBuilder('booking')
@@ -498,19 +486,13 @@ export class MeetingsService {
       .select(['booking.id', 'booking.familyId'])
       .getMany();
 
-    console.log(`🔍 [Service] Bookings in period: ${bookingsInPeriod.length}`);
-
     // Crear un Set con los IDs de familias que YA tienen reserva
     const familiesWithBooking = new Set(bookingsInPeriod.map((booking) => booking.familyId));
-
-    console.log(`🔍 [Service] Families with booking: ${familiesWithBooking.size}`);
 
     // Filtrar familias que NO están en el Set de reservas
     const familiesWithoutBooking = allFamilies.filter(
       (familyData) => !familiesWithBooking.has(familyData.family.id),
     );
-
-    console.log(`🔍 [Service] Families without booking: ${familiesWithoutBooking.length}`);
 
     return familiesWithoutBooking;
   }
@@ -526,35 +508,20 @@ export class MeetingsService {
     studentId: string,
     notes?: string,
   ): Promise<MeetingBooking> {
-    console.log('🔍 [Service] assignSlotToFamily iniciado:', { slotId, teacherId, familyId, studentId, notes });
 
     try {
-      console.log('1️⃣ Obteniendo profesor...');
       const teacher = await this.getTeacherByUserId(teacherId);
-      console.log(`✅ Profesor encontrado: ${teacher.id}`);
-
-      // Verificar que el slot existe y pertenece al profesor
-      console.log('2️⃣ Verificando slot...');
       const slot = await this.meetingSlotsRepository.findOne({
         where: { id: slotId, teacherId: teacher.id },
         relations: ['period', 'bookings', 'teacher'],
       });
 
       if (!slot) {
-        console.error(`❌ Slot no encontrado o no pertenece al profesor. SlotId: ${slotId}, TeacherId: ${teacher.id}`);
         throw new NotFoundException('Slot no encontrado o no tienes permiso para asignarlo');
       }
-      console.log(`✅ Slot encontrado: ${slot.id}, Disponible: ${slot.isAvailable}`);
-
-      // Verificar que el slot está disponible
-      console.log('3️⃣ Verificando disponibilidad...');
       if (!slot.isAvailable) {
-        console.error(`❌ Slot no disponible: ${slot.id}`);
         throw new BadRequestException('El slot no está disponible');
       }
-
-      // Verificar que el slot no tiene ya una reserva activa
-      console.log('4️⃣ Verificando reservas activas...');
       const hasActiveBooking = slot.bookings?.some(
         (booking) =>
           booking.status === MeetingBookingStatus.CONFIRMED ||
@@ -562,52 +529,31 @@ export class MeetingsService {
       );
 
       if (hasActiveBooking) {
-        console.error(`❌ Slot ya tiene una reserva activa: ${slot.id}`);
         throw new ConflictException('El slot ya tiene una reserva activa');
       }
-      console.log('✅ Slot no tiene reservas activas');
-
-      // Verificar que la familia existe
-      console.log('5️⃣ Verificando familia...');
       const family = await this.familiesRepository.findOne({
         where: { id: familyId },
         relations: ['primaryContact', 'primaryContact.profile'],
       });
 
       if (!family) {
-        console.error(`❌ Familia no encontrada: ${familyId}`);
         throw new NotFoundException('Familia no encontrada');
       }
-      console.log(`✅ Familia encontrada: ${family.id}`);
-
-      // Verificar que el estudiante existe y pertenece a la familia
-      console.log('6️⃣ Verificando estudiante...');
       const student = await this.studentsRepository.findOne({
         where: { id: studentId },
         relations: ['user', 'user.profile'],
       });
 
       if (!student) {
-        console.error(`❌ Estudiante no encontrado: ${studentId}`);
         throw new NotFoundException('Estudiante no encontrado');
       }
-      console.log(`✅ Estudiante encontrado: ${student.id}`);
-
-      // Verificar que el estudiante pertenece a la familia
-      console.log('7️⃣ Verificando relación familia-estudiante...');
       const familyStudent = await this.familyStudentsRepository.findOne({
         where: { familyId: family.id, studentId: student.id },
       });
 
       if (!familyStudent) {
-        console.error(`❌ Estudiante ${studentId} no pertenece a familia ${familyId}`);
         throw new BadRequestException('El estudiante no pertenece a la familia seleccionada');
       }
-      console.log('✅ Relación familia-estudiante verificada');
-
-      // Verificar que la familia no tiene ya una reserva para este estudiante en este período
-      console.log('8️⃣ Verificando reservas existentes para estudiante en período...');
-      console.log(`   🔍 Buscando con: familyId=${family.id}, studentId=${student.id}, periodId=${slot.period.id}`);
       const existingBooking = await this.meetingBookingsRepository.findOne({
         where: [
           {
@@ -624,22 +570,12 @@ export class MeetingsService {
           },
         ],
       });
-      console.log(`   🔍 Booking encontrado: ${existingBooking ? 'SÍ - ' + existingBooking.id : 'NO'}`);
 
       if (existingBooking) {
-        console.error(`❌ Familia ${familyId} ya tiene reserva para estudiante ${studentId} en período ${slot.period.id}`);
         throw new ConflictException(
           'Ya existe una reunión reservada para este estudiante en este período',
         );
       }
-      console.log('✅ No hay reservas existentes para este estudiante en este período');
-
-      // Crear la reserva directamente como CONFIRMADA
-      console.log('9️⃣ Creando reserva...');
-      console.log(`   🔍 slot.id = ${slot.id}`);
-      console.log(`   🔍 slot.period.id = ${slot.period.id}`);
-      console.log(`   🔍 family.id = ${family.id}`);
-      console.log(`   🔍 student.id = ${student.id}`);
 
       const booking = this.meetingBookingsRepository.create({
         slotId: slot.id,
@@ -650,26 +586,9 @@ export class MeetingsService {
         notes: notes || `Asignado manualmente por el profesor`,
         bookingDate: new Date(),
       });
-      console.log('✅ Objeto de reserva creado');
-      console.log(`   🔍 booking.slotId = ${booking.slotId}`);
-      console.log(`   🔍 booking.familyId = ${booking.familyId}`);
-      console.log(`   🔍 booking.studentId = ${booking.studentId}`);
-      console.log(`   🔍 booking.periodId = ${booking.periodId}`);
-
-      console.log('🔟 Guardando reserva en BD...');
       const savedBooking = await this.meetingBookingsRepository.save(booking);
-      console.log(`✅ Reserva guardada con ID: ${savedBooking.id}`);
-
-      // Actualizar disponibilidad del slot
-      console.log('1️⃣1️⃣ Actualizando disponibilidad del slot...');
       slot.isAvailable = false;
       await this.meetingSlotsRepository.save(slot);
-      console.log('✅ Slot marcado como no disponible');
-
-      console.log(`✅ [Service] Slot ${slotId} asignado exitosamente a familia ${familyId}`);
-
-      // Enviar notificación a la familia
-      console.log('1️⃣2️⃣ Enviando notificación a familia...');
       try {
         await this.notificationService.processEvent({
           type: 'meeting_booked',
@@ -692,14 +611,9 @@ export class MeetingsService {
           priority: EmailPriority.HIGH,
           immediate: true,
         });
-        console.log('✅ Notificación enviada exitosamente');
       } catch (error) {
-        console.error('⚠️ Error al enviar notificación de asignación de reunión:', error);
         // No lanzamos el error para no fallar la asignación
       }
-
-      // Retornar la reserva con todas las relaciones
-      console.log('1️⃣3️⃣ Obteniendo reserva con relaciones completas...');
       const finalBooking = await this.meetingBookingsRepository.findOne({
         where: { id: savedBooking.id },
         relations: [
@@ -716,12 +630,9 @@ export class MeetingsService {
           'period',
         ],
       });
-      console.log('✅ Reserva con relaciones obtenida, retornando...');
 
       return finalBooking;
     } catch (error) {
-      console.error('❌❌❌ ERROR EN assignSlotToFamily:', error);
-      console.error('Stack trace:', error.stack);
       throw error;
     }
   }
@@ -750,35 +661,83 @@ export class MeetingsService {
     await this.meetingSlotsRepository.remove(slot);
   }
 
+  async exportSlotToCalendar(slotId: string, teacherUserId: string): Promise<string> {
+    const teacher = await this.getTeacherByUserId(teacherUserId);
+    const slot = await this.meetingSlotsRepository.findOne({
+      where: { id: slotId, teacherId: teacher.id },
+      relations: [
+        'bookings',
+        'bookings.family',
+        'bookings.family.primaryContact',
+        'bookings.family.primaryContact.profile',
+        'bookings.student',
+        'bookings.student.user',
+        'bookings.student.user.profile',
+        'bookings.space',
+      ],
+    });
+    if (!slot) {
+      throw new NotFoundException('Slot no encontrado');
+    }
+
+    const booking = slot.bookings?.find((item) =>
+      item.status === MeetingBookingStatus.CONFIRMED ||
+      item.status === MeetingBookingStatus.PENDING,
+    );
+    const studentProfile = booking?.student?.user?.profile;
+    const contactProfile = booking?.family?.primaryContact?.profile;
+    const participant = studentProfile
+      ? `${studentProfile.firstName} ${studentProfile.lastName}`.trim()
+      : contactProfile
+        ? `${contactProfile.firstName} ${contactProfile.lastName}`.trim()
+        : '';
+    const summary = participant ? `Reunión con ${participant}` : 'Reunión con familia';
+    const description = [slot.notes, booking?.notes].filter(Boolean).join('\n');
+    const location = booking?.space?.name || '';
+
+    const formatUtc = (date: Date) => new Date(date)
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d{3}Z$/, 'Z');
+    const escapeIcal = (value: string) => value
+      .replace(/\\/g, '\\\\')
+      .replace(/\r?\n/g, '\\n')
+      .replace(/,/g, '\\,')
+      .replace(/;/g, '\\;');
+
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Mundo World School//MW Panel//ES',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'BEGIN:VEVENT',
+      `UID:meeting-slot-${slot.id}@mundoworld.school`,
+      `DTSTAMP:${formatUtc(new Date())}`,
+      `DTSTART:${formatUtc(slot.startDatetime)}`,
+      `DTEND:${formatUtc(slot.getEndDatetime())}`,
+      `SUMMARY:${escapeIcal(summary)}`,
+    ];
+    if (description) lines.push(`DESCRIPTION:${escapeIcal(description)}`);
+    if (location) lines.push(`LOCATION:${escapeIcal(location)}`);
+    lines.push('END:VEVENT', 'END:VCALENDAR', '');
+    return lines.join('\r\n');
+  }
+
   // FAMILY METHODS - Booking Slots
   async getAvailableSlotsForFamily(familyId: string, filters?: MeetingFiltersDto): Promise<MeetingSlot[]> {
-    console.log('🎯 [getAvailableSlotsForFamily] START - familyId:', familyId);
-    console.log('🎯 [getAvailableSlotsForFamily] filters:', JSON.stringify(filters));
 
     const family = await this.getFamilyByUserId(familyId);
-    console.log('🎯 [getAvailableSlotsForFamily] Found family:', family.id);
 
     // Get students associated with this family
     const familyStudents = await this.familyStudentsRepository.find({
       where: { familyId: family.id },
       relations: ['student', 'student.classGroups', 'student.classGroups.tutor', 'student.classGroups.tutor.user', 'student.classGroups.tutor.user.profile'],
     });
-
-    console.log('🎯 [getAvailableSlotsForFamily] Family has', familyStudents.length, 'students');
     familyStudents.forEach((fs, idx) => {
-      console.log(`🎯 Student ${idx + 1}:`, {
-        id: fs.student.id,
-        classGroups: fs.student.classGroups.length,
-        tutors: fs.student.classGroups.map(cg => ({
-          classGroup: cg.name,
-          tutorId: cg.tutor?.id,
-          tutorName: cg.tutor?.user?.profile ? `${cg.tutor.user.profile.firstName} ${cg.tutor.user.profile.lastName}` : cg.tutor?.user?.email
-        }))
-      });
     });
 
     if (familyStudents.length === 0) {
-      console.log('🚨 No students found for family');
       return [];
     }
 
@@ -786,36 +745,21 @@ export class MeetingsService {
     const tutorIds = new Set<string>();
 
     if (filters?.studentId) {
-      console.log('🔍 Filtering by specific studentId:', filters.studentId);
 
       // If studentId is provided, only get tutor for THAT student
       const specificFamilyStudent = familyStudents.find(fs => fs.student.id === filters.studentId);
 
       if (!specificFamilyStudent) {
-        console.log('🚨 Student not found in family:', filters.studentId);
         return [];
       }
-
-      console.log('✅ Found specific student:', {
-        id: specificFamilyStudent.student.id,
-        classGroups: specificFamilyStudent.student.classGroups.length
-      });
 
       for (const classGroup of specificFamilyStudent.student.classGroups) {
         if (classGroup.tutor) {
           tutorIds.add(classGroup.tutor.id);
-          console.log('✅ Added tutor for student:', {
-            studentId: filters.studentId,
-            tutorId: classGroup.tutor.id,
-            tutorName: classGroup.tutor.user?.profile ? `${classGroup.tutor.user.profile.firstName} ${classGroup.tutor.user.profile.lastName}` : classGroup.tutor.user?.email,
-            classGroup: classGroup.name
-          });
         } else {
-          console.log('⚠️ ClassGroup has no tutor:', classGroup.name);
         }
       }
     } else {
-      console.log('🔍 No studentId filter - getting tutors for ALL students');
       // If no studentId, get tutors for ALL students (old behavior)
       for (const familyStudent of familyStudents) {
         for (const classGroup of familyStudent.student.classGroups) {
@@ -826,10 +770,7 @@ export class MeetingsService {
       }
     }
 
-    console.log('🎯 Final tutorIds:', Array.from(tutorIds));
-
     if (tutorIds.size === 0) {
-      console.log('🚨 No tutors found for the selected criteria');
       return [];
     }
 
@@ -843,8 +784,6 @@ export class MeetingsService {
       .getMany();
 
     const excludedSlotIds = slotsWithActiveBookings.map(b => b.slotId);
-
-    console.log('🔍 [getAvailableSlotsForFamily] Slots excluidos (con bookings activos):', excludedSlotIds.length);
 
     // Query principal excluyendo esos slots
     const queryBuilder = this.meetingSlotsRepository
@@ -867,8 +806,6 @@ export class MeetingsService {
 
     queryBuilder.orderBy('slot.startDatetime', 'ASC');
 
-    console.log('🔍 [getAvailableSlotsForFamily] Query ejecutada para tutorIds:', Array.from(tutorIds));
-
     if (filters?.periodId) {
       queryBuilder.andWhere('slot.periodId = :periodId', { periodId: filters.periodId });
     }
@@ -883,23 +820,8 @@ export class MeetingsService {
 
     const slots = await queryBuilder.getMany();
 
-    console.log('🔍 [getAvailableSlotsForFamily] Slots disponibles encontrados:', slots.length);
-    console.log('🔍 [getAvailableSlotsForFamily] Expected tutorIds:', Array.from(tutorIds));
-
     slots.forEach((slot, index) => {
-      console.log(`🔍 Slot ${index + 1}:`, {
-        id: slot.id,
-        startDatetime: slot.startDatetime,
-        teacherId: slot.teacherId,
-        teacherName: slot.teacher?.user?.profile ? `${slot.teacher.user.profile.firstName} ${slot.teacher.user.profile.lastName}` : slot.teacher?.user?.email,
-        hasBookings: slot.bookings?.length || 0,
-        bookingsStatuses: slot.bookings?.map(b => b.status) || [],
-        isBookable: slot.isBookable(),
-        matchesFilter: tutorIds.has(slot.teacherId) ? '✅ YES' : '❌ NO'
-      });
     });
-
-    console.log('🎯 [getAvailableSlotsForFamily] END - returning', slots.length, 'slots');
     return slots;
   }
 
@@ -980,15 +902,6 @@ export class MeetingsService {
       throw new BadRequestException('Este slot no está disponible para reserva');
     }
 
-    // Check if this student already has a booking in this period
-    // Due to database constraint UNIQUE (familyId, studentId, periodId), each student can only have one booking per period
-    console.log('🔍 [bookSlot] Checking for existing student booking:', {
-      familyId: family.id,
-      studentId: selectedStudentId,
-      periodId: slot.periodId,
-      statuses: [MeetingBookingStatus.CONFIRMED, MeetingBookingStatus.PENDING]
-    });
-
     const existingStudentBooking = await this.meetingBookingsRepository
       .createQueryBuilder('booking')
       .where('booking.familyId = :familyId', { familyId: family.id })
@@ -1005,15 +918,7 @@ export class MeetingsService {
       .leftJoinAndSelect('student.user', 'studentUser')
       .leftJoinAndSelect('studentUser.profile', 'studentProfile')
       .getOne();
-
-    console.log('🔍 [bookSlot] Existing student booking found:', existingStudentBooking ? 'YES' : 'NO');
     if (existingStudentBooking) {
-      console.log('🔍 [bookSlot] Existing booking details:', {
-        id: existingStudentBooking.id,
-        status: existingStudentBooking.status,
-        studentId: existingStudentBooking.studentId,
-        slotId: existingStudentBooking.slotId
-      });
     }
 
     if (existingStudentBooking) {
@@ -1097,9 +1002,8 @@ export class MeetingsService {
       // ✅ Crear evento de calendario automáticamente
       try {
         await this.createCalendarEventForMeeting(bookingWithRelations);
-        console.log('📅 Evento de calendario creado para reunión:', bookingWithRelations.id);
       } catch (calendarError) {
-        console.error('❌ Error al crear evento de calendario (no crítico):', calendarError);
+        this.logger.warn(`No se pudo cancelar el evento de calendario ${savedBooking.calendarEventId}: ${calendarError instanceof Error ? calendarError.message : String(calendarError)}`);
         // No lanzamos error para no afectar la reserva exitosa
       }
 
@@ -1129,9 +1033,7 @@ export class MeetingsService {
           priority: EmailPriority.HIGH,
           immediate: true,
         });
-        console.log('✉️ Notificación enviada al profesor:', bookingWithRelations.slot.teacher.user.email);
       } catch (notificationError) {
-        console.error('❌ Error al enviar notificación (no crítico):', notificationError);
         // No lanzamos error para no afectar la reserva exitosa
       }
 
@@ -1145,13 +1047,15 @@ export class MeetingsService {
   }
 
   async getFamilyBookings(familyUserId: string, filters?: MeetingFiltersDto): Promise<MeetingBooking[]> {
-    console.log('🎯 Service getFamilyBookings called with familyUserId:', familyUserId);
-    
-    const family = await this.getFamilyByUserId(familyUserId);
-    console.log('🎯 Found family:', family?.id);
+    let family: Family;
+    try {
+      family = await this.getFamilyByUserId(familyUserId);
+    } catch (error) {
+      if (error instanceof NotFoundException) return [];
+      throw error;
+    }
     
     if (!family) {
-      console.log('🚨 No family found for user:', familyUserId);
       return [];
     }
 
@@ -1180,17 +1084,9 @@ export class MeetingsService {
     }
 
     const bookings = await queryBuilder.getMany();
-    console.log('🎯 Query returned bookings count:', bookings.length);
     
     // Debug each booking
     bookings.forEach((booking, index) => {
-      console.log(`🎯 Booking ${index}:`, {
-        id: booking.id,
-        familyId: booking.familyId,
-        hasFamily: !!booking.family,
-        familyObjId: booking.family?.id,
-        hasPrimaryContact: !!booking.family?.primaryContact
-      });
     });
 
     return bookings;
@@ -1223,9 +1119,7 @@ export class MeetingsService {
           savedBooking.slot.teacher.user.id,
           cancelDto?.reason
         );
-        console.log('📅 Evento de calendario cancelado para reunión:', savedBooking.id);
       } catch (calendarError) {
-        console.error('❌ Error al cancelar evento de calendario (no crítico):', calendarError);
         // No lanzamos error para no afectar la cancelación exitosa
       }
     }
@@ -1285,13 +1179,8 @@ export class MeetingsService {
    * Por defecto solo muestra futuras, usar showPast=true para ver pasadas
    */
   async getTeacherBookings(teacherUserId: string, filters?: MeetingFiltersDto): Promise<MeetingBooking[]> {
-    console.log('🎯 Service getTeacherBookings called with teacherUserId:', teacherUserId);
-    console.log('🎯 Filters received:', JSON.stringify(filters));
-    console.log('🎯 filters.showPast value:', filters?.showPast, 'type:', typeof filters?.showPast);
-    console.log('🎯 filters.showPast === true?', filters?.showPast === true);
 
     const teacher = await this.getTeacherByUserId(teacherUserId);
-    console.log('🎯 Found teacher:', teacher?.id);
 
     const queryBuilder = this.meetingBookingsRepository
       .createQueryBuilder('booking')
@@ -1322,23 +1211,18 @@ export class MeetingsService {
     // IMPORTANTE: Si showPast no está definido (undefined), devolvemos TODAS las reservas
     // para que el frontend pueda filtrarlas en la UI (tabs de próximas/pasadas)
     const now = new Date();
-    console.log('📅 Current time:', now.toISOString());
-    console.log('📅 showPast value:', filters?.showPast, 'type:', typeof filters?.showPast);
 
     if (filters?.showPast === true) {
-      console.log('🔙 FILTERING FOR PAST MEETINGS (startDatetime < now)');
       // Solo mostrar reuniones pasadas (archivadas)
       queryBuilder.andWhere('slot.startDatetime < :now', { now });
       // Ordenar las pasadas de más cercana a más lejana (ASC = soonest first)
       queryBuilder.orderBy('slot.startDatetime', 'ASC');
     } else if (filters?.showPast === false) {
-      console.log('⏭️ FILTERING FOR UPCOMING MEETINGS (startDatetime >= now)');
       // Explícitamente solo mostrar reuniones futuras
       queryBuilder.andWhere('slot.startDatetime >= :now', { now });
       // Ordenar las futuras de más cercana a más lejana (ASC = soonest first)
       queryBuilder.orderBy('slot.startDatetime', 'ASC');
     } else {
-      console.log('📋 NO TIME FILTER - Returning ALL bookings (past and upcoming)');
       // Si showPast no está definido, devolver TODAS las reservas
       // El frontend las filtrará en la UI para las tabs de próximas/pasadas
       queryBuilder.orderBy('slot.startDatetime', 'DESC');
@@ -1346,17 +1230,9 @@ export class MeetingsService {
 
     // Log the SQL query for debugging
     const sql = queryBuilder.getSql();
-    console.log('📝 SQL Query:', sql);
 
     const bookings = await queryBuilder.getMany();
-
-    console.log(`📊 Found ${bookings.length} bookings for teacher ${teacher.id}`);
     if (bookings.length > 0) {
-      console.log('📋 Sample bookings:', bookings.slice(0, 3).map(b => ({
-        id: b.id,
-        date: b.slot?.startDatetime,
-        status: b.status
-      })));
     }
 
     return bookings;
@@ -1419,7 +1295,6 @@ export class MeetingsService {
       completed: number;
     };
   }> {
-    console.log('🔍 [Service] getFamilyMeetingsHistoryForTeacher called with:', { familyId, teacherUserId });
 
     // Obtener el teacher
     const teacher = await this.getTeacherByUserId(teacherUserId);
@@ -1454,8 +1329,6 @@ export class MeetingsService {
       .andWhere('slot.teacherId = :teacherId', { teacherId: teacher.id })
       .orderBy('slot.startDatetime', 'DESC')
       .getMany();
-
-    console.log(`📊 Found ${bookings.length} bookings between teacher ${teacher.id} and family ${familyId}`);
 
     // Calcular estadísticas
     const now = new Date();
@@ -1545,9 +1418,7 @@ export class MeetingsService {
           savedBooking.slot.teacher.user.id,
           cancelDto?.reason
         );
-        console.log('📅 Evento de calendario cancelado para reunión:', savedBooking.id);
       } catch (calendarError) {
-        console.error('❌ Error al cancelar evento de calendario (no crítico):', calendarError);
       }
     }
 
@@ -1585,7 +1456,6 @@ export class MeetingsService {
   }
 
   async getFamilyStudents(familyId: string): Promise<Student[]> {
-    console.log('🔍 getFamilyStudents called with familyId:', familyId);
 
     // Find the family by familyId (which is the user ID of either primary or secondary contact)
     const family = await this.familiesRepository
@@ -1595,12 +1465,7 @@ export class MeetingsService {
       .where('family.primaryContactId = :familyId', { familyId })
       .orWhere('family.secondaryContactId = :familyId', { familyId })
       .getOne();
-
-    console.log('👨‍👩‍👧‍👦 Family found:', family ? family.id : 'NOT FOUND');
     if (family) {
-      console.log('👨‍👩‍👧‍👦 User is:',
-        family.primaryContactId === familyId ? 'PRIMARY CONTACT' : 'SECONDARY CONTACT'
-      );
     }
 
     if (!family) {
@@ -1617,13 +1482,6 @@ export class MeetingsService {
       ],
     });
 
-    console.log('👦👧 Family students found:', familyStudents.length);
-    console.log('👦👧 Students details:', familyStudents.map(fs => ({ 
-      id: fs.student?.id, 
-      email: fs.student?.user?.email,
-      enrollmentNumber: fs.student?.enrollmentNumber 
-    })));
-
     // Return the students with their tutor information (simplified for now)
     return familyStudents.map(fs => ({
       ...fs.student,
@@ -1632,7 +1490,6 @@ export class MeetingsService {
   }
 
   private async getFamilyByUserId(userId: string): Promise<Family> {
-    console.log('🔍 getFamilyByUserId - Looking for family with primaryContactId or secondaryContactId:', userId);
 
     // Buscar familia donde el usuario sea contacto primario O secundario
     const family = await this.familiesRepository
@@ -1642,12 +1499,7 @@ export class MeetingsService {
       .where('family.primaryContactId = :userId', { userId })
       .orWhere('family.secondaryContactId = :userId', { userId })
       .getOne();
-
-    console.log('🔍 getFamilyByUserId - Found family:', family ? family.id : 'NULL');
     if (family) {
-      console.log('🔍 getFamilyByUserId - User is:',
-        family.primaryContactId === userId ? 'PRIMARY CONTACT' : 'SECONDARY CONTACT'
-      );
     }
 
     if (!family) {
@@ -1690,7 +1542,6 @@ export class MeetingsService {
    * El evento aparecerá en el calendario del profesor y de administradores
    */
   private async createCalendarEventForMeeting(booking: MeetingBooking): Promise<void> {
-    console.log('📅 Creating calendar event for meeting:', booking.id);
 
     // Obtener nombre de la familia
     const familyName = booking.family?.primaryContact?.profile
@@ -1721,13 +1572,6 @@ export class MeetingsService {
     const endDate = new Date(startDate);
     endDate.setMinutes(endDate.getMinutes() + booking.slot.durationMinutes);
 
-    console.log('📅 Event details:', {
-      title,
-      startDate: startDate.toISOString(),
-      endDate: endDate.toISOString(),
-      teacherId: booking.slot.teacher.user.id,
-    });
-
     // Crear evento en el calendario
     try {
       const calendarEvent = await this.calendarService.create(
@@ -1753,10 +1597,7 @@ export class MeetingsService {
       await this.meetingBookingsRepository.update(booking.id, {
         calendarEventId: calendarEvent.id,
       });
-
-      console.log('✅ Calendar event created successfully for meeting:', booking.id, 'Event ID:', calendarEvent.id);
     } catch (error) {
-      console.error('❌ Failed to create calendar event:', error);
       throw error;
     }
   }
@@ -1771,7 +1612,6 @@ export class MeetingsService {
     cancelReason?: string,
   ): Promise<void> {
     try {
-      console.log('📅 Intentando cancelar evento de calendario:', calendarEventId, 'Teacher ID:', teacherUserId);
 
       // Obtener el evento para verificar que existe
       const event = await this.calendarService.findOne(
@@ -1780,11 +1620,8 @@ export class MeetingsService {
       );
 
       if (!event) {
-        console.warn('⚠️ Evento de calendario no encontrado:', calendarEventId);
         return;
       }
-
-      console.log('📅 Evento encontrado, actualizando título y descripción...');
 
       // Actualizar el evento con información de cancelación
       await this.calendarService.update(
@@ -1799,15 +1636,9 @@ export class MeetingsService {
         event.createdById,
       );
 
-      console.log('📅 Evento actualizado, haciendo soft delete...');
-
       // Hacer soft delete del evento
       await this.calendarService.remove(calendarEventId, event.createdById);
-
-      console.log('✅ Evento de calendario cancelado exitosamente:', calendarEventId);
     } catch (error) {
-      console.error('❌ Error al cancelar evento de calendario:', error);
-      console.error('Error details:', error.message, error.stack);
       // No lanzamos el error para que la cancelación de la reserva no falle
       // Solo logueamos el error
     }
@@ -1841,7 +1672,6 @@ export class MeetingsService {
       bookedAt: Date;
     }>;
   }> {
-    console.log('📊 Calculating statistics for period:', periodId);
 
     // Verificar que el período existe
     const period = await this.meetingPeriodsRepository.findOne({
@@ -1893,7 +1723,7 @@ export class MeetingsService {
       .leftJoin('slot.teacher', 'teacher')
       .leftJoin('teacher.user', 'user')
       .leftJoin('user.profile', 'profile')
-      .leftJoin('meeting_bookings', 'booking', 'booking.slotId = slot.id AND booking.status = :status', {
+      .leftJoin('meeting_bookings', 'booking', 'booking."slotId" = slot.id AND booking.status = :status', {
         status: MeetingBookingStatus.CONFIRMED,
       })
       .select('teacher.id', 'teacherId')
@@ -1953,15 +1783,6 @@ export class MeetingsService {
       bookedAt: new Date(raw.bookedAt),
     }));
 
-    console.log('📊 Statistics calculated:', {
-      totalSlots,
-      availableSlots,
-      bookedSlots,
-      uniqueTeachers,
-      uniqueFamilies,
-      teachersWithSlots: slotsByTeacher.length,
-    });
-
     return {
       totalSlots,
       availableSlots,
@@ -1997,7 +1818,6 @@ export class MeetingsService {
       notes?: string;
     };
   }>> {
-    console.log('📅 Obteniendo slots en formato calendario para período:', periodId);
 
     // Obtener todos los slots con sus relaciones usando QueryBuilder con leftJoinAndSelect
     const slots = await this.meetingSlotsRepository
@@ -2016,24 +1836,9 @@ export class MeetingsService {
       .where('slot.periodId = :periodId', { periodId })
       .orderBy('slot.startDatetime', 'ASC')
       .getMany();
-
-    console.log(`🔍 Total slots cargados: ${slots.length}`);
     const slotsWithBookings = slots.filter(s => s.bookings && s.bookings.length > 0);
-    console.log(`🔍 Slots con bookings: ${slotsWithBookings.length}`);
     if (slotsWithBookings.length > 0) {
       const firstSlotWithBooking = slotsWithBookings[0];
-      console.log('🔍 Primer slot con bookings:', {
-        slotId: firstSlotWithBooking.id,
-        bookingsCount: firstSlotWithBooking.bookings.length,
-        firstBooking: firstSlotWithBooking.bookings[0] ? {
-          id: firstSlotWithBooking.bookings[0].id,
-          status: firstSlotWithBooking.bookings[0].status,
-          familyId: firstSlotWithBooking.bookings[0].familyId,
-          hasFamily: !!firstSlotWithBooking.bookings[0].family,
-          hasFamilyContact: !!firstSlotWithBooking.bookings[0].family?.primaryContact,
-          hasFamilyProfile: !!firstSlotWithBooking.bookings[0].family?.primaryContact?.profile,
-        } : 'null',
-      });
     }
 
     const calendarSlots = slots.map((slot) => {
@@ -2047,17 +1852,6 @@ export class MeetingsService {
 
       // Log para debugging
       if (confirmedBooking) {
-        console.log('📝 Booking encontrado:', {
-          bookingId: confirmedBooking.id,
-          familyId: confirmedBooking.familyId,
-          studentId: confirmedBooking.studentId,
-          hasFamily: !!confirmedBooking.family,
-          hasFamilyContact: !!confirmedBooking.family?.primaryContact,
-          hasFamilyProfile: !!confirmedBooking.family?.primaryContact?.profile,
-          hasStudent: !!confirmedBooking.student,
-          hasStudentUser: !!confirmedBooking.student?.user,
-          hasStudentProfile: !!confirmedBooking.student?.user?.profile,
-        });
       }
 
       const booking = confirmedBooking;
@@ -2094,8 +1888,6 @@ export class MeetingsService {
           : undefined,
       };
     });
-
-    console.log(`✅ Devolviendo ${calendarSlots.length} slots para calendario`);
     return calendarSlots;
   }
 
@@ -2222,7 +2014,6 @@ export class MeetingsService {
   // ADMIN BOOKING MANAGEMENT
   async updateBooking(bookingId: string, updateDto: UpdateBookingDto): Promise<MeetingBooking> {
     try {
-      console.log('🔍 updateBooking called with:', { bookingId, updateDto });
 
       const booking = await this.meetingBookingsRepository.findOne({
         where: { id: bookingId },
@@ -2232,12 +2023,6 @@ export class MeetingsService {
       if (!booking) {
         throw new NotFoundException('Reserva no encontrada');
       }
-
-      console.log('📝 Current booking state:', {
-        id: booking.id,
-        currentSpaceId: booking.spaceId,
-        newSpaceId: updateDto.spaceId
-      });
 
       // Si se está cambiando el espacio, validar disponibilidad
       if (updateDto.spaceId && updateDto.spaceId !== booking.spaceId) {
@@ -2269,13 +2054,7 @@ export class MeetingsService {
           booking.cancelReason = updateDto.cancelReason || 'Cancelado por administrador';
         }
       }
-
-      console.log('💾 Saving booking with updates...');
       const updatedBooking = await this.meetingBookingsRepository.save(booking);
-      console.log('✅ Booking saved successfully');
-
-      // Recargar con todas las relaciones para la respuesta
-      console.log('📚 Reloading booking with all relations...');
       const result = await this.meetingBookingsRepository.findOne({
         where: { id: updatedBooking.id },
         relations: [
@@ -2292,11 +2071,8 @@ export class MeetingsService {
           'space',
         ],
       });
-      console.log('✅ Booking reloaded with relations');
       return result;
     } catch (error) {
-      console.error('❌ Error in updateBooking:', error);
-      console.error('Stack trace:', error.stack);
       throw error;
     }
   }
@@ -2418,7 +2194,7 @@ export class MeetingsService {
     try {
       await this.sendBookingDecisionEmails(confirmedBooking, 'confirmed');
     } catch (emailError) {
-      console.error('⚠️ Error enviando email de confirmación de reunión:', emailError);
+      this.logger.warn(`No se pudo notificar la confirmación de la reserva ${bookingId}: ${emailError instanceof Error ? emailError.message : String(emailError)}`);
     }
 
     return confirmedBooking;
@@ -2481,7 +2257,7 @@ export class MeetingsService {
     try {
       await this.sendBookingDecisionEmails(deniedBooking, 'denied', reason);
     } catch (emailError) {
-      console.error('⚠️ Error enviando email de denegación de reunión:', emailError);
+      this.logger.warn(`No se pudo notificar la denegación de la reserva ${bookingId}: ${emailError instanceof Error ? emailError.message : String(emailError)}`);
     }
 
     return deniedBooking;
@@ -2603,8 +2379,6 @@ export class MeetingsService {
         'Reunión expirada automáticamente: no se confirmó antes de la fecha prevista.';
     }
     await this.meetingBookingsRepository.save(stale);
-
-    console.log(`🧹 [Meetings] Expiradas ${stale.length} reserva(s) pendiente(s) vencida(s).`);
     return stale.length;
   }
 }

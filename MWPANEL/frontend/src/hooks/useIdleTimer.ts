@@ -95,14 +95,12 @@ export const useIdleTimer = ({
 
     // Timer para mostrar advertencia
     warningTimeoutRef.current = setTimeout(() => {
-      console.log('⚠️ Warning triggered!');
       setIsWarning(true);
       onWarningRef.current?.();
     }, warningDelay);
 
     // Timer principal para logout
     idleTimeoutRef.current = setTimeout(() => {
-      console.log('🚪 Idle timeout - logging out!');
       setIsIdle(true);
       setIsWarning(false);
       clearAllTimers();
@@ -127,7 +125,6 @@ export const useIdleTimer = ({
       return;
     }
 
-    console.log('🔧 useIdleTimer initialized:', { timeout: timeout/1000 + 's', warningTime: warningTime/1000 + 's', enabled });
 
     // Handler para actividad del usuario
     const handleActivity = () => {
@@ -149,13 +146,11 @@ export const useIdleTimer = ({
         const warningDelay = Math.max(0, timeout - warningTime);
 
         warningTimeoutRef.current = setTimeout(() => {
-          console.log('⚠️ Warning triggered!');
           setIsWarning(true);
           onWarningRef.current?.();
         }, warningDelay);
 
         idleTimeoutRef.current = setTimeout(() => {
-          console.log('🚪 Idle timeout - logging out!');
           setIsIdle(true);
           setIsWarning(false);
           clearAllTimers();
@@ -169,13 +164,11 @@ export const useIdleTimer = ({
     const warningDelay = Math.max(0, timeout - warningTime);
 
     warningTimeoutRef.current = setTimeout(() => {
-      console.log('⚠️ Warning triggered!');
       setIsWarning(true);
       onWarningRef.current?.();
     }, warningDelay);
 
     idleTimeoutRef.current = setTimeout(() => {
-      console.log('🚪 Idle timeout - logging out!');
       setIsIdle(true);
       setIsWarning(false);
       clearAllTimers();

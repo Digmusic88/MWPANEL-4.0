@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   Card,
   Button,
-  Table,
   Modal,
   Form,
   Input,
@@ -45,6 +44,7 @@ import {
   RightOutlined,
 } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
+import { Page, PageHeader, DataTable } from '@/components/ui';
 import { teacherMeetingsService, meetingsService } from '../../services/meetingsService';
 import {
   MeetingPeriod,
@@ -216,22 +216,8 @@ export const TeacherMeetingsPage: React.FC = () => {
       };
 
       // DEBUG: Log filter being sent
-      console.log('🔍 [MeetingsPage] loadBookings - Filtros enviados:', filters);
-      console.log('🔍 [MeetingsPage] showPastBookings state (para tabs UI):', showPastBookings);
 
       const response = await teacherMeetingsService.getMyBookings(filters);
-
-      // DEBUG: Log response received
-      console.log('📦 [MeetingsPage] Respuesta recibida:', {
-        count: response.bookings.length,
-        bookings: response.bookings.map(b => ({
-          id: b.id,
-          slotId: b.slot.id,
-          date: b.slot.startDatetime,
-          status: b.status,
-          familia: b.family?.primaryContact?.profile?.firstName || 'N/A'
-        }))
-      });
 
       setBookings(response.bookings);
     } catch (error) {
@@ -904,19 +890,12 @@ export const TeacherMeetingsPage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: isMobile ? '12px' : '24px' }}>
-      {/* Header responsive */}
-      <div style={{ marginBottom: isMobile ? '16px' : '24px' }}>
-        <Title level={isMobile ? 4 : 2} style={{ margin: 0, marginBottom: 4 }}>
-          <CalendarOutlined style={{ marginRight: 8 }} />
-          {isMobile ? 'Mis Reuniones' : 'Mis Reuniones con Familias'}
-        </Title>
-        {!isMobile && (
-          <Text type="secondary">
-            Gestiona tus slots de reunión con las familias de tus estudiantes
-          </Text>
-        )}
-      </div>
+    <Page>
+      <PageHeader
+        icon={<CalendarOutlined />}
+        title={isMobile ? 'Mis Reuniones' : 'Mis Reuniones con Familias'}
+        subtitle={isMobile ? undefined : 'Gestiona tus slots de reunión con las familias de tus estudiantes'}
+      />
 
       {/* Selector de período - Responsive */}
       <Card size={isMobile ? 'small' : 'default'} style={{ marginBottom: isMobile ? '16px' : '24px' }}>
@@ -1011,7 +990,7 @@ export const TeacherMeetingsPage: React.FC = () => {
                   </Text>
                 </div>
               )}
-              <Table
+              <DataTable
                 columns={slotsColumns}
                 dataSource={futureSlots}
                 loading={loading}
@@ -1136,11 +1115,6 @@ export const TeacherMeetingsPage: React.FC = () => {
                 activeKey={showPastBookings ? 'past' : 'upcoming'}
                 onChange={(key) => {
                   const newShowPast = key === 'past';
-                  console.log('🔄 [MeetingsPage] Tab changed:', {
-                    key,
-                    oldValue: showPastBookings,
-                    newValue: newShowPast
-                  });
                   setShowPastBookings(newShowPast);
                 }}
                 size={isMobile ? 'small' : 'middle'}
@@ -1161,7 +1135,7 @@ export const TeacherMeetingsPage: React.FC = () => {
                       </Text>
                     </div>
                   )}
-                  <Table
+                  <DataTable
                     columns={bookingsColumns}
                     dataSource={upcomingBookings}
                     loading={bookingsLoading}
@@ -1193,7 +1167,7 @@ export const TeacherMeetingsPage: React.FC = () => {
                       </Text>
                     </div>
                   )}
-                  <Table
+                  <DataTable
                     columns={bookingsColumns}
                     dataSource={pastBookings}
                     loading={bookingsLoading}
@@ -1584,27 +1558,6 @@ export const TeacherMeetingsPage: React.FC = () => {
             b.slot.id === selectedSlot.id &&
             b.status !== 'cancelled'
           );
-
-          // Enhanced Debug log
-          console.log('🔍 Modal Detalles - selectedSlot.id:', selectedSlot.id);
-          console.log('🔍 Modal Detalles - selectedSlot.hasActiveBooking:', selectedSlot.hasActiveBooking);
-          console.log('🔍 Modal Detalles - Total bookings disponibles:', bookings.length);
-          console.log('🔍 Modal Detalles - slotBooking encontrado:', slotBooking ? 'SÍ' : 'NO');
-
-          // Debug: Show all slot IDs from bookings for comparison
-          if (!slotBooking && bookings.length > 0) {
-            console.log('🔍 Modal Detalles - IDs de slots en bookings:', bookings.map(b => ({
-              bookingId: b.id,
-              slotId: b.slot.id,
-              status: b.status,
-              familia: b.family?.primaryContact?.profile?.firstName || 'N/A'
-            })));
-          }
-
-          if (slotBooking) {
-            console.log('🔍 Modal Detalles - Booking status:', slotBooking.status);
-            console.log('🔍 Modal Detalles - Familia:', slotBooking.family.primaryContact.profile?.firstName);
-          }
 
           return (
             <div>
@@ -2951,7 +2904,7 @@ export const TeacherMeetingsPage: React.FC = () => {
           </>
         ) : null}
       </Modal>
-    </div>
+    </Page>
   );
 };
 

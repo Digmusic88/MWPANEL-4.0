@@ -8,6 +8,7 @@ import { CriterionScaleConfigService } from './criterion-scale-config.service';
 import { CriterionNormalizationService } from './criterion-normalization.service';
 import { BulkAssessmentDto } from '../dto/bulk-assessment.dto';
 import { EvaluationPeriod, PeriodType } from '../../evaluations/entities/evaluation-period.entity';
+import { EvaluationGovernanceService } from '../../evaluations/services/evaluation-governance.service';
 
 @Injectable()
 export class CriterionAssessmentService {
@@ -18,6 +19,7 @@ export class CriterionAssessmentService {
     private readonly applicable: ApplicableCriteriaService,
     private readonly scaleCfg: CriterionScaleConfigService,
     private readonly norm: CriterionNormalizationService,
+    private readonly governance: EvaluationGovernanceService = null as any,
   ) {}
 
   // SP-D3b: la capa de criterios usa el periodo CONTINUOUS del año de la asignatura
@@ -71,6 +73,7 @@ export class CriterionAssessmentService {
     const assignment = await this.assertTeacherAssignment(userId, role, dto.subjectAssignmentId);
     const scale = await this.scaleCfg.getEffectiveConfig(dto.subjectAssignmentId);
     const periodId = await this.validatePeriodForAssignment(dto.subjectAssignmentId, dto.evaluationPeriodId);
+    const period = this.governance ? await this.governance.assertPeriodWritable(periodId) : await this.epRepo.findOne({ where: { id: periodId }, relations: ['academicYear'] });
     let saved = 0;
     for (const item of dto.items) {
       const normalizedScore = this.norm.normalize({
@@ -102,6 +105,12 @@ export class CriterionAssessmentService {
       await this.caRepo.save(row);
       saved++;
     }
+    await this.governance?.appendAudit({
+      entityType: 'criterion_assessment_batch', entityId: `${dto.subjectAssignmentId}:${periodId}`,
+      action: 'bulk_upsert', actorUserId: userId, academicYearId: period.academicYear?.id,
+      evaluationPeriodId: periodId, reason: `Actualización manual de ${saved} valoraciones por criterio`,
+      newValue: { saved, students: [...new Set(dto.items.map((item) => item.studentId))].length },
+    });
     return { saved };
   }
 

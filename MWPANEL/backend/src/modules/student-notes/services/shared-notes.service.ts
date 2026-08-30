@@ -151,18 +151,12 @@ export class SharedNotesService {
    * Compartir un apunte
    */
   async shareNote(noteId: string, userId: string, shareNoteDto: ShareNoteDto): Promise<SharedNote[]> {
-    console.log('=== SHARE NOTE SERVICE CALLED ===');
-    console.log('Note ID:', noteId);
-    console.log('User ID:', userId);
-    console.log('Recipients:', shareNoteDto.recipientIds);
     
     // Verificar que el apunte existe y pertenece al usuario
     const note = await this.studentNoteRepository.findOne({
       where: { id: noteId, authorId: userId },
       relations: ['subject'],
     });
-
-    console.log('🔔 VALIDACIÓN: Apunte encontrado:', !!note);
 
     if (!note) {
       throw new NotFoundException('Apunte no encontrado o no tienes permisos para compartirlo');
@@ -173,12 +167,8 @@ export class SharedNotesService {
       throw new BadRequestException('No puedes compartir un apunte privado');
     }
 
-    console.log('🔔 VALIDACIÓN: Apunte no es privado, continuando...');
-
     // Verificar que los destinatarios existen y son válidos
     await this.validateRecipients(userId, shareNoteDto.recipientIds, shareNoteDto.sharedWithType);
-
-    console.log('🔔 VALIDACIÓN: Destinatarios validados correctamente');
 
     // Crear permisos
     const permissions = {
@@ -189,11 +179,8 @@ export class SharedNotesService {
 
     const sharedNotes: SharedNote[] = [];
 
-    console.log('🔔 BUCLE: Iniciando loop para', shareNoteDto.recipientIds.length, 'destinatarios');
-
     // Crear registro para cada destinatario
     for (const recipientId of shareNoteDto.recipientIds) {
-      console.log('🔔 BUCLE: Procesando destinatario', recipientId);
       
       // Verificar que no esté ya compartido con este usuario
       const existingShare = await this.sharedNoteRepository.findOne({
@@ -205,14 +192,9 @@ export class SharedNotesService {
         },
       });
 
-      console.log('🔔 DUPLICADO: ¿Ya existe compartido?', !!existingShare);
-
       if (existingShare) {
-        console.log('🔔 SKIP: Saltando destinatario ya compartido', recipientId);
         continue; // Skip if already shared
       }
-
-      console.log('🔔 CREAR: Creando nuevo SharedNote para', recipientId);
 
       const sharedNote = this.sharedNoteRepository.create({
         noteId,
@@ -224,21 +206,13 @@ export class SharedNotesService {
         permissions: JSON.stringify(permissions),
         status: SharedNoteStatus.ACTIVE,
       });
-
-      console.log('🔔 GUARDAR: Guardando SharedNote en BD...');
       const savedSharedNote = await this.sharedNoteRepository.save(sharedNote);
       sharedNotes.push(savedSharedNote);
-
-      console.log('🔔 GUARDADO: SharedNote guardado con ID:', savedSharedNote.id);
-      console.log('🔔 NOTIFICACIÓN: Iniciando creación de notificación...');
       
       // Crear notificación en la campana para el destinatario
       try {
-        console.log('🔔 LLAMANDO: createSharedNoteNotification...');
         await this.createSharedNoteNotification(savedSharedNote, note, userId, recipientId);
-        console.log('🔔 ÉXITO: Notificación creada exitosamente para:', savedSharedNote.id);
       } catch (error) {
-        console.error('🔔 ERROR: Failed to create notification for shared note:', savedSharedNote.id, error);
       }
     }
 
@@ -286,8 +260,6 @@ export class SharedNotesService {
       .skip((page - 1) * limit)
       .take(limit)
       .getMany();
-
-    console.log('📊 SHARED WITH ME - Found sharedNotes before mapping:', sharedNotes.length, 'notes');
     const responseData = await Promise.all(sharedNotes.map(note => this.mapToResponseDto(note)));
 
     return {
@@ -415,22 +387,14 @@ export class SharedNotesService {
 
     // 🔒 VALIDACIÓN CRÍTICA: Bloquear acceso a apuntes expirados
     if (sharedNote.isExpired) {
-      console.log('🚫 Access denied - shared note expired:', {
-        sharedNoteId,
-        userId,
-        expiresAt: sharedNote.expiresAt,
-        currentTime: new Date().toISOString()
-      });
       throw new BadRequestException('Este apunte compartido ha expirado y ya no está disponible');
     }
 
     if (sharedNote.isViewable) {
-      console.log('✅ Access granted - recording access:', { sharedNoteId, userId });
       sharedNote.lastAccessedAt = new Date();
       sharedNote.accessCount += 1;
       await this.sharedNoteRepository.save(sharedNote);
     } else {
-      console.log('🚫 Access denied - note not viewable:', { sharedNoteId, userId });
       throw new BadRequestException('No tienes permisos para ver este apunte');
     }
   }
@@ -443,28 +407,14 @@ export class SharedNotesService {
     contentType: string;
     fileName: string;
   }> {
-    console.log('📁🔗 streamSharedFile - Starting:', { sharedNoteId, userId });
 
     // DEBUG: Verificar qué hay exactamente en la BD para este sharedNoteId
     const allSharedNotes = await this.sharedNoteRepository.find({
       where: { id: sharedNoteId },
       relations: ['note'],
     });
-    
-    console.log('🔍 DEBUG - All shared notes with this ID:', allSharedNotes.length);
     allSharedNotes.forEach((note, index) => {
-      console.log(`🔍 Note ${index + 1}:`, {
-        id: note.id,
-        sharedById: note.sharedById,
-        sharedWithId: note.sharedWithId,
-        status: note.status,
-        noteId: note.noteId
-      });
     });
-
-    console.log('🔍 DEBUG - Query conditions:');
-    console.log(`  Condition 1: id='${sharedNoteId}' AND sharedWithId='${userId}'`);
-    console.log(`  Condition 2: id='${sharedNoteId}' AND sharedById='${userId}'`);
 
     // Buscar el apunte compartido y verificar permisos (tanto para quien envió como quien recibió)
     const sharedNote = await this.sharedNoteRepository.findOne({
@@ -475,42 +425,25 @@ export class SharedNotesService {
       relations: ['note'],
     });
 
-    console.log('📋 Query result:', {
-      found: !!sharedNote,
-      queryUserId: userId,
-      foundSharedById: sharedNote?.sharedById,
-      foundSharedWithId: sharedNote?.sharedWithId,
-      matches: sharedNote ? [
-        `sharedWithId match: ${sharedNote.sharedWithId === userId}`,
-        `sharedById match: ${sharedNote.sharedById === userId}`
-      ] : ['No matches']
-    });
-
     if (!sharedNote) {
-      console.log('❌ Shared note not found or no permissions');
       throw new NotFoundException('Apunte compartido no encontrado o no tienes permisos para acceder');
     }
 
     // Verificar que no esté expirado
     if (sharedNote.isExpired) {
-      console.log('❌ Shared note is expired');
       throw new BadRequestException('Este apunte compartido ha expirado y ya no está disponible');
     }
 
     // Verificar permisos de visualización
     if (!sharedNote.isViewable) {
-      console.log('❌ No view permissions');
       throw new BadRequestException('No tienes permisos para ver este apunte');
     }
 
     const note = sharedNote.note;
 
     if (!note.driveFileId) {
-      console.log('❌ No drive file ID');
       throw new BadRequestException('El apunte no tiene archivo adjunto');
     }
-
-    console.log('🔗 Downloading from Google Drive:', { driveFileId: note.driveFileId });
 
     try {
       // Usar el servicio de Google Drive para descargar el archivo
@@ -526,12 +459,6 @@ export class SharedNotesService {
         contentType = 'image/png';
       }
 
-      console.log('✅ File stream successful:', {
-        bufferSize: fileBuffer.length,
-        contentType,
-        fileName: note.fileName
-      });
-
       // Registrar el acceso
       sharedNote.lastAccessedAt = new Date();
       sharedNote.accessCount += 1;
@@ -543,7 +470,6 @@ export class SharedNotesService {
         fileName: note.fileName || 'archivo',
       };
     } catch (error) {
-      console.error('🚨 Error downloading shared file from Google Drive:', error);
       throw new BadRequestException('Error al obtener el archivo: ' + error.message);
     }
   }
@@ -553,7 +479,6 @@ export class SharedNotesService {
    * Esta función oculta el apunte de las listas sin eliminarlo físicamente de la BD
    */
   async removeExpiredSharedNote(sharedNoteId: string, userId: string): Promise<void> {
-    console.log('🗑️ removeExpiredSharedNote called:', { sharedNoteId, userId });
 
     // Permitir eliminar tanto al receptor (sharedWithId) como al emisor (sharedById)
     const sharedNote = await this.sharedNoteRepository.findOne({
@@ -563,39 +488,18 @@ export class SharedNotesService {
       ],
     });
 
-    console.log('🔍 sharedNote found:', {
-      found: !!sharedNote,
-      id: sharedNote?.id,
-      status: sharedNote?.status,
-      isExpired: sharedNote?.isExpired,
-      sharedById: sharedNote?.sharedById,
-      sharedWithId: sharedNote?.sharedWithId,
-      expiresAt: sharedNote?.expiresAt
-    });
-
     if (!sharedNote) {
-      console.log('❌ Shared note not found or no permissions');
       throw new NotFoundException('Apunte compartido no encontrado o no tienes permisos para eliminarlo');
     }
 
     // Verificar que el apunte esté expirado O revocado (permitir eliminar ambos)
     if (!sharedNote.isExpired && sharedNote.status !== SharedNoteStatus.REVOKED) {
-      console.log('❌ Note is not expired or revoked, cannot delete');
       throw new BadRequestException('Solo se pueden eliminar apuntes expirados o revocados');
     }
-
-    console.log('✅ All validations passed, marking as REVOKED for hiding from lists');
 
     // Cambiar el status a 'revoked' - esto hará que las consultas lo excluyan automáticamente
     sharedNote.status = SharedNoteStatus.REVOKED;
     const savedNote = await this.sharedNoteRepository.save(sharedNote);
-    
-    console.log('💾 Note saved successfully - will be hidden from lists:', {
-      id: savedNote.id,
-      newStatus: savedNote.status,
-      isRevoked: savedNote.status === SharedNoteStatus.REVOKED,
-      willBeHidden: true
-    });
   }
 
   /**
@@ -627,22 +531,9 @@ export class SharedNotesService {
    * Mapear entidad a DTO de respuesta
    */
   private async mapToResponseDto(sharedNote: SharedNote): Promise<SharedNoteResponseDto> {
-    console.log('🚀 mapToResponseDto INICIO - Processing sharedNote:', sharedNote.id);
-    // DEBUG: Verificar qué datos tenemos
-    console.log('🔍 SharedNotesService DEBUG:', {
-      noteId: sharedNote.note.id,
-      noteType: sharedNote.note.type,
-      driveFileId: sharedNote.note.driveFileId,
-      webViewLink: sharedNote.note.webViewLink,
-      webContentLink: sharedNote.note.webContentLink,
-      noteObject: Object.keys(sharedNote.note)
-    });
     
     // 🔧 GENERACIÓN CORRECTA DE URLs SEGÚN TIPO DE ARCHIVO
     let fileUrl: string | null = null;
-    
-    console.log('🔧 GOOGLE DRIVE URL GENERATION - driveFileId available:', !!sharedNote.note.driveFileId);
-    console.log('🔧 Note type:', sharedNote.note.type);
     
     if (sharedNote.note.driveFileId) {
       const driveFileId = sharedNote.note.driveFileId;
@@ -651,24 +542,17 @@ export class SharedNotesService {
       if (sharedNote.note.type === 'voice') {
         // Para audio: usar direct view con formato específico
         fileUrl = `https://drive.google.com/file/d/${driveFileId}/view`;
-        console.log('🎵 VOICE - Generated direct view URL:', fileUrl);
       } else if (sharedNote.note.type === 'drawing') {
         // Para imágenes: usar thumbnail o direct link
         fileUrl = `https://drive.google.com/thumbnail?id=${driveFileId}&sz=w1000`;
-        console.log('🎨 DRAWING - Generated thumbnail URL:', fileUrl);
       } else {
         // Para otros tipos: usar formato de descarga
         fileUrl = `https://drive.google.com/uc?export=download&id=${driveFileId}`;
-        console.log('📄 OTHER - Generated download URL:', fileUrl);
       }
     } else if (sharedNote.note.webViewLink) {
       fileUrl = sharedNote.note.webViewLink;
-      console.log('🔧 Using webViewLink:', fileUrl);
     } else {
-      console.log('🔧 No URL available');
     }
-
-    console.log('🏁 FINAL RESULT - fileUrl before return:', fileUrl);
     return {
       id: sharedNote.id,
       noteId: sharedNote.noteId,
@@ -723,12 +607,6 @@ export class SharedNotesService {
     sharerId: string, 
     recipientId: string
   ): Promise<void> {
-    console.log('🚀 DEBUG: createSharedNoteNotification called with:', {
-      sharedNoteId: sharedNote.id,
-      noteTitle: note.title,
-      sharerId,
-      recipientId
-    });
     
     try {
       // Obtener información del usuario que comparte
@@ -744,7 +622,6 @@ export class SharedNotesService {
       });
 
       if (!sharer || !recipient) {
-        console.error('Usuario no encontrado para notificación de apunte compartido');
         return;
       }
 
@@ -776,10 +653,7 @@ export class SharedNotesService {
         message: sharedNote.message,
       }, sharerId);
 
-      console.log(`✅ Notificación creada para apunte compartido: ${sharedNote.id} -> ${recipientId}`);
-
     } catch (error) {
-      console.error('Error creando notificación para apunte compartido:', error);
       // No lanzamos el error para no fallar la operación principal de compartir
     }
   }

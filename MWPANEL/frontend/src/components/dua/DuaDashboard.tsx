@@ -51,6 +51,9 @@ import {
   PlusOutlined,
   FilterOutlined,
   ReloadOutlined,
+  InfoCircleOutlined,
+  ToolOutlined,
+  MinusCircleOutlined,
 } from '@ant-design/icons';
 import { motion } from 'framer-motion';
 import { Line, Column, Pie, Radar } from '@ant-design/plots';
@@ -145,6 +148,30 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
   const isAnyQueryLoading = overviewDashboard.isLoading || teacherDashboard.isLoading || 
                            accommodationAnalytics.isLoading || duaProfiles.isLoading || 
                            effectivenessRecords.isLoading;
+
+  const exportDashboardData = useCallback(() => {
+    const sources: Record<string, unknown> = {
+      inicioPeriodo: dateRange[0].format('YYYY-MM-DD'),
+      finPeriodo: dateRange[1].format('YYYY-MM-DD'),
+      ...(dashboard || {}),
+      acomodaciones: accommodationAnalytics.data || {},
+    };
+    const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = Object.entries(sources).map(([key, value]) => [
+      key,
+      typeof value === 'object' ? JSON.stringify(value) : value,
+    ]);
+    const csv = `\uFEFF${[['Métrica', 'Valor'], ...rows]
+      .map((row) => row.map(escape).join(';'))
+      .join('\n')}`;
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `dua-${dateRange[0].format('YYYY-MM-DD')}-${dateRange[1].format('YYYY-MM-DD')}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    message.success('Datos DUA exportados');
+  }, [accommodationAnalytics.data, dashboard, dateRange]);
 
   // Comprehensive refresh function
   const handleRefreshAll = useCallback(async () => {
@@ -517,10 +544,10 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
     const qualityPercentage = maxScore > 0 ? Math.round((qualityScore / maxScore) * 100) : 0;
     
     const getQualityStatus = (percentage: number) => {
-      if (percentage >= 80) return { color: '#52c41a', text: 'Excelente', icon: '✅' };
-      if (percentage >= 60) return { color: '#faad14', text: 'Buena', icon: '⚠️' };
-      if (percentage >= 40) return { color: '#ff7875', text: 'Regular', icon: '🛠️' };
-      return { color: '#ff4d4f', text: 'Limitada', icon: '⛔' };
+      if (percentage >= 80) return { color: 'var(--mw-success)', text: 'Excelente', icon: <CheckCircleOutlined /> };
+      if (percentage >= 60) return { color: 'var(--mw-warning)', text: 'Buena', icon: <WarningOutlined /> };
+      if (percentage >= 40) return { color: 'var(--mw-warning)', text: 'Regular', icon: <ToolOutlined /> };
+      return { color: 'var(--mw-error)', text: 'Limitada', icon: <MinusCircleOutlined /> };
     };
     
     const qualityStatus = getQualityStatus(qualityPercentage);
@@ -534,8 +561,8 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Space>
             <Text style={{ fontSize: 13, fontWeight: 500 }}>Calidad de Datos:</Text>
-            <Tag color={qualityStatus.color.replace('#', '')} style={{ margin: 0 }}>
-              {qualityStatus.icon} {qualityStatus.text}
+            <Tag icon={qualityStatus.icon} style={{ margin: 0, color: qualityStatus.color, background: 'var(--mw-surface-hover)', borderColor: 'var(--mw-border)' }}>
+              {qualityStatus.text}
             </Tag>
           </Space>
           <Space>
@@ -560,7 +587,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
               }
             >
               <Text style={{ fontSize: 11, color: '#8c8c8c', cursor: 'help' }}>
-                📊 Info
+                <InfoCircleOutlined /> Detalles
               </Text>
             </Tooltip>
           </Space>
@@ -595,7 +622,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
           <Card
             className="stat-card stat-card-primary"
             style={{
-              background: 'linear-gradient(135deg, #f0f9f4 0%, #e6f1ea 100%)',
+              background: '#F2F7F3',
               border: '1px solid #a9cdb8',
               transition: 'all 0.3s ease'
             }}
@@ -628,10 +655,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
               <Progress
                 percent={dashboard?.profileCoverage || 0}
                 size="small"
-                strokeColor={{
-                  '0%': dashboard?.profileCoverage > 75 ? '#2E7D52' : dashboard?.profileCoverage > 50 ? '#B45309' : '#C43030',
-                  '100%': dashboard?.profileCoverage > 75 ? '#73d13d' : dashboard?.profileCoverage > 50 ? '#ffc53d' : '#ff7875'
-                }}
+                strokeColor={dashboard?.profileCoverage > 75 ? '#579172' : dashboard?.profileCoverage > 50 ? '#B45309' : '#C43030'}
                 showInfo={false}
               />
             </div>
@@ -646,7 +670,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
           <Card
             className="stat-card stat-card-success"
             style={{
-              background: 'linear-gradient(135deg, #f6ffed 0%, #f0f9f4 100%)',
+              background: '#F5F9F4',
               border: '1px solid #95de64',
               transition: 'all 0.3s ease'
             }}
@@ -676,10 +700,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
               <Progress
                 percent={implementationRate}
                 size="small"
-                strokeColor={{
-                  '0%': implementationRate > 70 ? '#2E7D52' : implementationRate > 40 ? '#B45309' : '#C43030',
-                  '100%': implementationRate > 70 ? '#73d13d' : implementationRate > 40 ? '#ffc53d' : '#ff7875'
-                }}
+                strokeColor={implementationRate > 70 ? '#579172' : implementationRate > 40 ? '#B45309' : '#C43030'}
                 showInfo={false}
               />
             </div>
@@ -694,7 +715,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
           <Card
             className="stat-card stat-card-warning"
             style={{
-              background: 'linear-gradient(135deg, #fffbf0 0%, #fff7e6 100%)',
+              background: '#FFFAF0',
               border: '1px solid #ffd666',
               transition: 'all 0.3s ease'
             }}
@@ -735,10 +756,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
               <Progress
                 percent={effectivenessRating * 20}
                 size="small"
-                strokeColor={{
-                  '0%': effectivenessRating >= 4 ? '#2E7D52' : effectivenessRating >= 3 ? '#B45309' : '#C43030',
-                  '100%': effectivenessRating >= 4 ? '#73d13d' : effectivenessRating >= 3 ? '#ffc53d' : '#ff7875',
-                }}
+                strokeColor={effectivenessRating >= 4 ? '#579172' : effectivenessRating >= 3 ? '#B45309' : '#C43030'}
                 showInfo={false}
               />
             </div>
@@ -754,10 +772,10 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
             className={`stat-card ${pendingCount > 10 ? 'stat-card-error' : pendingCount > 5 ? 'stat-card-warning' : 'stat-card-info'}`}
             style={{
               background: pendingCount > 10
-                ? 'linear-gradient(135deg, #fff2f0 0%, #ffece6 100%)'
+                ? '#FFF3F1'
                 : pendingCount > 5
-                  ? 'linear-gradient(135deg, #fffbf0 0%, #fff7e6 100%)'
-                  : 'linear-gradient(135deg, #f0f9f4 0%, #e6f1ea 100%)',
+                  ? '#FFFAF0'
+                  : '#F2F7F3',
               border: pendingCount > 10
                 ? '1px solid #ffadd2'
                 : pendingCount > 5
@@ -1195,7 +1213,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
               textAlign: 'center', 
               padding: '8px 16px', 
               background: dateFilterApplying
-                ? 'linear-gradient(135deg, #f0f9f4 0%, #e6f1ea 100%)'
+                ? '#F2F7F3'
                 : '#f0f2f5',
               borderRadius: '8px',
               marginBottom: '12px',
@@ -1218,32 +1236,27 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
         <Col span={24}>
           <div style={{
             padding: '8px 16px',
-            background: 'linear-gradient(135deg, #f6ffed 0%, #f0f9f4 100%)',
-            border: '1px solid #b7eb8f',
-            borderRadius: '8px',
-            position: 'relative',
+            background: 'var(--mw-surface)',
+            border: '1px solid var(--mw-border)',
+            borderLeft: '4px solid var(--mw-primary)',
+            borderRadius: 'var(--mw-radius-lg)',
             marginBottom: '8px'
           }}>
             <div style={{
-              position: 'absolute',
-              top: -6,
-              left: 16,
-              background: '#52c41a',
-              color: 'white',
-              padding: '2px 10px',
-              borderRadius: '12px',
-              fontSize: 10,
-              fontWeight: 500,
+              color: 'var(--mw-text-secondary)',
+              fontSize: 11,
+              fontWeight: 700,
               textTransform: 'uppercase',
-              letterSpacing: '0.5px'
+              letterSpacing: '0.08em',
+              marginBottom: 8,
             }}>
-              📊 ANÁLISIS ACTIVO
+              <BarChartOutlined style={{ marginRight: 6, color: 'var(--mw-primary)' }} /> Análisis activo
             </div>
-            <Row style={{ marginTop: 8 }}>
+            <Row>
               <Col xs={24} sm={12} md={8}>
                 <Space>
-                  <CalendarOutlined style={{ color: '#52c41a' }} />
-                  <Text style={{ fontSize: 12, fontWeight: 500, color: '#389e0d' }}>
+                  <CalendarOutlined style={{ color: 'var(--mw-primary)' }} />
+                  <Text style={{ fontSize: 12, fontWeight: 600, color: 'var(--mw-text)' }}>
                     {getCurrentDateRangeLabel()}
                   </Text>
                 </Space>
@@ -1253,7 +1266,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
                   <Text style={{ fontSize: 11, color: '#8c8c8c' }}>Duración:</Text>
                   <Badge 
                     count={`${dateRangeDays}d`} 
-                    style={{ backgroundColor: '#52c41a', fontSize: 10 }}
+                    style={{ backgroundColor: 'var(--mw-primary)', fontSize: 10 }}
                   />
                 </Space>
               </Col>
@@ -1466,10 +1479,7 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
                     )}
                     <Button
                       icon={<CalendarOutlined />}
-                      onClick={() => {
-                        // TODO: Export chart data
-                        message.info('Función de exportación en desarrollo');
-                      }}
+                      onClick={exportDashboardData}
                       style={{ width: '100%' }}
                     >
                       Exportar Datos
@@ -1529,64 +1539,61 @@ const DuaDashboard: React.FC<DuaDashboardProps> = ({
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <Text type="secondary">Estado del Sistema:</Text>
-                      <Tag color={(dashboard?.pendingReviews || 0) === 0 ? 'success' : (dashboard?.pendingReviews || 0) > 10 ? 'error' : 'warning'}>
-                        {(dashboard?.pendingReviews || 0) === 0 ? '✅ Al día' : `⏰ ${dashboard?.pendingReviews} pendientes`}
+                      <Tag icon={(dashboard?.pendingReviews || 0) === 0 ? <CheckCircleOutlined /> : <ClockCircleOutlined />} color={(dashboard?.pendingReviews || 0) === 0 ? 'success' : (dashboard?.pendingReviews || 0) > 10 ? 'error' : 'warning'}>
+                        {(dashboard?.pendingReviews || 0) === 0 ? 'Al día' : `${dashboard?.pendingReviews} pendientes`}
                       </Tag>
                     </div>
                     <div style={{ 
                       marginTop: 12, 
                       padding: '12px', 
-                      background: 'linear-gradient(135deg, #f6ffed 0%, #f0f9f4 100%)',
-                      border: '1px solid #b7eb8f', 
-                      borderRadius: '8px',
-                      position: 'relative'
+                      background: 'var(--mw-surface-hover)',
+                      border: '1px solid var(--mw-border)',
+                      borderLeft: '3px solid var(--mw-primary)',
+                      borderRadius: 'var(--mw-radius-md)'
                     }}>
                       <div style={{
-                        position: 'absolute',
-                        top: -6,
-                        left: 12,
-                        background: '#52c41a',
-                        color: 'white',
-                        padding: '2px 8px',
-                        borderRadius: '10px',
+                        color: 'var(--mw-text-secondary)',
                         fontSize: 10,
-                        fontWeight: 500
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.07em',
+                        marginBottom: 6,
                       }}>
-                        ANÁLISIS ACTIVO
+                        <BarChartOutlined style={{ marginRight: 5, color: 'var(--mw-primary)' }} /> Análisis activo
                       </div>
-                      <Space direction="vertical" size={4} style={{ width: '100%', marginTop: 8 }}>
+                      <Space direction="vertical" size={4} style={{ width: '100%' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <Text style={{ fontSize: 11, color: '#389e0d', fontWeight: 500 }}>
-                            📅 {getCurrentDateRangeLabel()}
+                          <Text style={{ fontSize: 11, color: 'var(--mw-text)', fontWeight: 600 }}>
+                            <CalendarOutlined style={{ marginRight: 5, color: 'var(--mw-primary)' }} /> {getCurrentDateRangeLabel()}
                           </Text>
                           <Badge 
                             count={dateRangeDays} 
-                            style={{ backgroundColor: '#52c41a', fontSize: 9 }}
+                            style={{ backgroundColor: 'var(--mw-primary)', fontSize: 9 }}
                             title="Días analizados"
                           />
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <Text style={{ fontSize: 10, color: '#52c41a' }}>
-                            📅 {dateRange[0].format('DD/MM/YYYY')}
+                          <Text style={{ fontSize: 10, color: 'var(--mw-text-secondary)' }}>
+                            {dateRange[0].format('DD/MM/YYYY')}
                           </Text>
                           <Text style={{ fontSize: 10, color: '#8c8c8c' }}>
                             →
                           </Text>
-                          <Text style={{ fontSize: 10, color: '#52c41a' }}>
+                          <Text style={{ fontSize: 10, color: 'var(--mw-text-secondary)' }}>
                             {dateRange[1].format('DD/MM/YYYY')}
                           </Text>
                         </div>
                         <Progress 
                           percent={Math.min(100, (dateRangeDays / 365) * 100)}
                           size="small"
-                          strokeColor="#52c41a"
+                          strokeColor="var(--mw-primary)"
                           showInfo={false}
                           style={{ margin: '4px 0' }}
                         />
                         <Text style={{ fontSize: 9, color: '#8c8c8c', textAlign: 'center', display: 'block' }}>
-                          {dateRangeDays <= 7 ? '🔥 Vista rápida' : 
-                           dateRangeDays <= 30 ? '📊 Vista mensual' :
-                           dateRangeDays <= 90 ? '📈 Vista trimestral' : '📆 Vista extendida'}
+                          {dateRangeDays <= 7 ? 'Vista rápida' :
+                           dateRangeDays <= 30 ? 'Vista mensual' :
+                           dateRangeDays <= 90 ? 'Vista trimestral' : 'Vista extendida'}
                         </Text>
                       </Space>
                     </div>

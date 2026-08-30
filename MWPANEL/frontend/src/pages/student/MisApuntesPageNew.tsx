@@ -1,15 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
-  Layout, 
-  Card, 
-  Button, 
-  Input, 
-  Select, 
-  Switch, 
+  Layout,
+  Card,
+  Button,
+  Select,
+  Switch,
   Space,
   Typography,
-  Row,
-  Col,
   Spin,
   Empty,
   Pagination,
@@ -37,6 +34,7 @@ import { motion } from 'framer-motion';
 import { useStudentNotes, useNotesFilters, useNotesView } from '../../hooks/useStudentNotesReal';
 import useSubjects from '../../hooks/useSubjects';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, FilterBar } from '@/components/ui';
 import { NoteType, StudentNote } from '../../types/student-notes';
 import ApunteCard from '../../components/student-notes/ApunteCard';
 import CreateNoteModal from '../../components/student-notes/CreateNoteModal';
@@ -51,8 +49,7 @@ import MindMapEditor from '../../components/student-notes/MindMapEditor';
 import MindMapViewer from '../../components/student-notes/MindMapViewer';
 
 const { Content } = Layout;
-const { Title, Text } = Typography;
-const { Search } = Input;
+const { Text } = Typography;
 const { Option } = Select;
 
 const MisApuntesPageNew: React.FC = () => {
@@ -95,13 +92,6 @@ const MisApuntesPageNew: React.FC = () => {
   const { filters, updateFilter, resetFilters, getQueryFilters } = useNotesFilters();
   const { viewMode, selectedNotes, setViewMode, selectNote, clearSelection } = useNotesView();
 
-  // DEBUGGING useEffect para detectar cambios en viewingMindMapNote
-  useEffect(() => {
-    window.console.error('🚨🚨🚨 viewingMindMapNote CAMBIÓ - INDESTRUCTIBLE');
-    window.console.log('💡 Nuevo valor:', viewingMindMapNote);
-    window.console.log('💡 Es truthy:', !!viewingMindMapNote);
-  }, [viewingMindMapNote]);
-  
   // Query filters con paginación
   const queryFilters = {
     ...getQueryFilters(),
@@ -207,9 +197,14 @@ const MisApuntesPageNew: React.FC = () => {
       // Abrir editor de mind map
       setEditingMindMapNote(note);
       setIsMindMapEditorOpen(true);
+    } else if (note.type === NoteType.DRAWING) {
+      setEditingDrawingNote(note);
+      setIsDrawingEditModalOpen(true);
+    } else if (note.type === NoteType.MIXED || note.type === NoteType.PRESENTATION) {
+      setEditingNote(note);
+      setIsEditorOpen(true);
     } else {
-      // TODO: Implementar modal de edición para otros tipos (drawing, mixed)
-      message.info('Función de edición en desarrollo para este tipo de nota');
+      message.warning('Este tipo de apunte no admite edición');
     }
   };
 
@@ -235,12 +230,6 @@ const MisApuntesPageNew: React.FC = () => {
   };
 
   const handleViewNote = (note: StudentNote) => {
-    console.log('🔍 handleViewNote llamado para nota:', note.id, 'tipo:', note.type);
-    window.console.error('🚨🚨🚨 handleViewNote DEBUGGING - INDESTRUCTIBLE');
-    window.console.log('💡 note.type:', note.type);
-    window.console.log('💡 NoteType.MINDMAP:', NoteType.MINDMAP);
-    window.console.log('💡 Comparación:', note.type === NoteType.MINDMAP);
-    
     if (note.type === NoteType.TEXT) {
       // Abrir en modo solo lectura en editor
       setEditingNote(note);
@@ -259,16 +248,10 @@ const MisApuntesPageNew: React.FC = () => {
       setIsPresentationModalOpen(true);
     } else if (note.type === NoteType.MINDMAP) {
       // Abrir visualizador de mind map - asegurar que los datos estén disponibles
-      console.log('🧠 Abriendo visualizador Mind Map para nota:', note);
-      console.log('🧠 Metadata de la nota:', note.metadata);
-      console.log('🧠 Content de la nota:', note.content);
-      
       // Si no hay mindMapData en metadata, intentar reconstruir desde content
       if (!note.metadata?.mindMapData && note.content) {
         try {
           const parsedContent = JSON.parse(note.content);
-          console.log('🧠 Content parseado:', parsedContent);
-          
           // Reconstruir la estructura mindMapData
           const reconstructedNote = {
             ...note,
@@ -282,26 +265,20 @@ const MisApuntesPageNew: React.FC = () => {
             }
           };
           
-          console.log('🧠 Nota reconstruida completa:', reconstructedNote);
-          console.log('🧠 mindMapData que se pasará al viewer:', reconstructedNote.metadata.mindMapData);
-          console.log('🧠 nodeData específico:', reconstructedNote.metadata.mindMapData.nodeData);
           setViewingMindMapNote(reconstructedNote);
-          window.console.error('🚨🚨🚨 setViewingMindMapNote(reconstructedNote) EJECUTADO - INDESTRUCTIBLE');
-          window.console.log('💡 reconstructedNote:', reconstructedNote);
         } catch (error) {
           console.error('❌ Error reconstruyendo datos de Mind Map:', error);
           message.error('Error al cargar el Mind Map');
           return;
         }
       } else {
-        console.log('🧠 Usando datos existentes de metadata:', note.metadata?.mindMapData);
         setViewingMindMapNote(note);
-        window.console.error('🚨🚨🚨 setViewingMindMapNote(note) EJECUTADO - INDESTRUCTIBLE');
-        window.console.log('💡 note:', note);
       }
+    } else if (note.type === NoteType.MIXED) {
+      setEditingNote(note);
+      setIsEditorOpen(true);
     } else {
-      // TODO: Implementar visualizador para otros tipos (mixed)
-      message.info('Visualizador en desarrollo para este tipo de nota');
+      message.warning('Este tipo de apunte no dispone de visualizador');
     }
   };
 
@@ -352,22 +329,6 @@ const MisApuntesPageNew: React.FC = () => {
 
   // Funciones del mind map
   const handleMindMapSave = async (title: string, mindMapData: any) => {
-    // LOGGING INDESTRUCTIBLE - APARECERAN AUNQUE HAYA ERRORES
-    window.console.error('🚨🚨🚨 handleMindMapSave INICIADO - INDESTRUCTIBLE');
-    window.console.log('💾💾💾 PARÁMETROS RECIBIDOS:', {
-      titleType: typeof title,
-      titleValue: title,
-      titleLength: title?.length,
-      mindMapDataType: typeof mindMapData,
-      mindMapDataKeys: mindMapData ? Object.keys(mindMapData) : 'null',
-      nodeData: mindMapData?.nodeData,
-      nodeDataType: typeof mindMapData?.nodeData
-    });
-    
-    console.log('🔍 DEBUGGING SAVE - Step 1: Input parameters');
-    console.log('  - title:', JSON.stringify(title));
-    console.log('  - mindMapData:', JSON.stringify(mindMapData, null, 2));
-    
     // Validar datos de entrada básicos
     if (!title || !title.trim()) {
       message.error('El título es obligatorio');
@@ -379,33 +340,11 @@ const MisApuntesPageNew: React.FC = () => {
       return;
     }
 
-    // Definir noteData FUERA del try para que esté disponible en el catch
-    window.console.error('🚨🚨🚨 VALIDACIÓN CRÍTICA INICIANDO - INDESTRUCTIBLE');
-    console.log('🔍 VALIDACIÓN CRÍTICA antes de guardar:', {
-      title: title.trim(),
-      titleLength: title.trim().length,
-      mindMapData: mindMapData,
-      nodeData: mindMapData.nodeData,
-      nodeDataString: JSON.stringify(mindMapData.nodeData),
-      nodeDataStringLength: JSON.stringify(mindMapData.nodeData).length
-    });
-    
-    // Validar contenido - PERMITIR contenido mínimo para Mind Maps
     const contentString = JSON.stringify(mindMapData.nodeData);
     if (!contentString || contentString === 'null' || contentString === 'undefined') {
-      console.error('🚨 CONTENIDO COMPLETAMENTE INVÁLIDO:', {
-        original: mindMapData.nodeData,
-        stringified: contentString,
-        length: contentString?.length
-      });
-      throw new Error(`Contenido del Mind Map completamente inválido: "${contentString}"`);
+      message.error('El contenido del Mind Map no es válido');
+      return;
     }
-    
-    // Para Mind Maps, incluso contenido mínimo es válido
-    console.log('✅ CONTENIDO VÁLIDO PARA MIND MAP:', {
-      contentString,
-      length: contentString.length
-    });
     
     const noteData = {
       title: title.trim(),
@@ -416,16 +355,9 @@ const MisApuntesPageNew: React.FC = () => {
         theme: mindMapData.theme || 'default',
         layout: mindMapData.layout || 'default'
       },
-      // Campos adicionales que podrían ser requeridos
       tags: [] as string[],
       isPrivate: true
     };
-    
-    console.log('🔍 EXACT DATA BEING SENT TO BACKEND:', JSON.stringify(noteData, null, 2));
-    console.log('🔍 Content length:', noteData.content.length);
-    console.log('🔍 Title length:', noteData.title.length);
-    console.log('🔍 Type:', noteData.type);
-    console.log('🔍 Metadata size:', JSON.stringify(noteData.metadata).length);
     
     try {
 
@@ -443,27 +375,6 @@ const MisApuntesPageNew: React.FC = () => {
       setEditingMindMapNote(null);
       refetch();
     } catch (error: any) {
-      console.log('🚨 SAVE ERROR OCCURRED');
-      console.log('🚨 Request data sent:', JSON.stringify(noteData, null, 2));
-      console.log('🚨 Full error object:', error);
-      console.log('🚨 Error response:', error.response);
-      console.log('🚨 Error response data:', error.response?.data);
-      console.log('🚨 Error response status:', error.response?.status);
-      console.log('🚨 Error response statusText:', error.response?.statusText);
-      console.log('🚨 Error message from backend:', error.response?.data?.message);
-      console.log('🚨 Error validation details:', error.response?.data?.error);
-      console.log('🚨 Error stack trace:', error.stack);
-      
-      // También mostrar un console.table para datos estructurados
-      console.table({
-        'Title Length': noteData.title.length,
-        'Content Length': noteData.content.length, 
-        'Type': noteData.type,
-        'Tags Length': noteData.tags?.length || 0,
-        'Is Private': noteData.isPrivate,
-        'Metadata Keys': Object.keys(noteData.metadata || {}).join(', ')
-      });
-      
       // Extraer mensaje de error específico
       let errorMessage = 'Error al guardar el mind map';
       if (error?.response?.data?.message) {
@@ -528,7 +439,14 @@ const MisApuntesPageNew: React.FC = () => {
 
   const handleDrawingEditSave = async (updatedNote: StudentNote) => {
     try {
-      await updateNote(updatedNote);
+      await updateNote(updatedNote.id, {
+        title: updatedNote.title,
+        content: updatedNote.content,
+        subjectId: updatedNote.subjectId,
+        tags: updatedNote.tagsArray,
+        isPrivate: updatedNote.isPrivate,
+        metadata: updatedNote.metadata,
+      });
       message.success('Dibujo actualizado exitosamente');
       setIsDrawingEditModalOpen(false);
       setEditingDrawingNote(null);
@@ -599,115 +517,92 @@ const MisApuntesPageNew: React.FC = () => {
           animate={{ opacity: 1, y: 0 }}
           className="max-w-7xl mx-auto"
         >
+        <Page>
           {/* Header */}
-          <div className="mb-6">
-            <div className="flex justify-between items-start mb-4">
-              <div>
-                <Title level={2} className="mb-2">
-                  📝 Mis Apuntes
-                </Title>
-                <Text type="secondary" className="text-base">
-                  Organiza y gestiona tus apuntes personales de estudio
-                </Text>
-              </div>
+          <PageHeader
+            icon={<span role="img" aria-label="apuntes">📝</span>}
+            title="Mis Apuntes"
+            subtitle="Organiza y gestiona tus apuntes personales de estudio"
+            actions={
+              <Dropdown menu={{ items: createMenuItems }} placement="bottomRight">
+                <Button type="primary" icon={<PlusOutlined />} size="large">
+                  Crear Apunte
+                </Button>
+              </Dropdown>
+            }
+          />
 
-              <Space>
-                <Dropdown menu={{ items: createMenuItems }} placement="bottomRight">
-                  <Button type="primary" icon={<PlusOutlined />} size="large">
-                    Crear Apunte
-                  </Button>
-                </Dropdown>
-              </Space>
-            </div>
-
-            {/* Estadísticas rápidas */}
-            <NotesStatistics statistics={statistics} loading={isLoadingStatistics} />
-          </div>
+          {/* Estadísticas rápidas */}
+          <NotesStatistics statistics={statistics} loading={isLoadingStatistics} />
 
           {/* Filtros y controles */}
           <Card className="mb-6">
-            <Row gutter={[16, 16]} align="middle">
-              <Col xs={24} md={8}>
-                <Search
-                  placeholder="Buscar en mis apuntes..."
-                  allowClear
-                  size="large"
-                  onSearch={handleSearch}
-                  style={{ width: '100%' }}
+            <FilterBar
+              search={{
+                value: filters.search,
+                onChange: handleSearch,
+                placeholder: 'Buscar en mis apuntes...',
+              }}
+            >
+              <Select
+                placeholder="Tipo de apunte"
+                allowClear
+                size="large"
+                value={filters.type === 'all' ? undefined : filters.type}
+                onChange={handleTypeFilter}
+                style={{ width: 180 }}
+              >
+                <Option value="all">Todos los tipos</Option>
+                <Option value={NoteType.TEXT}>
+                  <FileTextOutlined /> TEXTO
+                </Option>
+                <Option value={NoteType.VOICE}>
+                  <AudioOutlined /> AUDIO
+                </Option>
+                <Option value={NoteType.DRAWING}>
+                  <PictureOutlined /> DIBUJO
+                </Option>
+                <Option value={NoteType.MIXED}>
+                  <SettingOutlined /> Mixto
+                </Option>
+              </Select>
+
+              <Select
+                placeholder="Asignatura (Opcional)"
+                allowClear
+                size="large"
+                value={filters.subject === 'all' ? undefined : filters.subject}
+                onChange={handleSubjectFilter}
+                style={{ width: 200 }}
+              >
+                <Option value="all">Mis asignaturas</Option>
+                {subjects?.map((subject) => (
+                  <Option key={subject.id} value={subject.id}>
+                    {subject.name}
+                  </Option>
+                ))}
+              </Select>
+
+              <Switch
+                checked={filters.favorites}
+                onChange={handleFavoritesToggle}
+                checkedChildren={<HeartOutlined />}
+                unCheckedChildren="Favoritos"
+              />
+
+              <Button.Group>
+                <Button
+                  icon={<AppstoreOutlined />}
+                  type={viewMode === 'grid' ? 'primary' : 'default'}
+                  onClick={() => setViewMode('grid')}
                 />
-              </Col>
-              
-              <Col xs={12} md={4}>
-                <Select
-                  placeholder="Tipo de apunte"
-                  allowClear
-                  size="large"
-                  value={filters.type === 'all' ? undefined : filters.type}
-                  onChange={handleTypeFilter}
-                  style={{ width: '100%' }}
-                >
-                  <Option value="all">Todos los tipos</Option>
-                  <Option value={NoteType.TEXT}>
-                    <FileTextOutlined /> TEXTO
-                  </Option>
-                  <Option value={NoteType.VOICE}>
-                    <AudioOutlined /> AUDIO
-                  </Option>
-                  <Option value={NoteType.DRAWING}>
-                    <PictureOutlined /> DIBUJO
-                  </Option>
-                  <Option value={NoteType.MIXED}>
-                    <SettingOutlined /> Mixto
-                  </Option>
-                </Select>
-              </Col>
-
-              <Col xs={12} md={4}>
-                <Select
-                  placeholder="Asignatura (Opcional)"
-                  allowClear
-                  size="large"
-                  value={filters.subject === 'all' ? undefined : filters.subject}
-                  onChange={handleSubjectFilter}
-                  style={{ width: '100%' }}
-                >
-                  <Option value="all">Mis asignaturas</Option>
-                  {subjects?.map((subject) => (
-                    <Option key={subject.id} value={subject.id}>
-                      {subject.name}
-                    </Option>
-                  ))}
-                </Select>
-              </Col>
-
-              <Col xs={12} md={4}>
-                <Space>
-                  <Switch
-                    checked={filters.favorites}
-                    onChange={handleFavoritesToggle}
-                    checkedChildren={<HeartOutlined />}
-                    unCheckedChildren="Favoritos"
-                  />
-                </Space>
-              </Col>
-
-              <Col xs={12} md={4}>
-                <Space className="float-right">
-                  <Button.Group>
-                    <Button
-                      icon={<AppstoreOutlined />}
-                      type={viewMode === 'grid' ? 'primary' : 'default'}
-                      onClick={() => setViewMode('grid')}
-                    />
-                    <Button
-                      icon={<BarsOutlined />}
-                      type={viewMode === 'list' ? 'primary' : 'default'}
-                      onClick={() => setViewMode('list')}
-                    />
-                  </Button.Group>
-                </Space>
-              </Col>
-            </Row>
+                <Button
+                  icon={<BarsOutlined />}
+                  type={viewMode === 'list' ? 'primary' : 'default'}
+                  onClick={() => setViewMode('list')}
+                />
+              </Button.Group>
+            </FilterBar>
 
             {/* Indicadores de filtros activos */}
             {(filters.search || filters.type !== 'all' || filters.subject !== 'all' || filters.favorites) && (
@@ -809,6 +704,7 @@ const MisApuntesPageNew: React.FC = () => {
               </>
             )}
           </Spin>
+        </Page>
         </motion.div>
 
         {/* Modal para crear/editar apunte */}
@@ -953,7 +849,14 @@ const MisApuntesPageNew: React.FC = () => {
           initialData={editingMindMapNote ? {
             title: editingMindMapNote.title,
             mindMapData: editingMindMapNote.metadata?.mindMapData || {
-              nodeData: JSON.parse(editingMindMapNote.content || '{}'),
+              nodeData: (() => {
+                try {
+                  return JSON.parse(editingMindMapNote.content || '{}');
+                } catch (e) {
+                  console.error('Error parseando content de mind map:', e);
+                  return {};
+                }
+              })(),
               theme: editingMindMapNote.metadata?.theme || 'default',
               layout: editingMindMapNote.metadata?.layout || 'default'
             }
@@ -964,19 +867,13 @@ const MisApuntesPageNew: React.FC = () => {
         {/* Modal de visualización de mind map */}
         {viewingMindMapNote && (
           <Modal
-            title={`🧠 ${viewingMindMapNote.title}`}
+            title={viewingMindMapNote.title}
             open={!!viewingMindMapNote}
             onCancel={handleMindMapViewerClose}
             width="90vw"
             style={{ maxWidth: '1200px' }}
             centered
-            onClick={(e) => {
-              window.console.error('🚨🚨🚨 MODAL CLICKED - INDESTRUCTIBLE');
-              window.console.log('💥 Modal Event target:', e.target);
-            }}
-            footer={(() => {
-              window.console.error('🚨🚨🚨 FOOTER RENDERIZÁNDOSE - INDESTRUCTIBLE');
-              return [
+            footer={[
                 <Button 
                   key="edit" 
                   type="primary" 
@@ -988,8 +885,7 @@ const MisApuntesPageNew: React.FC = () => {
               <Button key="close" onClick={handleMindMapViewerClose}>
                 Cerrar
               </Button>
-            ];
-          })()}
+            ]}
             bodyStyle={{ padding: '20px' }}
           >
             {viewingMindMapNote.metadata?.mindMapData ? (

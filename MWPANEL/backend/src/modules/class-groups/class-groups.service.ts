@@ -87,10 +87,8 @@ export class ClassGroupsService {
   // Método público para obtener grupo de clase (devuelve TODOS los estudiantes incluso inactivos)
   // El admin necesita ver todos los estudiantes para poder gestionarlos correctamente
   async findOne(id: string): Promise<ClassGroup> {
-    console.log(`🔍 [findOne] GET request for class group: ${id}`);
 
     const classGroup = await this._findOneRaw(id);
-    console.log(`📊 [findOne] Returning ${classGroup.students.length} students (including inactive)`);
 
     return classGroup;
   }
@@ -271,14 +269,11 @@ export class ClassGroupsService {
   }
 
   async update(id: string, updateClassGroupDto: UpdateClassGroupDto): Promise<ClassGroup> {
-    console.log(`🔧 [ClassGroupsService] UPDATE called for class group ${id}`);
-    console.log(`📦 [ClassGroupsService] Received DTO:`, JSON.stringify(updateClassGroupDto, null, 2));
 
     // Usar _findOneRaw para obtener la entidad TypeORM completa
     const classGroup = await this._findOneRaw(id);
     const { academicYearId, courseIds, tutorId, studentIds, ...updateData} = updateClassGroupDto;
 
-    console.log(`📊 [ClassGroupsService] Extracted studentIds:`, studentIds);
 
     // Actualizar año académico si se proporciona
     if (academicYearId) {
@@ -317,16 +312,12 @@ export class ClassGroupsService {
 
     // Actualizar estudiantes si se proporcionan
     if (studentIds !== undefined) {
-      console.log(`🔍 [ClassGroupsService] Updating students for class group ${id}`);
-      console.log(`📋 [ClassGroupsService] Received studentIds:`, studentIds);
 
       if (studentIds.length > 0) {
         // Filtrar IDs vacíos, null o undefined
         const validStudentIds = studentIds.filter(id => id && typeof id === 'string' && id.trim() !== '');
-        console.log(`✅ [ClassGroupsService] Valid studentIds after filtering:`, validStudentIds);
 
         if (validStudentIds.length === 0) {
-          console.log(`⚠️ [ClassGroupsService] No valid student IDs, clearing students`);
           classGroup.students = [];
         } else {
           // Validate that students exist before starting transaction
@@ -347,18 +338,15 @@ export class ClassGroupsService {
             );
           }
 
-          console.log(`📊 [ClassGroupsService] Found ${studentCount} students in database`);
 
           // CRITICAL FIX: Use direct SQL to update many-to-many relationship
           await this.classGroupRepository.manager.transaction(async transactionalEntityManager => {
-            console.log(`🔄 [ClassGroupsService] Starting transaction to update students`);
 
             // Delete existing relationships for this class group
             await transactionalEntityManager.query(
               `DELETE FROM class_students WHERE "classId" = $1`,
               [id]
             );
-            console.log(`🗑️ [ClassGroupsService] Deleted existing student relationships`);
 
             // Insert new relationships
             if (validStudentIds.length > 0) {
@@ -372,19 +360,15 @@ export class ClassGroupsService {
                 `INSERT INTO class_students ("classId", "studentId") VALUES ${values}`,
                 params
               );
-              console.log(`✅ [ClassGroupsService] Inserted ${validStudentIds.length} student relationships`);
             }
 
-            console.log(`✅ [ClassGroupsService] Transaction completed successfully`);
           });
 
           // CRITICAL: Transaction already saved everything correctly
           // Return immediately without additional saves to avoid overwriting
-          console.log(`🎯 [ClassGroupsService] Students updated successfully via transaction, returning result`);
           return this.findOne(id); // Return filtered result for frontend
         }
       } else {
-        console.log(`📭 [ClassGroupsService] Empty studentIds array, clearing students`);
         classGroup.students = [];
       }
     }
@@ -393,13 +377,9 @@ export class ClassGroupsService {
     Object.assign(classGroup, updateData);
 
     // Log final antes de guardar
-    console.log(`💾 [ClassGroupsService] About to save class group ${id}`);
-    console.log(`📋 [ClassGroupsService] Final students count:`, classGroup.students?.length || 0);
-    console.log(`📋 [ClassGroupsService] Final students IDs:`, classGroup.students?.map(s => s.id) || []);
 
     try {
       const result = await this.classGroupRepository.save(classGroup);
-      console.log(`✅ [ClassGroupsService] Class group saved successfully`);
       return result;
     } catch (error) {
       console.error(`❌ [ClassGroupsService] Error saving class group:`, error.message);
@@ -556,8 +536,8 @@ export class ClassGroupsService {
       .leftJoinAndSelect('classGroup.tutor', 'tutor')
       .leftJoinAndSelect('tutor.user', 'tutorUser')
       .leftJoinAndSelect('tutorUser.profile', 'tutorProfile')
-      .innerJoin('subject_assignments', 'sa', 'sa.classGroupId = classGroup.id')
-      .where('sa.teacherId = :teacherId', { teacherId })
+      .innerJoin('subject_assignments', 'sa', 'sa."classGroupId" = classGroup.id')
+      .where('sa."teacherId" = :teacherId', { teacherId })
       .getMany();
 
     // Combine and deduplicate classes

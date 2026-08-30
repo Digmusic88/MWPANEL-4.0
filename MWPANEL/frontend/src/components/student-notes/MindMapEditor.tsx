@@ -207,44 +207,28 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
   // Función para asegurar que los botones + estén presentes - VERSIÓN MEJORADA CON RETRIES
   const ensureExpandButtons = (retryCount = 0, maxRetries = 5) => {
     if (!containerRef.current || !mindRef.current) {
-      console.log('➕ No container or mind ref available');
       return;
     }
-    
-    console.log(`➕ Intento ${retryCount + 1}/${maxRetries + 1} - Verificando DOM elements...`);
     
     const svg = containerRef.current?.querySelector('svg');
     const toolbar = containerRef.current?.querySelector('.mind-elixir-toolbar');
     const topicElements = containerRef.current?.querySelectorAll('me-tpc');
     
-    console.log('➕ Estado DOM:', {
-      hasSVG: !!svg,
-      hasToolbar: !!toolbar,
-      nodesFound: topicElements?.length || 0,
-      containerChildren: containerRef.current?.children.length || 0
-    });
-    
     // Si no hay elementos DOM suficientes y aún tenemos retries, volver a intentar
     if ((!svg || !topicElements || topicElements.length === 0) && retryCount < maxRetries) {
-      console.log(`⏳ DOM no listo, reintentando en ${(retryCount + 1) * 200}ms...`);
       setTimeout(() => ensureExpandButtons(retryCount + 1, maxRetries), (retryCount + 1) * 200);
       return;
     }
     
     if (!svg || !topicElements || topicElements.length === 0) {
-      console.log('🚨 DOM elements no encontrados después de todos los reintentos');
       return;
     }
-    
-    console.log('➕ DOM listo, creando botones para', topicElements.length, 'nodos');
     
     topicElements?.forEach((topicElement: any, index) => {
       // Verificar si ya tiene botón +
       const existingButton = topicElement.parentNode?.querySelector('.expand-btn');
       
       if (!existingButton) {
-        console.log(`➕ Creando botón + para nodo ${index}`);
-        
         // Crear botón +
         const expandButton = document.createElement('div');
         expandButton.className = 'expand-btn';
@@ -272,14 +256,10 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
         // IMPLEMENTACIÓN MEJORADA - ENCUENTRA EL NODO ESPECÍFICO
         expandButton.addEventListener('click', (e) => {
           e.stopPropagation();
-          console.log(`➕ Botón + clickeado en nodo ${index}`);
-          
           try {
               if (mindRef.current) {
                 // Obtener datos actuales
                 const currentData = mindRef.current.getData();
-                console.log('📋 Datos actuales completos:', currentData);
-                
                 if (currentData && currentData.nodeData) {
                   const newNode = {
                     id: 'node_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
@@ -301,15 +281,12 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
                   // Función para encontrar y añadir hijo al nodo correcto usando lista flat
                   const addChildToNodeImproved = (targetIndex: number): boolean => {
                     const flatNodes = buildFlatNodeList(currentData.nodeData);
-                    console.log('📋 Lista plana de nodos:', flatNodes.map((n, i) => ({ index: i, topic: n.topic })));
-                    
                     if (targetIndex >= 0 && targetIndex < flatNodes.length) {
                       const targetNode = flatNodes[targetIndex];
                       if (!targetNode.children) {
                         targetNode.children = [];
                       }
                       targetNode.children.push(newNode);
-                      console.log(`📋 Nodo hijo añadido exitosamente al nodo ${targetIndex} (${targetNode.topic}):`, newNode);
                       return true;
                     } else {
                       console.error(`❌ Índice ${targetIndex} fuera de rango (0-${flatNodes.length - 1})`);
@@ -321,15 +298,11 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
                   const success = addChildToNodeImproved(index);
                   
                   if (success) {
-                    console.log('📋 Datos después de añadir nodo:', currentData);
-                    
                     // REINICIALIZAR COMPLETAMENTE
-                    console.log('🔄 Reinicializando Mind Map...');
                     mindRef.current.init(currentData);
                     
                     // Recrear botones después de reinicializar
                     setTimeout(() => {
-                      console.log('🔄 Recreando botones después de añadir nodo...');
                       ensureExpandButtons();
                     }, 1000);
                     
@@ -371,14 +344,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
 
   // Inicializar Mind Elixir
   useEffect(() => {
-    console.log('🧠 MindMapEditor useEffect triggered:', { 
-      isOpen, 
-      hasContainer: !!containerRef.current, 
-      hasMindRef: !!mindRef.current,
-      MindElixirAvailable: typeof MindElixir !== 'undefined',
-      containerElement: containerRef.current
-    });
-    
     // Verificar que Mind Elixir esté disponible
     if (typeof MindElixir === 'undefined') {
       console.error('🚨 Mind Elixir no está disponible!');
@@ -394,38 +359,25 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
     const initializeMindElixir = () => {
       // Verificar que el DOM esté completamente cargado
       if (document.readyState !== 'complete') {
-        console.log('🧠 DOM no está completamente cargado, esperando...');
         setTimeout(initializeMindElixir, 200);
         return;
       }
       if (!containerRef.current) {
-        console.log('🧠 Container aún no disponible, reintentando en 100ms...');
         setTimeout(initializeMindElixir, 100);
         return;
       }
 
-      console.log('🧠 Modal está abierto y container está disponible');
       
       // Limpiar instancia anterior si existe
       if (mindRef.current) {
         try {
-          console.log('🧠 Limpiando instancia anterior...');
           mindRef.current.destroy?.();
           mindRef.current = null;
         } catch (e) {
-          console.log('⚠️ Error destroying previous instance:', e);
         }
       }
 
       try {
-        console.log('🧠 Iniciando inicialización de Mind Elixir...');
-        console.log('🧠 Container dimensions:', {
-          width: containerRef.current.offsetWidth,
-          height: containerRef.current.offsetHeight,
-          clientWidth: containerRef.current.clientWidth,
-          clientHeight: containerRef.current.clientHeight
-        });
-        
         const options = {
           el: containerRef.current,
           direction: MindElixir.LEFT,
@@ -462,10 +414,8 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
           ]
         };
 
-        console.log('🧠 Opciones de Mind Elixir:', options);
         
         mindRef.current = new MindElixir(options);
-        console.log('🧠 Instancia de Mind Elixir creada:', mindRef.current);
 
         // Inicializar con datos existentes o crear nuevo
         let data;
@@ -473,22 +423,14 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
           // CONVERSIÓN CRÍTICA: Usar el mismo convertidor que en el Viewer
           const rawData = initialData.mindMapData.nodeData;
           data = convertToMindElixirFormat(rawData);
-          console.log('🧠 Cargando datos existentes (convertidos):', {
-            raw: rawData,
-            converted: data
-          });
         } else {
           data = MindElixir.new('Mi Mind Map');
-          console.log('🧠 Creando nuevo mind map:', data);
         }
 
-        console.log('🧠 Llamando a mindRef.current.init con data:', data);
         mindRef.current.init(data);
-        console.log('🧠 mindRef.current.init completado');
 
         // Apply theme and Spanish localization after initialization
         setTimeout(() => {
-          console.log('🧠 Aplicando tema inicial:', currentTheme);
           setTheme(currentTheme);
           
           // Configurar textos en español
@@ -498,33 +440,20 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
           ensureExpandButtons();
         }, 500);
 
-        // Configurar eventos para debugging
-        mindRef.current.bus.addListener('operation', (operation: any) => {
-          console.log('🧠 Mind map operation:', operation);
-        });
-
-        mindRef.current.bus.addListener('selectNode', (node: any) => {
-          console.log('🧠 Node selected:', node);
-        });
-
-        // Event listeners adicionales para debugging de interactividad
+        // Restaurar estilos y controles tras cambios de estructura.
         mindRef.current.bus.addListener('addChild', (data: any) => {
-          console.log('🧠 Child node added:', data);
           // Recrear botones después de añadir nodos
           setTimeout(() => ensureExpandButtons(), 200);
         });
 
         mindRef.current.bus.addListener('removeNode', (data: any) => {
-          console.log('🧠 Node removed:', data);
         });
 
         mindRef.current.bus.addListener('editNode', (data: any) => {
-          console.log('🧠 Node edited:', data);
         });
 
         // Event listener para cambios de layout/dirección
         mindRef.current.bus.addListener('layout', (data: any) => {
-          console.log('🔄 Layout changed:', data);
           // Guardar colores antes del cambio
           saveNodeColors();
           // Restaurar colores y botones después del cambio
@@ -536,7 +465,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
 
         // Event listener para refresh/redraw
         mindRef.current.bus.addListener('redraw', (data: any) => {
-          console.log('🔄 Mind map redrawn:', data);
           // Restaurar colores y botones después del redraw
           setTimeout(() => {
             restoreNodeColors();
@@ -544,22 +472,10 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
           }, 500);
         });
 
-        // Verificar que la instancia tiene los métodos necesarios
-        console.log('🧠 Métodos disponibles en mindRef.current:', {
-          addChild: typeof mindRef.current.addChild,
-          removeNode: typeof mindRef.current.removeNode,
-          undo: typeof mindRef.current.undo,
-          redo: typeof mindRef.current.redo,
-          exportPng: typeof mindRef.current.exportPng,
-          getData: typeof mindRef.current.getData,
-          refresh: typeof mindRef.current.refresh
-        });
-
         // Configurar interacción y botones de expansión
         setTimeout(() => {
           try {
             if (mindRef.current && typeof mindRef.current.refresh === 'function') {
-              console.log('🔄 Forzando refresh del mind map...');
               mindRef.current.refresh();
             }
           } catch (error) {
@@ -568,36 +484,29 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
 
           // Configurar observer para botones que cambien la dirección/layout
           const setupLayoutChangeDetection = () => {
-            console.log('🔧 Configurando detección de cambios de layout...');
             
             // Usar event delegation en el toolbar completo
             const toolbar = containerRef.current?.querySelector('.mind-elixir-toolbar');
             if (toolbar) {
               toolbar.addEventListener('click', (e) => {
                 const target = e.target as HTMLElement;
-                console.log('🔧 Click detectado en toolbar elemento:', target.tagName, target.className, target.innerHTML);
                 
                 // Detectar cualquier click en el toolbar (todos son potencialmente botones de layout)
                 if (target.tagName === 'SPAN' || target.tagName === 'BUTTON' || target.closest('span') || target.closest('button')) {
-                  console.log('🔄 Botón de layout clickeado, programando recreación de botones +');
                   
                   // Recrear botones después de que el layout haya cambiado con múltiples intentos
                   setTimeout(() => {
-                    console.log('🔄 Primer intento de recreación de botones +');
                     restoreNodeColors();
                     ensureExpandButtons(0, 5); // Usar sistema de retry
                   }, 800);
                   
                   // Segundo intento por si el primero no funciona
                   setTimeout(() => {
-                    console.log('🔄 Segundo intento de recreación de botones +');
                     ensureExpandButtons(0, 3);
                   }, 1500);
                 }
               }, true); // Use capture para interceptar todos los clicks
-              console.log('🔧 Event listener del toolbar configurado exitosamente');
             } else {
-              console.log('🚨 No se encontró toolbar, reintentando en 500ms...');
               setTimeout(() => setupLayoutChangeDetection(), 500);
             }
 
@@ -612,7 +521,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
             //   });
             //   
             //   if (layoutChanged) {
-            //     console.log('🔄 Cambio de layout detectado por MutationObserver');
             //     setTimeout(() => {
             //       restoreNodeColors();
             //       ensureExpandButtons();
@@ -638,30 +546,14 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
           
           // Verificar que los elementos del toolbar están presentes
           const toolbar = containerRef.current?.querySelector('.mind-elixir-toolbar');
-          console.log('🔧 Toolbar encontrado:', !!toolbar);
           
           if (toolbar) {
             const buttons = toolbar.querySelectorAll('button, .mind-elixir-toolbar-btn, span');
-            console.log('🔧 Elementos en toolbar:', buttons.length);
             
             // Si no hay botones, crear toolbar personalizado
             if (buttons.length === 0 || !toolbar.innerHTML.trim()) {
-              console.log('🔧 Creando toolbar personalizado...');
               createCustomToolbar(toolbar);
             }
-          }
-          
-          // Verificar que el SVG principal está presente
-          const svg = containerRef.current?.querySelector('svg');
-          console.log('🎨 SVG encontrado:', !!svg);
-          
-          if (svg) {
-            console.log('🎨 SVG dimensions:', {
-              width: svg.getAttribute('width'),
-              height: svg.getAttribute('height')
-            });
-            
-            // Let Mind Elixir handle its own interactions
           }
           
           // Let Mind Elixir handle buttons natively
@@ -669,14 +561,10 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
         
         // Only create buttons once, don't recreate them
         setTimeout(() => {
-          console.log('🔧 Creating buttons once...');
           ensureExpandButtons();
         }, 1000);
         
-        console.log('✅ Mind Elixir inicializado correctamente');
       } catch (error) {
-        console.error('🚨 Error inicializando Mind Elixir:', error);
-        console.error('🚨 Error stack:', error.stack);
         message.error('Error al inicializar el editor de mind maps: ' + error.message);
       }
     };
@@ -688,11 +576,9 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
     return () => {
       if (mindRef.current) {
         try {
-          console.log('🧠 Cleanup: destruyendo Mind Elixir');
           mindRef.current.destroy?.();
           mindRef.current = null;
         } catch (e) {
-          console.log('⚠️ Error destroying mind map:', e);
         }
       }
     };
@@ -700,7 +586,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
 
   // Función para cambiar tema SOLO EN NODOS SELECCIONADOS
   const setTheme = (theme: string) => {
-    console.log('🎨 Cambiando tema a:', theme);
     
     if (mindRef.current && containerRef.current) {
       const themeColors: Record<string, string> = {
@@ -713,11 +598,9 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
       };
 
       const color = themeColors[theme] || '#3298db';
-      console.log('🎨 Color seleccionado:', color);
       
       // Aplicar color SOLO a nodos seleccionados
       const selectedNodes = containerRef.current.querySelectorAll('.selected me-tpc, me-tpc.selected');
-      console.log('🎨 Nodos seleccionados encontrados:', selectedNodes.length);
       
       if (selectedNodes.length === 0) {
         // Si no hay nodos seleccionados, avisar al usuario
@@ -731,7 +614,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
         topicElement.style.backgroundColor = color;
         topicElement.style.borderColor = color;
         topicElement.style.color = '#ffffff';
-        console.log(`🎨 Color ${color} applied to node ${index}`);
       });
       
       // Guardar los nuevos colores
@@ -740,7 +622,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
       setCurrentTheme(theme);
       message.success(`Color ${themes.find(t => t.value === theme)?.label} aplicado a ${selectedNodes.length} nodo(s)`);
     } else {
-      console.log('⚠️ No se puede cambiar tema - Mind Elixir no inicializado');
     }
   };
 
@@ -758,7 +639,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
 
     try {
       const mindMapData = mindRef.current.getData();
-      console.log('📊 Datos obtenidos de Mind Elixir:', mindMapData);
       
       
       const preparedData = {
@@ -767,7 +647,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
         layout: mindMapData.layout || 'default'
       };
       
-      console.log('🎯 Datos preparados finales:', preparedData);
       onSave(noteTitle.trim(), preparedData);
       
     } catch (error) {
@@ -829,13 +708,11 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
         icon: '➕', 
         title: 'Añadir nodo hijo', 
         action: () => {
-          console.log('🔧 Añadiendo nodo hijo...');
           if (mindRef.current && mindRef.current.addChild) {
             const selectedNode = mindRef.current.getSelectedNode?.() || mindRef.current.currentNode;
             if (selectedNode) {
               mindRef.current.addChild(selectedNode, 'Nuevo nodo');
             } else {
-              console.log('⚠️ No hay nodo seleccionado');
             }
           }
         }
@@ -844,7 +721,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
         icon: '✏️', 
         title: 'Editar nodo', 
         action: () => {
-          console.log('🔧 Editando nodo...');
           const selectedNode = mindRef.current?.getSelectedNode?.() || mindRef.current?.currentNode;
           if (selectedNode) {
             const newText = prompt('Nuevo texto:', selectedNode.topic || 'Nodo');
@@ -852,7 +728,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
               mindRef.current.updateNode(selectedNode, newText);
             }
           } else {
-            console.log('⚠️ No hay nodo seleccionado para editar');
           }
         }
       },
@@ -860,12 +735,10 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
         icon: '🗑️', 
         title: 'Eliminar nodo', 
         action: () => {
-          console.log('🔧 Eliminando nodo...');
           const selectedNode = mindRef.current?.getSelectedNode?.() || mindRef.current?.currentNode;
           if (selectedNode && mindRef.current.removeNode) {
             mindRef.current.removeNode(selectedNode);
           } else {
-            console.log('⚠️ No hay nodo seleccionado para eliminar');
           }
         }
       }
@@ -897,14 +770,12 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
       toolbar.appendChild(button);
     });
     
-    console.log('✅ Toolbar personalizado creado con', customButtons.length, 'botones');
   };
   
   // Configurar textos en español para Mind Elixir
   const configureSpanishTexts = () => {
     if (!containerRef.current || !mindRef.current) return;
     
-    console.log('🇪🇸 Configurando textos en español...');
     
     try {
       // Configurar menú contextual en español
@@ -927,7 +798,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
           const originalText = item.textContent?.trim();
           if (originalText && contextMenuTexts[originalText]) {
             item.textContent = contextMenuTexts[originalText];
-            console.log(`🇪🇸 Traducido: "${originalText}" → "${contextMenuTexts[originalText]}"`);
           }
         });
       }, 100);
@@ -952,7 +822,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
           const originalTitle = button.getAttribute('title');
           if (originalTitle && toolbarTexts[originalTitle]) {
             button.setAttribute('title', toolbarTexts[originalTitle]);
-            console.log(`🇪🇸 Tooltip traducido: "${originalTitle}" → "${toolbarTexts[originalTitle]}"`);
           }
         });
       }, 200);
@@ -962,7 +831,6 @@ const MindMapEditor: React.FC<MindMapEditorProps> = ({
         mindRef.current.locale = 'es';
       }
       
-      console.log('✅ Configuración de español completada');
       
       // Configurar observer para traducciones dinámicas
       const translationObserver = new MutationObserver(() => {

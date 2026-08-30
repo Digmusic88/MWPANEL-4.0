@@ -5,8 +5,6 @@ import {
   Col,
   Button,
   Space,
-  Statistic,
-  Table,
   Typography,
   Tag,
   Select,
@@ -16,25 +14,25 @@ import {
   Form,
   Input,
   Switch,
-  Progress,
   Alert,
+  Tooltip,
 } from 'antd';
 import {
   CalendarOutlined,
   PlusOutlined,
   BarChartOutlined,
   TeamOutlined,
-  BookOutlined,
   SettingOutlined,
   ExportOutlined,
   ImportOutlined,
 } from '@ant-design/icons';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 import CalendarPage from '../shared/CalendarPage';
 // import SimpleCalendar from '@components/calendar/SimpleCalendar';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { RangePicker } = DatePicker;
 
@@ -44,7 +42,7 @@ interface CalendarStatistics {
   eventsByVisibility: Array<{ visibility: string; count: number }>;
   upcomingEvents: number;
   recentEvents: number;
-  participationRate: number;
+  participationRate: number | null;
 }
 
 interface EventTemplate {
@@ -61,6 +59,7 @@ const AdminCalendarPage: React.FC = () => {
   const [statistics, setStatistics] = useState<CalendarStatistics | null>(null);
   const [eventTemplates, setEventTemplates] = useState<EventTemplate[]>([]);
   const [templateModalVisible, setTemplateModalVisible] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<EventTemplate | null>(null);
   const [bulkImportModalVisible, setBulkImportModalVisible] = useState(false);
   const [form] = Form.useForm();
 
@@ -90,15 +89,39 @@ const AdminCalendarPage: React.FC = () => {
 
   const handleCreateTemplate = async (values: any) => {
     try {
-      await apiClient.post('/calendar/admin/templates', values);
-      message.success('Plantilla creada exitosamente');
+      if (editingTemplate) {
+        await apiClient.patch(`/calendar/admin/templates/${editingTemplate.id}`, values);
+        message.success('Plantilla actualizada exitosamente');
+      } else {
+        await apiClient.post('/calendar/admin/templates', values);
+        message.success('Plantilla creada exitosamente');
+      }
       setTemplateModalVisible(false);
+      setEditingTemplate(null);
       form.resetFields();
       fetchEventTemplates();
     } catch (error: any) {
-      console.error('Error creating template:', error);
-      message.error('Error al crear la plantilla');
+      console.error('Error saving template:', error);
+      message.error(editingTemplate ? 'Error al actualizar la plantilla' : 'Error al crear la plantilla');
     }
+  };
+
+  const handleOpenEditTemplate = (template: EventTemplate) => {
+    setEditingTemplate(template);
+    form.setFieldsValue({
+      name: template.name,
+      type: template.type,
+      description: template.description,
+      defaultDuration: template.defaultDuration,
+      recurrencePattern: template.recurrencePattern,
+    });
+    setTemplateModalVisible(true);
+  };
+
+  const handleCloseTemplateModal = () => {
+    setTemplateModalVisible(false);
+    setEditingTemplate(null);
+    form.resetFields();
   };
 
   const handleBulkImport = async (values: any) => {
@@ -112,33 +135,8 @@ const AdminCalendarPage: React.FC = () => {
     }
   };
 
-  const handleUseTemplate = async (template: EventTemplate) => {
-    try {
-      console.log('🎯 Usando plantilla:', template);
-      // TODO: Implementar lógica para usar plantilla
-      // Debería abrir el modal de crear evento con los datos de la plantilla pre-rellenados
-      message.info('Funcionalidad "Usar Plantilla" en desarrollo');
-    } catch (error: any) {
-      console.error('Error using template:', error);
-      message.error('Error al usar la plantilla');
-    }
-  };
-
-  const handleEditTemplate = async (template: EventTemplate) => {
-    try {
-      console.log('✏️ Editando plantilla:', template);
-      // TODO: Implementar lógica para editar plantilla
-      // Debería abrir el modal de crear/editar con los datos de la plantilla
-      message.info('Funcionalidad "Editar Plantilla" en desarrollo');
-    } catch (error: any) {
-      console.error('Error editing template:', error);
-      message.error('Error al editar la plantilla');
-    }
-  };
-
   const handleDeleteTemplate = async (template: EventTemplate) => {
     try {
-      console.log('🗑️ Eliminando plantilla:', template);
       await apiClient.delete(`/calendar/admin/templates/${template.id}`);
       message.success('Plantilla eliminada exitosamente');
       fetchEventTemplates();
@@ -194,22 +192,19 @@ const AdminCalendarPage: React.FC = () => {
       key: 'actions',
       render: (record: EventTemplate) => (
         <Space>
-          <Button 
-            size="small" 
-            type="primary"
-            onClick={() => handleUseTemplate(record)}
-            title="Usar esta plantilla para crear un nuevo evento"
-          >
-            Usar
-          </Button>
-          <Button 
+          <Tooltip title="No disponible todavía: el formulario de creación de eventos no admite pre-rellenado desde una plantilla">
+            <Button size="small" type="primary" disabled>
+              Usar
+            </Button>
+          </Tooltip>
+          <Button
             size="small"
-            onClick={() => handleEditTemplate(record)}
-            title="Editar los datos de esta plantilla"
+            onClick={() => handleOpenEditTemplate(record)}
+            title="Editar esta plantilla"
           >
             Editar
           </Button>
-          <Button 
+          <Button
             size="small"
             danger
             onClick={() => handleDeleteTemplate(record)}
@@ -223,94 +218,81 @@ const AdminCalendarPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
+    <Page>
       {/* Header */}
-      <div className="mb-6">
-        <Row justify="space-between" align="middle">
-          <Col>
-            <Title level={2}>
-              <CalendarOutlined className="mr-2" />
-              Administración del Calendario
-            </Title>
-            <Text type="secondary">
-              Panel de control avanzado para la gestión del calendario escolar
-            </Text>
-          </Col>
-          <Col>
-            <Space>
-              <Button
-                icon={<ExportOutlined />}
-                onClick={exportEvents}
-              >
-                Exportar
-              </Button>
-              <Button
-                icon={<ImportOutlined />}
-                onClick={() => setBulkImportModalVisible(true)}
-              >
-                Importar
-              </Button>
-              <Button
-                icon={<SettingOutlined />}
-                onClick={() => setTemplateModalVisible(true)}
-              >
-                Plantillas
-              </Button>
-            </Space>
-          </Col>
-        </Row>
-      </div>
+      <PageHeader
+        title="Administración del Calendario"
+        subtitle="Panel de control avanzado para la gestión del calendario escolar"
+        icon={<CalendarOutlined />}
+        actions={
+          <Space>
+            <Button
+              icon={<ExportOutlined />}
+              onClick={exportEvents}
+            >
+              Exportar
+            </Button>
+            <Button
+              icon={<ImportOutlined />}
+              onClick={() => setBulkImportModalVisible(true)}
+            >
+              Importar
+            </Button>
+            <Button
+              icon={<SettingOutlined />}
+              onClick={() => {
+                setEditingTemplate(null);
+                form.resetFields();
+                setTemplateModalVisible(true);
+              }}
+            >
+              Plantillas
+            </Button>
+          </Space>
+        }
+      />
 
       {/* Statistics Cards */}
       {statistics && (
-        <Row gutter={[16, 16]} className="mb-6">
+        <Row gutter={[16, 16]}>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Total Eventos"
-                value={statistics.totalEvents}
-                prefix={<CalendarOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              title="Total Eventos"
+              value={statistics.totalEvents}
+              icon={<CalendarOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Próximos Eventos"
-                value={statistics.upcomingEvents}
-                prefix={<CalendarOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
+            <StatCard
+              title="Próximos Eventos"
+              value={statistics.upcomingEvents}
+              icon={<CalendarOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Eventos Recientes"
-                value={statistics.recentEvents}
-                prefix={<BarChartOutlined />}
-                valueStyle={{ color: '#722ed1' }}
-              />
-            </Card>
+            <StatCard
+              title="Eventos Recientes"
+              value={statistics.recentEvents}
+              icon={<BarChartOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Tasa Participación"
-                value={statistics.participationRate}
-                suffix="%"
-                prefix={<TeamOutlined />}
-                valueStyle={{ color: '#faad14' }}
-              />
-            </Card>
+            <StatCard
+              title="Tasa Participación"
+              value={statistics.participationRate === null ? 'Sin seguimiento' : `${statistics.participationRate}%`}
+              icon={<TeamOutlined />}
+              tone="amber"
+            />
           </Col>
         </Row>
       )}
 
       {/* Event Distribution - Simplified */}
       {statistics && (
-        <Row gutter={[16, 16]} className="mb-6">
+        <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
             <Card title="Distribución por Tipo de Evento">
               <Text>Total de eventos: {statistics.totalEvents || 0}</Text>
@@ -325,44 +307,42 @@ const AdminCalendarPage: React.FC = () => {
       )}
 
       {/* Event Templates */}
-      <Row gutter={[16, 16]} className="mb-6">
-        <Col span={24}>
-          <Card
-            title="Plantillas de Eventos"
-            extra={
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => setTemplateModalVisible(true)}
-              >
-                Nueva Plantilla
-              </Button>
-            }
+      <Card
+        title="Plantillas de Eventos"
+        extra={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => {
+              setEditingTemplate(null);
+              form.resetFields();
+              setTemplateModalVisible(true);
+            }}
           >
-            <Table
-              dataSource={eventTemplates}
-              columns={templateColumns}
-              rowKey="id"
-              pagination={false}
-              size="small"
-            />
-          </Card>
-        </Col>
-      </Row>
+            Nueva Plantilla
+          </Button>
+        }
+      >
+        <DataTable
+          dataSource={eventTemplates}
+          columns={templateColumns}
+          rowKey="id"
+          pagination={false}
+          size="small"
+          emptyTitle="No hay plantillas de eventos"
+        />
+      </Card>
 
       {/* Main Calendar */}
       <Card title="Calendario Principal">
         <CalendarPage />
       </Card>
 
-      {/* Create Template Modal */}
+      {/* Create/Edit Template Modal */}
       <Modal
-        title="Crear Plantilla de Evento"
+        title={editingTemplate ? 'Editar Plantilla de Evento' : 'Crear Plantilla de Evento'}
         open={templateModalVisible}
-        onCancel={() => {
-          setTemplateModalVisible(false);
-          form.resetFields();
-        }}
+        onCancel={handleCloseTemplateModal}
         footer={null}
       >
         <Form
@@ -422,12 +402,9 @@ const AdminCalendarPage: React.FC = () => {
           <Form.Item>
             <Space>
               <Button type="primary" htmlType="submit">
-                Crear Plantilla
+                {editingTemplate ? 'Guardar Cambios' : 'Crear Plantilla'}
               </Button>
-              <Button onClick={() => {
-                setTemplateModalVisible(false);
-                form.resetFields();
-              }}>
+              <Button onClick={handleCloseTemplateModal}>
                 Cancelar
               </Button>
             </Space>
@@ -480,7 +457,7 @@ const AdminCalendarPage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

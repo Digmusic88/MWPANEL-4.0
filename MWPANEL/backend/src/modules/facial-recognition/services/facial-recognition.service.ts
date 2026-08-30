@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { FaceCoordinates, FacialEmbedding } from '../entities/face-detection.entity';
+import { FaceCoordinates } from '../entities/face-detection.entity';
 import { ImageProcessingService } from './image-processing.service';
 import { FaceDetectionsService } from './face-detections.service';
 
@@ -111,52 +111,6 @@ export class FacialRecognitionService {
       this.logger.error(`Error procesando caras: ${error.message}`);
       throw error;
     }
-  }
-
-  async generateFacialEmbedding(imagePath: string): Promise<FacialEmbedding> {
-    // Placeholder para futura implementación con face-recognition o similar
-    // Por ahora devolvemos un embedding dummy
-    return {
-      vector: Array(128).fill(0).map(() => Math.random()),
-      algorithm: 'placeholder',
-      version: '1.0',
-    };
-  }
-
-  async findSimilarFaces(
-    embedding: FacialEmbedding,
-    threshold: number = 0.6,
-  ): Promise<Array<{ faceId: string; similarity: number }>> {
-    // Placeholder para futura implementación
-    // Aquí se implementaría la búsqueda de caras similares usando embeddings
-    return [];
-  }
-
-  async calculateSimilarity(embedding1: FacialEmbedding, embedding2: FacialEmbedding): Promise<number> {
-    // Placeholder para cálculo de similitud usando distancia euclidiana
-    if (embedding1.vector.length !== embedding2.vector.length) {
-      return 0;
-    }
-
-    let sum = 0;
-    for (let i = 0; i < embedding1.vector.length; i++) {
-      sum += Math.pow(embedding1.vector[i] - embedding2.vector[i], 2);
-    }
-
-    const distance = Math.sqrt(sum);
-    return Math.max(0, 1 - distance); // Convertir distancia a similitud
-  }
-
-  async suggestStudentMatches(
-    faceId: string,
-    classGroupId?: string,
-  ): Promise<Array<{ studentId: string; confidence: number; reason: string }>> {
-    // Placeholder para futura implementación
-    // Aquí se implementaría la sugerencia de estudiantes basada en:
-    // 1. Embeddings faciales similares
-    // 2. Estudiantes del mismo grupo de clase
-    // 3. Historial de asignaciones previas
-    return [];
   }
 
   async validateFaceQuality(coordinates: FaceCoordinates, imageWidth: number, imageHeight: number): Promise<{

@@ -70,7 +70,7 @@ const LessonsFolderCard: React.FC<LessonsFolderCardProps> = ({
       'FILE': '#1890ff',
       'YOUTUBE_LINK': '#ff4d4f',
       'WEB_LINK': '#52c41a',
-      'INTERNAL_DOC': '#722ed1',
+      'INTERNAL_DOC': '#6D9F83',
       'PRESENTATION': '#fa8c16',
       'TSX_ARTIFACT': '#13c2c2'
     };
@@ -111,7 +111,7 @@ const LessonsFolderCard: React.FC<LessonsFolderCardProps> = ({
         <div className="flex items-center space-x-4">
           {/* Left side - Icon and basic info */}
           <div className="flex-shrink-0">
-            <div className="w-16 h-16 bg-gradient-to-r from-indigo-500 to-purple-600 rounded-lg flex items-center justify-center relative">
+            <div className="w-16 h-16 bg-[#6D9F83] rounded-lg flex items-center justify-center relative">
               <Badge count={folder.stats?.totalResources || 0} color="#f56a00">
                 <FolderOutlined className="text-white text-2xl" />
               </Badge>

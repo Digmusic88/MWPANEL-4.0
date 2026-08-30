@@ -1,4 +1,5 @@
 import React from 'react';
+import { apiUrl } from '../../config/api';
 import { Modal, Typography, Tag, Space, Button, Divider, Card, Switch, message } from 'antd';
 import {
   AudioOutlined,
@@ -15,6 +16,7 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/es';
 import { StudentNote } from '../../types/student-notes';
 import VoicePlayer from './VoicePlayer';
+import studentNotesApi from '../../services/studentNotesApi';
 
 dayjs.extend(relativeTime);
 dayjs.locale('es');
@@ -43,24 +45,13 @@ const VoiceNoteModal: React.FC<VoiceNoteModalProps> = ({
   const handleDownload = async () => {
     try {
       if (!note.webContentLink) {
-        console.error('No hay URL de descarga disponible');
+        message.warning('No hay un archivo de audio disponible para descargar');
         return;
       }
 
-      // Usar el endpoint de streaming del backend
-      const audioUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/${note.id}/stream`;
-
-      const link = document.createElement('a');
-      link.href = audioUrl;
-      link.download = note.fileName || `nota-voz-${note.id}.mp3`;
-      
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      
-      console.log('Descarga iniciada via streaming proxy:', note.id);
-    } catch (error) {
-      console.error('Error al descargar nota de voz:', error);
+      await studentNotesApi.downloadStream(note.id, note.fileName || `nota-voz-${note.id}.mp3`);
+    } catch {
+      message.error('Error al descargar la nota de voz');
     }
   };
 
@@ -101,8 +92,7 @@ const VoiceNoteModal: React.FC<VoiceNoteModalProps> = ({
                     };
                     await onUpdateNote(updatedNote);
                     message.success(`Nota cambiada a ${checked ? 'pública' : 'privada'}`);
-                  } catch (error) {
-                    console.error('Error updating privacy:', error);
+                  } catch {
                     message.error('Error al cambiar privacidad');
                   }
                 }
@@ -171,27 +161,14 @@ const VoiceNoteModal: React.FC<VoiceNoteModalProps> = ({
 
         {/* Reproductor de voz principal */}
         {note.webContentLink ? (
-          <Card className="bg-gradient-to-r from-blue-50 to-green-50">
-            {(() => {
-              // Usar el endpoint de streaming del backend
-              const audioUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/${note.id}/stream`;
-              
-              console.log('🎵 VoiceNoteModal: Renderizando VoicePlayer con streaming proxy:', {
-                noteId: note.id,
-                streamingUrl: audioUrl,
-                originalGoogleDriveUrl: note.webContentLink
-              });
-              
-              return (
-                <VoicePlayer
-                  audioUrl={audioUrl}
-                  fileName={note.fileName}
-                  duration={note.duration}
-                  onDownload={handleDownload}
-                  compact={false}
-                />
-              );
-            })()}
+          <Card className="bg-green-50 border-green-100">
+            <VoicePlayer
+              audioUrl={apiUrl(`/student-notes/${note.id}/stream`)}
+              fileName={note.fileName}
+              duration={note.duration}
+              onDownload={handleDownload}
+              compact={false}
+            />
           </Card>
         ) : (
           <Card className="bg-red-50 border-red-200">
@@ -264,7 +241,7 @@ const VoiceNoteModal: React.FC<VoiceNoteModalProps> = ({
                 <AntText strong className="block mb-1">Etiquetas:</AntText>
                 <Space wrap>
                   {note.tagsArray.map((tag, index) => (
-                    <Tag key={index} color="purple">
+                    <Tag key={index} color="green">
                       {tag}
                     </Tag>
                   ))}

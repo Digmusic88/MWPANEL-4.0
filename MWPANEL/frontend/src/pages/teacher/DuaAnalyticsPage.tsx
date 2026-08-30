@@ -11,15 +11,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   Row,
   Col,
-  Card,
   Typography,
   Space,
   Button,
-  Statistic,
   Progress,
   Select,
   DatePicker,
-  Table,
   Tag,
   Avatar,
   Empty,
@@ -57,6 +54,7 @@ import {
 } from '../../hooks/useDua';
 import { useAuth } from '../../hooks/useAuth';
 import { DuaPageHeader } from '../../components/dua/DuaPageHeader';
+import { Page, StatCard, DataTable, SectionCard } from '@/components/ui';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -110,20 +108,19 @@ const DuaAnalyticsPage: React.FC = () => {
 
   // Calculate advanced metrics
   const advancedMetrics = React.useMemo(() => {
-    const totalProfiles = duaProfiles.data?.data?.length || 0;
     const totalAccommodations = accommodationAnalytics.data?.totalAccommodations || 0;
     const activeAccommodations = accommodationAnalytics.data?.activeAccommodations || 0;
     const averageEffectiveness = accommodationAnalytics.data?.averageEffectiveness || 0;
     const effectivenessData = effectivenessRecords.data?.data || [];
 
     return {
-      adoptionRate: totalProfiles > 0 ? Math.round((totalProfiles / 100) * 100) : 0,
+      adoptionRate: overviewDashboard.data?.profileCoverage || 0,
       implementationRate: totalAccommodations > 0 ? Math.round((activeAccommodations / totalAccommodations) * 100) : 0,
       effectivenessScore: Math.round(averageEffectiveness * 20),
       totalEvaluations: effectivenessData.length,
       trendDirection: averageEffectiveness > 3.5 ? 'up' : averageEffectiveness < 2.5 ? 'down' : 'stable',
     };
-  }, [duaProfiles.data, accommodationAnalytics.data, effectivenessRecords.data]);
+  }, [overviewDashboard.data, accommodationAnalytics.data, effectivenessRecords.data]);
 
   // Chart configurations
   const effectivenessTrendConfig = {
@@ -197,27 +194,16 @@ const DuaAnalyticsPage: React.FC = () => {
   };
 
   const monthlyProgressConfig = {
-    data: Array.from({ length: 6 }, (_, i) => {
-      const month = dayjs().subtract(5 - i, 'month');
-      return {
-        month: month.format('MMM'),
-        profiles: Math.floor(Math.random() * 10) + (i * 2),
-        accommodations: Math.floor(Math.random() * 15) + (i * 3),
-        effectiveness: 2 + Math.random() * 2.5 + (i * 0.1),
-      };
-    }),
+    data: (accommodationAnalytics.data?.trends?.accommodationsByMonth || [])
+      .map((item: { month: string; count: number }) => ({
+        month: dayjs(item.month).format('MMM YYYY'),
+        accommodations: Number(item.count),
+      }))
+      .reverse(),
     xField: 'month',
-    yField: ['profiles', 'accommodations'],
-    geometryOptions: [
-      {
-        geometry: 'column',
-        color: '#5B8FF9',
-      },
-      {
-        geometry: 'line',
-        color: '#5AD8A6',
-      },
-    ],
+    yField: 'accommodations',
+    color: '#77a98d',
+    smooth: true,
   };
 
   const handleRefresh = async () => {
@@ -238,7 +224,26 @@ const DuaAnalyticsPage: React.FC = () => {
   };
 
   const handleExport = () => {
-    message.info('Función de exportación en desarrollo');
+    const records = effectivenessRecords.data?.data || [];
+    const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['Fecha', 'Estudiante', 'Efectividad', 'Participación', 'Observaciones'],
+      ...records.map((record: any) => [
+        record.evaluationDate ? dayjs(record.evaluationDate).format('DD/MM/YYYY') : '',
+        [record.student?.user?.profile?.firstName, record.student?.user?.profile?.lastName].filter(Boolean).join(' '),
+        record.effectivenessRating,
+        record.studentEngagement,
+        record.observations,
+      ]),
+    ];
+    const csv = `\uFEFF${rows.map((row) => row.map(escape).join(';')).join('\n')}`;
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `analitica-dua-${dateRange[0].format('YYYY-MM-DD')}-${dateRange[1].format('YYYY-MM-DD')}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    message.success(`${records.length} evaluaciones exportadas`);
   };
 
   if (overviewDashboard.isLoading || accommodationAnalytics.isLoading) {
@@ -253,7 +258,7 @@ const DuaAnalyticsPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: 16 }}>
+    <Page>
       <DuaPageHeader
         title="Analytics Avanzados DUA"
         subtitle="Análisis detallado y métricas avanzadas del sistema DUA"
@@ -297,70 +302,65 @@ const DuaAnalyticsPage: React.FC = () => {
       {/* Advanced Metrics Cards */}
         <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Tasa de Adopción"
-                value={advancedMetrics.adoptionRate}
-                suffix="%"
-                prefix={<UserOutlined />}
-                valueStyle={{ color: '#3f8600' }}
-              />
-              <Progress 
-                percent={advancedMetrics.adoptionRate} 
-                size="small" 
-                showInfo={false}
-                strokeColor="#52c41a"
-              />
-            </Card>
+            <StatCard
+              title="Tasa de Adopción"
+              value={`${advancedMetrics.adoptionRate}%`}
+              icon={<UserOutlined />}
+              tone="green"
+              subLabel={
+                <Progress
+                  percent={advancedMetrics.adoptionRate}
+                  size="small"
+                  showInfo={false}
+                  strokeColor="#52c41a"
+                />
+              }
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Implementación"
-                value={advancedMetrics.implementationRate}
-                suffix="%"
-                prefix={<BookOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-              <Progress 
-                percent={advancedMetrics.implementationRate} 
-                size="small" 
-                showInfo={false}
-              />
-            </Card>
+            <StatCard
+              title="Implementación"
+              value={`${advancedMetrics.implementationRate}%`}
+              icon={<BookOutlined />}
+              tone="blue"
+              subLabel={
+                <Progress
+                  percent={advancedMetrics.implementationRate}
+                  size="small"
+                  showInfo={false}
+                />
+              }
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Puntuación de Efectividad"
-                value={advancedMetrics.effectivenessScore}
-                suffix="/100"
-                prefix={<StarOutlined />}
-                valueStyle={{ 
-                  color: advancedMetrics.effectivenessScore > 70 ? '#3f8600' : 
-                         advancedMetrics.effectivenessScore > 50 ? '#faad14' : '#cf1322' 
-                }}
-              />
-              <Progress 
-                percent={advancedMetrics.effectivenessScore} 
-                size="small" 
-                showInfo={false}
-                strokeColor={
-                  advancedMetrics.effectivenessScore > 70 ? '#52c41a' : 
-                  advancedMetrics.effectivenessScore > 50 ? '#faad14' : '#ff4d4f'
-                }
-              />
-            </Card>
+            <StatCard
+              title="Puntuación de Efectividad"
+              value={`${advancedMetrics.effectivenessScore}/100`}
+              icon={<StarOutlined />}
+              tone={
+                advancedMetrics.effectivenessScore > 70 ? 'green' :
+                advancedMetrics.effectivenessScore > 50 ? 'amber' : 'red'
+              }
+              subLabel={
+                <Progress
+                  percent={advancedMetrics.effectivenessScore}
+                  size="small"
+                  showInfo={false}
+                  strokeColor={
+                    advancedMetrics.effectivenessScore > 70 ? '#52c41a' :
+                    advancedMetrics.effectivenessScore > 50 ? '#faad14' : '#ff4d4f'
+                  }
+                />
+              }
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Total Evaluaciones"
-                value={advancedMetrics.totalEvaluations}
-                prefix={<ClockCircleOutlined />}
-                valueStyle={{ color: '#722ed1' }}
-              />
-              <div style={{ marginTop: 8 }}>
+            <StatCard
+              title="Total Evaluaciones"
+              value={advancedMetrics.totalEvaluations}
+              icon={<ClockCircleOutlined />}
+              tone="green"
+              subLabel={
                 <Space>
                   {advancedMetrics.trendDirection === 'up' && (
                     <RiseOutlined style={{ color: '#3f8600' }} />
@@ -373,21 +373,17 @@ const DuaAnalyticsPage: React.FC = () => {
                      advancedMetrics.trendDirection === 'down' ? 'Requiere atención' : 'Estable'}
                   </Text>
                 </Space>
-              </div>
-            </Card>
+              }
+            />
           </Col>
         </Row>
 
         {/* Charts Section */}
         <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
           <Col xs={24} lg={12}>
-            <Card 
-              title={
-                <Space>
-                  <LineChartOutlined />
-                  <span>Tendencia de Efectividad</span>
-                </Space>
-              }
+            <SectionCard
+              title="Tendencia de Efectividad"
+              icon={<LineChartOutlined />}
               extra={
                 <Select
                   value={selectedMetric}
@@ -404,83 +400,74 @@ const DuaAnalyticsPage: React.FC = () => {
               {effectivenessRecords.data?.data?.length > 0 ? (
                 <Line {...effectivenessTrendConfig} height={300} />
               ) : (
-                <Empty 
+                <Empty
                   description="No hay datos de efectividad disponibles"
                   style={{ padding: '60px 0' }}
                 />
               )}
-            </Card>
+            </SectionCard>
           </Col>
           <Col xs={24} lg={12}>
-            <Card 
-              title={
-                <Space>
-                  <PieChartOutlined />
-                  <span>Distribución de Acomodaciones</span>
-                </Space>
-              }
+            <SectionCard
+              title="Distribución de Acomodaciones"
+              icon={<PieChartOutlined />}
             >
               {Object.keys(accommodationAnalytics.data?.accommodationsByType || {}).length > 0 ? (
                 <Pie {...accommodationDistributionConfig} height={300} />
               ) : (
-                <Empty 
+                <Empty
                   description="No hay datos de acomodaciones disponibles"
                   style={{ padding: '60px 0' }}
                 />
               )}
-            </Card>
+            </SectionCard>
           </Col>
         </Row>
 
         <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
           <Col xs={24} lg={12}>
-            <Card 
-              title={
-                <Space>
-                  <BarChartOutlined />
-                  <span>Cobertura por Estudiante</span>
-                </Space>
-              }
+            <SectionCard
+              title="Cobertura por Estudiante"
+              icon={<BarChartOutlined />}
             >
               {duaProfiles.data?.data?.length > 0 ? (
                 <Column {...studentProgressConfig} height={300} />
               ) : (
-                <Empty 
+                <Empty
                   description="No hay perfiles DUA disponibles"
                   style={{ padding: '60px 0' }}
                 />
               )}
-            </Card>
+            </SectionCard>
           </Col>
           <Col xs={24} lg={12}>
-            <Card 
-              title={
-                <Space>
-                  <RiseOutlined />
-                  <span>Progreso Mensual</span>
-                </Space>
-              }
+            <SectionCard
+              title="Progreso Mensual"
+              icon={<RiseOutlined />}
             >
-              <Area {...monthlyProgressConfig} height={300} />
-            </Card>
+              {monthlyProgressConfig.data.length > 0 ? (
+                <Area {...monthlyProgressConfig} height={300} />
+              ) : (
+                <Empty
+                  description="No hay evolución mensual disponible"
+                  style={{ padding: '60px 0' }}
+                />
+              )}
+            </SectionCard>
           </Col>
         </Row>
 
         {/* Detailed Analysis Table */}
-        <Card 
-          title={
-            <Space>
-              <TeamOutlined />
-              <span>Análisis Detallado por Estudiante</span>
-            </Space>
-          }
+        <SectionCard
+          title="Análisis Detallado por Estudiante"
+          icon={<TeamOutlined />}
           extra={
             <Button icon={<FilterOutlined />}>
               Filtros Avanzados
             </Button>
           }
         >
-          <Table
+          <DataTable
             dataSource={duaProfiles.data?.data || []}
             loading={duaProfiles.isLoading}
             pagination={{ pageSize: 10 }}
@@ -565,8 +552,8 @@ const DuaAnalyticsPage: React.FC = () => {
               },
             ]}
           />
-        </Card>
-    </div>
+        </SectionCard>
+    </Page>
   );
 };
 

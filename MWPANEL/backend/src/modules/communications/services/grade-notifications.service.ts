@@ -9,12 +9,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ConfigService } from '@nestjs/config';
-import { Resend } from 'resend';
 import { EmailAutomationService } from './email-automation.service';
 import { EmailService } from './email.service';
 import { EmailEventType } from '../entities/email-automation.entity';
 import { Family, FamilyStudent } from '../../users/entities/family.entity';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 interface GradeNotificationData {
   gradeId: string;
@@ -62,10 +61,6 @@ export class GradeNotificationsService {
   // Registro de notificaciones enviadas para evitar duplicados
   private sentNotifications = new Map<string, Date>();
 
-  private resend: Resend;
-  private readonly fromEmail = 'no-reply@mundoworld.school';
-  private readonly fromName = 'Mundo World School';
-
   constructor(
     @InjectRepository(Family)
     private familyRepository: Repository<Family>,
@@ -73,16 +68,7 @@ export class GradeNotificationsService {
     private familyStudentRepository: Repository<FamilyStudent>,
     private emailAutomationService: EmailAutomationService,
     private emailService: EmailService,
-    private configService: ConfigService,
   ) {
-    // Inicializar Resend directamente
-    const resendApiKey = this.configService.get<string>('RESEND_API_KEY');
-    if (resendApiKey) {
-      this.resend = new Resend(resendApiKey);
-      this.logger.log('✅ Resend initialized for GradeNotificationsService');
-    } else {
-      this.logger.warn('⚠️ RESEND_API_KEY not found');
-    }
     // Limpiar notificaciones enviadas cada 24 horas
     setInterval(() => {
       const yesterday = new Date();
@@ -260,8 +246,8 @@ export class GradeNotificationsService {
           subjectName: gradeData.subjectName,
           activityName: gradeData.activityName,
           gradeValue: gradeData.gradeValue?.toString() || '0',
-          gradeScale: gradeData.gradeScale?.toString() || '10',
-          passingThreshold: gradeData.passingThreshold?.toString() || '60',
+          gradeScale: gradeData.gradeScale?.toString() || '100',
+          passingThreshold: gradeData.passingThreshold?.toString() || '50',
           teacherName: gradeData.teacherName,
           teacherComments: gradeData.teacherComments || '',
           isPassing: gradeData.isPassing,
@@ -273,7 +259,7 @@ export class GradeNotificationsService {
         // Enviar a cada automatización configurada
         for (const automation of automations) {
           try {
-            // ⭐ USAR RESEND DIRECTAMENTE (método que funciona 100%)
+            // El contenido específico se entrega al servicio central de correo.
             const htmlContent = this.generateGradeNotificationHTML(emailVariables, gradeData);
             const textContent = this.generateGradeNotificationText(emailVariables, gradeData);
             
@@ -281,23 +267,24 @@ export class GradeNotificationsService {
               recipient.email,
               `📊 Nueva calificación registrada para ${gradeData.studentFullName} en ${gradeData.subjectName}`,
               htmlContent,
-              textContent
+              textContent,
+              automation.templateId,
+              emailVariables,
             );
+
+            await this.emailAutomationService.incrementEmailsSent(automation.id);
 
             this.logger.log(`📧 Email de calificación enviado a ${recipient.name} (${recipient.email})`);
           } catch (emailError) {
             this.logger.error(`❌ Error enviando email a ${recipient.email}:`, emailError);
+            throw emailError;
           }
         }
       }
 
-      // Incrementar contador de emails enviados
-      for (const automation of automations) {
-        await this.emailAutomationService.incrementEmailsSent(automation.id);
-      }
-
     } catch (error) {
       this.logger.error(`❌ Error enviando notificación a familia:`, error);
+      throw error;
     }
   }
 
@@ -335,7 +322,22 @@ export class GradeNotificationsService {
   /**
    * Genera HTML directo para notificación de calificación (enfoque que funciona)
    */
-  private generateGradeNotificationHTML(emailVariables: any, gradeData: GradeNotificationData): string {
+  private generateGradeNotificationHTML(rawEmailVariables: any, rawGradeData: GradeNotificationData): string {
+    const emailVariables = {
+      ...rawEmailVariables,
+      recipientName: this.escapeHtml(rawEmailVariables.recipientName),
+    };
+    const gradeData = {
+      ...rawGradeData,
+      studentFullName: this.escapeHtml(rawGradeData.studentFullName),
+      subjectName: this.escapeHtml(rawGradeData.subjectName),
+      activityName: this.escapeHtml(rawGradeData.activityName),
+      teacherName: this.escapeHtml(rawGradeData.teacherName),
+      teacherComments: this.escapeHtml(rawGradeData.teacherComments || ''),
+      achievementLevel: this.escapeHtml(rawGradeData.achievementLevel),
+      period: this.escapeHtml(rawGradeData.period),
+      gradeDate: this.escapeHtml(rawGradeData.gradeDate),
+    };
     const isPassingStyle = gradeData.isPassing 
       ? 'background: #f6ffed; border-left: 4px solid #52c41a;' 
       : 'background: #fff2f0; border-left: 4px solid #ff4d4f;';
@@ -353,7 +355,7 @@ export class GradeNotificationsService {
         <style>
           body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 0; background-color: #f5f5f5; }
           .container { max-width: 600px; margin: 0 auto; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-          .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px 20px; text-align: center; }
+          .header { background: #6D9F83; color: white; padding: 30px 20px; text-align: center; }
           .header h1 { margin: 0; font-size: 24px; font-weight: 600; }
           .header p { margin: 5px 0 0; opacity: 0.9; }
           .content { padding: 30px 20px; }
@@ -370,7 +372,7 @@ export class GradeNotificationsService {
           .comments-section { background: #f8f9fa; padding: 15px; border-radius: 6px; margin: 15px 0; }
           .comments-title { font-weight: 600; margin-bottom: 8px; color: #495057; }
           .btn-container { text-align: center; margin: 30px 0; }
-          .btn { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block; transition: transform 0.2s; }
+          .btn { background: #6D9F83; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block; transition: transform 0.2s; }
           .btn:hover { transform: translateY(-2px); }
           .footer { background: #f8f9fa; padding: 20px; text-align: center; color: #666; border-top: 1px solid #e9ecef; }
           .footer-links { margin: 10px 0; }
@@ -441,7 +443,7 @@ export class GradeNotificationsService {
             </div>
             
             <div class="btn-container">
-              <a href="https://plataforma.mundoworld.school/family" class="btn">
+              <a href="${PUBLIC_PLATFORM_URL}/family" class="btn">
                 Ver Dashboard Familiar
               </a>
             </div>
@@ -455,8 +457,8 @@ export class GradeNotificationsService {
           <div class="footer">
             <p><strong>MW Panel 2.0</strong> - Sistema de Gestión Educativa</p>
             <div class="footer-links">
-              <a href="https://plataforma.mundoworld.school">Acceder al Sistema</a> |
-              <a href="https://plataforma.mundoworld.school/family">Panel Familiar</a>
+              <a href="${PUBLIC_PLATFORM_URL}">Acceder al Sistema</a> |
+              <a href="${PUBLIC_PLATFORM_URL}/family">Panel Familiar</a>
             </div>
             <p style="font-size: 12px; margin-top: 15px;">
               Para cambiar sus preferencias de notificación o contactar con el centro, 
@@ -499,7 +501,7 @@ ${gradeData.teacherComments}
 
 ` : ''}
 Puede revisar todas las calificaciones y el progreso académico completo accediendo al Panel Familiar:
-https://plataforma.mundoworld.school/family
+${PUBLIC_PLATFORM_URL}/family
 
 ---
 Este correo ha sido generado automáticamente por MW Panel 2.0
@@ -510,34 +512,30 @@ acceda a su panel familiar en la plataforma.
     `.trim();
   }
 
-  /**
-   * Envío directo de email usando Resend (método que funciona 100%)
-   */
+  /** Envía mediante el servicio central, que aplica proveedor, política y auditoría. */
   private async sendEmailDirectly(
     recipientEmail: string,
     subject: string,
     htmlContent: string,
     textContent: string,
+    templateId?: string,
+    templateData?: Record<string, unknown>,
   ): Promise<void> {
     try {
-      this.logger.log(`📧 [DIRECT] Sending email to: ${recipientEmail}`);
-
-      if (!this.resend) {
-        throw new Error('Resend provider not initialized');
-      }
-
-      const result = await this.resend.emails.send({
-        from: `${this.fromName} <${this.fromEmail}>`,
+      await this.emailService.sendEmail({
         to: recipientEmail,
-        subject: subject,
-        html: htmlContent,
-        text: textContent,
+        subject,
+        templateId,
+        templateData,
+        htmlContent,
+        textContent,
+        triggerEvent: 'grade_notification',
+        triggerResourceType: 'grade',
       });
-
-      this.logger.log(`✅ [DIRECT] Email sent successfully to: ${recipientEmail} (ID: ${result.data.id})`);
+      this.logger.log(`✅ Email de calificación registrado para ${recipientEmail}`);
 
     } catch (error) {
-      this.logger.error(`❌ [DIRECT] Failed to send email to: ${recipientEmail}`, error);
+      this.logger.error(`❌ No se pudo registrar el email para ${recipientEmail}`, error);
       throw error;
     }
   }
@@ -603,30 +601,50 @@ acceda a su panel familiar en la plataforma.
               recipient.email,
               `📊 Nueva evaluación de rúbrica para ${rubricData.studentFullName} en ${rubricData.subjectName}`,
               htmlContent,
-              textContent
+              textContent,
+              automation.templateId,
+              emailVariables,
             );
+
+            await this.emailAutomationService.incrementEmailsSent(automation.id);
 
             this.logger.log(`📧 Email de evaluación de rúbrica enviado a ${recipient.name} (${recipient.email})`);
           } catch (emailError) {
             this.logger.error(`❌ Error enviando email a ${recipient.email}:`, emailError);
+            throw emailError;
           }
         }
       }
 
-      // Incrementar contador de emails enviados
-      for (const automation of automations) {
-        await this.emailAutomationService.incrementEmailsSent(automation.id);
-      }
-
     } catch (error) {
       this.logger.error(`❌ Error enviando notificación de rúbrica a familia:`, error);
+      throw error;
     }
   }
 
   /**
    * Generar contenido HTML para notificación de evaluación de rúbrica
    */
-  private generateRubricNotificationHTML(emailVariables: any, rubricData: RubricNotificationData): string {
+  private generateRubricNotificationHTML(rawEmailVariables: any, rawRubricData: RubricNotificationData): string {
+    const emailVariables = {
+      ...rawEmailVariables,
+      recipientName: this.escapeHtml(rawEmailVariables.recipientName),
+      assessmentDate: this.escapeHtml(rawEmailVariables.assessmentDate),
+    };
+    const rubricData = {
+      ...rawRubricData,
+      studentFullName: this.escapeHtml(rawRubricData.studentFullName),
+      subjectName: this.escapeHtml(rawRubricData.subjectName),
+      activityName: this.escapeHtml(rawRubricData.activityName),
+      rubricName: this.escapeHtml(rawRubricData.rubricName),
+      teacherName: this.escapeHtml(rawRubricData.teacherName),
+      comments: this.escapeHtml(rawRubricData.comments || ''),
+      criteriaResults: rawRubricData.criteriaResults.map((result) => ({
+        ...result,
+        criterionName: this.escapeHtml(result.criterionName),
+        levelName: this.escapeHtml(result.levelName),
+      })),
+    };
     const passIcon = rubricData.isPassing ? '✅' : '⚠️';
     const passColor = rubricData.isPassing ? '#52c41a' : '#ff4d4f';
     
@@ -729,7 +747,7 @@ acceda a su panel familiar en la plataforma.
             </div>
             
             <div class="btn-container">
-              <a href="https://plataforma.mundoworld.school/family" class="btn">
+              <a href="${PUBLIC_PLATFORM_URL}/family" class="btn">
                 Ver Dashboard Familiar
               </a>
             </div>
@@ -774,10 +792,19 @@ ${criteriaText}
 
 ${rubricData.comments ? `Comentarios del profesor/a: ${rubricData.comments}` : ''}
 
-Para ver más detalles, acceda al portal familiar en: https://plataforma.mundoworld.school/family
+Para ver más detalles, acceda al portal familiar en: ${PUBLIC_PLATFORM_URL}/family
 
 Este email fue enviado automáticamente desde Mundo World School.
     `;
+  }
+
+  private escapeHtml(value: unknown): string {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
   }
 
   /**

@@ -40,7 +40,6 @@ export const useNotificationAutoDismiss = () => {
         }
       }
 
-      console.log(`Auto-dismissed ${relatedNotifications.length} notifications for ${resourceType}${resourceId ? ` ID: ${resourceId}` : ''}`);
     } catch (error) {
       console.warn('Error auto-dismissing notifications (non-critical):', error);
       // Don't throw error to prevent UI issues
@@ -63,7 +62,6 @@ export const useNotificationAutoDismiss = () => {
         }
       }
 
-      console.log(`Auto-dismissed notifications for types: ${notificationTypes.join(', ')}`);
     } catch (error) {
       console.error('Error auto-dismissing notifications by type:', error);
     }
@@ -160,7 +158,6 @@ export const useNotificationAutoDismiss = () => {
     const moduleNotificationMap: Record<string, () => Promise<void>> = {
       '/teacher/tasks': () => dismissTaskNotifications(),
       '/teacher/tasks-dashboard': () => dismissTaskNotifications(),
-      '/teacher/evaluations': () => dismissEvaluationNotifications(),
       '/teacher/rubrics': () => dismissRubricNotifications(),
       '/teacher/activities': () => dismissActivityNotifications(),
       '/teacher/coordination': () => dismissMeetingNotifications(),

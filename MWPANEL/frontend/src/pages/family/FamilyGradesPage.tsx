@@ -21,6 +21,7 @@ import {
   Avatar,
   Tooltip,
   List,
+  message,
 } from 'antd';
 import {
   TrophyOutlined,
@@ -45,7 +46,10 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/es';
 import { Line, Radar } from '@ant-design/plots';
 import { formatNumber } from '@utils/numberFormat';
-import { lomloeConversion } from '@/utils/lomloe';
+import { lomloeConversion, lomloeNumericGrade } from '@/utils/lomloe';
+import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
+import apiClient from '@services/apiClient';
+import { useAcademicYear } from '@/contexts/AcademicYearContext';
 
 dayjs.locale('es');
 
@@ -78,8 +82,10 @@ const FamilyGradesPage: React.FC = () => {
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
   const [selectedYearId, setSelectedYearId] = useState<string | undefined>(undefined);
   const [activeTab, setActiveTab] = useState('overview');
-  const { getFamilyChildrenGrades, getFamilyChildGrades, exportStudentGrades, loading } = useGrades();
+  const [exportingBoletinId, setExportingBoletinId] = useState<string | null>(null);
+  const { getFamilyChildrenGrades, getFamilyChildGrades, loading } = useGrades();
   const { isMobile, isTablet } = useResponsive();
+  const { allAcademicYears, currentAcademicYear } = useAcademicYear();
 
   useEffect(() => {
     fetchChildrenGrades();
@@ -105,6 +111,51 @@ const FamilyGradesPage: React.FC = () => {
     if (grades && grades.length > 0) {
       setChildrenGrades(grades);
       setSelectedChildId(grades[0].student.id);
+    }
+  };
+
+  // Flujo canónico del boletín (report-generator.service): gateado por admin
+  // (family-report-visibility) y sin agrupación para familia (RGPD). Reemplaza
+  // al endpoint legado /grades/export/student/:id que no respetaba la visibilidad.
+  const handleExportBoletin = async (studentId: string) => {
+    const academicYearName = selectedYearId
+      ? allAcademicYears.find((y) => y.id === selectedYearId)?.name
+      : currentAcademicYear?.name;
+
+    if (!academicYearName) {
+      message.error('No se pudo determinar el curso académico');
+      return;
+    }
+
+    setExportingBoletinId(studentId);
+    try {
+      const gen = await apiClient.post(
+        `/academic-records/reports/student/${studentId}/${encodeURIComponent(academicYearName)}`,
+      );
+      const fileName = gen.data?.fileName;
+      if (!fileName) throw new Error('sin fileName');
+
+      const dl = await apiClient.get(`/academic-records/reports/download/${fileName}`, {
+        responseType: 'blob',
+      });
+      const url = window.URL.createObjectURL(dl.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', fileName);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (e: any) {
+      if (e?.response?.status === 403) {
+        message.info(
+          e?.response?.data?.message || 'El boletín no está disponible para descarga en este momento.',
+        );
+      } else {
+        message.error(e?.response?.data?.message || 'No se pudo generar el boletín');
+      }
+    } finally {
+      setExportingBoletinId(null);
     }
   };
 
@@ -227,10 +278,6 @@ const FamilyGradesPage: React.FC = () => {
                 <Text strong style={{ fontSize: isMobile ? '14px' : '16px' }}>
                   {child.student.firstName} {child.student.lastName}
                 </Text>
-                <br />
-                <Text type="secondary" style={{ fontSize: isMobile ? '12px' : '14px' }}>
-                  {child.student.classGroup?.name}
-                </Text>
               </div>
               <Row gutter={8}>
                 <Col span={12}>
@@ -296,7 +343,11 @@ const FamilyGradesPage: React.FC = () => {
               {subject.averageGrade !== null ? (
                 <>
                   <Text style={{ fontSize: isMobile ? '18px' : '24px', fontWeight: 'bold', color: getGradeColor(subject.averageGrade) }}>
-                    {subject.averageGrade.toFixed(1)}
+                    {subject.averageGrade.toFixed(1)}/100
+                  </Text>
+                  <br />
+                  <Text type="secondary" style={{ fontSize: isMobile ? 10 : 12 }}>
+                    LOMLOE {(subject.lomloeGrade ?? lomloeNumericGrade(subject.averageGrade) ?? 0).toFixed(2)}/10
                   </Text>
                   <br />
                   <Tag color={getGradeColor(subject.averageGrade)} style={{ marginTop: 2, fontSize: isMobile ? '10px' : '12px' }}>
@@ -372,9 +423,12 @@ const FamilyGradesPage: React.FC = () => {
                   <Col xs={8} sm={8} style={{ textAlign: 'center' }}>
                     <div>
                       <Text style={{ fontSize: isMobile ? '16px' : '20px', fontWeight: 'bold', color: getGradeColor(percentage) }}>
-                        {Math.round(percentage)}%
+                        {formatNumber(grade.grade)}/{formatNumber(grade.maxGrade)}
                       </Text>
-                      {!isMobile && <Text type="secondary" style={{ display: 'block', fontSize: '11px' }}>Nota</Text>}
+                      <Text type="secondary" style={{ display: 'block', fontSize: '11px' }}>
+                        Centro {(grade.centerGrade ?? percentage).toFixed(2)}/100
+                        {!isMobile && ` · LOMLOE ${(grade.lomloeGrade ?? lomloeNumericGrade(percentage) ?? 0).toFixed(2)}/10`}
+                      </Text>
                     </div>
                     <Progress
                       percent={percentage}
@@ -420,18 +474,14 @@ const FamilyGradesPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: isMobile ? '16px' : '24px' }}>
+    <Page>
       <BetaSectionBanner />
       {/* Header */}
-      <div style={{ marginBottom: isMobile ? 16 : 24 }}>
-        <Title level={isMobile ? 3 : 2} style={{ marginBottom: 4 }}>
-          <TrophyOutlined style={{ marginRight: 8 }} />
-          Calificaciones
-        </Title>
-        <Text type="secondary" style={{ fontSize: isMobile ? '12px' : '14px' }}>
-          Seguimiento académico de tus hijos
-        </Text>
-      </div>
+      <PageHeader
+        title="Calificaciones"
+        subtitle="Seguimiento académico de tus hijos"
+        icon={<TrophyOutlined />}
+      />
 
       {/* Academic Year Selector */}
       {selectedChildId && (
@@ -474,17 +524,11 @@ const FamilyGradesPage: React.FC = () => {
                     </Title>
                     {isMobile ? (
                       <div style={{ fontSize: '12px' }}>
-                        <Text>{selectedChild.student.classGroup?.name}</Text>
-                        <br />
                         <Text type="secondary">{selectedChild.student.enrollmentNumber}</Text>
                       </div>
                     ) : (
                       <Space wrap size="small">
-                        <Text>{selectedChild.student.classGroup?.name}</Text>
-                        <Text type="secondary">•</Text>
-                        <Text>{selectedChild.student.educationalLevel?.name}</Text>
-                        <Text type="secondary">•</Text>
-                        <Text>{selectedChild.student.enrollmentNumber}</Text>
+                        <Text type="secondary">{selectedChild.student.enrollmentNumber}</Text>
                       </Space>
                     )}
                   </div>
@@ -494,7 +538,8 @@ const FamilyGradesPage: React.FC = () => {
                 <Button
                   type="primary"
                   icon={<DownloadOutlined />}
-                  onClick={() => exportStudentGrades(selectedChild.student.id)}
+                  onClick={() => handleExportBoletin(selectedChild.student.id)}
+                  loading={exportingBoletinId === selectedChild.student.id}
                   size={isMobile ? 'middle' : 'large'}
                   block={isMobile}
                 >
@@ -507,51 +552,43 @@ const FamilyGradesPage: React.FC = () => {
           {/* Summary Statistics */}
           <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]} style={{ marginBottom: isMobile ? 16 : 24 }}>
             <Col xs={12} sm={6}>
-              <Card bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
-                <Statistic
-                  title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Promedio General</span>}
-                  value={typeof selectedChild.summary.overallAverage === 'number'
-                    ? Math.round(selectedChild.summary.overallAverage * 10) / 10
-                    : 'Sin datos'}
-                  suffix={typeof selectedChild.summary.overallAverage === 'number' ? '%' : ''}
-                  valueStyle={{
-                    color: typeof selectedChild.summary.overallAverage === 'number'
-                      ? getGradeColor(selectedChild.summary.overallAverage)
-                      : '#8c8c8c',
-                    fontSize: isMobile ? '16px' : '24px',
-                  }}
-                />
-              </Card>
+              <StatCard
+                title="Promedio General"
+                tone="blue"
+                value={
+                  typeof selectedChild.summary.overallAverage === 'number' ? (
+                    <span style={{ color: getGradeColor(selectedChild.summary.overallAverage) }}>
+                      {Math.round(selectedChild.summary.overallAverage * 10) / 10}%
+                    </span>
+                  ) : (
+                    <span style={{ color: '#8c8c8c' }}>Sin datos</span>
+                  )
+                }
+              />
             </Col>
             <Col xs={12} sm={6}>
-              <Card bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
-                <Statistic
-                  title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Asignaturas</span>}
-                  value={selectedChild.summary.totalSubjects}
-                  prefix={<BookOutlined />}
-                  valueStyle={{ fontSize: isMobile ? '16px' : '24px' }}
-                />
-              </Card>
+              <StatCard
+                title="Asignaturas"
+                value={selectedChild.summary.totalSubjects}
+                icon={<BookOutlined />}
+                tone="blue"
+              />
             </Col>
             <Col xs={12} sm={6}>
-              <Card bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
-                <Statistic
-                  title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Evaluaciones</span>}
-                  value={selectedChild.summary.totalGradedItems}
-                  prefix={<CheckCircleOutlined />}
-                  valueStyle={{ color: '#52c41a', fontSize: isMobile ? '16px' : '24px' }}
-                />
-              </Card>
+              <StatCard
+                title="Evaluaciones"
+                value={selectedChild.summary.totalGradedItems}
+                icon={<CheckCircleOutlined />}
+                tone="green"
+              />
             </Col>
             <Col xs={12} sm={6}>
-              <Card bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
-                <Statistic
-                  title={<span style={{ fontSize: isMobile ? '11px' : '14px' }}>Pendientes</span>}
-                  value={selectedChild.summary.totalPendingTasks}
-                  prefix={<ExclamationCircleOutlined />}
-                  valueStyle={{ color: '#faad14', fontSize: isMobile ? '16px' : '24px' }}
-                />
-              </Card>
+              <StatCard
+                title="Pendientes"
+                value={selectedChild.summary.totalPendingTasks}
+                icon={<ExclamationCircleOutlined />}
+                tone="amber"
+              />
             </Col>
           </Row>
 
@@ -569,7 +606,7 @@ const FamilyGradesPage: React.FC = () => {
                   children: (
                 <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]}>
                   <Col xs={24} lg={12}>
-                    <Card
+                    <SectionCard
                       title={<span style={{ fontSize: isMobile ? '14px' : '16px' }}>Calificaciones por Asignatura</span>}
                       size="small"
                       bodyStyle={{ padding: isMobile ? '8px' : '16px' }}
@@ -578,10 +615,10 @@ const FamilyGradesPage: React.FC = () => {
                         dataSource={selectedChild.subjectGrades}
                         renderItem={subject => renderSubjectCard(subject)}
                       />
-                    </Card>
+                    </SectionCard>
                   </Col>
                   <Col xs={24} lg={12}>
-                    <Card
+                    <SectionCard
                       title={<span style={{ fontSize: isMobile ? '14px' : '16px' }}>Rendimiento por Asignatura</span>}
                       size="small"
                       bodyStyle={{ padding: isMobile ? '8px' : '16px' }}
@@ -717,7 +754,7 @@ const FamilyGradesPage: React.FC = () => {
                           />
                         );
                       })()}
-                    </Card>
+                    </SectionCard>
                   </Col>
                 </Row>
                   )
@@ -728,7 +765,7 @@ const FamilyGradesPage: React.FC = () => {
                   children: (
                 <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 16]}>
                   <Col xs={24} lg={8}>
-                    <Card
+                    <SectionCard
                       title={<span style={{ fontSize: isMobile ? '14px' : '16px' }}>Filtrar por Asignatura</span>}
                       size="small"
                       bodyStyle={{ padding: isMobile ? '12px' : '16px' }}
@@ -751,7 +788,7 @@ const FamilyGradesPage: React.FC = () => {
                         <div style={{ marginTop: 24 }}>
                           <Descriptions column={1} size="small">
                             <Descriptions.Item label="Promedio">
-                              <Text strong style={{ color: selectedSubject.averageGrade ? '#52c41a' : '#999' }}>
+                              <Text strong style={{ color: selectedSubject.averageGrade !== null && selectedSubject.averageGrade !== undefined ? '#52c41a' : '#999' }}>
                                 {selectedSubject.averageGrade !== null && selectedSubject.averageGrade !== undefined ?
                                   `${selectedSubject.averageGrade.toFixed(1)}%` :
                                   'Sin evaluar'
@@ -775,10 +812,10 @@ const FamilyGradesPage: React.FC = () => {
                           </Descriptions>
                         </div>
                       )}
-                    </Card>
+                    </SectionCard>
                   </Col>
                   <Col xs={24} lg={16}>
-                    <Card
+                    <SectionCard
                       title={<span style={{ fontSize: isMobile ? '14px' : '16px' }}>Calificaciones Recientes</span>}
                       size="small"
                       bodyStyle={{ padding: isMobile ? '8px' : '16px' }}
@@ -787,14 +824,14 @@ const FamilyGradesPage: React.FC = () => {
                         const filteredGrades = selectedSubjectId
                           ? selectedChild.recentGrades.filter(g => g.subject.id === selectedSubjectId)
                           : selectedChild.recentGrades;
-                        
+
                         return filteredGrades.length > 0 ? (
                           renderGradeTimeline(filteredGrades)
                         ) : (
                           <Empty description="No hay calificaciones para mostrar" />
                         );
                       })()}
-                    </Card>
+                    </SectionCard>
                   </Col>
                 </Row>
                   )
@@ -803,7 +840,7 @@ const FamilyGradesPage: React.FC = () => {
                   key: 'progress',
                   label: 'Progreso',
                   children: (
-                <Card
+                <SectionCard
                   title={<span style={{ fontSize: isMobile ? '14px' : '16px' }}>Evolución de Calificaciones</span>}
                   size="small"
                   bodyStyle={{ padding: isMobile ? '8px' : '16px' }}
@@ -929,7 +966,7 @@ const FamilyGradesPage: React.FC = () => {
                             },
                           },
                         }}
-                        color={['#1890ff', '#52c41a', '#722ed1', '#faad14', '#eb2f96', '#13c2c2']}
+                        color={['#1890ff', '#52c41a', '#6D9F83', '#faad14', '#eb2f96', '#13c2c2']}
                         lineStyle={{
                           lineWidth: 3,
                         }}
@@ -942,7 +979,7 @@ const FamilyGradesPage: React.FC = () => {
                       />
                     );
                   })()}
-                </Card>
+                </SectionCard>
                   )
                 }
               ]}
@@ -950,7 +987,7 @@ const FamilyGradesPage: React.FC = () => {
           </Card>
         </>
       )}
-    </div>
+    </Page>
   );
 };
 

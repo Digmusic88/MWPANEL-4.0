@@ -22,6 +22,7 @@ import { Roles } from '../../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { User, UserRole } from '../../users/entities/user.entity';
 import { BlogComment } from '../entities';
+import { Public } from '../../../common/decorators/public.decorator';
 
 @ApiTags('Blog Comments')
 @Controller('blog-comments')
@@ -29,6 +30,15 @@ import { BlogComment } from '../entities';
 @ApiBearerAuth()
 export class BlogCommentsController {
   constructor(private readonly commentService: BlogCommentService) {}
+
+  @Get('public/post/:postId')
+  @Public()
+  @ApiOperation({ summary: 'Get approved comments for a public, published blog post' })
+  async findPublicByPost(
+    @Param('postId', ParseUUIDPipe) postId: string,
+  ): Promise<BlogComment[]> {
+    return this.commentService.findByPublicPost(postId);
+  }
 
   @Post()
   @ApiOperation({ summary: 'Create a new comment' })

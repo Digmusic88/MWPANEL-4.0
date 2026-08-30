@@ -65,12 +65,15 @@ const BlogComments: React.FC<BlogCommentsProps> = ({
     if (postId) {
       fetchComments();
     }
-  }, [postId]);
+  }, [postId, user?.id]);
 
   const fetchComments = async () => {
     try {
       setLoading(true);
-      const response = await apiClient.get(`/blog-comments/post/${postId}`);
+      const endpoint = user
+        ? `/blog-comments/post/${postId}`
+        : `/blog-comments/public/post/${postId}`;
+      const response = await apiClient.get(endpoint);
       setComments(response.data || []);
     } catch (error) {
       console.error('Error fetching comments:', error);
@@ -227,7 +230,7 @@ const BlogComments: React.FC<BlogCommentsProps> = ({
                       comment.author.role === 'teacher'
                         ? '#579172'
                         : comment.author.role === 'admin'
-                        ? '#722ed1'
+                        ? '#6D9F83'
                         : comment.author.role === 'family'
                         ? '#52c41a'
                         : '#faad14',

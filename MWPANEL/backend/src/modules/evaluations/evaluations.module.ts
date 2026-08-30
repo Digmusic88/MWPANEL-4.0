@@ -14,6 +14,12 @@ import { Competency } from '../competencies/entities/competency.entity';
 import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
 import { FamilyAccessModule } from '../../common/family-access/family-access.module';
 import { AcademicRecordsModule } from '../academic-records/academic-records.module';
+import { AcademicAuditLog } from './entities/academic-audit-log.entity';
+import { EvaluationGovernanceService } from './services/evaluation-governance.service';
+import { EvaluationSession } from './entities/evaluation-session.entity';
+import { EvaluationSessionsService } from './services/evaluation-sessions.service';
+import { EvaluationSessionsController } from './evaluation-sessions.controller';
+import { EvaluationQualityService } from './services/evaluation-quality.service';
 
 @Module({
   imports: [
@@ -27,13 +33,15 @@ import { AcademicRecordsModule } from '../academic-records/academic-records.modu
       Subject,
       AcademicYear,
       Competency,
+      AcademicAuditLog,
+      EvaluationSession,
     ]),
     TeacherAccessModule,
     FamilyAccessModule,
     AcademicRecordsModule,
   ],
-  controllers: [EvaluationsController],
-  providers: [EvaluationsService],
-  exports: [EvaluationsService],
+  controllers: [EvaluationsController, EvaluationSessionsController],
+  providers: [EvaluationsService, EvaluationGovernanceService, EvaluationSessionsService, EvaluationQualityService],
+  exports: [EvaluationsService, EvaluationGovernanceService, EvaluationSessionsService, EvaluationQualityService],
 })
 export class EvaluationsModule {}

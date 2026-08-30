@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import {
-  Card,
   List,
   Tag,
   Typography,
   Avatar,
   Space,
-  Input,
   Select,
   Empty,
   Button,
@@ -15,16 +14,15 @@ import {
 import {
   EyeOutlined,
   UserOutlined,
-  SearchOutlined,
   FileTextOutlined,
   CalendarOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/authStore';
 import apiClient from '@/services/apiClient';
 import BlogMediaViewer from '@/components/blog/BlogMediaViewer';
+import { Page, PageHeader, FilterBar, SectionCard } from '@/components/ui';
 
-const { Title, Paragraph, Text } = Typography;
-const { Search } = Input;
+const { Paragraph, Text } = Typography;
 
 interface BlogPost {
   id: string;
@@ -154,45 +152,38 @@ const FamilyBlogPage: React.FC = () => {
   });
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '24px' }}>
-        <Title level={2}>
-          <FileTextOutlined /> Noticias y Comunicados
-        </Title>
-        <Paragraph>
-          Mantente informado sobre las últimas noticias, eventos y comunicaciones importantes del centro educativo.
-        </Paragraph>
-      </div>
+    <Page>
+      <PageHeader
+        title="Noticias y Comunicados"
+        subtitle="Mantente informado sobre las últimas noticias, eventos y comunicaciones importantes del centro educativo."
+        icon={<FileTextOutlined />}
+      />
 
       {/* Filtros */}
-      <Card style={{ marginBottom: '24px' }}>
-        <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
-          <Search
-            placeholder="Buscar noticias y comunicados..."
-            allowClear
-            style={{ width: 300 }}
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            prefix={<SearchOutlined />}
-          />
-          <Select
-            placeholder="Filtrar por categoría"
-            allowClear
-            style={{ width: 200 }}
-            value={selectedCategory}
-            onChange={setSelectedCategory}
-          >
-            {categories.map(category => (
-              <Select.Option key={category.id} value={category.id}>
-                <Tag color={category.color}>{category.name}</Tag>
-              </Select.Option>
-            ))}
-          </Select>
-        </Space>
-      </Card>
+      <FilterBar
+        search={{
+          value: searchText,
+          onChange: setSearchText,
+          placeholder: 'Buscar noticias y comunicados...',
+        }}
+      >
+        <Select
+          placeholder="Filtrar por categoría"
+          allowClear
+          style={{ width: 200 }}
+          value={selectedCategory}
+          onChange={setSelectedCategory}
+        >
+          {categories.map(category => (
+            <Select.Option key={category.id} value={category.id}>
+              <Tag color={category.color}>{category.name}</Tag>
+            </Select.Option>
+          ))}
+        </Select>
+      </FilterBar>
 
       {/* Lista de posts */}
-      <Card>
+      <SectionCard>
         <List
           loading={loading}
           itemLayout="vertical"
@@ -281,7 +272,7 @@ const FamilyBlogPage: React.FC = () => {
             </List.Item>
           )}
         />
-      </Card>
+      </SectionCard>
 
       {/* Modal de vista de comunicado */}
       <Modal
@@ -316,7 +307,7 @@ const FamilyBlogPage: React.FC = () => {
             <div style={{ marginBottom: '16px' }}>
               <div 
                 style={{ fontSize: '16px', lineHeight: '1.6' }}
-                dangerouslySetInnerHTML={{ __html: selectedPost.content || '' }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedPost.content || '') }}
               />
             </div>
 
@@ -342,7 +333,7 @@ const FamilyBlogPage: React.FC = () => {
           </div>
         )}
       </Modal>
-    </div>
+    </Page>
   );
 };
 

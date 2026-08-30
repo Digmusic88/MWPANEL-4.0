@@ -9,7 +9,7 @@ const AppDataSource = new DataSource({
   host: process.env.DB_HOST || 'postgres',
   port: parseInt(process.env.DB_PORT || '5432', 10),
   username: process.env.DB_USER || 'mwpanel',
-  password: process.env.DB_PASSWORD || 'changeme-strong-password',
+  password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME || 'mwpanel',
   // Dos niveles: las entidades viven en modules/ (hermano de database/), por lo que
   // desde database/seeds hay que subir a la raíz de dist (o de src en dev) para alcanzarlas.

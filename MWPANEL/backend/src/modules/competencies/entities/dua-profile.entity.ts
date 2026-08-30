@@ -58,7 +58,10 @@ export enum SupportLevel {
  * Almacena información sobre necesidades educativas y preferencias de aprendizaje
  * siguiendo los principios del Diseño Universal para el Aprendizaje
  */
-@Entity('dua_profiles')
+// Modelo legacy deshabilitado. El DUA autoritativo vive en modules/dua.
+// Se conserva para compilar servicios históricos, pero nunca debe compartir
+// metadata ni tabla con la implementación activa.
+@Entity('legacy_competencies_dua_profiles_disabled')
 @Index(['studentId', 'isActive'])
 export class DuaProfile {
   @PrimaryGeneratedColumn('uuid')

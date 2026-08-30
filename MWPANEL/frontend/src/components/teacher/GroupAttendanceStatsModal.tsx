@@ -454,7 +454,7 @@ const GroupAttendanceStatsModal: React.FC<GroupAttendanceStatsModalProps> = ({
                   title={isMobile ? 'Días Acad.' : 'Días Académicos'}
                   value={Math.round(globalStats.totalDays / globalStats.totalStudents)}
                   suffix={isMobile ? '' : 'días'}
-                  valueStyle={{ color: '#722ed1', fontSize: isMobile ? '18px' : '24px' }}
+                  valueStyle={{ color: '#6D9F83', fontSize: isMobile ? '18px' : '24px' }}
                 />
               </Card>
             </Col>

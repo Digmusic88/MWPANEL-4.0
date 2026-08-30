@@ -3,7 +3,6 @@ import {
   Card,
   Row,
   Col,
-  Table,
   Button,
   Space,
   Tag,
@@ -30,7 +29,6 @@ import {
   DeleteOutlined,
   EyeOutlined,
   SearchOutlined,
-  FilterOutlined,
   SettingOutlined,
   FileTextOutlined,
   MessageOutlined,
@@ -42,7 +40,6 @@ import {
   CloseOutlined,
   TagOutlined,
   GlobalOutlined,
-  SecurityScanOutlined,
   PictureOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
@@ -50,12 +47,11 @@ import { formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
 import apiClient from '@/services/apiClient';
 import { StatCard, NumberCounter } from '@/components/animations';
-import BlogRoleManager from '@/components/blog/BlogRoleManager';
 import BlogAnalytics from '@/components/blog/BlogAnalytics';
 import MediaGallery from '@/components/blog/MediaGallery';
+import { Page, PageHeader, SectionCard, DataTable, FilterBar } from '@/components/ui';
 
-const { Title, Text } = Typography;
-const { Search } = Input;
+const { Text } = Typography;
 const { Option } = Select;
 const { TabPane } = Tabs;
 
@@ -183,16 +179,10 @@ const BlogManagement: React.FC = () => {
       setStatsLoading(true);
       const response = await apiClient.get('/blog-posts/blog-statistics');
       
-      // Add mock top categories since backend might not have this
-      const mockTopCategories = [
-        { name: 'Noticias', count: 15, color: '#579172' },
-        { name: 'Eventos', count: 8, color: '#52c41a' },
-        { name: 'Académico', count: 12, color: '#722ed1' },
-      ];
-
       setStats({
         ...response.data,
-        topCategories: response.data.topCategories || mockTopCategories
+        // Una ausencia de datos debe mostrarse como tal; nunca como actividad inventada.
+        topCategories: response.data.topCategories || [],
       });
     } catch (error) {
       console.error('Error fetching blog stats:', error);
@@ -263,7 +253,7 @@ const BlogManagement: React.FC = () => {
 
   const handleDeletePost = async (postId: string) => {
     try {
-      await apiClient.delete(`/blog/${postId}`);
+      await apiClient.delete(`/blog-posts/${postId}`);
       message.success('Post eliminado correctamente');
       fetchPosts();
       fetchStats();
@@ -275,7 +265,7 @@ const BlogManagement: React.FC = () => {
 
   const handlePublishPost = async (postId: string) => {
     try {
-      await apiClient.post(`/blog/${postId}/publish`);
+      await apiClient.post(`/blog-posts/${postId}/publish`);
       message.success('Post publicado correctamente');
       fetchPosts();
       fetchStats();
@@ -287,7 +277,7 @@ const BlogManagement: React.FC = () => {
 
   const handleUnpublishPost = async (postId: string) => {
     try {
-      await apiClient.post(`/blog/${postId}/unpublish`);
+      await apiClient.post(`/blog-posts/${postId}/unpublish`);
       message.success('Post despublicado correctamente');
       fetchPosts();
       fetchStats();
@@ -299,7 +289,11 @@ const BlogManagement: React.FC = () => {
 
   const handleModerateComment = async (commentId: string, action: 'approve' | 'reject') => {
     try {
-      await apiClient.patch(`/blog-comments/${commentId}/moderate`, { action });
+      if (action === 'approve') {
+        await apiClient.post(`/blog-comments/${commentId}/approve`);
+      } else {
+        await apiClient.post(`/blog-comments/${commentId}/reject`);
+      }
       message.success(`Comentario ${action === 'approve' ? 'aprobado' : 'rechazado'} correctamente`);
       fetchComments();
       fetchStats();
@@ -312,7 +306,7 @@ const BlogManagement: React.FC = () => {
   const handleSaveCategory = async (values: any) => {
     try {
       if (editingCategory) {
-        await apiClient.put(`/blog-categories/${editingCategory.id}`, values);
+        await apiClient.patch(`/blog-categories/by-id/${editingCategory.id}`, values);
         message.success('Categoría actualizada correctamente');
       } else {
         await apiClient.post('/blog-categories', values);
@@ -332,7 +326,7 @@ const BlogManagement: React.FC = () => {
 
   const handleDeleteCategory = async (categoryId: string) => {
     try {
-      await apiClient.delete(`/blog-categories/${categoryId}`);
+      await apiClient.delete(`/blog-categories/by-id/${categoryId}`);
       message.success('Categoría eliminada correctamente');
       fetchCategories();
       fetchStats();
@@ -714,67 +708,66 @@ const BlogManagement: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '24px' }}>
-        <Space align="center" style={{ marginBottom: '16px' }}>
-          <Title level={2} style={{ margin: 0 }}>
-            <SettingOutlined /> Administración del Blog
-          </Title>
-          <Button 
-            type="primary" 
+    <Page>
+      <PageHeader
+        title="Administración del Blog"
+        icon={<SettingOutlined />}
+        actions={
+          <Button
+            type="primary"
             icon={<PlusOutlined />}
             onClick={() => navigate('/admin/blog/new')}
           >
             Nuevo Post
           </Button>
-        </Space>
-        
-        {/* Stats Overview */}
-        {stats && !statsLoading && (
-          <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
-            <Col xs={12} sm={6}>
-              <StatCard
-                title="Total Posts"
-                value={<NumberCounter value={stats.totalPosts} delay={0.2} />}
-                icon={<FileTextOutlined />}
-                trend={stats.postsThisMonth > 0 ? "up" : "neutral"}
-                trendValue={stats.postsThisMonth > 0 ? `+${stats.postsThisMonth} este mes` : "Sin nuevos"}
-                size="small"
-              />
-            </Col>
-            <Col xs={12} sm={6}>
-              <StatCard
-                title="Publicados"
-                value={<NumberCounter value={stats.publishedPosts} delay={0.4} />}
-                icon={<EyeOutlined />}
-                trend="neutral"
-                trendValue={`${stats.draftPosts} borradores`}
-                size="small"
-              />
-            </Col>
-            <Col xs={12} sm={6}>
-              <StatCard
-                title="Comentarios"
-                value={<NumberCounter value={stats.totalComments} delay={0.6} />}
-                icon={<MessageOutlined />}
-                trend={stats.pendingComments > 0 ? "down" : "up"}
-                trendValue={stats.pendingComments > 0 ? `${stats.pendingComments} pendientes` : "Todo moderado"}
-                size="small"
-              />
-            </Col>
-            <Col xs={12} sm={6}>
-              <StatCard
-                title="Vistas Mes"
-                value={<NumberCounter value={stats.monthlyViews} delay={0.8} />}
-                icon={<BarChartOutlined />}
-                trend="up"
-                trendValue="Total del mes"
-                size="small"
-              />
-            </Col>
-          </Row>
-        )}
-      </div>
+        }
+      />
+
+      {/* Stats Overview */}
+      {stats && !statsLoading && (
+        <Row gutter={[16, 16]}>
+          <Col xs={12} sm={6}>
+            <StatCard
+              title="Total Posts"
+              value={<NumberCounter value={stats.totalPosts} delay={0.2} />}
+              icon={<FileTextOutlined />}
+              trend={stats.postsThisMonth > 0 ? "up" : "neutral"}
+              trendValue={stats.postsThisMonth > 0 ? `+${stats.postsThisMonth} este mes` : "Sin nuevos"}
+              size="small"
+            />
+          </Col>
+          <Col xs={12} sm={6}>
+            <StatCard
+              title="Publicados"
+              value={<NumberCounter value={stats.publishedPosts} delay={0.4} />}
+              icon={<EyeOutlined />}
+              trend="neutral"
+              trendValue={`${stats.draftPosts} borradores`}
+              size="small"
+            />
+          </Col>
+          <Col xs={12} sm={6}>
+            <StatCard
+              title="Comentarios"
+              value={<NumberCounter value={stats.totalComments} delay={0.6} />}
+              icon={<MessageOutlined />}
+              trend={stats.pendingComments > 0 ? "down" : "up"}
+              trendValue={stats.pendingComments > 0 ? `${stats.pendingComments} pendientes` : "Todo moderado"}
+              size="small"
+            />
+          </Col>
+          <Col xs={12} sm={6}>
+            <StatCard
+              title="Vistas Mes"
+              value={<NumberCounter value={stats.monthlyViews} delay={0.8} />}
+              icon={<BarChartOutlined />}
+              trend="up"
+              trendValue="Total del mes"
+              size="small"
+            />
+          </Col>
+        </Row>
+      )}
 
       <Card>
         <Tabs activeKey={activeTab} onChange={setActiveTab}>
@@ -790,72 +783,54 @@ const BlogManagement: React.FC = () => {
             } 
             key="posts"
           >
-            <div style={{ marginBottom: '16px' }}>
-              <Row gutter={[16, 16]} align="middle">
-                <Col xs={24} sm={8}>
-                  <Search
-                    placeholder="Buscar posts..."
-                    value={postsFilters.search}
-                    onChange={(e) => setPostsFilters({ ...postsFilters, search: e.target.value })}
-                    onSearch={fetchPosts}
-                    allowClear
-                  />
-                </Col>
-                <Col xs={12} sm={4}>
-                  <Select
-                    placeholder="Estado"
-                    value={postsFilters.status}
-                    onChange={(value) => setPostsFilters({ ...postsFilters, status: value })}
-                    allowClear
-                    style={{ width: '100%' }}
-                  >
-                    <Option value="published">Publicado</Option>
-                    <Option value="draft">Borrador</Option>
-                    <Option value="archived">Archivado</Option>
-                  </Select>
-                </Col>
-                <Col xs={12} sm={4}>
-                  <Select
-                    placeholder="Visibilidad"
-                    value={postsFilters.visibility}
-                    onChange={(value) => setPostsFilters({ ...postsFilters, visibility: value })}
-                    allowClear
-                    style={{ width: '100%' }}
-                  >
-                    <Option value="public">Público</Option>
-                    <Option value="staff_only">Solo Personal</Option>
-                    <Option value="students_only">Solo Estudiantes</Option>
-                    <Option value="families_only">Solo Familias</Option>
-                  </Select>
-                </Col>
-                <Col xs={24} sm={8}>
-                  <Space>
-                    <Button 
-                      icon={<SearchOutlined />} 
-                      onClick={fetchPosts}
-                    >
-                      Buscar
-                    </Button>
-                    <Button 
-                      icon={<FilterOutlined />} 
-                      onClick={() => {
-                        setPostsFilters({ search: '', status: '', visibility: '', category: '' });
-                        fetchPosts();
-                      }}
-                    >
-                      Limpiar
-                    </Button>
-                  </Space>
-                </Col>
-              </Row>
-            </div>
+            <FilterBar
+              search={{
+                value: postsFilters.search,
+                onChange: (value) => setPostsFilters({ ...postsFilters, search: value }),
+                placeholder: 'Buscar posts...',
+              }}
+              onClear={() => {
+                setPostsFilters({ search: '', status: '', visibility: '', category: '' });
+                fetchPosts();
+              }}
+            >
+              <Select
+                placeholder="Estado"
+                value={postsFilters.status}
+                onChange={(value) => setPostsFilters({ ...postsFilters, status: value })}
+                allowClear
+                style={{ width: 160 }}
+              >
+                <Option value="published">Publicado</Option>
+                <Option value="draft">Borrador</Option>
+                <Option value="archived">Archivado</Option>
+              </Select>
+              <Select
+                placeholder="Visibilidad"
+                value={postsFilters.visibility}
+                onChange={(value) => setPostsFilters({ ...postsFilters, visibility: value })}
+                allowClear
+                style={{ width: 180 }}
+              >
+                <Option value="public">Público</Option>
+                <Option value="staff_only">Solo Personal</Option>
+                <Option value="students_only">Solo Estudiantes</Option>
+                <Option value="families_only">Solo Familias</Option>
+              </Select>
+              <Button
+                icon={<SearchOutlined />}
+                onClick={fetchPosts}
+              >
+                Buscar
+              </Button>
+            </FilterBar>
 
-            <Table
+            <DataTable
               columns={postsColumns}
               dataSource={posts}
               rowKey="id"
               loading={postsLoading}
-              pagination={{ 
+              pagination={{
                 pageSize: 10,
                 showSizeChanger: true,
                 showQuickJumper: true,
@@ -877,58 +852,42 @@ const BlogManagement: React.FC = () => {
             } 
             key="comments"
           >
-            <div style={{ marginBottom: '16px' }}>
-              <Row gutter={[16, 16]} align="middle">
-                <Col xs={24} sm={8}>
-                  <Search
-                    placeholder="Buscar comentarios..."
-                    value={commentFilters.search}
-                    onChange={(e) => setCommentFilters({ ...commentFilters, search: e.target.value })}
-                    onSearch={fetchComments}
-                    allowClear
-                  />
-                </Col>
-                <Col xs={12} sm={4}>
-                  <Select
-                    placeholder="Estado"
-                    value={commentFilters.status}
-                    onChange={(value) => setCommentFilters({ ...commentFilters, status: value })}
-                    allowClear
-                    style={{ width: '100%' }}
-                  >
-                    <Option value="pending">Pendiente</Option>
-                    <Option value="approved">Aprobado</Option>
-                    <Option value="rejected">Rechazado</Option>
-                  </Select>
-                </Col>
-                <Col xs={24} sm={12}>
-                  <Space>
-                    <Button 
-                      icon={<SearchOutlined />} 
-                      onClick={fetchComments}
-                    >
-                      Buscar
-                    </Button>
-                    <Button 
-                      icon={<FilterOutlined />} 
-                      onClick={() => {
-                        setCommentFilters({ search: '', status: '' });
-                        fetchComments();
-                      }}
-                    >
-                      Limpiar
-                    </Button>
-                  </Space>
-                </Col>
-              </Row>
-            </div>
+            <FilterBar
+              search={{
+                value: commentFilters.search,
+                onChange: (value) => setCommentFilters({ ...commentFilters, search: value }),
+                placeholder: 'Buscar comentarios...',
+              }}
+              onClear={() => {
+                setCommentFilters({ search: '', status: '' });
+                fetchComments();
+              }}
+            >
+              <Select
+                placeholder="Estado"
+                value={commentFilters.status}
+                onChange={(value) => setCommentFilters({ ...commentFilters, status: value })}
+                allowClear
+                style={{ width: 160 }}
+              >
+                <Option value="pending">Pendiente</Option>
+                <Option value="approved">Aprobado</Option>
+                <Option value="rejected">Rechazado</Option>
+              </Select>
+              <Button
+                icon={<SearchOutlined />}
+                onClick={fetchComments}
+              >
+                Buscar
+              </Button>
+            </FilterBar>
 
-            <Table
+            <DataTable
               columns={commentsColumns}
               dataSource={comments}
               rowKey="id"
               loading={commentsLoading}
-              pagination={{ 
+              pagination={{
                 pageSize: 10,
                 showSizeChanger: true,
                 showTotal: (total, range) => `${range[0]}-${range[1]} de ${total} comentarios`
@@ -962,28 +921,16 @@ const BlogManagement: React.FC = () => {
               </Button>
             </div>
 
-            <Table
+            <DataTable
               columns={categoriesColumns}
               dataSource={categories}
               rowKey="id"
               loading={categoriesLoading}
-              pagination={{ 
+              pagination={{
                 pageSize: 10,
                 showTotal: (total, range) => `${range[0]}-${range[1]} de ${total} categorías`
               }}
             />
-          </TabPane>
-
-          <TabPane 
-            tab={
-              <span>
-                <SecurityScanOutlined />
-                Roles y Permisos
-              </span>
-            } 
-            key="roles"
-          >
-            <BlogRoleManager />
           </TabPane>
 
           <TabPane 
@@ -1007,12 +954,9 @@ const BlogManagement: React.FC = () => {
             } 
             key="multimedia"
           >
-            <div style={{ padding: '20px 0' }}>
-              <Title level={4} style={{ marginBottom: '20px' }}>
-                <PictureOutlined /> Gestión de Multimedia
-              </Title>
+            <SectionCard title="Gestión de Multimedia" icon={<PictureOutlined />}>
               <Text type="secondary" style={{ display: 'block', marginBottom: '24px' }}>
-                Administra archivos de imagen, video, audio y documentos para el blog. 
+                Administra archivos de imagen, video, audio y documentos para el blog.
                 Estos archivos pueden ser utilizados en las publicaciones y organizados por categorías.
               </Text>
               <MediaGallery
@@ -1024,7 +968,7 @@ const BlogManagement: React.FC = () => {
                 showStats={true}
                 adminMode={true}
               />
-            </div>
+            </SectionCard>
           </TabPane>
         </Tabs>
       </Card>
@@ -1145,16 +1089,16 @@ const BlogManagement: React.FC = () => {
                     </Space>
                   </Option>
                   <Option 
-                    value="#722ed1" 
+                    value="#6D9F83"
                     label={
                       <Space>
-                        <div style={{ width: '12px', height: '12px', backgroundColor: '#722ed1', borderRadius: '2px', border: '1px solid #d9d9d9' }} />
+                        <div style={{ width: '12px', height: '12px', backgroundColor: '#6D9F83', borderRadius: '2px', border: '1px solid #d9d9d9' }} />
                         Púrpura
                       </Space>
                     }
                   >
                     <Space>
-                      <div style={{ width: '16px', height: '16px', backgroundColor: '#722ed1', borderRadius: '3px', border: '1px solid #d9d9d9' }} />
+                      <div style={{ width: '16px', height: '16px', backgroundColor: '#6D9F83', borderRadius: '3px', border: '1px solid #d9d9d9' }} />
                       Púrpura
                     </Space>
                   </Option>
@@ -1231,7 +1175,7 @@ const BlogManagement: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

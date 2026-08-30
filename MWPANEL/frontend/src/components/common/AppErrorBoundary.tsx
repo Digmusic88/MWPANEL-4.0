@@ -63,7 +63,7 @@ class AppErrorBoundary extends Component<Props, State> {
             </Button>
           ]}
         >
-          {process.env.NODE_ENV === 'development' && this.state.error && (
+          {import.meta.env.DEV && this.state.error && (
             <div style={{ textAlign: 'left', padding: '20px', background: '#f5f5f5', marginTop: '20px' }}>
               <h4>Error Details (Development Only):</h4>
               <pre style={{ whiteSpace: 'pre-wrap' }}>{this.state.error.toString()}</pre>

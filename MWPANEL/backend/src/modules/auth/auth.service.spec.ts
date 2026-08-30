@@ -9,6 +9,7 @@ import { UsersService } from '../users/users.service';
 import { User, UserRole } from '../users/entities/user.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
 import * as bcrypt from 'bcrypt';
+import { EmailService } from '../communications/services/email.service';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -98,6 +99,10 @@ describe('AuthService', () => {
         {
           provide: getRepositoryToken(RefreshToken),
           useValue: mockRefreshTokenRepository,
+        },
+        {
+          provide: EmailService,
+          useValue: { sendPasswordResetEmail: jest.fn() },
         },
       ],
     }).compile();
@@ -195,7 +200,7 @@ describe('AuthService', () => {
         accessToken,
         refreshToken,
         timeLimitReached: false,
-        nextResetTime: '00:00',
+        nextResetTime: null,
       });
 
       expect(service.validateUser).toHaveBeenCalledWith(loginDto.email, loginDto.password);
@@ -267,6 +272,27 @@ describe('AuthService', () => {
         sub: mockUser.id,
         email: mockUser.email,
         role: mockUser.role,
+      });
+    });
+
+    it('preserves impersonation provenance when refreshing', async () => {
+      const refreshToken = 'impersonated-refresh-token';
+      mockRefreshTokenRepository.findOne.mockResolvedValue({
+        token: refreshToken,
+        user: mockUser,
+        isRevoked: false,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      mockJwtService.verify.mockReturnValue({ sub: mockUser.id, impBy: 'admin-id' });
+      mockJwtService.sign.mockReturnValue('new-impersonated-access-token');
+
+      await service.refreshTokens(refreshToken);
+
+      expect(mockJwtService.sign).toHaveBeenCalledWith({
+        sub: mockUser.id,
+        email: mockUser.email,
+        role: mockUser.role,
+        impBy: 'admin-id',
       });
     });
 
@@ -482,6 +508,17 @@ describe('AuthService', () => {
         accessToken,
         refreshToken,
       });
+      expect(mockJwtService.sign).toHaveBeenNthCalledWith(1, {
+        sub: targetUser.id,
+        email: targetUser.email,
+        role: targetUser.role,
+        impBy: adminUser.id,
+      });
+      expect(mockJwtService.sign).toHaveBeenNthCalledWith(
+        2,
+        { sub: targetUser.id, impBy: adminUser.id },
+        expect.objectContaining({ secret: 'refresh-secret' }),
+      );
       expect(mockUsersRepository.update).toHaveBeenCalledWith(targetUserId, {
         lastLoginAt: expect.any(Date),
       });

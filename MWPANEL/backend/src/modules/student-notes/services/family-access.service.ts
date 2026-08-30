@@ -141,33 +141,24 @@ export class FamilyAccessService {
       return { allowed: false, reason: 'Usuario no pertenece a ninguna familia' };
     }
 
-    // Check if the note author is a child of this family
-    console.log('🔧 DEBUG: Checking if note.authorId', note.authorId, 'belongs to family.id', family.id);
-    
     // First, convert userId to studentId
     const studentResult = await this.dataSource.query(`
       SELECT id FROM students WHERE "userId" = $1
     `, [note.authorId]);
     
-    console.log('🔧 DEBUG: Student lookup result:', studentResult);
-    
     if (studentResult.length === 0) {
-      console.log('🔧 DEBUG: No student found for userId:', note.authorId);
       return { allowed: false, reason: 'El autor de la nota no es un estudiante' };
     }
     
     const studentId = studentResult[0].id;
-    console.log('🔧 DEBUG: Found studentId:', studentId, 'for userId:', note.authorId);
-    
     const isChildNote = await this.isStudentOfFamily(studentId, family.id);
-    console.log('🔧 DEBUG: isStudentOfFamily result:', isChildNote);
     
     if (!isChildNote) {
       return { allowed: false, reason: 'La nota no pertenece a un hijo de esta familia' };
     }
 
     // Get access control for this student-family pair
-    const accessControl = await this.getAccessControl(note.authorId, family.id);
+    const accessControl = await this.getAccessControl(studentId, family.id);
     
     // If no specific control exists, use default permissive settings
     if (!accessControl) {
@@ -180,33 +171,33 @@ export class FamilyAccessService {
     // Validate basic access
     const basicValidation = this.validateBasicAccess(accessControl, action);
     if (!basicValidation.allowed) {
-      await this.logAccess(family.id, note.authorId, familyUserId, noteId, action, false, basicValidation.reason);
+      await this.logAccess(family.id, studentId, familyUserId, noteId, action, false, basicValidation.reason);
       return basicValidation;
     }
 
     // Validate time-based restrictions
     const timeValidation = this.validateTimeAccess(accessControl);
     if (!timeValidation.allowed) {
-      await this.logAccess(family.id, note.authorId, familyUserId, noteId, action, false, timeValidation.reason);
+      await this.logAccess(family.id, studentId, familyUserId, noteId, action, false, timeValidation.reason);
       return timeValidation;
     }
 
     // Validate content restrictions
     const contentValidation = this.validateContentAccess(accessControl, note);
     if (!contentValidation.allowed) {
-      await this.logAccess(family.id, note.authorId, familyUserId, noteId, action, false, contentValidation.reason);
+      await this.logAccess(family.id, studentId, familyUserId, noteId, action, false, contentValidation.reason);
       return contentValidation;
     }
 
     // Validate usage limits
-    const usageValidation = await this.validateUsageLimits(accessControl, family.id, note.authorId, action);
+    const usageValidation = await this.validateUsageLimits(accessControl, family.id, studentId, action);
     if (!usageValidation.allowed) {
-      await this.logAccess(family.id, note.authorId, familyUserId, noteId, action, false, usageValidation.reason);
+      await this.logAccess(family.id, studentId, familyUserId, noteId, action, false, usageValidation.reason);
       return usageValidation;
     }
 
     // Log successful access
-    await this.logAccess(family.id, note.authorId, familyUserId, noteId, action, true);
+    await this.logAccess(family.id, studentId, familyUserId, noteId, action, true);
 
     return { 
       allowed: true,
@@ -222,32 +213,20 @@ export class FamilyAccessService {
     notes: StudentNote[],
     familyUserId: string
   ): Promise<StudentNote[]> {
-    console.log('🔧 DEBUG: filterNotesForFamily called with', notes.length, 'notes, familyUserId:', familyUserId);
-    
     const family = await this.familiesService.findFamilyByUserId(familyUserId);
-    console.log('🔧 DEBUG: findFamilyByUserId result:', family ? 'found family' : 'family not found');
-    
     if (!family) {
-      console.log('🔧 DEBUG: No family found, returning empty array');
       return [];
     }
 
-    console.log('🔧 DEBUG: Family found, family.id:', family.id);
     const filteredNotes: StudentNote[] = [];
 
     for (const note of notes) {
-      console.log('🔧 DEBUG: Validating note access for note.id:', note.id);
       const validation = await this.validateNoteAccess(note.id, familyUserId, AccessAction.VIEW);
-      console.log('🔧 DEBUG: Note access validation result:', validation);
       if (validation.allowed) {
         filteredNotes.push(note);
-        console.log('🔧 DEBUG: Note allowed, added to filtered notes');
-      } else {
-        console.log('🔧 DEBUG: Note blocked, reason:', validation.reason);
       }
     }
 
-    console.log('🔧 DEBUG: filterNotesForFamily returning', filteredNotes.length, 'notes');
     return filteredNotes;
   }
 
@@ -515,6 +494,38 @@ export class FamilyAccessService {
     `, [familyId, studentId]);
 
     return result.length > 0;
+  }
+
+  async resolveFamilyIdForUser(userId: string): Promise<string> {
+    const rows = await this.dataSource.query(`
+      SELECT f.id FROM families f
+      WHERE f."primaryContactId" = $1 OR f."secondaryContactId" = $1
+      ORDER BY f."createdAt" ASC
+      LIMIT 2
+    `, [userId]);
+    if (rows.length === 0) {
+      throw new NotFoundException('El usuario no pertenece a ninguna familia');
+    }
+    if (rows.length > 1) {
+      throw new BadRequestException('El usuario pertenece a varias familias; selecciona una explícitamente');
+    }
+    return rows[0].id;
+  }
+
+  async resolveFamilyIdForStudent(studentId: string): Promise<string> {
+    const rows = await this.dataSource.query(`
+      SELECT fs."familyId" AS id FROM family_students fs
+      WHERE fs."studentId" = $1
+      ORDER BY fs.id ASC
+      LIMIT 2
+    `, [studentId]);
+    if (rows.length === 0) {
+      throw new NotFoundException('El alumno no está asociado a ninguna familia');
+    }
+    if (rows.length > 1) {
+      throw new BadRequestException('El alumno tiene varias familias asociadas; selecciona una explícitamente');
+    }
+    return rows[0].id;
   }
 
   // ==================== RGPD OWNERSHIP CHECKS ====================

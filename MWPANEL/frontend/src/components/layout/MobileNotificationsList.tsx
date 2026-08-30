@@ -27,6 +27,7 @@ import { useAuthStore } from '../../store/authStore';
 import { UserRole } from '../../types/user';
 import AttendanceNotificationModal from '../family/AttendanceNotificationModal';
 import { FamilyAlert, AlertSummary } from '../family/NotificationBell';
+import { toAlertSummary } from '../../utils/persistentNotifications';
 
 dayjs.extend(relativeTime);
 dayjs.locale('es');
@@ -46,12 +47,14 @@ export const MobileNotificationsList: React.FC = () => {
       let apiEndpoint: string;
       switch (user?.role) {
         case UserRole.TEACHER: apiEndpoint = '/teacher-notifications'; break;
-        case UserRole.STUDENT: apiEndpoint = '/students/notifications'; break;
+        case UserRole.STUDENT: apiEndpoint = '/communications/notifications'; break;
         default: apiEndpoint = '/families/alerts'; break;
       }
       const response = await apiClient.get(apiEndpoint);
       
-      if (user?.role === UserRole.TEACHER || user?.role === UserRole.STUDENT) {
+      if (user?.role === UserRole.STUDENT) {
+        setAlerts(toAlertSummary(response.data));
+      } else if (user?.role === UserRole.TEACHER) {
         const notifs = response.data;
         const transformedAlerts: AlertSummary = {
           totalAlerts: notifs.totalNotifications,
@@ -76,10 +79,14 @@ export const MobileNotificationsList: React.FC = () => {
       let endpoint: string;
       switch (user?.role) {
         case UserRole.TEACHER: endpoint = `/teacher-notifications/${alertId}/view`; break;
-        case UserRole.STUDENT: endpoint = `/student-notifications/${alertId}/view`; break;
+        case UserRole.STUDENT: endpoint = `/communications/notifications/${alertId}`; break;
         default: endpoint = `/families/alerts/${alertId}/view`; break;
       }
-      await apiClient.post(endpoint);
+      if (user?.role === UserRole.STUDENT) {
+        await apiClient.patch(endpoint, { status: 'read' });
+      } else {
+        await apiClient.post(endpoint);
+      }
       await fetchAlerts();
       message.success('Notificación marcada como vista');
     } catch (error) {
@@ -92,7 +99,7 @@ export const MobileNotificationsList: React.FC = () => {
       let endpoint: string;
       switch (user?.role) {
         case UserRole.TEACHER: endpoint = '/teacher-notifications/view-all'; break;
-        case UserRole.STUDENT: endpoint = '/student-notifications/view-all'; break;
+        case UserRole.STUDENT: endpoint = '/communications/notifications/mark-all-read'; break;
         default: endpoint = '/families/alerts/view-all'; break;
       }
       await apiClient.post(endpoint);
@@ -123,7 +130,7 @@ export const MobileNotificationsList: React.FC = () => {
       case 'high': return '#fa8c16';
       case 'medium': return '#faad14';
       case 'low': return '#52c41a';
-      default: return '#d9d9d9';
+      default: return 'var(--mw-border-light)';
     }
   };
 
@@ -140,7 +147,7 @@ export const MobileNotificationsList: React.FC = () => {
   return (
     <>
       <div style={{ height: 'calc(100vh - 110px)', overflowY: 'auto' }}>
-        <div style={{ padding: '12px 16px', borderBottom: '1-x solid #f0f0f0' }}>
+        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--mw-border-light)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text strong style={{ fontSize: '16px' }}>Notificaciones</Text>
             {alerts && alerts.unviewedAlerts > 0 && (
@@ -166,9 +173,9 @@ export const MobileNotificationsList: React.FC = () => {
                 style={{
                   padding: '12px 16px',
                   cursor: 'pointer',
-                  backgroundColor: alert.isViewed ? 'white' : '#f6ffed',
-                  borderLeft: `4px solid ${alert.isViewed ? '#f0f0f0' : getPriorityColor(alert.priority)}`,
-                  borderBottom: '1px solid #f5f5f5',
+                  backgroundColor: alert.isViewed ? 'white' : 'var(--mw-primary-light)',
+                  borderLeft: `4px solid ${alert.isViewed ? 'var(--mw-border-light)' : getPriorityColor(alert.priority)}`,
+                  borderBottom: '1px solid var(--mw-border-light)',
                 }}
                 onClick={() => handleAlertClick(alert)}
               >

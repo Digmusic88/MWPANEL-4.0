@@ -261,12 +261,6 @@ export class GoogleDriveService {
     subject: string
   ): Promise<string> {
     try {
-      console.log('📂 ensureFolderStructure called with:', {
-        academicYear,
-        educationalLevel, 
-        gradeLevel,
-        subject
-      });
       
       let currentFolderId = this.sharedDriveId;
       
@@ -451,8 +445,7 @@ export class GoogleDriveService {
   async getBackupsList(): Promise<any[]> {
     try {
       if (!this.drive || !this.sharedDriveId) {
-        this.logger.warn('Google Drive not configured, returning empty backup list');
-        return [];
+        throw new Error('Google Drive no está configurado para consultar copias de seguridad');
       }
 
       // Buscar la carpeta de Backups
@@ -475,24 +468,8 @@ export class GoogleDriveService {
       const files = response.data.files || [];
       this.logger.log(`Found ${files.length} backup files in Google Drive`);
 
-      // Limit to 5 most recent and auto-delete older ones
-      const recentFiles = files.slice(0, 5);
-      const oldFiles = files.slice(5);
-
-      // Auto-delete files beyond the 5 most recent
-      if (oldFiles.length > 0) {
-        this.logger.log(`Auto-deleting ${oldFiles.length} old backup files`);
-        for (const oldFile of oldFiles) {
-          try {
-            await this.deleteBackupFile(oldFile.id);
-            this.logger.log(`Deleted old backup: ${oldFile.name}`);
-          } catch (error) {
-            this.logger.error(`Failed to delete old backup ${oldFile.name}:`, error.message);
-          }
-        }
-      }
-
-      return recentFiles.map(file => ({
+      // Consultar copias nunca debe tener como efecto lateral borrar archivos.
+      return files.slice(0, 5).map(file => ({
         id: file.id,
         name: file.name,
         size: file.size,
@@ -503,7 +480,7 @@ export class GoogleDriveService {
 
     } catch (error) {
       this.logger.error('Failed to get backups list:', error.message);
-      return [];
+      throw error;
     }
   }
 
@@ -532,7 +509,7 @@ export class GoogleDriveService {
       return response.data.files || [];
     } catch (error) {
       this.logger.error('Failed to get all backups for cleanup:', error.message);
-      return [];
+      throw error;
     }
   }
 
@@ -572,7 +549,7 @@ export class GoogleDriveService {
       return backupsResponse.data.files[0].id;
     } catch (error) {
       this.logger.error('Failed to find backups folder:', error.message);
-      return null;
+      throw error;
     }
   }
 

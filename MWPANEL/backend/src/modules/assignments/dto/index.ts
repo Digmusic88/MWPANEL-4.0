@@ -146,9 +146,9 @@ export interface ReportResponse extends ApiResponse {
     campaignBreakdown: any[];
     recommendations: any[];
     trends: {
-      engagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING';
-      completionTrend: 'IMPROVING' | 'STABLE' | 'DECLINING';
-      timeManagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING';
+      engagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA';
+      completionTrend: 'IMPROVING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA';
+      timeManagementTrend: 'IMPROVING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA';
     };
   };
   metadata: {

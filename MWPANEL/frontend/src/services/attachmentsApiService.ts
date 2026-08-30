@@ -1,4 +1,4 @@
-import axios, { AxiosResponse } from 'axios';
+import type { AxiosResponse } from 'axios';
 import { 
   AttachmentItem, 
   CreateAttachmentRequest, 
@@ -9,41 +9,7 @@ import {
   FolderItem,
   AttachmentStats,
 } from '../components/attachments/common/types';
-
-// API Base URL
-const API_BASE_URL = process.env.NODE_ENV === 'production' 
-  ? 'https://plataforma.mundoworld.school/api' 
-  : 'http://localhost:3000/api';
-
-// Create axios instance with default config
-const apiClient = axios.create({
-  baseURL: API_BASE_URL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
-});
-
-// Add auth interceptor
-apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('access_token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
-
-// Response interceptor for error handling
-apiClient.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      // Handle unauthorized - redirect to login or refresh token
-      localStorage.removeItem('access_token');
-      window.location.href = '/login';
-    }
-    return Promise.reject(error);
-  }
-);
+import apiClient from './apiClient';
 
 export class AttachmentsApiService {
   /**
@@ -235,14 +201,18 @@ export class AttachmentsApiService {
   static async getFolderStructure(
     taskId: string,
     path?: string
-  ): Promise<{ folders: FolderItem[]; permissions: any }> {
+  ): Promise<{
+    currentFolder: FolderItem;
+    folders: FolderItem[];
+    breadcrumb: Array<{ id: string; name: string }>;
+    permissions: any;
+  }> {
     try {
       const params = new URLSearchParams();
-      params.append('taskId', taskId);
       if (path) params.append('path', path);
 
       const response = await apiClient.get(
-        `/attachments/folders?${params.toString()}`
+        `/attachments/folders/${encodeURIComponent(taskId)}${params.size ? `?${params.toString()}` : ''}`
       );
       
       return response.data;

@@ -116,9 +116,9 @@ const alertTypeConfig = {
   },
   'STUCK_PROGRESS': {
     icon: <ClockCircleOutlined />,
-    color: '#722ed1',
-    bgColor: '#f9f0ff',
-    borderColor: '#d3adf7',
+    color: '#6D9F83',
+    bgColor: '#F2F6F1',
+    borderColor: '#DCE7D9',
     title: 'Progreso Estancado',
     description: 'Sin progreso por varios días'
   },
@@ -160,7 +160,7 @@ const priorityConfig = {
   'LOW': { color: '#52c41a', text: 'Baja', weight: 1 },
   'MEDIUM': { color: '#faad14', text: 'Media', weight: 2 },
   'HIGH': { color: '#ff4d4f', text: 'Alta', weight: 3 },
-  'CRITICAL': { color: '#722ed1', text: 'Crítica', weight: 4 }
+  'CRITICAL': { color: '#6D9F83', text: 'Crítica', weight: 4 }
 };
 
 export const AlertsPanel: React.FC<AlertsPanelProps> = ({

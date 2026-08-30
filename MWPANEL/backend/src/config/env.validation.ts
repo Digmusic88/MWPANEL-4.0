@@ -1,159 +1,84 @@
-import { plainToClass } from 'class-transformer';
-import { IsEnum, IsNumber, IsString, validateSync, IsBoolean, IsOptional, MinLength, IsEmail, IsUrl, Min, Max } from 'class-validator';
+const weakFragments = [
+  'changeme',
+  'change-me',
+  'password',
+  'your-',
+  'example',
+  'dev-only',
+];
 
-enum Environment {
-  Development = 'development',
-  Production = 'production',
-  Test = 'test',
+const knownWeakValues = new Set([
+  'mwpanel123',
+  'admin123!',
+  'profesor123!',
+  'estudiante123!',
+  'familia123!',
+]);
+
+function requireValue(
+  config: Record<string, unknown>,
+  key: string,
+  minimumLength = 1,
+): string {
+  const value = typeof config[key] === 'string' ? config[key].trim() : '';
+  if (value.length < minimumLength) {
+    throw new Error(
+      `Configuración inválida: ${key} debe contener al menos ${minimumLength} caracteres.`,
+    );
+  }
+  return value;
 }
 
-export class EnvironmentVariables {
-  @IsEnum(Environment)
-  NODE_ENV: Environment;
-
-  @IsNumber()
-  @Min(1)
-  @Max(65535)
-  APP_PORT: number;
-
-  @IsString()
-  @MinLength(1)
-  APP_NAME: string;
-
-  // Database
-  @IsString()
-  DATABASE_HOST: string;
-
-  @IsNumber()
-  DATABASE_PORT: number;
-
-  @IsString()
-  DATABASE_USER: string;
-
-  @IsString()
-  @MinLength(8)
-  DATABASE_PASSWORD: string;
-
-  @IsString()
-  DATABASE_NAME: string;
-
-  // JWT
-  @IsString()
-  @MinLength(32)
-  JWT_SECRET: string;
-
-  @IsString()
-  JWT_EXPIRES_IN: string;
-
-  @IsString()
-  @MinLength(32)
-  REFRESH_TOKEN_SECRET: string;
-
-  @IsString()
-  REFRESH_TOKEN_EXPIRES_IN: string;
-
-  // Redis
-  @IsString()
-  REDIS_HOST: string;
-
-  @IsNumber()
-  REDIS_PORT: number;
-
-  @IsOptional()
-  @IsString()
-  REDIS_PASSWORD?: string;
-
-  // Email
-  @IsString()
-  @IsOptional()
-  RESEND_API_KEY?: string;
-
-  @IsEmail()
-  @IsOptional()
-  EMAIL_FROM?: string;
-
-  // Google
-  @IsOptional()
-  @IsString()
-  GOOGLE_CLIENT_ID?: string;
-
-  @IsOptional()
-  @IsString()
-  GOOGLE_CLIENT_SECRET?: string;
-
-  // AI Services
-  @IsOptional()
-  @IsString()
-  HUGGINGFACE_API_KEY?: string;
-
-  @IsOptional()
-  @IsString()
-  ANTHROPIC_API_KEY?: string;
-
-  // Security
-  @IsOptional()
-  @IsString()
-  CORS_ORIGINS?: string;
-
-  @IsOptional()
-  @IsNumber()
-  RATE_LIMIT_TTL?: number;
-
-  @IsOptional()
-  @IsNumber()
-  RATE_LIMIT_MAX?: number;
-
-  // Admin defaults
-  @IsEmail()
-  ADMIN_EMAIL: string;
-
-  @IsString()
-  @MinLength(12)
-  ADMIN_PASSWORD: string;
+function rejectKnownPlaceholder(key: string, value: string): void {
+  const normalized = value.toLowerCase();
+  if (
+    knownWeakValues.has(normalized) ||
+    weakFragments.some(fragment => normalized.includes(fragment))
+  ) {
+    throw new Error(`Configuración insegura: ${key} contiene un valor de ejemplo conocido.`);
+  }
 }
 
-export function validate(config: Record<string, unknown>) {
-  const validatedConfig = plainToClass(EnvironmentVariables, config, {
-    enableImplicitConversion: true,
-  });
-
-  const errors = validateSync(validatedConfig, {
-    skipMissingProperties: false,
-  });
-
-  if (errors.length > 0) {
-    const errorMessages = errors
-      .map(error => {
-        const constraints = error.constraints;
-        return constraints ? Object.values(constraints).join(', ') : '';
-      })
-      .filter(msg => msg.length > 0);
-    
-    throw new Error(`Configuration validation error:\n${errorMessages.join('\n')}`);
+/**
+ * Validates the variables actually consumed by MW Panel. ConfigModule invokes
+ * this before constructing database, authentication, or encryption services.
+ */
+export function validateEnvironment(
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const nodeEnvironment = String(config.NODE_ENV || 'development');
+  if (!['development', 'production', 'test'].includes(nodeEnvironment)) {
+    throw new Error('Configuración inválida: NODE_ENV no está reconocido.');
   }
 
-  // Additional security checks for production
-  if (validatedConfig.NODE_ENV === Environment.Production) {
-    // Check for default/weak values
-    const weakValues = ['changeme', 'password', 'secret', 'your-', 'example', 'test', '123'];
-    const sensitiveFields = ['DATABASE_PASSWORD', 'JWT_SECRET', 'REFRESH_TOKEN_SECRET', 'ADMIN_PASSWORD'];
-    
-    for (const field of sensitiveFields) {
-      const value = (validatedConfig as any)[field]?.toLowerCase();
-      if (value && weakValues.some(weak => value.includes(weak))) {
-        throw new Error(`Weak ${field} detected in production! Please use strong, unique values.`);
-      }
-    }
-
-    // Ensure critical services are configured
-    if (!validatedConfig.RESEND_API_KEY && !process.env.SMTP_HOST) {
-      console.warn('⚠️  No email service configured. Email notifications will be disabled.');
-    }
-
-    if (!validatedConfig.REDIS_PASSWORD) {
-      console.warn('⚠️  Redis running without password. Consider adding REDIS_PASSWORD for security.');
-    }
+  const port = Number(config.PORT || 3000);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Configuración inválida: PORT debe estar entre 1 y 65535.');
   }
 
-  return validatedConfig;
+  if (nodeEnvironment !== 'production') {
+    return config;
+  }
+
+  const requiredSecrets = [
+    ['DB_PASSWORD', 8],
+    ['JWT_SECRET', 32],
+    ['JWT_REFRESH_SECRET', 32],
+    ['ADMIN_PASSWORD', 12],
+  ] as const;
+
+  for (const [key, minimumLength] of requiredSecrets) {
+    const value = requireValue(config, key, minimumLength);
+    rejectKnownPlaceholder(key, value);
+  }
+
+  requireValue(config, 'DB_HOST');
+  requireValue(config, 'DB_USER');
+  requireValue(config, 'DB_NAME');
+  const adminEmail = requireValue(config, 'ADMIN_EMAIL');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) {
+    throw new Error('Configuración inválida: ADMIN_EMAIL no es un correo válido.');
+  }
+
+  return config;
 }

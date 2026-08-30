@@ -106,7 +106,6 @@ class CompetenciesService {
   private readonly baseUrl = '/competencies';
   
   constructor() {
-    console.log('[CompetenciesService] Constructor - baseUrl:', this.baseUrl);
   }
 
   // ========== COMPETENCIAS CLAVE ==========
@@ -115,16 +114,8 @@ class CompetenciesService {
    * Obtener las 8 competencias clave
    */
   async getKeyCompetencies(): Promise<any[]> {
-    try {
-      // Use the full competencies endpoint path
-      console.log('[CompetenciesService] getKeyCompetencies - Getting key competencies');
-      const response = await apiClient.get(`${this.baseUrl}`);
-      console.log('[CompetenciesService] getKeyCompetencies - Response:', response.data);
-      return response.data;
-    } catch (error) {
-      console.error('[CompetenciesService] getKeyCompetencies - Error:', error);
-      return [];
-    }
+    const response = await apiClient.get(`${this.baseUrl}`);
+    return response.data;
   }
 
   // ========== PERFIL DE SALIDA ==========
@@ -151,15 +142,10 @@ class CompetenciesService {
    * Obtener descriptores operativos de un perfil de salida
    */
   async getOperativeDescriptors(exitProfileId: string, cycle?: string): Promise<OperativeDescriptor[]> {
-    try {
-      const params = { exitProfileId };
-      if (cycle) params.cycle = cycle;
-      const response = await apiClient.get(`${this.baseUrl}/operative-descriptors`, { params });
-      return response.data;
-    } catch (error) {
-      console.error('Error fetching operative descriptors:', error);
-      return [];
-    }
+    const params: { exitProfileId: string; cycle?: string } = { exitProfileId };
+    if (cycle) params.cycle = cycle;
+    const response = await apiClient.get(`${this.baseUrl}/operative-descriptors`, { params });
+    return response.data;
   }
 
   /**
@@ -169,10 +155,8 @@ class CompetenciesService {
     competencyId: string, 
     stage: 'INFANTIL' | 'PRIMARIA' | 'SECUNDARIA'
   ): Promise<OperativeDescriptor[]> {
-    try {
-      // Primero obtener el perfil de salida correspondiente a la etapa
-      const exitProfiles = await this.getExitProfiles(stage);
-      if (exitProfiles.length === 0) return [];
+    const exitProfiles = await this.getExitProfiles(stage);
+    if (exitProfiles.length === 0) return [];
       
       const exitProfileId = exitProfiles[0].id;
       
@@ -181,12 +165,8 @@ class CompetenciesService {
         exitProfileId,
         competencyId 
       };
-      const response = await apiClient.get(`${this.baseUrl}/operative-descriptors`, { params });
-      return response.data;
-    } catch (error) {
-      console.error('Error fetching operative descriptors by competency and stage:', error);
-      return [];
-    }
+    const response = await apiClient.get(`${this.baseUrl}/operative-descriptors`, { params });
+    return response.data;
   }
 
   // ========== COMPETENCIAS ESPECÍFICAS ==========

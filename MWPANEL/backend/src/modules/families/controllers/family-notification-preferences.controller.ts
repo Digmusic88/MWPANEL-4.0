@@ -18,33 +18,68 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  IsOptional,
+  IsBoolean,
+  IsString,
+  IsNumber,
+  IsArray,
+  IsObject,
+  IsIn,
+} from 'class-validator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../common/guards/roles.guard';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../users/entities/user.entity';
 import { FamilyNotificationPreferencesService } from '../services/family-notification-preferences.service';
 
+// ⚠️ Cada propiedad necesita al menos un decorador de class-validator: el
+// ValidationPipe global usa whitelist:true, que DESCARTA cualquier propiedad
+// sin decorar (antes este DTO no tenía ninguno → el PUT era un no-op silencioso
+// que devolvía 200 pero no guardaba nada).
 export class UpdateNotificationPreferencesDto {
+  @IsOptional() @IsBoolean()
   immediateAlerts?: boolean;
+  @IsOptional() @IsBoolean()
   dailySummary?: boolean;
+  @IsOptional() @IsBoolean()
   weeklySummary?: boolean;
-  enabledAlertTypes?: string;
+  // Puede llegar como string CSV o como array (el controller normaliza a array).
+  @IsOptional()
+  enabledAlertTypes?: string | string[];
+  @IsOptional() @IsNumber()
   maxEmailsPerDay?: number;
+  @IsOptional() @IsNumber()
   maxImmediateAlertsPerHour?: number;
+  @IsOptional() @IsString()
   quietHoursStart?: string;
+  @IsOptional() @IsString()
   quietHoursEnd?: string;
+  @IsOptional() @IsBoolean()
   respectQuietHours?: boolean;
+  @IsOptional() @IsString()
   dailySummaryTime?: string;
+  @IsOptional() @IsNumber()
   weeklySummaryDay?: number;
+  @IsOptional() @IsString()
   weeklySummaryTime?: string;
+  @IsOptional() @IsIn(['es', 'en'])
   language?: 'es' | 'en';
+  @IsOptional() @IsIn(['html', 'text'])
   emailFormat?: 'html' | 'text';
+  @IsOptional() @IsBoolean()
   onlyCriticalImmediate?: boolean;
+  @IsOptional() @IsBoolean()
   includeLowPriorityInSummary?: boolean;
+  @IsOptional() @IsBoolean()
   digestMode?: boolean;
+  @IsOptional() @IsNumber()
   digestIntervalMinutes?: number;
+  @IsOptional() @IsBoolean()
   sendResolutionNotifications?: boolean;
+  @IsOptional() @IsArray()
   additionalEmails?: string[];
+  @IsOptional() @IsObject()
   customSettings?: {
     subjectPrefix?: string;
     includeLogo?: boolean;

@@ -23,23 +23,31 @@ export function decideCriterionWrite(input: {
   existingExists: boolean;
   existingSource: 'manual' | 'derived' | 'derived_saber' | null;
   states: number[];
+  /** Score proporcional 0–100 ya calculado (Q7 saberes por banda). Si se da (no null/undefined),
+   *  sustituye al escalón 0/50/100 de LEVELS3_DEFAULT_MAPPING en `normalizedScore`; el `levelValue`
+   *  de 3 estados se sigue derivando de `states` para retrocompat de UI. Si se omite, comportamiento
+   *  idéntico al previo (escalón). */
+  numericScore?: number | null;
 }): CriterionWriteDecision {
   // Manual (marcado a mano por el profe) SIEMPRE manda: nunca se pisa ni se borra.
   if (input.existingExists && input.existingSource === 'manual') return { action: 'skip' };
 
   const state = rollUpCriterionState(input.states);
+  const scoreFor = (s: ThreeState): number => (input.numericScore !== undefined && input.numericScore !== null)
+    ? Math.max(0, Math.min(100, input.numericScore))
+    : LEVELS3_DEFAULT_MAPPING[s];
 
   // Fila derivada de TRABAJOS (D3b, source='derived'): la capa de saberes puede SOBRESCRIBIRLA
   // cuando hay saberes marcados (el saber manda sobre la nota de trabajo), pero NUNCA la borra.
   if (input.existingExists && input.existingSource === 'derived') {
     return state === null
       ? { action: 'skip' }
-      : { action: 'upsert', levelValue: state, normalizedScore: LEVELS3_DEFAULT_MAPPING[state] };
+      : { action: 'upsert', levelValue: state, normalizedScore: scoreFor(state) };
   }
 
   // Fila propia ('derived_saber') o inexistente: upsert si hay marcas, borrar la propia si se vació.
   if (state === null) return input.existingExists ? { action: 'delete' } : { action: 'skip' };
-  return { action: 'upsert', levelValue: state, normalizedScore: LEVELS3_DEFAULT_MAPPING[state] };
+  return { action: 'upsert', levelValue: state, normalizedScore: scoreFor(state) };
 }
 
 /** Umbrales nota(0–100)→estado (Q6b). Configurable en fase futura. */
@@ -64,4 +72,15 @@ export function combineCriterionStateValue(
 ): ThreeState | null {
   const all = [...saberStateValues, ...numericScores0to100.map(numericToStateValue)];
   return rollUpCriterionState(all);
+}
+
+/**
+ * Media proporcional 0–100 (Q7 saberes por banda) de valores YA en escala 0–100 (banda real de
+ * saber, nota % de trabajo, etc.), clampados. Reemplaza el colapso a estado para las fuentes que
+ * ya traen un dato numérico fino. null si no hay ningún valor.
+ */
+export function proportionalMean(values: number[]): number | null {
+  if (!values || values.length === 0) return null;
+  const clamped = values.map((v) => Math.max(0, Math.min(100, v)));
+  return Math.round((clamped.reduce((a, b) => a + b, 0) / clamped.length) * 100) / 100;
 }

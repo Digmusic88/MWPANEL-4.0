@@ -68,13 +68,17 @@ export class AccommodationController {
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Elementos por página' })
   async findAllAccommodations(
     @Query() filters: any,
+    @Request() req: any,
   ): Promise<{
     data: DuaAccommodation[];
     total: number;
     page: number;
     limit: number;
   }> {
-    return await this.accommodationService.findAllAccommodations(filters);
+    const scopedFilters = req.user.role === UserRole.ADMIN
+      ? filters
+      : { ...filters, requestedByUserId: req.user.id };
+    return await this.accommodationService.findAllAccommodations(scopedFilters);
   }
 
   /**
@@ -113,12 +117,14 @@ export class AccommodationController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('limit') limit?: number,
+    @Request() req?: any,
   ): Promise<any> {
     const filters: any = {};
     
     if (startDate) filters.startDate = new Date(startDate);
     if (endDate) filters.endDate = new Date(endDate);
     if (limit) filters.limit = Math.min(100, Math.max(1, Number(limit)));
+    if (req.user.role !== UserRole.ADMIN) filters.requestedByUserId = req.user.id;
 
     return await this.accommodationService.getEffectivenessRecords(filters);
   }
@@ -135,11 +141,13 @@ export class AccommodationController {
   async getAccommodationAnalytics(
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
+    @Request() req?: any,
   ): Promise<any> {
     const filters: any = {};
     
     if (startDate) filters.startDate = new Date(startDate);
     if (endDate) filters.endDate = new Date(endDate);
+    if (req.user.role !== UserRole.ADMIN) filters.requestedByUserId = req.user.id;
 
     return await this.accommodationService.getAccommodationAnalytics(filters);
   }
@@ -152,8 +160,12 @@ export class AccommodationController {
   @ApiOperation({ summary: 'Obtener acomodación DUA por ID' })
   @ApiResponse({ status: 200, description: 'Acomodación obtenida exitosamente' })
   @ApiResponse({ status: 404, description: 'Acomodación no encontrada' })
-  async findOneAccommodation(@Param('id') id: string): Promise<DuaAccommodation> {
-    return await this.accommodationService.findOneAccommodation(id);
+  async findOneAccommodation(@Param('id') id: string, @Request() req: any): Promise<DuaAccommodation> {
+    return await this.accommodationService.findOneAccommodation(
+      id,
+      req.user.id,
+      req.user.role === UserRole.ADMIN,
+    );
   }
 
   /**
@@ -173,6 +185,7 @@ export class AccommodationController {
       id,
       updateAccommodationDto,
       req.user.id,
+      req.user.role === UserRole.ADMIN,
     );
   }
 
@@ -185,8 +198,12 @@ export class AccommodationController {
   @ApiOperation({ summary: 'Eliminar acomodación DUA' })
   @ApiResponse({ status: 204, description: 'Acomodación eliminada exitosamente' })
   @ApiResponse({ status: 404, description: 'Acomodación no encontrada' })
-  async removeAccommodation(@Param('id') id: string): Promise<void> {
-    return await this.accommodationService.removeAccommodation(id);
+  async removeAccommodation(@Param('id') id: string, @Request() req: any): Promise<void> {
+    return await this.accommodationService.removeAccommodation(
+      id,
+      req.user.id,
+      req.user.role === UserRole.ADMIN,
+    );
   }
 
   /**
@@ -206,6 +223,7 @@ export class AccommodationController {
       id,
       statusDto.status as any,
       req.user.id,
+      req.user.role === UserRole.ADMIN,
       statusDto.comments,
     );
   }
@@ -219,8 +237,13 @@ export class AccommodationController {
   @ApiResponse({ status: 200, description: 'Acomodaciones obtenidas exitosamente' })
   async findAccommodationsByProfile(
     @Param('duaProfileId') duaProfileId: string,
+    @Request() req: any,
   ): Promise<DuaAccommodation[]> {
-    return await this.accommodationService.findAccommodationsByProfile(duaProfileId);
+    return await this.accommodationService.findAccommodationsByProfile(
+      duaProfileId,
+      req.user.id,
+      req.user.role === UserRole.ADMIN,
+    );
   }
 
   /**
@@ -230,8 +253,11 @@ export class AccommodationController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Obtener estadísticas de acomodaciones DUA' })
   @ApiResponse({ status: 200, description: 'Estadísticas obtenidas exitosamente' })
-  async getAccommodationStatistics(@Query() filters: any): Promise<any> {
-    return await this.accommodationService.getAccommodationStatistics(filters);
+  async getAccommodationStatistics(@Query() filters: any, @Request() req: any): Promise<any> {
+    const scopedFilters = req.user.role === UserRole.ADMIN
+      ? filters
+      : { ...filters, requestedByUserId: req.user.id };
+    return await this.accommodationService.getAccommodationStatistics(scopedFilters);
   }
 
   /**
@@ -250,6 +276,7 @@ export class AccommodationController {
     return await this.accommodationService.createEffectivenessRecord(
       effectivenessData,
       req.user.id,
+      req.user.role === UserRole.ADMIN,
     );
   }
 
@@ -271,6 +298,7 @@ export class AccommodationController {
       accommodationId,
       evaluationData,
       req.user.id,
+      req.user.role === UserRole.ADMIN,
     );
   }
 
@@ -281,8 +309,12 @@ export class AccommodationController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Obtener evaluaciones de efectividad' })
   @ApiResponse({ status: 200, description: 'Evaluaciones obtenidas exitosamente' })
-  async getEffectivenessEvaluations(@Param('id') accommodationId: string): Promise<any[]> {
-    return await this.accommodationService.getEffectivenessEvaluations(accommodationId);
+  async getEffectivenessEvaluations(@Param('id') accommodationId: string, @Request() req: any): Promise<any[]> {
+    return await this.accommodationService.getEffectivenessEvaluations(
+      accommodationId,
+      req.user.id,
+      req.user.role === UserRole.ADMIN,
+    );
   }
 
   /**
@@ -292,8 +324,12 @@ export class AccommodationController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Obtener promedio de efectividad' })
   @ApiResponse({ status: 200, description: 'Promedio obtenido exitosamente' })
-  async getAverageEffectiveness(@Param('id') accommodationId: string): Promise<{ average: number }> {
-    const average = await this.accommodationService.getAverageEffectiveness(accommodationId);
+  async getAverageEffectiveness(@Param('id') accommodationId: string, @Request() req: any): Promise<{ average: number }> {
+    const average = await this.accommodationService.getAverageEffectiveness(
+      accommodationId,
+      req.user.id,
+      req.user.role === UserRole.ADMIN,
+    );
     return { average };
   }
 

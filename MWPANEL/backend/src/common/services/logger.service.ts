@@ -191,18 +191,4 @@ export class LoggerService implements NestLoggerService {
     return message;
   }
 
-  /**
-   * Query logs (útil para debugging)
-   */
-  async queryLogs(options: {
-    from?: Date;
-    until?: Date;
-    limit?: number;
-    level?: string;
-    context?: string;
-  }): Promise<any[]> {
-    // This would require implementing a query transport
-    // For now, return empty array
-    return [];
-  }
 }

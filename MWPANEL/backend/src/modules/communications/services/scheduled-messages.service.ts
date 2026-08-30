@@ -5,12 +5,13 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { ScheduledMessage, ScheduledMessageStatus, ScheduledTargetType } from '../entities/scheduled-message.entity';
 import { User, UserRole } from '../../users/entities/user.entity';
 import { CommunicationsService } from '../communications.service';
+import { MessagePriority, MessageType } from '../entities/message.entity';
 
 interface CreateScheduledDto {
   subject?: string;
   content: string;
   contentType?: string;
-  priority?: string;
+  priority?: MessagePriority;
   targetType: ScheduledTargetType;
   recipientId?: string;
   classGroupIds?: string[];
@@ -41,6 +42,9 @@ export class ScheduledMessagesService {
     if (scheduledFor.getTime() < Date.now() - 60 * 1000) {
       throw new BadRequestException('La fecha/hora debe ser futura');
     }
+    if (dto.priority && !Object.values(MessagePriority).includes(dto.priority)) {
+      throw new BadRequestException('Prioridad de mensaje no válida');
+    }
 
     // Validaciones por tipo de destinatario
     if (dto.targetType === ScheduledTargetType.INDIVIDUAL && !dto.recipientId) {
@@ -59,7 +63,7 @@ export class ScheduledMessagesService {
       subject: dto.subject || 'Mensaje',
       content: dto.content,
       contentType: dto.contentType || 'html',
-      priority: dto.priority || 'normal',
+      priority: dto.priority || MessagePriority.NORMAL,
       targetType: dto.targetType,
       recipientId: dto.targetType === ScheduledTargetType.INDIVIDUAL ? dto.recipientId : null,
       classGroupIds: dto.targetType === ScheduledTargetType.GROUPS ? dto.classGroupIds : null,
@@ -126,7 +130,12 @@ export class ScheduledMessagesService {
     }
     if (dto.subject !== undefined) scheduled.subject = dto.subject || 'Mensaje';
     if (dto.contentType !== undefined) scheduled.contentType = dto.contentType || 'html';
-    if (dto.priority !== undefined) scheduled.priority = dto.priority || 'normal';
+    if (dto.priority !== undefined) {
+      if (!Object.values(MessagePriority).includes(dto.priority)) {
+        throw new BadRequestException('Prioridad de mensaje no válida');
+      }
+      scheduled.priority = dto.priority;
+    }
 
     if (dto.scheduledFor !== undefined) {
       const when = new Date(dto.scheduledFor);
@@ -225,10 +234,10 @@ export class ScheduledMessagesService {
           subject: scheduled.subject,
           content: scheduled.content,
           contentType: scheduled.contentType,
-          priority: scheduled.priority as any,
-          type: 'direct' as any,
+          priority: scheduled.priority,
+          type: MessageType.DIRECT,
           recipientIds,
-        } as any);
+        });
 
         scheduled.status = ScheduledMessageStatus.SENT;
         scheduled.sentAt = new Date();

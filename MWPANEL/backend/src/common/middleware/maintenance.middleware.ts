@@ -27,7 +27,11 @@ export class MaintenanceMiddleware implements NestMiddleware {
         if (authHeader && authHeader.startsWith('Bearer ')) {
           const token = authHeader.substring(7);
           try {
-            const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your-secret-key') as any;
+            const jwtSecret = process.env.JWT_SECRET;
+            if (!jwtSecret) {
+              throw new Error('JWT_SECRET is not configured');
+            }
+            const decoded = jwt.verify(token, jwtSecret) as any;
             if (decoded && decoded.role === 'admin') {
               // Admin user - allow access during maintenance
               return next();

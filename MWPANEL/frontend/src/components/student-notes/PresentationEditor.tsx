@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import ExportPresentationModal from './ExportPresentationModal';
 import {
   Card,
@@ -665,7 +666,7 @@ const PresentationEditor: React.FC<PresentationEditorProps> = ({
             textAlign: currentSlide?.alignment,
             fontSize: `${currentSlide?.fontSize}px`,
           }}
-          dangerouslySetInnerHTML={{ __html: currentSlide?.content || '' }}
+          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(currentSlide?.content || '') }}
         />
       </div>
     </div>
@@ -725,7 +726,7 @@ const PresentationEditor: React.FC<PresentationEditorProps> = ({
                   ✏️ Click para editar
                 </div>
                 <div
-                  dangerouslySetInnerHTML={{ __html: currentSlide.content }}
+                  dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(currentSlide.content) }}
                   className="pointer-events-none"
                 />
               </div>

@@ -14,7 +14,6 @@ const SortableResourceCard: React.FC<SortableResourceCardProps> = ({
   id,
   ...props
 }) => {
-  console.log('🔄 SortableResourceCard rendering with resource:', resource?.name || 'undefined', 'onEdit:', typeof props.onEdit);
   
   // Defensive programming - return null if resource is undefined
   if (!resource) {

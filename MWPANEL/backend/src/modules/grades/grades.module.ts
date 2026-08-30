@@ -35,6 +35,11 @@ import { FamilyStudent } from '../users/entities/family.entity';
 import { Family } from '../users/entities/family.entity';
 import { HuggingFaceMCPService } from '../../services/ai/huggingface-mcp.service';
 import { CriterionAssessmentModule } from '../criterion-assessment/criterion-assessment.module';
+import { GradebookCategory } from '../gradebook-structure/entities/gradebook-category.entity';
+import { GradebookTab } from '../gradebook-structure/entities/gradebook-tab.entity';
+import { GradebookRollupService } from './services/gradebook-rollup.service';
+import { AcademicAuditLog } from '../evaluations/entities/academic-audit-log.entity';
+import { EvaluationGovernanceService } from '../evaluations/services/evaluation-governance.service';
 
 @Module({
   imports: [
@@ -62,6 +67,9 @@ import { CriterionAssessmentModule } from '../criterion-assessment/criterion-ass
       Family,
       CriterionAssessment,
       EvaluationPeriod,
+      GradebookCategory,
+      GradebookTab,
+      AcademicAuditLog,
     ]),
     TeacherAccessModule,
     FamilyAccessModule,
@@ -82,10 +90,13 @@ import { CriterionAssessmentModule } from '../criterion-assessment/criterion-ass
     AIInsightsService,
     GradeSchedulerService,
     HuggingFaceMCPService,
+    GradebookRollupService,
+    EvaluationGovernanceService,
   ],
   exports: [
     GradesService,
     CentralizedGradesService,
+    EvaluationGovernanceService,
   ],
 })
 export class GradesModule {}

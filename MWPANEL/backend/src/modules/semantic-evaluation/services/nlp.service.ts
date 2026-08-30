@@ -1,13 +1,13 @@
 /**
  * @archivo: nlp.service.ts
  * @módulo: Services (Evaluación Semántica)
- * @función: Servicio de IA real con modelo PlanTL-GOB-ES/roberta-large-bne
- * @crítico: SÍ - Motor de IA verdadero para sugerencias de competencias
+ * @función: Embeddings remotos cuando hay API y vectorización léxica local como alternativa
  */
 
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HfInference } from '@huggingface/inference';
+import { createHash } from 'crypto';
 
 interface EmbeddingVector {
   vector: number[];
@@ -37,10 +37,12 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
   // Cache de embeddings
   private embeddingCache: Map<string, number[]> = new Map();
   private readonly maxCacheSize = 1000;
+  private cacheHits = 0;
+  private cacheMisses = 0;
   
   // Configuración del modelo
   private readonly modelConfig: ModelConfig = {
-    embeddingModel: 'PlanTL-GOB-ES/roberta-large-bne',
+    embeddingModel: 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2',
     classificationModel: 'PlanTL-GOB-ES/roberta-large-bne',
     maxLength: 512,
     batchSize: 8,
@@ -111,7 +113,7 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
         
         this.logger.log('🎉 Sistema de IA listo usando HuggingFace API');
       } else {
-        this.logger.warn('⚠️  No hay token de HuggingFace configurado, usando modo simulado');
+        this.logger.warn('HuggingFace no está configurado; se usará vectorización léxica local');
       }
 
       this.modelReady = true;
@@ -120,9 +122,9 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
       this.initializationError = error.message;
       this.logger.error('❌ Error inicializando sistema de IA:', error);
       
-      // Fallback a modo simulado si falla la API
-      this.logger.warn('⚠️  API no disponible, activando modo simulado como fallback');
-      this.modelReady = true; // Permitir funcionamiento en modo simulado
+      this.hfInference = null;
+      this.logger.warn('API remota no disponible; se usará vectorización léxica local');
+      this.modelReady = true;
     } finally {
       this.isInitializing = false;
     }
@@ -161,18 +163,14 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
         embedding = await this.generateRemoteEmbedding(text);
         this.logger.debug(`✅ Embedding remoto generado durante inicialización: ${embedding.length} dimensiones`);
       } else {
-        // Fallback a modo simulado avanzado
-        embedding = await this.generateSimulatedEmbedding(text);
-        this.logger.debug(`✅ Embedding simulado generado durante inicialización: ${embedding.length} dimensiones`);
+        embedding = this.generateLocalLexicalEmbedding(text);
       }
       
       return embedding;
 
     } catch (error) {
-      this.logger.error('❌ Error generando embedding durante inicialización:', error);
-      
-      // Fallback final a embedding simulado
-      return this.generateSimulatedEmbedding(text);
+      this.logger.warn(`No se pudo generar el embedding remoto durante la inicialización: ${error.message}`);
+      return this.generateLocalLexicalEmbedding(text);
     }
   }
 
@@ -187,9 +185,11 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
     // Verificar cache primero
     const cacheKey = this.getCacheKey(text);
     if (this.embeddingCache.has(cacheKey)) {
-      this.logger.debug(`📋 Cache hit para embedding: ${text.substring(0, 50)}...`);
+      this.cacheHits += 1;
+      this.logger.debug('Embedding recuperado de caché');
       return this.embeddingCache.get(cacheKey)!;
     }
+    this.cacheMisses += 1;
 
     try {
       let embedding: number[] = [];
@@ -199,9 +199,7 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
         embedding = await this.generateRemoteEmbedding(text);
         this.logger.debug(`✅ Embedding remoto generado: ${embedding.length} dimensiones`);
       } else {
-        // Fallback a modo simulado avanzado
-        embedding = await this.generateSimulatedEmbedding(text);
-        this.logger.debug(`✅ Embedding simulado generado: ${embedding.length} dimensiones`);
+        embedding = this.generateLocalLexicalEmbedding(text);
       }
 
       // Guardar en cache
@@ -210,10 +208,8 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
       return embedding;
 
     } catch (error) {
-      this.logger.error('❌ Error generando embedding:', error);
-      
-      // Fallback final a embedding simulado
-      return this.generateSimulatedEmbedding(text);
+      this.logger.warn(`Falló el embedding remoto; se usa el vector léxico local: ${error.message}`);
+      return this.generateLocalLexicalEmbedding(text);
     }
   }
 
@@ -237,11 +233,9 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Genera embedding simulado pero educativamente inteligente
+   * Genera un vector léxico local, determinista y basado en la taxonomía educativa.
    */
-  private async generateSimulatedEmbedding(text: string): Promise<number[]> {
-    this.logger.debug('🔄 Generando embedding simulado avanzado');
-    
+  private generateLocalLexicalEmbedding(text: string): number[] {
     const preprocessedText = this.preprocessText(text);
     
     // Análisis semántico avanzado basado en taxonomía educativa
@@ -282,7 +276,7 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
    */
   async classifyEducationalText(text: string): Promise<any> {
     if (!this.modelReady) {
-      return this.classifyEducationalTextSimulated(text);
+      return this.classifyEducationalTextLocally(text);
     }
 
     try {
@@ -298,12 +292,12 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
         this.logger.debug(`🏷️  Clasificación remota: ${JSON.stringify(result)}`);
         return result;
       } else {
-        return this.classifyEducationalTextSimulated(text);
+        return this.classifyEducationalTextLocally(text);
       }
       
     } catch (error) {
-      this.logger.error('❌ Error en clasificación:', error);
-      return this.classifyEducationalTextSimulated(text);
+      this.logger.warn(`Falló la clasificación remota; se usa la taxonomía local: ${error.message}`);
+      return this.classifyEducationalTextLocally(text);
     }
   }
 
@@ -359,15 +353,15 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
    */
   getModelInfo(): any {
     return {
-      name: 'PlanTL-GOB-ES/roberta-large-bne',
+      name: this.hfInference ? this.modelConfig.embeddingModel : 'MW lexical educational vectorizer',
       version: '1.0.0',
       language: 'es',
       domain: 'education',
-      mode: this.hfInference ? 'remote_api' : 'simulated',
+      mode: this.hfInference ? 'remote_api' : 'local_lexical',
       ready: this.modelReady,
       initializing: this.isInitializing,
       error: this.initializationError,
-      embeddingDimension: this.hfInference ? 768 : 384,
+      embeddingDimension: this.hfInference ? null : 768,
       cacheSize: this.embeddingCache.size,
       maxCacheSize: this.maxCacheSize,
       hasRemoteAPI: !!this.hfInference,
@@ -380,6 +374,8 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
    */
   cleanup(): void {
     this.embeddingCache.clear();
+    this.cacheHits = 0;
+    this.cacheMisses = 0;
     this.hfInference = null;
     this.logger.log('🧹 Recursos de IA liberados');
   }
@@ -388,10 +384,13 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
    * Obtiene estadísticas del cache
    */
   getCacheStats(): any {
+    const totalLookups = this.cacheHits + this.cacheMisses;
     return {
       size: this.embeddingCache.size,
       maxSize: this.maxCacheSize,
-      hitRate: 0, // TODO: Implementar tracking de hit rate
+      hits: this.cacheHits,
+      misses: this.cacheMisses,
+      hitRate: totalLookups > 0 ? this.cacheHits / totalLookups : 0,
       memoryUsage: this.embeddingCache.size * 768 * 4, // Aproximado en bytes
     };
   }
@@ -407,14 +406,7 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
   }
 
   private getCacheKey(text: string): string {
-    // Crear hash simple del texto para cache
-    let hash = 0;
-    for (let i = 0; i < text.length; i++) {
-      const char = text.charCodeAt(i);
-      hash = ((hash << 5) - hash) + char;
-      hash = hash & hash; // Convert to 32-bit integer
-    }
-    return hash.toString();
+    return createHash('sha256').update(text, 'utf8').digest('hex');
   }
 
   private cacheEmbedding(key: string, embedding: number[]): void {
@@ -507,7 +499,7 @@ export class NlpService implements OnModuleInit, OnModuleDestroy {
     return features;
   }
 
-  private classifyEducationalTextSimulated(text: string): any {
+  private classifyEducationalTextLocally(text: string): any {
     const semanticScores = this.analyzeEducationalSemantics(text);
     
     // Encontrar la categoría con mayor score

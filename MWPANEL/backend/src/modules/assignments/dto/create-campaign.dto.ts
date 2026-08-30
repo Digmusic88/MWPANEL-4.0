@@ -28,6 +28,7 @@ import {
   ArrayMinSize,
   Length,
   IsObject,
+  IsNumber,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { CampaignType } from '../entities/assignment-campaign.entity';
@@ -85,7 +86,7 @@ export class CampaignTargetDto {
   customDueDate?: string;
 
   @IsOptional()
-  @IsInt({ message: 'difficultyAdjustment debe ser un número decimal entre 0.1 y 3.0' })
+  @IsNumber({}, { message: 'difficultyAdjustment debe ser un número decimal entre 0.1 y 3.0' })
   @Min(0.1)
   @Max(3.0)
   @Transform(({ value }) => Number(value))

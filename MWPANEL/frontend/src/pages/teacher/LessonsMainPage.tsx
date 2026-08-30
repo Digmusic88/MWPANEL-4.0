@@ -80,11 +80,12 @@ import type {
   CreateLessonFolderRequest,
   CreateLessonResourceRequest
 } from '../../types/lessons';
+import { Page, PageHeader, FilterBar } from '@/components/ui';
+import apiClient from '@/services/apiClient';
 
 const { Content, Sider } = Layout;
-const { Search } = Input;
 const { Option } = Select;
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { TabPane } = Tabs;
 
 interface NavigationState {
@@ -93,8 +94,13 @@ interface NavigationState {
   breadcrumbs: Array<{ title: string; key: string; onClick?: () => void }>;
 }
 
+interface AcademicYearOption {
+  id: string;
+  name: string;
+  isArchived: boolean;
+}
+
 const LessonsMainPage: React.FC = () => {
-  console.log('🔥 LessonsMainPage component is rendering!');
   const { user } = useAuth();
   const [navigation, setNavigation] = useState<NavigationState>({
     currentWorkspace: null,
@@ -130,6 +136,10 @@ const LessonsMainPage: React.FC = () => {
   const [selectedResourceType, setSelectedResourceType] = useState<string>('');
   const [uploadedTsxFile, setUploadedTsxFile] = useState<File | null>(null);
   const [showTsxTemplateHelper, setShowTsxTemplateHelper] = useState(false);
+  const [workspaceToClone, setWorkspaceToClone] = useState<LessonWorkspace | null>(null);
+  const [cloneAcademicYears, setCloneAcademicYears] = useState<AcademicYearOption[]>([]);
+  const [cloneTargetYearId, setCloneTargetYearId] = useState<string>();
+  const [cloneLoading, setCloneLoading] = useState(false);
   
   // Form instances
   const [workspaceForm] = Form.useForm();
@@ -165,11 +175,6 @@ const LessonsMainPage: React.FC = () => {
     includeFolders: false,
     // No incluir isArchived para mostrar todos los workspaces no archivados por defecto
   });
-
-  // Debug log para workspaces
-  console.log('🎯 Workspaces data:', workspaces);
-  console.log('🎯 Workspaces loading:', workspacesLoading);
-  console.log('🎯 Workspaces error:', workspacesError);
 
   const {
     folders,
@@ -378,9 +383,6 @@ const LessonsMainPage: React.FC = () => {
           const autoFixResult = autoFixTsxCode(tsxContent);
           const codeToValidate = autoFixResult.wasFixed ? autoFixResult.fixedCode! : tsxContent;
           
-          console.log('🔧 Auto-fixes applied in submission:', autoFixResult.fixesApplied);
-          console.log('🎯 Code after auto-fix:', codeToValidate.substring(0, 200) + '...');
-          
           // STEP 2: Then validate the auto-fixed code
           const validation = validateTsxCode(codeToValidate);
           if (!validation.isValid) {
@@ -463,14 +465,10 @@ const LessonsMainPage: React.FC = () => {
     try {
       // Read file content
       const content = await readTsxFileContent(file);
-      console.log('📝 Original TSX content length:', content.length);
-      
       // Try to auto-fix the code
       const autoFixResult = autoFixTsxCode(content);
       
       if (autoFixResult.wasFixed) {
-        console.log('🔧 Auto-fix applied:', autoFixResult.fixesApplied);
-        
         // Show auto-correction confirmation modal
         Modal.confirm({
           title: '🔧 Código TSX Auto-Corregido',
@@ -694,23 +692,13 @@ const LessonsMainPage: React.FC = () => {
 
   // Resource editing handlers
   const handleResourceEdit = (resource: LessonResource) => {
-    console.log('🔧 handleResourceEdit called with resource:', resource);
-    console.log('🔧 Resource type:', resource.type);
-    
     // Set editing resource first
     setEditingResource(resource);
     
     // For TSX components, open code editor instead of metadata editor
     if (resource.type === 'TSX_ARTIFACT') {
-      console.log('🔧 Opening TSX editor modal for resource:', resource.name);
-      console.log('🔧 Setting showTsxEditModal to true');
-      // Use setTimeout to ensure state is set after editingResource
-      setTimeout(() => {
-        setShowTsxEditModal(true);
-        console.log('🔧 TSX modal should now be open');
-      }, 0);
+      setShowTsxEditModal(true);
     } else {
-      console.log('🔧 Opening regular edit modal');
       setShowEditModal(true);
       // Pre-fill form with resource data
       editResourceForm.setFieldsValue({
@@ -760,35 +748,19 @@ const LessonsMainPage: React.FC = () => {
   const handleTsxCodeSave = async (sourceCode: string) => {
     if (!editingResource) return;
     
-    console.log('🎯🎯🎯 [handleTsxCodeSave] SAVE OPERATION DEBUG SESSION START 🎯🎯🎯');
-    console.log('🎯 [handleTsxCodeSave] Editing resource ID:', editingResource.id);
-    console.log('🎯 [handleTsxCodeSave] Editing resource name:', editingResource.name);
-    console.log('🎯 [handleTsxCodeSave] Current sourceCode in resource:', editingResource.sourceCode?.length || 'undefined');
-    console.log('🎯 [handleTsxCodeSave] NEW sourceCode to save:', sourceCode);
-    console.log('🎯 [handleTsxCodeSave] NEW sourceCode length:', sourceCode.length);
-    console.log('🎯 [handleTsxCodeSave] NEW sourceCode content preview:', sourceCode.substring(0, 200) + '...');
-    
     try {
       setCreateLoading(true);
       const updateData = {
         sourceCode: sourceCode
       };
       
-      console.log('🎯 [handleTsxCodeSave] About to call updateResource with data:', updateData);
-      console.log('🎯 [handleTsxCodeSave] updateResource function type:', typeof updateResource);
-      
-      const result = await updateResource(editingResource.id, updateData);
-      
-      console.log('🎯 [handleTsxCodeSave] updateResource completed successfully');
-      console.log('🎯 [handleTsxCodeSave] Result received:', result);
-      console.log('🎯 [handleTsxCodeSave] Result sourceCode field:', result?.sourceCode?.length || 'undefined');
+      await updateResource(editingResource.id, updateData);
       
       setShowTsxEditModal(false);
       setEditingResource(null);
       refetchResources();
       
       message.success('Código TSX actualizado exitosamente');
-      console.log('🎯 [handleTsxCodeSave] Success message shown, operation completed');
     } catch (error: any) {
       console.error('❌ [handleTsxCodeSave] Error updating TSX code:', error);
       console.error('❌ [handleTsxCodeSave] Error response:', error.response);
@@ -796,7 +768,6 @@ const LessonsMainPage: React.FC = () => {
       message.error('Error al actualizar código TSX: ' + (error.response?.data?.message || error.message));
     } finally {
       setCreateLoading(false);
-      console.log('🎯🎯🎯 [handleTsxCodeSave] SAVE OPERATION DEBUG SESSION END 🎯🎯🎯');
     }
   };
 
@@ -945,26 +916,31 @@ const LessonsMainPage: React.FC = () => {
   };
 
   const handleWorkspaceClone = async (workspace: LessonWorkspace) => {
-    // TODO: Add academic year selection modal
     try {
-      Modal.confirm({
-        title: '¿Clonar workspace?',
-        content: `¿Estás seguro de que deseas clonar el workspace "${workspace.subject?.name} - ${workspace.classGroup?.name}" para el siguiente curso académico? Se creará una copia exacta con estructura vacía.`,
-        okText: 'Clonar',
-        okType: 'primary',
-        cancelText: 'Cancelar',
-        onOk: async () => {
-          // For now, use a placeholder academic year ID
-          // TODO: Replace with actual academic year selection
-          const newAcademicYearId = 'next-year-placeholder';
-          await cloneWorkspace(workspace.id, newAcademicYearId);
-          message.success('Workspace clonado exitosamente para el siguiente curso');
-          refetchWorkspaces();
-        }
-      });
+      setCloneLoading(true);
+      const response = await apiClient.get('/academic-years');
+      const years = (Array.isArray(response.data) ? response.data : [])
+        .filter((year: AcademicYearOption) => !year.isArchived && year.name !== workspace.classGroup?.academicYear);
+      setCloneAcademicYears(years);
+      setCloneTargetYearId(undefined);
+      setWorkspaceToClone(workspace);
     } catch (error: any) {
-      console.error('Error cloning workspace:', error);
-      message.error('Error al clonar workspace: ' + (error.response?.data?.message || error.message));
+      message.error('No se pudieron cargar los cursos académicos: ' + (error.response?.data?.message || error.message));
+    } finally {
+      setCloneLoading(false);
+    }
+  };
+
+  const confirmWorkspaceClone = async () => {
+    if (!workspaceToClone || !cloneTargetYearId) return;
+    setCloneLoading(true);
+    try {
+      await cloneWorkspace(workspaceToClone.id, cloneTargetYearId);
+      setWorkspaceToClone(null);
+      setCloneTargetYearId(undefined);
+      refetchWorkspaces();
+    } finally {
+      setCloneLoading(false);
     }
   };
 
@@ -991,22 +967,20 @@ const LessonsMainPage: React.FC = () => {
       // Show workspaces
       return (
         <div>
-          <div className="flex justify-between items-center mb-6">
-            <div>
-              <Title level={3} className="mb-2">Mis Espacios de Trabajo</Title>
-              <Text type="secondary">
-                Organiza tus lecciones por asignatura y clase
-              </Text>
-            </div>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => handleCreateClick('workspace')}
-              size="large"
-            >
-              Nuevo Workspace
-            </Button>
-          </div>
+          <PageHeader
+            title="Mis Espacios de Trabajo"
+            subtitle="Organiza tus lecciones por asignatura y clase"
+            actions={
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => handleCreateClick('workspace')}
+                size="large"
+              >
+                Nuevo Workspace
+              </Button>
+            }
+          />
 
           {workspacesLoading ? (
             <div className="flex justify-center py-12">
@@ -1036,15 +1010,11 @@ const LessonsMainPage: React.FC = () => {
             </Empty>
           ) : (
             <div className="space-y-4">
-              {/* Debug logging for workspaces */}
-              {console.log('🚀 LessonsMainPage rendering workspaces:', workspaces)}
-              {console.log('🚀 Workspaces length:', workspaces.length)}
               {workspaces.map(workspace => (
                 <LessonsWorkspaceCard
                   key={workspace.id}
                   workspace={workspace}
                   onSelect={handleWorkspaceSelect}
-                  onEdit={() => {}} // TODO: Implementar edición de workspace
                   onDelete={handleWorkspaceDelete}
                   onArchive={handleWorkspaceArchive}
                   onUnarchive={handleWorkspaceUnarchive}
@@ -1062,24 +1032,20 @@ const LessonsMainPage: React.FC = () => {
       // Show folders
       return (
         <div>
-          <div className="flex justify-between items-center mb-6">
-            <div>
-              <Title level={3} className="mb-2">
-                {navigation.currentWorkspace.subject?.name} - Lecciones
-              </Title>
-              <Text type="secondary">
-                {navigation.currentWorkspace.classGroup?.name} - {navigation.currentWorkspace.teacher?.name}
-              </Text>
-            </div>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => handleCreateClick('folder')}
-              size="large"
-            >
-              Nueva Lección
-            </Button>
-          </div>
+          <PageHeader
+            title={`${navigation.currentWorkspace.subject?.name} - Lecciones`}
+            subtitle={`${navigation.currentWorkspace.classGroup?.name} - ${navigation.currentWorkspace.teacher?.name}`}
+            actions={
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => handleCreateClick('folder')}
+                size="large"
+              >
+                Nueva Lección
+              </Button>
+            }
+          />
 
           {foldersLoading ? (
             <div className="flex justify-center py-12">
@@ -1126,98 +1092,83 @@ const LessonsMainPage: React.FC = () => {
     // Show resources
     return (
       <div>
-        <div className="flex justify-between items-center mb-6">
-          <div>
-            <Title level={3} className="mb-2">
-              {navigation.currentFolder.name}
-            </Title>
-            <Text type="secondary">
-              {navigation.currentFolder.description || 'Recursos de la lección'}
-            </Text>
-          </div>
-          <Space>
-            <Button
-              icon={viewMode.view === 'grid' ? <BarsOutlined /> : <AppstoreOutlined />}
-              onClick={() => setViewMode(prev => ({ 
-                ...prev, 
-                view: prev.view === 'grid' ? 'list' : 'grid' 
-              }))}
-            >
-              {viewMode.view === 'grid' ? 'Lista' : 'Cuadrícula'}
-            </Button>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => handleCreateClick('resource')}
-              size="large"
-            >
-              Nuevo Recurso
-            </Button>
-          </Space>
-        </div>
+        <PageHeader
+          title={navigation.currentFolder.name}
+          subtitle={navigation.currentFolder.description || 'Recursos de la lección'}
+          actions={
+            <Space>
+              <Button
+                icon={viewMode.view === 'grid' ? <BarsOutlined /> : <AppstoreOutlined />}
+                onClick={() => setViewMode(prev => ({
+                  ...prev,
+                  view: prev.view === 'grid' ? 'list' : 'grid'
+                }))}
+              >
+                {viewMode.view === 'grid' ? 'Lista' : 'Cuadrícula'}
+              </Button>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => handleCreateClick('resource')}
+                size="large"
+              >
+                Nuevo Recurso
+              </Button>
+            </Space>
+          }
+        />
 
         {/* Filters */}
-        <Card className="mb-6">
-          <Row gutter={[16, 16]} align="middle">
-            <Col xs={24} sm={12} md={8}>
-              <Search
-                placeholder="Buscar recursos..."
-                value={filters.search}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                onSearch={handleSearchChange}
-                allowClear
-              />
-            </Col>
-            <Col xs={12} sm={6} md={4}>
-              <Select
-                placeholder="Tipo"
-                value={filters.type}
-                onChange={(value) => handleFilterChange('type', value)}
-                className="w-full"
-              >
-                <Option value="all">Todos los tipos</Option>
-                <Option value="FILE">Archivos</Option>
-                <Option value="YOUTUBE_LINK">Videos</Option>
-                <Option value="WEB_LINK">Enlaces</Option>
-                <Option value="INTERNAL_DOC">Documentos</Option>
-                <Option value="PRESENTATION">Presentaciones</Option>
-                <Option value="TSX_ARTIFACT">Componentes</Option>
-              </Select>
-            </Col>
-            <Col xs={12} sm={6} md={4}>
-              <Select
-                placeholder="Visibilidad"
-                value={filters.visibility}
-                onChange={(value) => handleFilterChange('visibility', value)}
-                className="w-full"
-              >
-                <Option value="all">Todas</Option>
-                <Option value="PRIVATE">Privado</Option>
-                <Option value="CLASS">Clase</Option>
-                <Option value="SCHOOL">Escuela</Option>
-                <Option value="PUBLIC">Público</Option>
-              </Select>
-            </Col>
-            <Col xs={24} sm={24} md={8}>
-              <Space wrap>
-                <Button
-                  type={filters.includeShared ? 'primary' : 'default'}
-                  size="small"
-                  onClick={() => handleFilterChange('includeShared', !filters.includeShared)}
-                >
-                  Compartidos conmigo
-                </Button>
-                <Button
-                  type={filters.ownOnly ? 'primary' : 'default'}
-                  size="small"
-                  onClick={() => handleFilterChange('ownOnly', !filters.ownOnly)}
-                >
-                  Solo míos
-                </Button>
-              </Space>
-            </Col>
-          </Row>
-        </Card>
+        <FilterBar
+          search={{
+            value: filters.search,
+            onChange: handleSearchChange,
+            placeholder: 'Buscar recursos...',
+          }}
+        >
+          <Select
+            placeholder="Tipo"
+            value={filters.type}
+            onChange={(value) => handleFilterChange('type', value)}
+            style={{ width: 160 }}
+          >
+            <Option value="all">Todos los tipos</Option>
+            <Option value="FILE">Archivos</Option>
+            <Option value="YOUTUBE_LINK">Videos</Option>
+            <Option value="WEB_LINK">Enlaces</Option>
+            <Option value="INTERNAL_DOC">Documentos</Option>
+            <Option value="PRESENTATION">Presentaciones</Option>
+            <Option value="TSX_ARTIFACT">Componentes</Option>
+          </Select>
+          <Select
+            placeholder="Visibilidad"
+            value={filters.visibility}
+            onChange={(value) => handleFilterChange('visibility', value)}
+            style={{ width: 160 }}
+          >
+            <Option value="all">Todas</Option>
+            <Option value="PRIVATE">Privado</Option>
+            <Option value="CLASS">Clase</Option>
+            <Option value="SCHOOL">Escuela</Option>
+            <Option value="PUBLIC">Público</Option>
+          </Select>
+          <Space wrap>
+            <Button
+              type={filters.includeShared ? 'primary' : 'default'}
+              size="small"
+              onClick={() => handleFilterChange('includeShared', !filters.includeShared)}
+            >
+              Compartidos conmigo
+            </Button>
+            <Button
+              type={filters.ownOnly ? 'primary' : 'default'}
+              size="small"
+              onClick={() => handleFilterChange('ownOnly', !filters.ownOnly)}
+            >
+              Solo míos
+            </Button>
+          </Space>
+        </FilterBar>
 
         {resourcesLoading ? (
           <div className="flex justify-center py-12">
@@ -1309,8 +1260,9 @@ const LessonsMainPage: React.FC = () => {
     <div className="min-h-screen bg-gray-50">
       <Layout className="min-h-screen">
         <Content className="p-6">
+        <Page>
           {/* Header */}
-          <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
+          <div className="bg-white rounded-lg shadow-sm p-6">
             <Breadcrumb className="mb-4">
               {navigation.breadcrumbs.map((crumb, index) => (
                 <Breadcrumb.Item key={crumb.key}>
@@ -1361,7 +1313,7 @@ const LessonsMainPage: React.FC = () => {
                 <Col span={6}>
                   <Card size="small">
                     <div className="text-center">
-                      <div className="text-2xl font-bold text-purple-600">
+                      <div className="text-2xl font-bold text-emerald-700">
                         {selectedItems.size}
                       </div>
                       <div className="text-gray-500">Seleccionados</div>
@@ -1386,10 +1338,39 @@ const LessonsMainPage: React.FC = () => {
               </motion.div>
             </AnimatePresence>
           </div>
+        </Page>
         </Content>
       </Layout>
 
       {/* Create Modal */}
+      <Modal
+        title="Duplicar workspace en otro curso"
+        open={!!workspaceToClone}
+        onCancel={() => !cloneLoading && setWorkspaceToClone(null)}
+        onOk={confirmWorkspaceClone}
+        okText="Duplicar estructura"
+        cancelText="Cancelar"
+        confirmLoading={cloneLoading}
+        okButtonProps={{ disabled: !cloneTargetYearId }}
+        destroyOnClose
+      >
+        <Typography.Paragraph>
+          Se copiará la estructura de carpetas de <Text strong>{workspaceToClone?.subject?.name} · {workspaceToClone?.classGroup?.name}</Text>,
+          sin copiar archivos, alumnos ni calificaciones.
+        </Typography.Paragraph>
+        <Select
+          value={cloneTargetYearId}
+          onChange={setCloneTargetYearId}
+          placeholder="Selecciona el curso académico de destino"
+          style={{ width: '100%' }}
+          options={cloneAcademicYears.map((year) => ({ value: year.id, label: year.name }))}
+          notFoundContent="No hay otro curso académico disponible"
+        />
+        <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
+          Debe existir una asignación inequívoca del mismo profesor y materia en el curso elegido.
+        </Typography.Paragraph>
+      </Modal>
+
       <Modal
         title={`Crear ${createType === 'workspace' ? 'Workspace' : createType === 'folder' ? 'Lección' : 'Recurso'}`}
         open={showCreateModal}
@@ -1796,13 +1777,7 @@ const LessonsMainPage: React.FC = () => {
       )}
 
       {/* TSX Code Editor Modal */}
-      {(() => {
-        console.log('🔧 TSX Modal render check:', {
-          editingResource: !!editingResource,
-          resourceType: editingResource?.type,
-          showTsxEditModal: showTsxEditModal
-        });
-        return editingResource && editingResource.type === 'TSX_ARTIFACT' && (
+      {editingResource && editingResource.type === 'TSX_ARTIFACT' && (
           <Modal
             title={`Editar Código - ${editingResource.name}`}
             open={showTsxEditModal}
@@ -1819,8 +1794,7 @@ const LessonsMainPage: React.FC = () => {
               onCancel={handleTsxEditCancel}
             />
           </Modal>
-        );
-      })()}
+      )}
 
       {/* TSX Template Helper Modal */}
       <TsxTemplateHelper

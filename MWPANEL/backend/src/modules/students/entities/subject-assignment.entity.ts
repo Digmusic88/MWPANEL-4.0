@@ -13,6 +13,7 @@ import { Teacher } from '../../teachers/entities/teacher.entity';
 import { Subject } from './subject.entity';
 import { ClassGroup } from './class-group.entity';
 import { AcademicYear } from './academic-year.entity';
+import { Student } from './student.entity';
 
 @Entity('subject_assignments')
 export class SubjectAssignment {
@@ -56,6 +57,19 @@ export class SubjectAssignment {
     },
   })
   classGroups: ClassGroup[];
+
+  // B1: nombre de la agrupación flexible (null = asignación normal de grupo base)
+  @Column({ type: 'varchar', length: 160, nullable: true })
+  name: string | null;
+
+  // B1: membresía explícita de alumnos (override aditivo del grupo base)
+  @ManyToMany(() => Student, { eager: false })
+  @JoinTable({
+    name: 'subject_assignment_students',
+    joinColumn: { name: 'subjectAssignmentId', referencedColumnName: 'id' },
+    inverseJoinColumn: { name: 'studentId', referencedColumnName: 'id' },
+  })
+  students: Student[];
 
   @Column({ type: 'uuid' })
   academicYearId: string;

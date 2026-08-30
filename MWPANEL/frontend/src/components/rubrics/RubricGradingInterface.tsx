@@ -27,6 +27,8 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import type { ColumnsType } from 'antd/es/table';
 import { useResponsive } from '../../hooks/useResponsive';
+import apiClient from '@services/apiClient';
+import { calculateRubricGrade } from '../../utils/rubricGrade';
 
 const { Title, Text } = Typography;
 
@@ -71,6 +73,26 @@ interface SelectedCell {
   levelId: string;
 }
 
+interface CriterionSaber {
+  id: string;
+  code: string;
+  title: string;
+  description?: string;
+  criterionCodes?: string[];
+}
+
+interface CriterionLomloe {
+  id: string;
+  code: string;
+  description: string;
+  saberCodes: string[];
+}
+
+interface CriterionKnowledgeDetail {
+  saberes: CriterionSaber[];
+  criteria: CriterionLomloe[];
+}
+
 interface RubricGradingInterfaceProps {
   rubric: Rubric;
   onCellSelect: (criterionId: string, levelId: string) => void;
@@ -91,58 +113,35 @@ const RubricGradingInterface: React.FC<RubricGradingInterfaceProps> = ({
   const { isMobile, isTablet } = useResponsive();
   const [zoomLevel, setZoomLevel] = useState(isMobile ? 0.8 : 1);
   const [showDescriptions, setShowDescriptions] = useState(!isMobile);
+  const [criteriaSaberes, setCriteriaSaberes] = useState<Record<string, CriterionKnowledgeDetail>>({});
+
+  // Saberes + criterios LOMLOE ligados a cada criterio (fail-soft: si el
+  // endpoint falla o no hay permisos -por ejemplo, familia/alumno- simplemente
+  // no se muestran chips, nunca rompe la vista de calificación).
+  useEffect(() => {
+    if (!rubric?.criteria?.length) return;
+    let cancelled = false;
+    Promise.all(
+      rubric.criteria.map((c) =>
+        apiClient
+          .get(`/rubric-criterion-knowledge/${c.id}/detail`)
+          .then((r): [string, CriterionKnowledgeDetail] => [c.id, r.data || { saberes: [], criteria: [] }])
+          .catch((): [string, CriterionKnowledgeDetail] => [c.id, { saberes: [], criteria: [] }])
+      )
+    ).then((results) => {
+      if (cancelled) return;
+      setCriteriaSaberes(Object.fromEntries(results));
+    });
+    return () => { cancelled = true; };
+  }, [rubric]);
 
   // Calcular la nota final basada en las celdas seleccionadas
   const { finalGrade, percentage, completedCriteria } = useMemo(() => {
-    // Función de validación robusta para convertir valores a números seguros
-    const safeNumber = (value: any): number => {
-      const num = Number(value);
-      return isNaN(num) ? 0 : num;
-    };
-
-    let totalPoints = 0;
-    let completed = 0;
-
-    // Cálculo de rúbrica iniciado (logs reducidos para producción)
-
-    // Get the maximum possible level score for scaling
-    const levelScores = rubric.levels.map(l => safeNumber(l.scoreValue)).filter(score => score > 0);
-    const maxLevelScore = levelScores.length > 0 ? Math.max(...levelScores) : 4; // Default to 4 if no levels
-    // Max level score: ${maxLevelScore}
-
-    rubric.criteria.forEach(criterion => {
-      const selectedLevelId = selectedCells[criterion.id];
-      if (selectedLevelId) {
-        const level = rubric.levels.find(l => l.id === selectedLevelId);
-        if (level) {
-          const levelScore = safeNumber(level.scoreValue);
-          const criterionWeight = safeNumber(criterion.weight);
-          
-          // CORRECT CALCULATION (Same as backend):
-          // If criterion weight is 25% (0.25) and level is "Excelente" (4 out of 4), 
-          // then points = (4/4) * 25 = 25 points (not 4 * 0.25 = 1 point)
-          const levelPercentage = levelScore / maxLevelScore; // e.g., 4/4 = 1.0 (100% of level)
-          const criterionMaxPoints = criterionWeight * 100; // e.g., 0.25 * 100 = 25 points
-          const earnedPoints = levelPercentage * criterionMaxPoints; // e.g., 1.0 * 25 = 25 points
-          
-          totalPoints += earnedPoints;
-          completed++;
-          
-          // Calculando: ${criterion.name} = ${earnedPoints.toFixed(2)} pts
-        }
-      }
-    });
-
-    // Resultado final: ${totalPoints.toFixed(2)} puntos
-
-    // Return the total points directly (already scaled to 100-point system)
-    const finalScore = Math.round(totalPoints * 100) / 100;
-    const finalPercentage = finalScore; // Since we're already in 100-point scale
-
+    const result = calculateRubricGrade(rubric, selectedCells);
     return {
-      finalGrade: finalScore,
-      percentage: finalPercentage,
-      completedCriteria: completed,
+      finalGrade: result.centerGrade,
+      percentage: result.centerGrade,
+      completedCriteria: result.completedCriteria,
     };
   }, [selectedCells, rubric]);
 
@@ -165,7 +164,7 @@ const RubricGradingInterface: React.FC<RubricGradingInterfaceProps> = ({
     // Color debug reducido
     
     if (isSelected) {
-      const color = level?.color || '#722ed1';
+      const color = level?.color || '#6D9F83';
       // Aplicando color: ${level?.name}
       return color;
     }
@@ -230,6 +229,46 @@ const RubricGradingInterface: React.FC<RubricGradingInterfaceProps> = ({
               {criterion.description}
             </div>
           )}
+          {criteriaSaberes[criterion.id]?.criteria?.length > 0 && (
+            <div className="mt-2">
+              <Text type="secondary" style={{ fontSize: 11 }}>Criterios:</Text>
+              <div>
+                {criteriaSaberes[criterion.id].criteria.map((c) => (
+                  <Tooltip key={c.id} title={c.description}>
+                    <Tag color="blue" style={{ marginBottom: 4, marginTop: 2, cursor: 'default' }}>
+                      {c.code}
+                    </Tag>
+                  </Tooltip>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {criteriaSaberes[criterion.id]?.saberes?.length > 0 && (
+            <div className="mt-2">
+              <Text type="secondary" style={{ fontSize: 11 }}>Saberes:</Text>
+              <div>
+                {criteriaSaberes[criterion.id].saberes.map((saber) => (
+                  <Tooltip
+                    key={saber.id}
+                    title={(
+                      <div>
+                        <b>{saber.title}</b>
+                        {saber.description ? <div style={{ marginTop: 4 }}>{saber.description}</div> : null}
+                        {saber.criterionCodes && saber.criterionCodes.length > 0 && (
+                          <div style={{ marginTop: 4 }}>Criterio: {saber.criterionCodes.join(', ')}</div>
+                        )}
+                      </div>
+                    )}
+                  >
+                    <Tag color="green" style={{ marginBottom: 4, marginTop: 2, cursor: 'default' }}>
+                      {saber.code}
+                    </Tag>
+                  </Tooltip>
+                ))}
+              </div>
+            </div>
+          )}
           {selectedCells[criterion.id] && (
             <div className="mt-2">
               <CheckCircleOutlined className="text-green-500 mr-1" />
@@ -272,8 +311,8 @@ const RubricGradingInterface: React.FC<RubricGradingInterfaceProps> = ({
             <motion.div
               className={`
                 cursor-pointer p-3 h-full min-h-[120px] border-2 rounded
-                ${isSelected ? 'border-purple-500' : 'border-gray-200'}
-                ${readOnly ? 'cursor-default' : 'hover:border-purple-300'}
+                ${isSelected ? 'border-emerald-600' : 'border-gray-200'}
+                ${readOnly ? 'cursor-default' : 'hover:border-emerald-300'}
                 transition-all duration-200
               `}
               style={{
@@ -317,22 +356,22 @@ const RubricGradingInterface: React.FC<RubricGradingInterfaceProps> = ({
         <Row gutter={[16, 16]} align="middle">
           <Col xs={24} sm={12} md={6}>
             <Statistic
-              title="Nota Final"
+              title="Nota del centro"
               value={finalGrade}
-              suffix={`/ ${rubric.maxScore}`}
+              suffix="/ 100"
               precision={2}
               prefix={<TrophyOutlined />}
               valueStyle={{ 
-                color: finalGrade >= rubric.maxScore * 0.6 ? '#52c41a' : '#ff4d4f',
+                color: finalGrade >= 60 ? '#52c41a' : '#ff4d4f',
                 fontSize: '1.5rem'
               }}
             />
           </Col>
           <Col xs={24} sm={12} md={6}>
             <Statistic
-              title="Porcentaje"
-              value={percentage}
-              suffix="%"
+              title="Calificación LOMLOE"
+              value={finalGrade / 10}
+              suffix="/ 10"
               precision={1}
               prefix={<CalculatorOutlined />}
               valueStyle={{ 
@@ -418,32 +457,30 @@ const RubricGradingInterface: React.FC<RubricGradingInterfaceProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Alerta informativa para móviles */}
-      {isMobile && (
-        <Alert
-          message="Vista Móvil - Desliza horizontalmente"
-          description={
-            <Space direction="vertical" size="small">
-              <Text style={{ fontSize: '13px' }}>
-                <SwapOutlined /> Desliza la tabla horizontalmente para ver todos los niveles de evaluación.
-              </Text>
-              <Text style={{ fontSize: '13px' }}>
-                Toca una celda para seleccionarla como criterio de evaluación.
-              </Text>
-            </Space>
-          }
-          type="info"
-          showIcon
-          style={{ marginBottom: '16px' }}
-        />
-      )}
+      {/* Alerta informativa: desliza para ver todas las bandas */}
+      <Alert
+        message="Desliza horizontalmente para ver todas las bandas"
+        description={
+          <Space direction="vertical" size="small">
+            <Text style={{ fontSize: '13px' }}>
+              <SwapOutlined /> Esta rúbrica tiene más niveles de los que caben en pantalla: desliza la tabla horizontalmente para verlos todos.
+            </Text>
+            <Text style={{ fontSize: '13px' }}>
+              {isMobile ? 'Toca' : 'Haz clic en'} una celda para seleccionarla como criterio de evaluación.
+            </Text>
+          </Space>
+        }
+        type="info"
+        showIcon
+        style={{ marginBottom: '16px' }}
+      />
 
       {/* Tabla principal de rúbrica */}
       <Card>
         <div style={{
           transform: `scale(${zoomLevel})`,
           transformOrigin: 'top left',
-          overflowX: isMobile ? 'auto' : undefined,
+          overflowX: 'auto',
           WebkitOverflowScrolling: 'touch'
         }}>
           <Table

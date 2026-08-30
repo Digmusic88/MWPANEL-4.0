@@ -137,7 +137,7 @@ const RubricSharingModal: React.FC<RubricSharingModalProps> = ({
           <Tag color="blue" style={{ fontSize: isMobile ? '10px' : '12px' }}>
             {typeof rubric.criteriaCount === 'number' ? rubric.criteriaCount : 0}C
           </Tag>
-          <Tag color="purple" style={{ fontSize: isMobile ? '10px' : '12px' }}>
+          <Tag color="green" style={{ fontSize: isMobile ? '10px' : '12px' }}>
             {typeof rubric.levelsCount === 'number' ? rubric.levelsCount : 0}N
           </Tag>
           <Tag color="orange" style={{ fontSize: isMobile ? '10px' : '12px' }}>

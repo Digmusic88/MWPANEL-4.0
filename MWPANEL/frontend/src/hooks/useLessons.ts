@@ -40,10 +40,7 @@ export const useLessonsWorkspace = (query?: LessonWorkspaceQuery): UseLessonsWor
     refetch
   } = useQuery({
     queryKey: ['lessons-workspaces', query],
-    queryFn: () => {
-      console.log('🚀 API Call - lessonsApi.workspace.getAll with query:', query);
-      return lessonsApi.workspace.getAll(query);
-    },
+    queryFn: () => lessonsApi.workspace.getAll(query),
     staleTime: 5 * 60 * 1000, // 5 minutes
   });
 

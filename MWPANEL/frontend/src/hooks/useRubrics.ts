@@ -56,6 +56,7 @@ export interface Rubric {
 }
 
 export interface CreateRubricData {
+  teacherId?: string;
   name: string;
   description?: string;
   isTemplate?: boolean;
@@ -68,6 +69,7 @@ export interface CreateRubricData {
 }
 
 export interface ImportRubricData {
+  teacherId?: string;
   name: string;
   description?: string;
   format: 'markdown' | 'csv';
@@ -193,16 +195,6 @@ export const useRubrics = () => {
   const updateRubric = async (id: string, data: Partial<CreateRubricData & { status: 'draft' | 'active' | 'archived' }>): Promise<Rubric | null> => {
     try {
       setLoading(true);
-
-      // DEBUGGING: Log exacto de datos enviados
-      console.log('🔍 [useRubrics] updateRubric called with:', {
-        id,
-        dataKeys: Object.keys(data),
-        criteriaCount: data.criteria?.length,
-        levelsCount: data.levels?.length,
-        cellsCount: data.cells?.length,
-        fullData: JSON.stringify(data, null, 2)
-      });
 
       const response = await apiClient.patch(`/rubrics/${id}`, data);
       const updatedRubric = response.data;
@@ -404,22 +396,20 @@ export const useRubrics = () => {
     } catch (err: any) {
       const errorMessage = err.response?.data?.message || 'Error al obtener colegas';
       message.error(errorMessage);
-      return [];
+      throw err;
     }
   };
 
   // Obtener rúbricas compartidas conmigo
   const fetchSharedWithMe = async (): Promise<Rubric[]> => {
     try {
-      console.log('useRubrics - Calling /rubrics/shared-with-me');
       const response = await apiClient.get('/rubrics/shared-with-me');
-      console.log('useRubrics - Response:', response.data);
       return response.data;
     } catch (err: any) {
       console.error('useRubrics - Error:', err);
       const errorMessage = err.response?.data?.message || 'Error al obtener rúbricas compartidas';
       message.error(errorMessage);
-      return [];
+      throw err;
     }
   };
 

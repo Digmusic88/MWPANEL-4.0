@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Card,
-  Table,
   Button,
   Modal,
   Form,
@@ -24,6 +23,7 @@ import { useAllSystemAnnouncements } from '../../hooks/useSystemAnnouncements';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../services/apiClient';
 import type { SystemAnnouncement } from '../../hooks/useSystemAnnouncements';
+import { Page, PageHeader, DataTable } from '@/components/ui';
 
 const { TextArea } = Input;
 
@@ -232,36 +232,37 @@ const SystemAnnouncementsPage: React.FC = () => {
   ];
 
   return (
-    <div>
-      <Card
-        title={
-          <Space>
-            <BellOutlined />
-            <span>Anuncios del Sistema</span>
-          </Space>
-        }
-        extra={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => handleOpenModal()}
-          >
-            Nuevo Anuncio
-          </Button>
-        }
-      >
-        <Table
-          columns={columns}
-          dataSource={announcements}
-          loading={isLoading}
-          rowKey="id"
-          pagination={{
-            pageSize: 10,
-            showSizeChanger: true,
-            showTotal: (total) => `Total: ${total} anuncios`,
-          }}
+    <>
+      <Page>
+        <PageHeader
+          title="Anuncios del Sistema"
+          subtitle="Crea y gestiona los avisos que verán los usuarios al acceder a la plataforma"
+          icon={<BellOutlined />}
+          actions={
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => handleOpenModal()}
+            >
+              Nuevo Anuncio
+            </Button>
+          }
         />
-      </Card>
+
+        <Card>
+          <DataTable
+            columns={columns}
+            dataSource={announcements}
+            loading={isLoading}
+            rowKey="id"
+            pagination={{
+              pageSize: 10,
+              showSizeChanger: true,
+              showTotal: (total) => `Total: ${total} anuncios`,
+            }}
+          />
+        </Card>
+      </Page>
 
       <Modal
         title={editingAnnouncement ? 'Editar Anuncio' : 'Nuevo Anuncio'}
@@ -354,7 +355,7 @@ const SystemAnnouncementsPage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </>
   );
 };
 

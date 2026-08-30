@@ -16,6 +16,8 @@ import {
   CreateCalendarEventDto,
   UpdateCalendarEventDto,
   CalendarEventQueryDto,
+  CreateEventTemplateDto,
+  UpdateEventTemplateDto,
 } from './dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -100,8 +102,26 @@ export class CalendarController {
 
   @Post('admin/templates')
   @Roles(UserRole.ADMIN)
-  async createEventTemplate(@Body() templateData: any, @Request() req: any) {
+  async createEventTemplate(
+    @Body() templateData: CreateEventTemplateDto,
+    @Request() req: any,
+  ) {
     return this.calendarService.createEventTemplate(templateData, req.user.id);
+  }
+
+  @Patch('admin/templates/:id')
+  @Roles(UserRole.ADMIN)
+  async updateEventTemplate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() templateData: UpdateEventTemplateDto,
+  ) {
+    return this.calendarService.updateEventTemplate(id, templateData);
+  }
+
+  @Delete('admin/templates/:id')
+  @Roles(UserRole.ADMIN)
+  async removeEventTemplate(@Param('id', ParseUUIDPipe) id: string) {
+    return this.calendarService.removeEventTemplate(id);
   }
 
   @Post('admin/bulk-import')
@@ -147,11 +167,4 @@ export class CalendarController {
     return { message: 'Evento eliminado exitosamente' };
   }
 
-  // ==================== DEBUG ENDPOINT ====================
-
-  @Get('debug/user-context')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
-  async debugUserContext(@Request() req: any) {
-    return this.calendarService.debugUserContext(req.user.id);
-  }
 }

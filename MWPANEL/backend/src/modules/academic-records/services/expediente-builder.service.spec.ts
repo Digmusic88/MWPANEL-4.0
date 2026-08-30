@@ -57,7 +57,7 @@ describe('ExpedienteBuilderService.buildForStudentYear', () => {
       { provide: getRepositoryToken(TaskSubmission), useValue: tsRepo },
       { provide: getRepositoryToken(ExamGrade), useValue: egRepo },
       { provide: AcademicRecordsService, useValue: arService },
-    ]}).compile();
+    ]}).useMocker(() => ({})).compile();
     svc = mod.get(ExpedienteBuilderService);
     jest.clearAllMocks();
     entryStore.length = 0;
@@ -133,6 +133,23 @@ describe('ExpedienteBuilderService.buildForStudentYear', () => {
     expect(entryStore[0].numericValue).toBe(70);
   });
 
+  it('normaliza Test Yourself con la escala original persistida', async () => {
+    epRepo.createQueryBuilder.mockReturnValue(qb([]));
+    aaRepo.createQueryBuilder.mockReturnValue(qb([]));
+    tsRepo.createQueryBuilder.mockReturnValue(qb([]));
+    const exam = Object.assign(new ExamGrade(), {
+      numericGrade: 15,
+      gradeScale: '20',
+      gradedAt: '2026-02-10',
+      task: { maxPoints: 20, subjectAssignment: { id: 'sa1', subject: { name: 'Lengua' } } },
+    });
+    egRepo.createQueryBuilder.mockReturnValue(qb([exam]));
+
+    const res = await svc.buildForStudentYear('st1', 'y1');
+    expect(res.entries).toBe(1);
+    expect(entryStore[0].numericValue).toBe(75);
+  });
+
   it('idempotencia: 2ª ejecución actualiza la misma entrada, no duplica', async () => {
     epRepo.createQueryBuilder.mockReturnValue(qb([]));
     aaRepo.createQueryBuilder.mockReturnValue(qb([
@@ -203,7 +220,11 @@ describe('ExpedienteBuilderService.buildYear', () => {
       { provide: getRepositoryToken(TaskSubmission), useValue: tsRepo },
       { provide: getRepositoryToken(ExamGrade), useValue: egRepo },
       { provide: AcademicRecordsService, useValue: arService },
-    ]}).compile();
+    ]}).useMocker(() => ({
+      find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn().mockResolvedValue(null),
+      update: jest.fn(),
+    })).compile();
     svc = mod.get(ExpedienteBuilderService);
     jest.clearAllMocks();
     ayRepo.findOne.mockResolvedValue({ id: 'y1', name: '2025-2026' });

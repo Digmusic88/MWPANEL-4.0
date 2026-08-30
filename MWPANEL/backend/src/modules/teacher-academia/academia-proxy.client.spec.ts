@@ -11,4 +11,16 @@ describe('buildUrl', () => {
     expect(u).toContain('from=2026-01-01');
     expect(u).not.toContain('date=');
   });
+  it('normaliza barras entre base y ruta', () => {
+    expect(buildUrl(`${BASE}/`, '/secretaria/schedule', {})).toBe(
+      `${BASE}/secretaria/schedule`,
+    );
+  });
+  it.each([
+    'https://evil.example/api',
+    '../admin',
+    'secretaria/attendance?redirect=https://evil.example',
+  ])('rechaza una ruta no relativa o manipulada: %s', (path) => {
+    expect(() => buildUrl(BASE, path, {})).toThrow('Ruta de Secretaría no permitida');
+  });
 });

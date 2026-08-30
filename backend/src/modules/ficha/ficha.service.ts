@@ -12,6 +12,7 @@ export class FichaService {
 
     const s = (await this.ds.query(
       `SELECT id, family_id AS "familyId", first_name AS "firstName", last_name AS "lastName",
+              document_number AS "documentNumber",
               to_char(birth_date,'YYYY-MM-DD') AS "birthDate", birth_place AS "birthPlace",
               email, phone, interests, school_origin AS "schoolOrigin",
               grade_label AS "gradeLabel", address, postal_code AS "postalCode", city,
@@ -60,7 +61,8 @@ export class FichaService {
 
     return {
       student: {
-        firstName: s.firstName, lastName: s.lastName, birthDate: s.birthDate,
+        firstName: s.firstName, lastName: s.lastName, documentNumber: s.documentNumber,
+        birthDate: s.birthDate,
         birthPlace: s.birthPlace, email: s.email, phone: s.phone, interests: s.interests,
         schoolOrigin: s.schoolOrigin, gradeLabel: s.gradeLabel,
         address: s.address, postalCode: s.postalCode, city: s.city,

@@ -41,6 +41,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     
     // Also set userId for controller compatibility
     (enrichedUser as any).userId = enrichedUser.id;
+
+    // Preserve the signed impersonation provenance on every request. Sensitive
+    // self-service endpoints can then reject persistent changes by an admin
+    // who is only inspecting another user's panel.
+    (enrichedUser as any).impersonatedBy = payload.impBy || null;
     
     return enrichedUser;
   }

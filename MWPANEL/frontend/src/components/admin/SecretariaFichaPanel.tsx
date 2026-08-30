@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Row, Col, Tag, Spin, Alert, Button, Typography, Card } from 'antd'
 import apiClient from '@services/apiClient'
+import { SECRETARIA_PUBLIC_URL } from '@/config/external'
 
 const { Text } = Typography
 
@@ -112,7 +113,7 @@ const SecretariaFichaPanel: React.FC<{ studentId: string }> = ({ studentId }) =>
 
       <div className="pt-2 border-t">
         <Text type="secondary">Estos datos se gestionan en Secretaría. </Text>
-        <a href="https://secretaria.mundoworld.school" target="_blank" rel="noopener noreferrer">Abrir en Secretaría</a>
+        <a href={SECRETARIA_PUBLIC_URL} target="_blank" rel="noopener noreferrer">Abrir en Secretaría</a>
       </div>
     </div>
   )

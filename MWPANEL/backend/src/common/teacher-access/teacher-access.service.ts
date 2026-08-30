@@ -27,12 +27,12 @@ export class TeacherAccessService {
     const count = await this.studentRepository
       .createQueryBuilder('student')
       .leftJoin('student.classGroups', 'classGroups')
-      .leftJoin('subject_assignments', 'sa', 'sa.classGroupId = classGroups.id')
-      .leftJoin('teachers', 'subjectTeacher', 'subjectTeacher.id = sa.teacherId')
-      .leftJoin('teachers', 'tutorTeacher', 'tutorTeacher.id = classGroups.tutorId')
+      .leftJoin('subject_assignments', 'sa', 'sa."classGroupId" = "classGroups".id')
+      .leftJoin('teachers', 'subjectTeacher', '"subjectTeacher".id = sa."teacherId"')
+      .leftJoin('teachers', 'tutorTeacher', '"tutorTeacher".id = "classGroups"."tutorId"')
       .where('student.id = :studentId', { studentId })
       .andWhere(
-        '(subjectTeacher.userId = :userId OR tutorTeacher.userId = :userId)',
+        '("subjectTeacher"."userId" = :userId OR "tutorTeacher"."userId" = :userId)',
         { userId },
       )
       .getCount();
@@ -53,12 +53,12 @@ export class TeacherAccessService {
     const count = await this.studentRepository
       .createQueryBuilder('student')
       .leftJoin('student.classGroups', 'classGroups')
-      .leftJoin('subject_assignments', 'sa', 'sa.classGroupId = classGroups.id')
-      .leftJoin('teachers', 'subjectTeacher', 'subjectTeacher.id = sa.teacherId')
-      .leftJoin('teachers', 'tutorTeacher', 'tutorTeacher.id = classGroups.tutorId')
+      .leftJoin('subject_assignments', 'sa', 'sa."classGroupId" = "classGroups".id')
+      .leftJoin('teachers', 'subjectTeacher', '"subjectTeacher".id = sa."teacherId"')
+      .leftJoin('teachers', 'tutorTeacher', '"tutorTeacher".id = "classGroups"."tutorId"')
       .where('student.id = :studentId', { studentId })
       .andWhere(
-        '(tutorTeacher.userId = :userId OR (subjectTeacher.userId = :userId AND sa.subjectId = :subjectId))',
+        '("tutorTeacher"."userId" = :userId OR ("subjectTeacher"."userId" = :userId AND sa."subjectId" = :subjectId))',
         { userId, subjectId },
       )
       .getCount();
@@ -70,12 +70,12 @@ export class TeacherAccessService {
   async canTeacherAccessClassGroup(userId: string, classGroupId: string): Promise<boolean> {
     const count = await this.classGroupRepository
       .createQueryBuilder('cg')
-      .leftJoin('subject_assignments', 'sa', 'sa.classGroupId = cg.id')
-      .leftJoin('teachers', 'subjectTeacher', 'subjectTeacher.id = sa.teacherId')
-      .leftJoin('teachers', 'tutorTeacher', 'tutorTeacher.id = cg.tutorId')
+      .leftJoin('subject_assignments', 'sa', 'sa."classGroupId" = cg.id')
+      .leftJoin('teachers', 'subjectTeacher', '"subjectTeacher".id = sa."teacherId"')
+      .leftJoin('teachers', 'tutorTeacher', '"tutorTeacher".id = cg."tutorId"')
       .where('cg.id = :classGroupId', { classGroupId })
       .andWhere(
-        '(subjectTeacher.userId = :userId OR tutorTeacher.userId = :userId)',
+        '("subjectTeacher"."userId" = :userId OR "tutorTeacher"."userId" = :userId)',
         { userId },
       )
       .getCount();

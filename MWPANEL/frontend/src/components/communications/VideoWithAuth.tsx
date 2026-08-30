@@ -2,201 +2,310 @@ import React, { useEffect, useState } from 'react';
 import { Spin } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import apiClient from '../../services/apiClient';
+import {
+  isCancelledMediaRequest,
+  useDeferredMediaLoad,
+  visuallyHiddenStyle,
+} from './useDeferredMediaLoad';
 
 interface VideoWithAuthProps {
   attachmentId: string;
   style?: React.CSSProperties;
-  onClick?: (e: React.MouseEvent) => void;
+  onClick?: () => void;
 }
 
+type PreviewStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+const createVideoThumbnail = (
+  video: HTMLVideoElement,
+  signal: AbortSignal
+): Promise<Blob | null> =>
+  new Promise(resolve => {
+    let settled = false;
+    let capturing = false;
+    let seekFallback: ReturnType<typeof setTimeout> | undefined;
+    let loadFallback: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = () => {
+      if (seekFallback) clearTimeout(seekFallback);
+      if (loadFallback) clearTimeout(loadFallback);
+      signal.removeEventListener('abort', handleAbort);
+      video.removeEventListener('loadeddata', handleLoadedData);
+      video.removeEventListener('seeked', captureFrame);
+      video.removeEventListener('error', handleError);
+    };
+
+    const finish = (blob: Blob | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(blob);
+    };
+
+    function handleAbort() {
+      finish(null);
+    }
+
+    function handleError() {
+      finish(null);
+    }
+
+    function captureFrame() {
+      if (settled || capturing) return;
+      if (signal.aborted) {
+        finish(null);
+        return;
+      }
+      if (!video.videoWidth || !video.videoHeight) {
+        finish(null);
+        return;
+      }
+
+      capturing = true;
+      if (seekFallback) clearTimeout(seekFallback);
+      if (loadFallback) clearTimeout(loadFallback);
+
+      const maxWidth = 960;
+      const maxHeight = 540;
+      const scale = Math.min(
+        1,
+        maxWidth / video.videoWidth,
+        maxHeight / video.videoHeight
+      );
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const context = canvas.getContext('2d');
+      if (!context) {
+        finish(null);
+        return;
+      }
+
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(
+        blob => finish(signal.aborted ? null : blob),
+        'image/jpeg',
+        0.76
+      );
+    }
+
+    function handleLoadedData() {
+      if (signal.aborted) {
+        finish(null);
+        return;
+      }
+
+      const seekTarget =
+        Number.isFinite(video.duration) && video.duration > 0.1
+          ? Math.min(0.1, video.duration / 2)
+          : 0;
+      if (seekTarget === 0) {
+        captureFrame();
+        return;
+      }
+
+      try {
+        video.currentTime = seekTarget;
+        seekFallback = setTimeout(captureFrame, 1000);
+      } catch {
+        captureFrame();
+      }
+    }
+
+    signal.addEventListener('abort', handleAbort, { once: true });
+    video.addEventListener('loadeddata', handleLoadedData, { once: true });
+    video.addEventListener('seeked', captureFrame, { once: true });
+    video.addEventListener('error', handleError, { once: true });
+    loadFallback = setTimeout(captureFrame, 6000);
+  });
+
 /**
- * Muestra el primer frame del vídeo como thumbnail + icono play.
- * Al hacer clic llama onClick (típicamente abre la galería).
+ * Builds a lightweight authenticated video thumbnail only when visible.
+ * The full blob is never requested for off-screen messages, and both the
+ * request and every temporary object URL are cleaned up on unmount.
  */
 const VideoWithAuth: React.FC<VideoWithAuthProps> = ({
   attachmentId,
   style,
   onClick,
 }) => {
+  const { targetRef, shouldLoad } = useDeferredMediaLoad<HTMLElement>();
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [status, setStatus] = useState<PreviewStatus>('idle');
 
   useEffect(() => {
-    let objectUrl: string | null = null;
-    let cancelled = false;
+    if (!shouldLoad) return;
+
+    const controller = new AbortController();
+    let sourceUrl: string | null = null;
+    let previewUrl: string | null = null;
+    let video: HTMLVideoElement | null = null;
+    let disposed = false;
 
     const loadThumbnail = async () => {
+      setThumbnailUrl(null);
+      setStatus('loading');
       try {
-        setLoading(true);
-        setError(false);
-
         const response = await apiClient.get(
           `/communications/attachments/${attachmentId}/stream`,
-          { responseType: 'blob' }
+          { responseType: 'blob', signal: controller.signal }
         );
+        if (disposed) return;
 
-        if (cancelled) return;
+        sourceUrl = URL.createObjectURL(response.data as Blob);
+        video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = 'auto';
+        video.src = sourceUrl;
 
-        objectUrl = URL.createObjectURL(response.data);
+        const thumbnail = await createVideoThumbnail(video, controller.signal);
+        if (disposed) return;
 
-        await new Promise<void>((resolve) => {
-          const video = document.createElement('video');
-          video.muted = true;
-          video.playsInline = true;
-          // No preload='metadata' — necesitamos datos reales para capturar el frame
-
-          let captured = false;
-
-          const captureFrame = () => {
-            if (cancelled || captured) return;
-            if (video.videoWidth > 0 && video.videoHeight > 0) {
-              const canvas = document.createElement('canvas');
-              canvas.width = video.videoWidth;
-              canvas.height = video.videoHeight;
-              const ctx = canvas.getContext('2d');
-              if (ctx) {
-                ctx.drawImage(video, 0, 0);
-                const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-                if (!cancelled) setThumbnailUrl(dataUrl);
-              }
-            }
-            captured = true;
-            resolve();
-          };
-
-          // Captura tras el seek
-          video.addEventListener('seeked', captureFrame);
-
-          // Cuando hay datos del primer frame, hacer seek a 0.1s
-          video.addEventListener('loadeddata', () => {
-            video.currentTime = 0.1;
-            // Fallback: si seeked no dispara en 1s, capturar directamente
-            setTimeout(() => { if (!captured) captureFrame(); }, 1000);
-          });
-
-          video.addEventListener('error', () => { captured = true; resolve(); });
-
-          // Timeout máximo de 6s
-          setTimeout(() => { if (!captured) { if (video.videoWidth > 0) captureFrame(); else resolve(); } }, 6000);
-
-          video.src = objectUrl!;
-        });
-
-      } catch (err) {
-        if (!cancelled) {
-          console.error('Error loading video thumbnail:', err);
-          setError(true);
+        if (thumbnail) {
+          previewUrl = URL.createObjectURL(thumbnail);
+          setThumbnailUrl(previewUrl);
+          setStatus('ready');
+        } else {
+          setStatus('error');
+        }
+      } catch (error) {
+        if (!disposed && !isCancelledMediaRequest(error, controller.signal)) {
+          console.error('Error loading video preview:', error);
+          setStatus('error');
         }
       } finally {
-        if (!cancelled) setLoading(false);
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        if (video) {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        }
+        if (sourceUrl) {
+          URL.revokeObjectURL(sourceUrl);
+          sourceUrl = null;
+        }
       }
     };
 
-    loadThumbnail();
-
+    void loadThumbnail();
     return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      disposed = true;
+      controller.abort();
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        video = null;
+      }
+      if (sourceUrl) {
+        URL.revokeObjectURL(sourceUrl);
+        sourceUrl = null;
+      }
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+        previewUrl = null;
+      }
     };
-  }, [attachmentId]);
+  }, [attachmentId, shouldLoad]);
 
-  if (loading) {
-    return (
-      <div
-        className="flex items-center justify-center"
-        style={{
-          minHeight: '120px',
-          backgroundColor: '#1a1a1a',
-          borderRadius: '8px',
-          cursor: 'pointer',
-          ...style,
-        }}
-        onClick={onClick}
-      >
-        <Spin />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div
-        className="flex flex-col items-center justify-center gap-2"
-        style={{
-          minHeight: '120px',
-          backgroundColor: '#f5f5f5',
-          borderRadius: '8px',
-          color: '#999',
-          cursor: 'pointer',
-          ...style,
-        }}
-        onClick={onClick}
-      >
-        <PlayCircleOutlined style={{ fontSize: 32 }} />
-        <span style={{ fontSize: 12 }}>Error al cargar el vídeo</span>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      style={{
-        position: 'relative',
-        display: 'inline-block',
-        cursor: 'pointer',
-        borderRadius: '8px',
-        overflow: 'hidden',
-        maxWidth: '100%',
-        ...style,
-      }}
-      onClick={onClick}
-    >
-      {thumbnailUrl ? (
+  const hasPreview = status === 'ready' && thumbnailUrl;
+  const content = (
+    <>
+      {hasPreview ? (
         <img
           src={thumbnailUrl}
-          alt="Vista previa del vídeo"
+          alt=''
+          aria-hidden='true'
           style={{
+            display: 'block',
             maxWidth: '100%',
             maxHeight: style?.maxHeight || '300px',
-            display: 'block',
             borderRadius: '8px',
           }}
         />
       ) : (
         <div
-          style={{
-            width: '100%',
-            minHeight: '120px',
-            backgroundColor: '#1a1a1a',
-            borderRadius: '8px',
-          }}
-        />
+          className='flex items-center justify-center'
+          aria-hidden='true'
+          style={{ minHeight: '120px', color: 'rgba(255,255,255,0.92)' }}
+        >
+          {status === 'loading' && <Spin />}
+        </div>
       )}
-      {/* Botón play superpuesto */}
+
       <div
+        aria-hidden='true'
         style={{
           position: 'absolute',
           inset: 0,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: 'rgba(0, 0, 0, 0.3)',
+          background: 'rgba(0, 0, 0, 0.28)',
           borderRadius: '8px',
-          transition: 'background 0.2s',
+          pointerEvents: 'none',
         }}
-        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(0, 0, 0, 0.15)')}
-        onMouseLeave={(e) => (e.currentTarget.style.background = 'rgba(0, 0, 0, 0.3)')}
       >
-        <PlayCircleOutlined
-          style={{
-            fontSize: 48,
-            color: 'rgba(255, 255, 255, 0.9)',
-            filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.5))',
-          }}
-        />
+        {status !== 'loading' && (
+          <div className='flex flex-col items-center justify-center gap-1'>
+            <PlayCircleOutlined style={{ fontSize: 48, color: 'white' }} />
+            {status === 'error' && (
+              <span
+                style={{
+                  fontSize: 12,
+                  padding: '0 12px',
+                  color: 'white',
+                  textAlign: 'center',
+                }}
+              >
+                Vista previa no disponible
+              </span>
+            )}
+          </div>
+        )}
       </div>
+
+      {status === 'error' && (
+        <span role='status' style={visuallyHiddenStyle}>
+          No se pudo cargar la vista previa del vídeo. El archivo se puede abrir
+          igualmente.
+        </span>
+      )}
+    </>
+  );
+  const rootStyle: React.CSSProperties = {
+    position: 'relative',
+    display: 'block',
+    width: '100%',
+    minHeight: '120px',
+    maxWidth: '100%',
+    padding: 0,
+    overflow: 'hidden',
+    border: 0,
+    borderRadius: '8px',
+    backgroundColor: '#111827',
+    cursor: onClick ? 'pointer' : 'inherit',
+    textAlign: 'left',
+    ...style,
+  };
+
+  if (onClick) {
+    return (
+      <button
+        ref={targetRef as React.RefObject<HTMLButtonElement>}
+        type='button'
+        aria-label='Abrir vídeo'
+        style={rootStyle}
+        onClick={onClick}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div ref={targetRef as React.RefObject<HTMLDivElement>} style={rootStyle}>
+      {content}
     </div>
   );
 };

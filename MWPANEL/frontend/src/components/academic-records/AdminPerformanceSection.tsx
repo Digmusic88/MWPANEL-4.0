@@ -5,6 +5,7 @@ import { useCurrentAcademicYear } from '@/hooks/useCurrentAcademicYear';
 import ExpedienteViewer from './ExpedienteViewer';
 import BuildYearExpedientesButton from './BuildYearExpedientesButton';
 import { SyncExpedienteButton } from './SyncExpedienteButton';
+import WeeklyHoursPanel from '@/components/schedule/WeeklyHoursPanel';
 
 const { Title } = Typography;
 
@@ -111,6 +112,10 @@ const AdminPerformanceSection: React.FC<AdminPerformanceSectionProps> = ({ stude
         <Empty description="Selecciona un alumno para ver su rendimiento" />
       ) : (
         <>
+          <div style={{ marginBottom: 16 }}>
+            <WeeklyHoursPanel source={{ mode: 'student', studentId: selectedId }} />
+          </div>
+
           <Card title="Resumen de rendimiento" style={{ marginBottom: 16 }}>
             {summary.totalSubjects === 0 ? (
               <Empty description="Sin datos de rendimiento para el año actual" />

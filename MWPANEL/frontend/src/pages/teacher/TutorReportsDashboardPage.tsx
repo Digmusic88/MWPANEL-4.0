@@ -19,9 +19,7 @@ import {
   Collapse,
   Badge,
   Tooltip,
-  Statistic,
   Alert,
-  Input,
   Space,
   Divider,
 } from 'antd';
@@ -31,7 +29,6 @@ import {
   TeamOutlined,
   ExclamationCircleOutlined,
   ClockCircleOutlined,
-  SearchOutlined,
   WarningOutlined,
   InfoCircleOutlined,
   CheckCircleOutlined,
@@ -51,12 +48,12 @@ import qualitativeReportService, {
 import { message, Button } from 'antd';
 import dayjs from 'dayjs';
 import 'dayjs/locale/es';
+import { Page, PageHeader, StatCard, FilterBar } from '@/components/ui';
 
 dayjs.locale('es');
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 const { Panel } = Collapse;
-const { Search } = Input;
 
 // Colores de prioridad
 const priorityConfig: Record<number, { color: string; bgColor: string; icon: React.ReactNode }> = {
@@ -345,77 +342,50 @@ const TutorReportsDashboardPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: 24, maxWidth: 1400, margin: '0 auto' }}>
-      {/* Encabezado */}
-      <div style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
-        <div>
-          <Title level={3} style={{ marginBottom: 8 }}>
-            <TeamOutlined style={{ marginRight: 12 }} />
-            Informes de Mis Tutorados
-          </Title>
-          <Text type="secondary">
-            Vista consolidada de todos los informes que otros profesores han escrito sobre tus estudiantes tutorados.
-            Ideal para preparar reuniones con las familias.
-          </Text>
-        </div>
-        <Button
-          type="primary"
-          size="large"
-          icon={downloadingAll ? <LoadingOutlined /> : <FilePdfOutlined />}
-          onClick={handleDownloadAllPdf}
-          loading={downloadingAll}
-          disabled={downloadingAll || !data?.summary.totalReports}
-          style={{
-            borderRadius: 8,
-            height: 44,
-            paddingLeft: 20,
-            paddingRight: 20,
-            fontWeight: 500,
-          }}
-        >
-          {downloadingAll ? 'Generando PDF...' : 'Descargar Informe Completo'}
-        </Button>
-      </div>
+    <Page maxWidth={1400}>
+      <PageHeader
+        title="Informes de Mis Tutorados"
+        subtitle="Vista consolidada de todos los informes que otros profesores han escrito sobre tus estudiantes tutorados. Ideal para preparar reuniones con las familias."
+        icon={<TeamOutlined />}
+        actions={
+          <Button
+            type="primary"
+            size="large"
+            icon={downloadingAll ? <LoadingOutlined /> : <FilePdfOutlined />}
+            onClick={handleDownloadAllPdf}
+            loading={downloadingAll}
+            disabled={downloadingAll || !data?.summary.totalReports}
+            style={{
+              borderRadius: 8,
+              height: 44,
+              paddingLeft: 20,
+              paddingRight: 20,
+              fontWeight: 500,
+            }}
+          >
+            {downloadingAll ? 'Generando PDF...' : 'Descargar Informe Completo'}
+          </Button>
+        }
+      />
 
       {/* Estadísticas resumen */}
-      <Row gutter={16} style={{ marginBottom: 24 }}>
+      <Row gutter={16}>
         <Col xs={12} sm={6}>
-          <Card size="small" style={{ textAlign: 'center', borderRadius: 12 }}>
-            <Statistic
-              title="Grupos"
-              value={data.summary.totalGroups}
-              prefix={<TeamOutlined />}
-            />
-          </Card>
+          <StatCard title="Grupos" value={data.summary.totalGroups} icon={<TeamOutlined />} tone="blue" />
         </Col>
         <Col xs={12} sm={6}>
-          <Card size="small" style={{ textAlign: 'center', borderRadius: 12 }}>
-            <Statistic
-              title="Estudiantes"
-              value={data.summary.totalStudents}
-              prefix={<UserOutlined />}
-            />
-          </Card>
+          <StatCard title="Estudiantes" value={data.summary.totalStudents} icon={<UserOutlined />} tone="blue" />
         </Col>
         <Col xs={12} sm={6}>
-          <Card size="small" style={{ textAlign: 'center', borderRadius: 12 }}>
-            <Statistic
-              title="Informes"
-              value={data.summary.totalReports}
-              prefix={<FileTextOutlined />}
-              valueStyle={{ color: '#1890ff' }}
-            />
-          </Card>
+          <StatCard title="Informes" value={data.summary.totalReports} icon={<FileTextOutlined />} tone="blue" />
         </Col>
         <Col xs={12} sm={6}>
-          <Card size="small" style={{ textAlign: 'center', borderRadius: 12 }}>
-            <Statistic
-              title="Alta Prioridad"
-              value={data.summary.highPriorityCount}
-              prefix={<ExclamationCircleOutlined />}
-              valueStyle={{ color: data.summary.highPriorityCount > 0 ? '#fa8c16' : '#52c41a' }}
-            />
-          </Card>
+          <StatCard
+            title="Alta Prioridad"
+            value={data.summary.highPriorityCount}
+            icon={<ExclamationCircleOutlined />}
+            tone={data.summary.highPriorityCount > 0 ? 'amber' : 'green'}
+          />
         </Col>
       </Row>
 
@@ -426,21 +396,18 @@ const TutorReportsDashboardPage: React.FC = () => {
           showIcon
           icon={<WarningOutlined />}
           message={`Hay ${data.summary.highPriorityCount} informe${data.summary.highPriorityCount !== 1 ? 's' : ''} de alta prioridad que requieren atención`}
-          style={{ marginBottom: 24, borderRadius: 8 }}
+          style={{ borderRadius: 8 }}
         />
       )}
 
       {/* Buscador */}
-      <div style={{ marginBottom: 24 }}>
-        <Search
-          placeholder="Buscar estudiante por nombre o número de matrícula..."
-          allowClear
-          size="large"
-          prefix={<SearchOutlined />}
-          onChange={(e) => setSearchText(e.target.value)}
-          style={{ maxWidth: 500 }}
-        />
-      </div>
+      <FilterBar
+        search={{
+          value: searchText,
+          onChange: setSearchText,
+          placeholder: 'Buscar estudiante por nombre o número de matrícula...',
+        }}
+      />
 
       {/* Lista de grupos */}
       {filteredData && filteredData.classGroups.length > 0 ? (
@@ -455,7 +422,7 @@ const TutorReportsDashboardPage: React.FC = () => {
       ) : (
         <Empty description="No hay resultados para la búsqueda" />
       )}
-    </div>
+    </Page>
   );
 };
 

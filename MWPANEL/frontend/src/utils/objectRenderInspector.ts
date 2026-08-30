@@ -11,7 +11,7 @@ interface InspectorConfig {
 
 class ObjectRenderInspector {
   private config: InspectorConfig = {
-    enabled: process.env.NODE_ENV === 'development',
+    enabled: import.meta.env.DEV,
     logLevel: 'error',
     breakOnDetection: false,
   };
@@ -83,14 +83,10 @@ class ObjectRenderInspector {
 export const objectRenderInspector = new ObjectRenderInspector();
 
 // Expose to window for debugging
-if (typeof window !== 'undefined' && process.env.NODE_ENV === 'development') {
+if (typeof window !== 'undefined' && import.meta.env.DEV) {
   (window as any).__objectRenderInspector = objectRenderInspector;
   (window as any).__ori = objectRenderInspector; // Short alias
   
-  console.log('🔍 Object Render Inspector available:');
-  console.log('  - window.__objectRenderInspector.configure({ breakOnDetection: true })');
-  console.log('  - window.__objectRenderInspector.getReport()');
-  console.log('  - window.__ori (short alias)');
 }
 
 // Helper hook for React components

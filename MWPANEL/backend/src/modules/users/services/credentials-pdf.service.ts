@@ -4,9 +4,11 @@ import { Repository } from 'typeorm';
 import * as PDFKit from 'pdfkit';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as bcrypt from 'bcrypt';
 import { User, UserRole } from '../entities/user.entity';
 import { UserProfile } from '../entities/user-profile.entity';
 import { FamiliesService } from '../../families/families.service';
+import { generateSecureTemporaryPassword } from '../../../common/utils/secure-password';
 
 export interface CredentialsPDFOptions {
   role: UserRole;
@@ -123,35 +125,23 @@ export class CredentialsPDFService {
   }
 
   private async generateAndSaveTemporaryPasswords(users: User[], passwordsMap: { [userId: string]: string }): Promise<void> {
-    console.log(`🔐 Generating temporary passwords for ${users.length} users...`);
-    
     for (const user of users) {
       // Generate a temporary password that meets security requirements
-      const tempPassword = this.generateSecureTemporaryPassword();
+      const tempPassword = generateSecureTemporaryPassword();
       passwordsMap[user.id] = tempPassword;
       
       // Save temporary password to database
       user.temporaryPassword = tempPassword;
-      console.log(`🔍 DEBUG - Setting temporaryPassword for ${user.email}, will manually hash and set fields`);
       
       // Manually hash and set the temporary password fields
-      const bcrypt = require('bcrypt');
       user.temporaryPasswordHash = await bcrypt.hash(tempPassword, 10);
       user.isPasswordTemporary = true;
       
       // Clear the virtual field
       delete user.temporaryPassword;
       
-      const savedUser = await this.usersRepository.save(user);
-      console.log(`🔍 DEBUG - After manual save for ${user.email}:`, {
-        isPasswordTemporary: savedUser.isPasswordTemporary,
-        hasTemporaryPasswordHash: savedUser.temporaryPasswordHash ? 'YES' : 'NO'
-      });
-      
-      console.log(`✅ Temporary password generated and saved for user: ${user.email}`);
+      await this.usersRepository.save(user);
     }
-    
-    console.log(`🔐 All temporary passwords generated and saved successfully`);
   }
 
   private async generatePDFContent(doc: PDFKit.PDFDocument, users: User[], role: UserRole, temporaryPasswords?: { [userId: string]: string }, familiesWithStudents?: any[]): Promise<void> {
@@ -161,7 +151,7 @@ export class CredentialsPDFService {
     const contentWidth = pageWidth - (2 * margin);
     
     // Configuración de colores
-    const primaryColor = '#1890ff';
+    const primaryColor = '#6D9F83';
     const textColor = '#333333';
     const borderColor = '#d9d9d9';
 
@@ -192,7 +182,10 @@ export class CredentialsPDFService {
         currentY = margin;
       }
 
-      const userTempPassword = temporaryPasswords ? temporaryPasswords[user.id] : this.generateTemporaryPassword();
+      const userTempPassword = temporaryPasswords?.[user.id];
+      if (!userTempPassword) {
+        throw new Error(`No se generó una contraseña temporal para el usuario ${user.id}`);
+      }
       
       // Obtener información de estudiantes si es una familia
       let familyStudentsInfo = null;
@@ -357,51 +350,6 @@ export class CredentialsPDFService {
          width: contentWidth,
          align: 'center'
        });
-  }
-
-  private generateTemporaryPassword(): string {
-    // Fallback method for backward compatibility (not used in new implementation)
-    const chars = 'ABCDEFGHIJKLMNPQRSTUVWXYZ123456789'; // Sin O, 0 para evitar confusión
-    let password = '';
-    
-    // Formato: 2 letras + 2 números + 2 letras
-    for (let i = 0; i < 2; i++) {
-      password += chars.charAt(Math.floor(Math.random() * 25)); // Letras
-    }
-    for (let i = 0; i < 2; i++) {
-      password += chars.charAt(Math.floor(Math.random() * 9) + 25); // Números
-    }
-    for (let i = 0; i < 2; i++) {
-      password += chars.charAt(Math.floor(Math.random() * 25)); // Letras
-    }
-    
-    return password;
-  }
-
-  private generateSecureTemporaryPassword(): string {
-    // Generate password that meets security requirements:
-    // At least 8 characters, one lowercase, one uppercase, one number, one special character
-    const lowercase = 'abcdefghijklmnpqrstuvwxyz';
-    const uppercase = 'ABCDEFGHIJKLMPQRSTUVWXYZ'; // Removed confusing letters
-    const numbers = '23456789'; // Removed 0 and 1 to avoid confusion
-    const special = '@#$%&';
-    
-    let password = '';
-    
-    // Ensure at least one of each required type
-    password += lowercase.charAt(Math.floor(Math.random() * lowercase.length));
-    password += uppercase.charAt(Math.floor(Math.random() * uppercase.length));
-    password += numbers.charAt(Math.floor(Math.random() * numbers.length));
-    password += special.charAt(Math.floor(Math.random() * special.length));
-    
-    // Fill remaining 4 characters from all character sets
-    const allChars = lowercase + uppercase + numbers + special;
-    for (let i = 0; i < 4; i++) {
-      password += allChars.charAt(Math.floor(Math.random() * allChars.length));
-    }
-    
-    // Shuffle the password to avoid predictable patterns
-    return password.split('').sort(() => 0.5 - Math.random()).join('');
   }
 
   private getRoleDisplayName(role: UserRole): string {

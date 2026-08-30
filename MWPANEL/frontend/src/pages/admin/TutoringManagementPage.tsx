@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Button,
   Space,
   Typography,
@@ -16,7 +15,6 @@ import {
   Tabs,
   Row,
   Col,
-  Statistic,
   Drawer,
   Divider,
   Transfer,
@@ -39,8 +37,9 @@ import { useResponsive } from '../../hooks/useResponsive';
 import InteractiveButton from '@components/animations/InteractiveButton';
 import ScrollReveal from '@components/animations/ScrollReveal';
 import FadeInUp from '@components/animations/FadeInUp';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TabPane } = Tabs;
 
@@ -225,7 +224,6 @@ const TutoringManagementPage: React.FC = () => {
 
   const handleSubmit = async (values: any) => {
     try {
-      console.log('Submitting tutoring group (raw):', values);
 
       // Clean up the values - remove empty/placeholder values for optional fields
       const cleanValues = {
@@ -250,7 +248,6 @@ const TutoringManagementPage: React.FC = () => {
         cleanValues.isActive = values.isActive;
       }
 
-      console.log('Submitting tutoring group (cleaned):', cleanValues);
 
       if (editingGroup) {
         await apiClient.patch(`/tutoring/groups/${editingGroup.id}`, cleanValues);
@@ -281,19 +278,11 @@ const TutoringManagementPage: React.FC = () => {
       // Students to remove (currently assigned but not selected)
       const studentsToRemove = currentStudentIds.filter(id => !selectedStudentIds.includes(id));
 
-      console.log('Guardando cambios:', {
-        studentsToAdd,
-        studentsToRemove,
-        currentStudentIds,
-        selectedStudentIds
-      });
-
       // Add new students
       if (studentsToAdd.length > 0) {
         await apiClient.post(`/tutoring/groups/${managingStudentsGroup.id}/students`, {
           studentIds: studentsToAdd
         });
-        console.log('Estudiantes agregados:', studentsToAdd);
       }
 
       // Remove students
@@ -301,7 +290,6 @@ const TutoringManagementPage: React.FC = () => {
         await apiClient.delete(`/tutoring/groups/${managingStudentsGroup.id}/students`, {
           data: { studentIds: studentsToRemove }
         });
-        console.log('Estudiantes removidos:', studentsToRemove);
       }
 
       message.success('Estudiantes actualizados correctamente');
@@ -431,70 +419,58 @@ const TutoringManagementPage: React.FC = () => {
   }));
 
   return (
-    <div className="space-y-6">
+    <Page>
       {/* Header */}
       <FadeInUp>
-        <div className="flex justify-between items-center">
-          <div>
-            <Title level={2} className="!mb-2">
-              Gestión de Tutorías
-            </Title>
-            <Text type="secondary">
-              Administra grupos de tutoría y asignación de estudiantes
-            </Text>
-          </div>
-          <InteractiveButton
-            variant="primary"
-            icon={<PlusOutlined />}
-            onClick={handleAddGroup}
-          >
-            {isMobile ? 'Nuevo' : 'Nuevo Grupo de Tutoría'}
-          </InteractiveButton>
-        </div>
+        <PageHeader
+          title="Gestión de Tutorías"
+          subtitle="Administra grupos de tutoría y asignación de estudiantes"
+          actions={
+            <InteractiveButton
+              variant="primary"
+              icon={<PlusOutlined />}
+              onClick={handleAddGroup}
+            >
+              {isMobile ? 'Nuevo' : 'Nuevo Grupo de Tutoría'}
+            </InteractiveButton>
+          }
+        />
       </FadeInUp>
 
       {/* Statistics */}
       <ScrollReveal direction="up" delay={0.1}>
         <Row gutter={[16, 16]}>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Total Grupos"
-                value={tutoringGroups.length}
-                prefix={<TeamOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              title="Total Grupos"
+              value={tutoringGroups.length}
+              icon={<TeamOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Grupos Activos"
-                value={tutoringGroups.filter(g => g.isActive).length}
-                prefix={<BookOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
+            <StatCard
+              title="Grupos Activos"
+              value={tutoringGroups.filter(g => g.isActive).length}
+              icon={<BookOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Total Estudiantes"
-                value={tutoringGroups.reduce((sum, g) => sum + (g.tutoringStudents?.length || 0), 0)}
-                prefix={<UserOutlined />}
-                valueStyle={{ color: '#722ed1' }}
-              />
-            </Card>
+            <StatCard
+              title="Total Estudiantes"
+              value={tutoringGroups.reduce((sum, g) => sum + (g.tutoringStudents?.length || 0), 0)}
+              icon={<UserOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Tutores Activos"
-                value={new Set(tutoringGroups.map(g => g.tutor?.id)).size}
-                prefix={<UsergroupAddOutlined />}
-                valueStyle={{ color: '#fa8c16' }}
-              />
-            </Card>
+            <StatCard
+              title="Tutores Activos"
+              value={new Set(tutoringGroups.map(g => g.tutor?.id)).size}
+              icon={<UsergroupAddOutlined />}
+              tone="amber"
+            />
           </Col>
         </Row>
       </ScrollReveal>
@@ -502,7 +478,7 @@ const TutoringManagementPage: React.FC = () => {
       {/* Main Table */}
       <ScrollReveal direction="up" delay={0.2}>
         <Card>
-          <Table
+          <DataTable
             columns={columns}
             dataSource={tutoringGroups}
             rowKey="id"
@@ -730,7 +706,7 @@ const TutoringManagementPage: React.FC = () => {
           </div>
         )}
       </Drawer>
-    </div>
+    </Page>
   );
 };
 

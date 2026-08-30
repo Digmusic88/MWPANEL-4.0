@@ -45,6 +45,7 @@ import { CustomTab } from './custom-tab.entity';
 import { TaskSubjectAssignment } from './task-subject-assignment.entity';
 import { AcademicYear } from '../../students/entities/academic-year.entity';
 import { EvaluationCriterion } from '../../competencies/entities/evaluation-criterion.entity';
+import { GradebookCategory } from '../../gradebook-structure/entities/gradebook-category.entity';
 
 // CRÍTICO: TaskType enum - Define tipos de tareas estudiantiles
 // USADO POR: TaskService, TaskController, frontend TaskCard components
@@ -255,6 +256,17 @@ export class Task {
   @ManyToOne(() => CustomTab, customTab => customTab.tasks, { nullable: true })
   @JoinColumn({ name: 'customTabId' })
   customTab: CustomTab;
+
+  // Columna/categoría del cuaderno (Cuaderno Sub-proyecto 1) — distinto de customTabId (carpetas Test Yourself)
+  @Column({ type: 'uuid', nullable: true })
+  categoryId?: string;
+
+  @ManyToOne(() => GradebookCategory, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'categoryId' })
+  category?: GradebookCategory;
+
+  @Column({ type: 'int', default: 0 })
+  sortOrder: number;
 
   @OneToMany(() => TaskSubmission, (submission) => submission.task)
   submissions: TaskSubmission[];

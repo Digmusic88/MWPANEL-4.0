@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
+import DOMPurify from 'dompurify';
 import {
   Card,
   Tabs,
@@ -222,7 +223,7 @@ const ReportCard: React.FC<{
       {/* Content */}
       <div
         className="text-gray-700 mb-3"
-        dangerouslySetInnerHTML={{ __html: report.content }}
+        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(report.content) }}
         style={{
           maxHeight: '100px',
           overflow: 'hidden',

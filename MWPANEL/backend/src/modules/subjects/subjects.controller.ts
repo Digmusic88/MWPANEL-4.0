@@ -9,6 +9,7 @@ import {
   UseGuards,
   Query,
   Request,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { SubjectsService } from './subjects.service';
@@ -17,6 +18,7 @@ import { UpdateSubjectDto } from './dto/update-subject.dto';
 import { CreateSubjectAssignmentDto } from './dto/create-subject-assignment.dto';
 import { CreateMultipleAssignmentDto } from './dto/create-multiple-assignment.dto';
 import { UpdateSubjectAssignmentDto } from './dto/update-subject-assignment.dto';
+import { CreateSubjectGroupDto, UpdateSubjectGroupDto, SetGroupStudentsDto } from './dto/subject-group.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -44,14 +46,6 @@ export class SubjectsController {
   @ApiResponse({ status: 201, description: 'Asignatura creada exitosamente' })
   @Roles(UserRole.ADMIN)
   createSubject(@Body() createSubjectDto: CreateSubjectDto) {
-    console.log('🔍 [SubjectsController] Received data for createSubject:', JSON.stringify(createSubjectDto, null, 2));
-    console.log('🔍 [SubjectsController] Data types:', {
-      name: typeof createSubjectDto.name,
-      code: typeof createSubjectDto.code,
-      weeklyHours: typeof createSubjectDto.weeklyHours,
-      courseId: typeof createSubjectDto.courseId,
-      description: typeof createSubjectDto.description
-    });
     return this.subjectsService.createSubject(createSubjectDto);
   }
 
@@ -99,7 +93,6 @@ export class SubjectsController {
   @ApiResponse({ status: 200, description: 'Lista completa de estudiantes obtenida exitosamente' })
   @Roles(UserRole.TEACHER)
   getMyStudents(@Request() req) {
-    console.log('🎯 [CONTROLLER] getMyStudents called for teacher:', req.user.email);
     // req.user.teacherId viene del JWT Strategy que enriquece el user con teacherId
     return this.subjectsService.getAllStudentsByTeacher(req.user.teacherId);
   }
@@ -110,6 +103,63 @@ export class SubjectsController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   findSubjectsByCourse(@Param('courseId') courseId: string) {
     return this.subjectsService.findSubjectsByCourse(courseId);
+  }
+
+  // ==================== B1: AGRUPACIONES FLEXIBLES (kanban) ====================
+
+  @Get(':subjectId/groups')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Agrupaciones flexibles de una asignatura + Bolsa (admin)' })
+  getSubjectGroups(
+    @Param('subjectId') subjectId: string,
+    @Query('academicYearId', new ParseUUIDPipe()) academicYearId: string,
+  ) {
+    return this.subjectsService.getSubjectGroups(subjectId, academicYearId);
+  }
+
+  @Post(':subjectId/groups')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Crear agrupación flexible de una asignatura (admin)' })
+  createSubjectGroup(
+    @Param('subjectId') subjectId: string,
+    @Body() dto: CreateSubjectGroupDto,
+  ) {
+    return this.subjectsService.createSubjectGroup(subjectId, dto);
+  }
+
+  @Patch('groups/:assignmentId')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Editar agrupación (nombre/profesor) (admin)' })
+  updateSubjectGroup(
+    @Param('assignmentId') assignmentId: string,
+    @Body() dto: UpdateSubjectGroupDto,
+  ) {
+    return this.subjectsService.updateSubjectGroup(assignmentId, dto);
+  }
+
+  @Delete('groups/:assignmentId')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Borrar agrupación (admin)' })
+  deleteSubjectGroup(@Param('assignmentId') assignmentId: string) {
+    return this.subjectsService.deleteSubjectGroup(assignmentId);
+  }
+
+  @Patch('groups/:assignmentId/students')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Colocar/mover alumnos en una agrupación (admin)' })
+  setSubjectGroupStudents(
+    @Param('assignmentId') assignmentId: string,
+    @Body() dto: SetGroupStudentsDto,
+  ) {
+    return this.subjectsService.setSubjectGroupStudents(assignmentId, dto);
+  }
+
+  @Get('statistics')
+  @ApiOperation({ summary: 'Obtener estadísticas del sistema de asignaturas' })
+  @ApiResponse({ status: 200, description: 'Estadísticas obtenidas exitosamente' })
+  @Roles(UserRole.ADMIN)
+  getSubjectStatistics() {
+    return this.subjectsService.getSubjectStatistics();
   }
 
   @Get(':id')
@@ -206,9 +256,7 @@ export class SubjectsController {
   @ApiResponse({ status: 200, description: 'Estudiantes obtenidos exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   getStudentsByClassGroups(@Query('classGroupIds') classGroupIds: string) {
-    console.log('🔍 [SubjectsController.getStudentsByClassGroups] Called with classGroupIds:', classGroupIds);
     const groupIds = classGroupIds.split(',');
-    console.log('🔍 [SubjectsController.getStudentsByClassGroups] Parsed groupIds:', groupIds);
     return this.subjectsService.getStudentsByClassGroups(groupIds);
   }
 
@@ -218,7 +266,6 @@ export class SubjectsController {
   @ApiResponse({ status: 404, description: 'Asignación no encontrada' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   async getStudentsByAssignment(@Param('id') assignmentId: string) {
-    console.log('🎯 [CONTROLLER] getStudentsByAssignment called with ID:', assignmentId);
     return this.subjectsService.getStudentsByAssignment(assignmentId);
   }
 
@@ -228,7 +275,6 @@ export class SubjectsController {
   @ApiResponse({ status: 404, description: 'Asignación no encontrada' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   findOneAssignment(@Param('id') id: string) {
-    console.log('🎯 [CONTROLLER] findOneAssignment called with ID:', id);
     return this.subjectsService.findOneAssignment(id);
   }
 
@@ -289,14 +335,6 @@ export class SubjectsController {
     @Query('classGroupId') classGroupId: string
   ) {
     return this.subjectsService.findAssignmentDetails(teacherId, subjectId, classGroupId);
-  }
-
-  @Get('statistics')
-  @ApiOperation({ summary: 'Obtener estadísticas del sistema de asignaturas' })
-  @ApiResponse({ status: 200, description: 'Estadísticas obtenidas exitosamente' })
-  @Roles(UserRole.ADMIN)
-  getSubjectStatistics() {
-    return this.subjectsService.getSubjectStatistics();
   }
 
   @Get('can-evaluate')

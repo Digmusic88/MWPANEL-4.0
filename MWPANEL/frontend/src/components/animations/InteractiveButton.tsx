@@ -46,7 +46,7 @@ const iconVariants = {
 
 // Estilos base por variante
 const variantStyles = {
-  primary: "bg-blue-600 hover:bg-blue-700 text-white border-blue-600",
+  primary: "bg-[#579172] hover:bg-[#3F6E58] text-white border-[#579172]",
   secondary: "bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-300",
   ghost: "bg-transparent hover:bg-gray-50 text-gray-700 border-transparent",
   danger: "bg-red-600 hover:bg-red-700 text-white border-red-600"

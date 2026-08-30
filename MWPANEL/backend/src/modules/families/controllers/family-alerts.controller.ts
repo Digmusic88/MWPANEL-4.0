@@ -23,6 +23,7 @@ import { Roles } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../users/entities/user.entity';
 import { FamilyAlertsService, AlertSummaryDto } from '../services/family-alerts.service';
 import { FamiliesService } from '../families.service';
+import { AlertType } from '../entities/family-alert.entity';
 
 @ApiTags('Family Alerts')
 @Controller('families/alerts')
@@ -87,12 +88,7 @@ export class FamilyAlertsController {
     }
   })
   async getFamilyAlerts(@Request() req): Promise<AlertSummaryDto> {
-    this.logger.error(`🔥 FAMILY ALERTS ENDPOINT CALLED! 🔥`);
     try {
-      // Debug: log complete user object
-      this.logger.log(`Debug user object: ${JSON.stringify(req.user, null, 2)}`);
-      this.logger.log(`Getting family alerts for user: ${req.user.userId || req.user.sub || req.user.id}`);
-      
       // Use fallback logic for user ID
       const userId = req.user.userId || req.user.sub || req.user.id;
       if (!userId) {
@@ -101,7 +97,11 @@ export class FamilyAlertsController {
       
       // Obtener familyId del usuario logueado
       this.logger.log(`Calling getFamilyIdFromUser with userId: ${userId}`);
-      const familyId = await this.getFamilyIdFromUser(userId);
+      const family = await this.familiesService.findFamilyByUserId(userId);
+      if (!family) {
+        return this.emptyAlertSummary();
+      }
+      const familyId = family.id;
       this.logger.log(`Found family ID: ${familyId}`);
       
       // Generar alertas actualizadas
@@ -121,6 +121,20 @@ export class FamilyAlertsController {
       this.logger.error('Stack trace:', error.stack);
       throw error;
     }
+  }
+
+  private emptyAlertSummary(): AlertSummaryDto {
+    return {
+      totalAlerts: 0,
+      unviewedAlerts: 0,
+      criticalAlerts: 0,
+      alertsByType: Object.values(AlertType)
+        .reduce((summary: Record<string, number>, type: string) => {
+          summary[type] = 0;
+          return summary;
+        }, {}) as AlertSummaryDto['alertsByType'],
+      alerts: [],
+    };
   }
 
   @Post('refresh')

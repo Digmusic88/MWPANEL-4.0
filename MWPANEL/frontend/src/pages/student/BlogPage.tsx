@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import {
-  Card,
   List,
   Tag,
   Typography,
   Avatar,
   Space,
-  Input,
   Select,
   Empty,
   Button,
@@ -16,15 +15,14 @@ import {
   EyeOutlined,
   CommentOutlined,
   UserOutlined,
-  SearchOutlined,
   FileTextOutlined,
   CalendarOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/authStore';
 import apiClient from '@/services/apiClient';
+import { Page, PageHeader, FilterBar, SectionCard } from '@/components/ui';
 
-const { Title, Paragraph, Text } = Typography;
-const { Search } = Input;
+const { Paragraph, Text } = Typography;
 
 interface BlogPost {
   id: string;
@@ -114,7 +112,7 @@ const StudentBlogPage: React.FC = () => {
   const handleViewPost = async (post: BlogPost) => {
     try {
       // Incrementar contador de vistas
-      await apiClient.post(`/blog-posts/${post.id}/view`);
+      await apiClient.patch(`/blog-posts/${post.id}/view`);
       
       // Actualizar la vista local
       setPosts(posts.map(p => 
@@ -170,45 +168,38 @@ const StudentBlogPage: React.FC = () => {
   });
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '24px' }}>
-        <Title level={2}>
-          <FileTextOutlined /> Blog del Centro
-        </Title>
-        <Paragraph>
-          Descubre las últimas noticias, eventos y recursos educativos de nuestro centro.
-        </Paragraph>
-      </div>
+    <Page>
+      <PageHeader
+        icon={<FileTextOutlined />}
+        title="Blog del Centro"
+        subtitle="Descubre las últimas noticias, eventos y recursos educativos de nuestro centro."
+      />
 
       {/* Filtros */}
-      <Card style={{ marginBottom: '24px' }}>
-        <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
-          <Search
-            placeholder="Buscar publicaciones..."
-            allowClear
-            style={{ width: 300 }}
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            prefix={<SearchOutlined />}
-          />
-          <Select
-            placeholder="Filtrar por categoría"
-            allowClear
-            style={{ width: 200 }}
-            value={selectedCategory}
-            onChange={setSelectedCategory}
-          >
-            {categories.map(category => (
-              <Select.Option key={category.id} value={category.id}>
-                <Tag color={category.color}>{category.name}</Tag>
-              </Select.Option>
-            ))}
-          </Select>
-        </Space>
-      </Card>
+      <FilterBar
+        search={{
+          value: searchText,
+          onChange: setSearchText,
+          placeholder: 'Buscar publicaciones...',
+        }}
+      >
+        <Select
+          placeholder="Filtrar por categoría"
+          allowClear
+          style={{ width: 200 }}
+          value={selectedCategory}
+          onChange={setSelectedCategory}
+        >
+          {categories.map(category => (
+            <Select.Option key={category.id} value={category.id}>
+              <Tag color={category.color}>{category.name}</Tag>
+            </Select.Option>
+          ))}
+        </Select>
+      </FilterBar>
 
       {/* Lista de posts */}
-      <Card>
+      <SectionCard>
         <List
           loading={loading}
           itemLayout="vertical"
@@ -296,7 +287,7 @@ const StudentBlogPage: React.FC = () => {
             </List.Item>
           )}
         />
-      </Card>
+      </SectionCard>
 
       {/* Modal de vista de post */}
       <Modal
@@ -329,9 +320,10 @@ const StudentBlogPage: React.FC = () => {
             </div>
             
             <div style={{ marginBottom: '16px' }}>
-              <Paragraph style={{ whiteSpace: 'pre-wrap', fontSize: '16px', lineHeight: '1.6' }}>
-                {selectedPost.content}
-              </Paragraph>
+              <div
+                style={{ fontSize: '16px', lineHeight: '1.6' }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedPost.content || '') }}
+              />
             </div>
 
             <div style={{ borderTop: '1px solid #f0f0f0', paddingTop: '16px' }}>
@@ -347,7 +339,7 @@ const StudentBlogPage: React.FC = () => {
           </div>
         )}
       </Modal>
-    </div>
+    </Page>
   );
 };
 

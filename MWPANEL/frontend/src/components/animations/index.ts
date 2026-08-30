@@ -5,7 +5,6 @@ export { default as WorldSpinner } from '../common/WorldSpinner'
 export { default as LoadingPage } from '../common/LoadingPage'
 
 // Nuevos componentes de animación avanzados
-export { default as PageTransition } from './PageTransition'
 export { default as FadeInVariants, FadeInUp as FadeInUpNew, FadeInDown, FadeInLeft, FadeInRight } from './FadeInVariants'
 export { default as StaggerContainer, StaggerItem } from './StaggerContainer'
 export { default as InteractiveButton } from './InteractiveButton'

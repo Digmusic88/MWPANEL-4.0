@@ -12,6 +12,8 @@ import { CentralizedGrade } from '../../grades/entities/centralized-grade.entity
 import { SettingsService } from '../../settings/settings.service';
 import { LomloeProgress, LomloeProgressService, ThreeState } from './lomloe-progress.service';
 import { CurricularAdaptationService } from '../../dua/services/curricular-adaptation.service';
+import { QualitativeReportService } from '../../student-reports/services/qualitative-report.service';
+import { StudentQualitativeReport } from '../../student-reports/entities/student-qualitative-report.entity';
 
 // Mapa de adaptaciones curriculares por subjectId (A2/A3)
 type AdaptationMap = Map<string, { type: string; notes: string | null }>;
@@ -74,6 +76,7 @@ export class ReportGeneratorService {
     private settingsService: SettingsService,
     private lomloeProgress: LomloeProgressService,
     private curricularAdaptations: CurricularAdaptationService,
+    private qualitativeReportService: QualitativeReportService,
   ) {
     this.ensureReportsDirectory();
     // Resolución robusta del logo en distintos entornos (mismo patrón que tutor-report-pdf.service)
@@ -254,14 +257,9 @@ export class ReportGeneratorService {
     const schoolName = await this.settingsService.getString('school_name', 'Mundo World School');
     const schoolAddress = await this.settingsService.getString('school_address', '');
 
-    // Notas por trimestre (async) + etapa para la conversión LOMLOE
-    const academicEntries = (academicRecord.entries || []).filter(e => e.type === 'academic');
-    const saIds = academicEntries
-      .map(e => e.subjectAssignment?.id)
-      .filter((id): id is string => Boolean(id));
-    const trimesterGrades = options.includeGrades
-      ? await this.computeTrimesterGrades(student.id, saIds)
-      : (new Map() as TrimesterGrades);
+    // Etapa para la conversión LOMLOE. Las notas por trimestre YA NO se leen de
+    // centralized_grades (estaba vacío → todo caía en "Final"): ahora se agrupan las
+    // academicEntries por asignatura y cada nota se coloca en su columna según su period.
     const etapa = (student as any).educationalLevel?.name || '';
 
     // Progreso LOMLOE por criterio (fail-soft: si falla, se omite la sección)
@@ -278,6 +276,20 @@ export class ReportGeneratorService {
       adaptationMap = await this.curricularAdaptations.getAdaptationMapByYearName(student.id, String(academicRecord.academicYear)) as AdaptationMap;
     } catch (e) {
       this.logger?.warn?.(`No se pudo cargar adaptaciones: ${e?.message || e}`);
+    }
+
+    // Informes escritos (cualitativos) del estudiante. SOLO se renderizan en la
+    // versión de profesor/admin (includeGrouping=true) — la de familia/alumno (_priv)
+    // se mantiene deshabilitada para esta sección. Fail-soft: si falla, la sección
+    // simplemente no aparece (no debe romper la generación del PDF).
+    let writtenReports: StudentQualitativeReport[] = [];
+    if (includeGrouping) {
+      try {
+        const academicYearId = (academicRecord as any).academicYearId || undefined;
+        writtenReports = await this.qualitativeReportService.getStudentReports(student.id, academicYearId);
+      } catch (e) {
+        this.logger?.warn?.(`No se pudieron cargar los informes escritos: ${e?.message || e}`);
+      }
     }
 
     await new Promise<void>((resolve, reject) => {
@@ -298,7 +310,7 @@ export class ReportGeneratorService {
       this.addAcademicSummary(doc, academicRecord);
 
       if (options.includeGrades) {
-        this.addGradesSection(doc, academicRecord, trimesterGrades, etapa, includeGrouping, adaptationMap);
+        this.addGradesSection(doc, academicRecord, etapa, includeGrouping, adaptationMap);
       }
 
       this.addCriteriaProgressSection(doc, lomloeProgress, includeGrouping);
@@ -313,6 +325,11 @@ export class ReportGeneratorService {
 
       if (options.includeBehavioral) {
         this.addBehavioralSection(doc, academicRecord);
+      }
+
+      // Informes escritos (cualitativos) — SOLO profesor/admin (RGPD: no en _priv)
+      if (includeGrouping) {
+        this.addWrittenReportsSection(doc, writtenReports);
       }
 
       // Competencias (LOMLOE)
@@ -508,7 +525,6 @@ export class ReportGeneratorService {
   private addGradesSection(
     doc: any,
     record: AcademicRecord,
-    trimesterGrades: TrimesterGrades,
     etapa: string,
     includeGrouping = false,
     adaptationMap: AdaptationMap = new Map(),
@@ -516,6 +532,54 @@ export class ReportGeneratorService {
     const academicEntries = record.entries?.filter(entry => entry.type === 'academic') || [];
 
     if (academicEntries.length === 0) return;
+
+    // Agrupar las academicEntries por asignatura (subjectAssignment.id, fallback a
+    // subject.id / nombre / título) → UNA fila por asignatura. Cada entrada es de un
+    // periodo (1ºT/2ºT/3ºT/anual) y se coloca en su columna correspondiente. Si hay
+    // duplicados para la misma asignatura+periodo, gana la de mayor entryDate (empate:
+    // la última), igual que el ExpedienteViewer del frontend, que sobrescribe.
+    interface GradeRow {
+      key: string;
+      subjectName: string;
+      subjectId?: string;
+      course: string;
+      first: any | null;
+      second: any | null;
+      third: any | null;
+      annual: any | null;
+    }
+    const bySubject = new Map<string, GradeRow>();
+    for (const e of academicEntries) {
+      const sa = e.subjectAssignment;
+      const subjectName = sa?.subject?.name || e.title || 'Asignatura';
+      const subjectId = sa?.subject?.id;
+      const course = sa?.subject?.course?.name || 'Sin curso asignado';
+      // Agrupar por CURSO + NOMBRE de asignatura: la misma asignatura puede pertenecer a
+      // cursos distintos (p.ej. un alumno con materias de dos cursos) y debe salir separada
+      // bajo su banda de curso. Dentro de un mismo curso, dos subjectAssignments de la misma
+      // asignatura (duplicado de datos) se fusionan en una fila; por periodo gana la más
+      // reciente (lógica de entryDate más abajo).
+      const key = `${course.trim().toLowerCase()}|||${subjectName.trim().toLowerCase()}`;
+      const row = bySubject.get(key) || {
+        key, subjectName, subjectId, course,
+        first: null, second: null, third: null, annual: null,
+      };
+      const slot: keyof GradeRow | null =
+        e.period === ('first_trimester' as any) ? 'first' :
+        e.period === ('second_trimester' as any) ? 'second' :
+        e.period === ('third_trimester' as any) ? 'third' :
+        e.period === ('annual' as any) ? 'annual' : null;
+      if (slot) {
+        const existing = row[slot] as any;
+        const newTime = e.entryDate ? new Date(e.entryDate).getTime() : 0;
+        const oldTime = existing?.entryDate ? new Date(existing.entryDate).getTime() : -1;
+        if (!existing || newTime >= oldTime) {
+          (row as any)[slot] = e;
+        }
+      }
+      bySubject.set(key, row);
+    }
+    const subjectRows = Array.from(bySubject.values());
 
     this.sectionHeader(doc, 'CALIFICACIONES POR ASIGNATURA');
 
@@ -567,9 +631,12 @@ export class ReportGeneratorService {
       doc.y = by + 14;
     };
 
-    const drawEntryRow = (entry: any, i: number) => {
-      const subjectId = entry.subjectAssignment?.subject?.id;
-      const adapt = subjectId ? adaptationMap.get(subjectId) : undefined;
+    // Nota numérica (0-100) de una entrada de periodo, o null si no hay.
+    const gradeVal = (entry: any): number | null =>
+      !entry || entry.numericValue === null || entry.numericValue === undefined ? null : Number(entry.numericValue);
+
+    const drawSubjectRow = (row: GradeRow, i: number) => {
+      const adapt = row.subjectId ? adaptationMap.get(row.subjectId) : undefined;
       // Fila más alta solo cuando hay adaptación (2ª línea para la insignia);
       // sin adaptación la fila queda idéntica (PDF byte-idéntico → retrocompat).
       const thisRowH = adapt ? 23 : rowH;
@@ -581,17 +648,16 @@ export class ReportGeneratorService {
       const y = doc.y;
       if (i % 2 === 0) doc.rect(left, y, tableW, thisRowH).fill(this.ROW_ALT);
 
-      const subjectName = entry.subjectAssignment?.subject?.name || 'Asignatura';
-      const said = entry.subjectAssignment?.id;
-      const tri = (said && trimesterGrades.get(said)) || { first: null, second: null, third: null };
-      const finalNum = entry.numericValue === null || entry.numericValue === undefined ? null : Number(entry.numericValue);
-      const finalDisplay = finalNum !== null ? fmt(finalNum) : entry.displayGrade;
+      // Cada columna de trimestre lee su propia entrada (por period); el Final sale
+      // de la entrada anual (y de ahí la conversión LOMLOE).
+      const finalNum = gradeVal(row.annual);
+      const finalDisplay = finalNum !== null ? fmt(finalNum) : (row.annual?.displayGrade || '—');
 
       doc.fillColor(this.INK).font('Helvetica').fontSize(8);
-      doc.text(subjectName, xAsig + 4, y + 4, { width: cAsig - 6, height: 10, ellipsis: true });
-      doc.text(fmt(tri.first), xT1, y + 4, { width: cNum, align: 'center' });
-      doc.text(fmt(tri.second), xT2, y + 4, { width: cNum, align: 'center' });
-      doc.text(fmt(tri.third), xT3, y + 4, { width: cNum, align: 'center' });
+      doc.text(row.subjectName, xAsig + 4, y + 4, { width: cAsig - 6, height: 10, ellipsis: true });
+      doc.text(fmt(gradeVal(row.first)), xT1, y + 4, { width: cNum, align: 'center' });
+      doc.text(fmt(gradeVal(row.second)), xT2, y + 4, { width: cNum, align: 'center' });
+      doc.text(fmt(gradeVal(row.third)), xT3, y + 4, { width: cNum, align: 'center' });
       doc.font('Helvetica-Bold').fillColor(this.BRAND)
         .text(String(finalDisplay), xFin, y + 4, { width: cNum, align: 'center' });
       doc.font('Helvetica').fillColor(this.INK).fontSize(7)
@@ -611,21 +677,25 @@ export class ReportGeneratorService {
     drawColumnHeader();
 
     if (includeGrouping) {
-      // Agrupar asignaturas por curso escolar (nivel). Solo boletín de profesor/admin.
-      const groups = new Map<string, any[]>();
-      for (const entry of academicEntries) {
-        const course = entry.subjectAssignment?.subject?.course?.name || 'Sin curso asignado';
-        if (!groups.has(course)) groups.set(course, []);
-        groups.get(course)!.push(entry);
+      // Agrupar FILAS-asignatura por curso escolar (nivel). Solo boletín de profesor/admin.
+      const groups = new Map<string, GradeRow[]>();
+      for (const r of subjectRows) {
+        if (!groups.has(r.course)) groups.set(r.course, []);
+        groups.get(r.course)!.push(r);
       }
       const sortedCourses = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b, 'es'));
       for (const course of sortedCourses) {
         drawCourseBand(`Curso: ${course}`);
-        groups.get(course)!.forEach((entry, i) => drawEntryRow(entry, i));
+        groups.get(course)!
+          .sort((a, b) => a.subjectName.localeCompare(b.subjectName, 'es'))
+          .forEach((r, i) => drawSubjectRow(r, i));
       }
     } else {
       // Familia/alumno: lista plana SIN el curso escolar (bloqueo RGPD de agrupación).
-      academicEntries.forEach((entry, i) => drawEntryRow(entry, i));
+      subjectRows
+        .slice()
+        .sort((a, b) => a.subjectName.localeCompare(b.subjectName, 'es'))
+        .forEach((r, i) => drawSubjectRow(r, i));
     }
 
     doc.fillColor(this.INK).font('Helvetica').fontSize(11);
@@ -751,6 +821,91 @@ export class ReportGeneratorService {
     });
 
     doc.fillColor(this.INK).fontSize(11);
+    doc.moveDown(0.8);
+  }
+
+  /**
+   * Quita etiquetas HTML de un texto enriquecido (el editor de informes cualitativos
+   * guarda el contenido como HTML) y decodifica las entidades más comunes, dejando
+   * texto plano apto para PDFKit (que no puede renderizar HTML).
+   */
+  private stripHtml(html: string): string {
+    if (!html) return '';
+    return html
+      // Saltos de párrafo/línea → salto de línea real antes de quitar las etiquetas
+      .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      // Quita el resto de etiquetas HTML
+      .replace(/<[^>]*>/g, '')
+      // Entidades HTML comunes
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      // Colapsa espacios/saltos de línea excesivos
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+  }
+
+  /** Etiqueta legible de la prioridad del informe (1-4), igual que en QualitativeReportService. */
+  private reportPriorityLabel(priority: number): string {
+    switch (priority) {
+      case 1: return 'Informativo';
+      case 3: return 'Importante';
+      case 4: return 'Urgente';
+      default: return 'Normal';
+    }
+  }
+
+  /**
+   * INFORMES ESCRITOS (cualitativos) — solo boletín de profesor/admin.
+   * Se incluyen TODOS los informes existentes del alumno para el curso: el modelo
+   * de StudentQualitativeReport no tiene estado borrador/publicado (se crean ya
+   * finalizados, solo el autor puede editarlos), por lo que no hay "borradores"
+   * que excluir. Si en el futuro se añade un campo de estado, filtrar aquí.
+   */
+  private addWrittenReportsSection(doc: any, reports: StudentQualitativeReport[]): void {
+    if (!reports || reports.length === 0) return;
+
+    this.sectionHeader(doc, 'INFORMES ESCRITOS');
+
+    const left = doc.page.margins.left;
+    const right = doc.page.width - doc.page.margins.right;
+    const width = right - left;
+
+    reports.forEach((report, idx) => {
+      if (doc.y > doc.page.height - doc.page.margins.bottom - 50) doc.addPage();
+
+      const authorName = `${report.authorTeacher?.user?.profile?.firstName || ''} ${report.authorTeacher?.user?.profile?.lastName || ''}`.trim() || 'Profesor/a';
+      const dateStr = report.updatedAt ? new Date(report.updatedAt).toLocaleDateString('es-ES') : '';
+
+      // Cabecera del informe: contexto/asignatura + autor + fecha
+      doc.font('Helvetica-Bold').fillColor(this.BRAND).fontSize(9.5)
+        .text(report.contextTag || 'Informe', left, doc.y, { width, continued: false });
+      doc.font('Helvetica').fillColor(this.MUTED).fontSize(8)
+        .text(`${authorName}${dateStr ? ' · ' + dateStr : ''}${report.priority >= 3 ? ' · ' + this.reportPriorityLabel(report.priority) : ''}`, left, doc.y, { width });
+
+      doc.moveDown(0.2);
+
+      // Cuerpo del informe (HTML → texto plano)
+      const bodyText = this.stripHtml(report.content) || '—';
+      if (doc.y > doc.page.height - doc.page.margins.bottom - 30) doc.addPage();
+      doc.font('Helvetica').fillColor(this.INK).fontSize(9.5)
+        .text(bodyText, left, doc.y, { width });
+
+      doc.fillColor(this.INK).font('Helvetica').fontSize(11);
+      if (idx < reports.length - 1) {
+        doc.moveDown(0.5);
+        if (doc.y > doc.page.height - doc.page.margins.bottom - 20) doc.addPage();
+        const sepY = doc.y;
+        doc.moveTo(left, sepY).lineTo(right, sepY).lineWidth(0.5).strokeColor(this.BORDER).stroke();
+        doc.y = sepY + 8;
+      }
+    });
+
     doc.moveDown(0.8);
   }
 

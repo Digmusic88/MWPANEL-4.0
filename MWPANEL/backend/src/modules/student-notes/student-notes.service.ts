@@ -21,6 +21,10 @@ import { SharedNote, SharedNoteStatus } from './entities/shared-note.entity';
 import { StudentNotesConfig } from './entities/student-notes-config.entity';
 import { FamilyAccessService } from './services/family-access.service';
 import { AccessAction } from './entities/family-access-log.entity';
+import { CurrentAcademicYearService } from '../academic-years/current-academic-year.service';
+import * as PptxGenModule from 'pptxgenjs';
+
+const PptxGenJS: any = (PptxGenModule as any).default || PptxGenModule;
 
 export interface PaginatedResult<T> {
   data: T[];
@@ -48,6 +52,7 @@ export class StudentNotesService {
     private configRepository: Repository<StudentNotesConfig>,
     private googleDriveService: GoogleDriveService,
     private dataSource: DataSource,
+    private currentAcademicYearService: CurrentAcademicYearService,
     @Inject(forwardRef(() => FamilyAccessService))
     private familyAccessService: FamilyAccessService,
   ) {}
@@ -75,19 +80,17 @@ export class StudentNotesService {
       // Validar tipo de archivo según el tipo de nota
       this.validateFileType(file, uploadDto.type);
 
-      // WORKAROUND: Usar uploadFile que sabemos que funciona
-      const currentYear = new Date().getFullYear();
-      
-      console.log('🚀 About to call getUserFolderName with authorId:', authorId);
+      const academicYear =
+        (await this.currentAcademicYearService.getCurrentName()) ||
+        this.inferAcademicYearName(new Date());
       // Obtener nombre completo del usuario para carpeta legible
       const userFolderName = await this.getUserFolderName(authorId);
-      console.log('📁 userFolderName result:', userFolderName);
       
       const driveFile = await this.googleDriveService.uploadFile(
         file.buffer,
         file.originalname,
         file.mimetype,
-        `${currentYear}-${currentYear + 1}`, // academicYear
+        academicYear,
         'Student Notes', // educationalLevel
         userFolderName, // gradeLevel - ahora usa nombre completo
         uploadDto.type // subject
@@ -121,6 +124,12 @@ export class StudentNotesService {
         `Error al subir el archivo: ${error.message}`,
       );
     }
+  }
+
+  private inferAcademicYearName(date: Date): string {
+    const year = date.getFullYear();
+    const startsThisCalendarYear = date.getMonth() >= 8;
+    return startsThisCalendarYear ? `${year}-${year + 1}` : `${year - 1}-${year}`;
   }
 
   async getStudentNotes(
@@ -207,33 +216,18 @@ export class StudentNotesService {
   }
 
   async deleteNote(id: string, authorId: string): Promise<void> {
-    console.log('🗑️ deleteNote called:', { id, authorId });
     
     const note = await this.findNoteByIdAndAuthor(id, authorId);
-    console.log('📄 Note found:', {
-      id: note.id,
-      title: note.title,
-      driveFileId: note.driveFileId,
-      hasFile: !!note.driveFileId
-    });
 
     // Si tiene archivo en Drive, eliminarlo también
     if (note.driveFileId) {
       try {
-        console.log('🔥 Attempting to delete file from Google Drive:', note.driveFileId);
         await this.googleDriveService.deleteFile(note.driveFileId);
-        console.log('✅ File deleted from Google Drive successfully');
       } catch (error) {
-        console.error('❌ Error eliminando archivo de Drive:', error);
-        console.error('❌ Drive deletion failed, but continuing with note deletion');
       }
     } else {
-      console.log('ℹ️ Note has no file attachment, skipping Google Drive deletion');
     }
-
-    console.log('🗑️ Removing note from database...');
     await this.noteRepository.remove(note);
-    console.log('✅ Note deleted from database successfully');
   }
 
   async toggleFavorite(id: string, authorId: string): Promise<StudentNote> {
@@ -244,12 +238,10 @@ export class StudentNotesService {
 
   async getNotesStatistics(authorId: string): Promise<any> {
     try {
-      console.log('🔍 Starting getNotesStatistics for user:', authorId);
       
       const totalNotes = await this.noteRepository.count({
         where: { authorId },
       });
-      console.log('📊 Total notes:', totalNotes);
 
     const notesByType = await this.noteRepository
       .createQueryBuilder('note')
@@ -272,13 +264,8 @@ export class StudentNotesService {
     let receivedNotes = 0;
     let uniqueClassmates = 0;
     
-    console.log('🔍 About to get SharedNote repository...');
-    
     try {
       const sharedNotesRepository = this.dataSource.getRepository(SharedNote);
-      console.log('✅ Got SharedNote repository successfully');
-      
-      console.log('🔍 Getting shared notes statistics for user:', authorId);
     
       // Apuntes enviados por mí (que he compartido) - SOLO ACTIVOS
       sentNotes = await sharedNotesRepository.count({
@@ -287,7 +274,6 @@ export class StudentNotesService {
           status: SharedNoteStatus.ACTIVE 
         },
       });
-      console.log('📤 Sent notes count (ACTIVE only):', sentNotes);
 
       // Apuntes recibidos (compartidos conmigo) - SOLO ACTIVOS  
       receivedNotes = await sharedNotesRepository.count({
@@ -296,7 +282,6 @@ export class StudentNotesService {
           status: SharedNoteStatus.ACTIVE
         },
       });
-      console.log('📥 Received notes count (ACTIVE only):', receivedNotes);
 
       // Obtener compañeros de clase únicos con los que he compartido o que han compartido conmigo - SOLO ACTIVOS
       const sharedWithMe = await sharedNotesRepository
@@ -321,19 +306,25 @@ export class StudentNotesService {
       allUserIds.delete(authorId);
       uniqueClassmates = allUserIds.size;
       
-      console.log('🏁 Shared notes stats calculated successfully', {
-        sentNotes,
-        receivedNotes,
-        uniqueClassmates
-      });
-      
     } catch (sharedError) {
-      console.error('❌ Error calculating shared stats:', sharedError);
       // Keep defaults (already set to 0)
     }
 
-    // Por simplicidad, asumir que profesores = 0 por ahora (se puede mejorar después)
-    const teachers = 0;
+    // Nº de profesores distintos que han compartido apuntes con este alumno (ACTIVOS)
+    let teachers = 0;
+    try {
+      const sharedNotesRepository = this.dataSource.getRepository(SharedNote);
+      const teacherStat = await sharedNotesRepository
+        .createQueryBuilder('shared')
+        .leftJoin('users', 'u', 'u.id = shared.sharedById')
+        .select('COUNT(DISTINCT shared.sharedById)', 'count')
+        .where('shared.sharedWithId = :authorId', { authorId })
+        .andWhere('shared.status = :status', { status: SharedNoteStatus.ACTIVE })
+        .andWhere('u.role = :role', { role: UserRole.TEACHER })
+        .getRawOne();
+      teachers = parseInt(teacherStat?.count) || 0;
+    } catch (teacherErr) {
+    }
 
     const result = {
       totalNotes,
@@ -351,11 +342,8 @@ export class StudentNotesService {
         teachers: teachers,
       },
     };
-    
-    console.log('📊 Final statistics result:', JSON.stringify(result, null, 2));
     return result;
     } catch (error) {
-      console.error('❌ Error getting statistics:', error);
       // Return basic statistics if shared notes fail
       const totalNotes = await this.noteRepository.count({
         where: { authorId },
@@ -409,23 +397,49 @@ export class StudentNotesService {
   }
 
   async generatePowerPoint(note: StudentNote): Promise<Buffer> {
-    console.log('📊 Generating PowerPoint for note:', note.id);
-    
     try {
-      // Por ahora, una implementación básica que genera un PowerPoint simple
-      // TODO: Integrar con pptxgenjs para generar PowerPoint real desde JSON
-      
-      // Generar contenido básico de ejemplo
-      const content = `Presentación: ${note.title}\n\nContenido:\n${note.content || 'Sin contenido disponible'}`;
-      
-      // Por ahora retornamos un buffer simple - más tarde se puede integrar pptxgenjs
-      const simpleBuffer = Buffer.from(content, 'utf8');
-      
-      console.log('📊 PowerPoint generated (basic implementation)');
-      return simpleBuffer;
-      
+      const presentation = new PptxGenJS();
+      presentation.layout = 'LAYOUT_WIDE';
+      presentation.author = 'MW Panel';
+      presentation.subject = note.title;
+      presentation.title = note.title;
+      presentation.company = 'Mundo World School';
+
+      const titleSlide = presentation.addSlide();
+      titleSlide.background = { color: 'EEF7F1' };
+      titleSlide.addText(note.title || 'Apunte', {
+        x: 0.8, y: 2.2, w: 11.7, h: 1,
+        fontFace: 'Aptos Display', fontSize: 30, bold: true,
+        color: '355B48', align: 'center', margin: 0,
+      });
+
+      const plainContent = String(note.content || 'Sin contenido disponible')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const chunks = plainContent.match(/.{1,900}(?:\s|$)/g) || [plainContent];
+      for (const chunk of chunks) {
+        const slide = presentation.addSlide();
+        slide.background = { color: 'FFFFFF' };
+        slide.addText(note.title || 'Apunte', {
+          x: 0.65, y: 0.35, w: 12, h: 0.55,
+          fontFace: 'Aptos Display', fontSize: 20, bold: true,
+          color: '47735C', margin: 0,
+        });
+        slide.addShape(presentation.ShapeType.line, {
+          x: 0.65, y: 1, w: 12, h: 0,
+          line: { color: 'BFDCC9', width: 1.5 },
+        });
+        slide.addText(chunk.trim(), {
+          x: 0.75, y: 1.25, w: 11.8, h: 5.7,
+          fontFace: 'Aptos', fontSize: 18, color: '26372E',
+          valign: 'top', margin: 0.08,
+        });
+      }
+
+      const output = await presentation.write({ outputType: 'nodebuffer' });
+      return Buffer.isBuffer(output) ? output : Buffer.from(output as ArrayBuffer);
     } catch (error) {
-      console.error('📊 Error generating PowerPoint:', error);
       throw new BadRequestException('Error al generar archivo PowerPoint: ' + error.message);
     }
   }
@@ -477,7 +491,6 @@ export class StudentNotesService {
         fileName: note.fileName || `audio-${note.id}.mp3`,
       };
     } catch (error) {
-      console.error('Error streaming audio file:', error);
       throw new BadRequestException('No se pudo obtener el archivo de audio');
     }
   }
@@ -596,24 +609,13 @@ export class StudentNotesService {
    */
   private async getUserFolderName(userId: string): Promise<string> {
     try {
-      console.log('🔍 getUserFolderName called with userId:', userId);
       
       const user = await this.userRepository.findOne({
         where: { id: userId },
         relations: ['profile']
       });
 
-      console.log('👤 User found:', {
-        id: user?.id,
-        email: user?.email,
-        profile: user?.profile ? {
-          firstName: user.profile.firstName,
-          lastName: user.profile.lastName
-        } : null
-      });
-
       if (!user) {
-        console.log('❌ No user found, using fallback');
         return `User ${userId}`;
       }
 
@@ -622,14 +624,11 @@ export class StudentNotesService {
       
       if (user.profile?.firstName && user.profile?.lastName) {
         fullName = `${user.profile.firstName} ${user.profile.lastName}`;
-        console.log('✅ Using firstName + lastName:', fullName);
       } else if (user.profile?.firstName) {
         fullName = user.profile.firstName;
-        console.log('✅ Using firstName only:', fullName);
       } else {
         const emailName = user.email.split('@')[0];
         fullName = emailName;
-        console.log('✅ Using email fallback:', fullName);
       }
 
       // Limpiar caracteres especiales para compatibilidad con Google Drive
@@ -639,11 +638,8 @@ export class StudentNotesService {
         .replace(/[^a-zA-Z0-9\s]/g, '') // Eliminar caracteres especiales
         .replace(/\s+/g, ' ') // Normalizar espacios
         .trim();
-
-      console.log('🧹 Clean folder name:', cleanName);
       return cleanName || `User ${userId}`;
     } catch (error) {
-      console.error('❌ Error in getUserFolderName:', error);
       return `User ${userId}`;
     }
   }
@@ -709,21 +705,12 @@ export class StudentNotesService {
         }
       }
 
-      console.log('📁 Streaming file:', {
-        noteId: id,
-        type: note.type,
-        fileName: note.fileName,
-        contentType: contentType,
-        driveFileId: note.driveFileId
-      });
-
       return {
         stream: fileStream,
         contentType: contentType,
         fileName: note.fileName || `note-${id}`,
       };
     } catch (error) {
-      console.error('❌ Error streaming file:', error);
       throw new BadRequestException(`Error al acceder al archivo: ${error.message}`);
     }
   }
@@ -818,22 +805,12 @@ export class StudentNotesService {
         }
       }
 
-      console.log('📁 Admin streaming file:', {
-        noteId: id,
-        type: note.type,
-        fileName: note.fileName,
-        contentType: contentType,
-        driveFileId: note.driveFileId,
-        author: note.author?.email
-      });
-
       return {
         stream: fileStream,
         contentType: contentType,
         fileName: note.fileName || `note-${id}`,
       };
     } catch (error) {
-      console.error('❌ Error streaming file for admin:', error);
       throw new BadRequestException(`Error al acceder al archivo: ${error.message}`);
     }
   }
@@ -897,7 +874,6 @@ export class StudentNotesService {
       
       sharedNotesStats.uniqueSharedWith = parseInt(uniqueUsers.count || '0');
     } catch (error) {
-      console.error('Error getting shared notes stats:', error);
     }
 
     // Top usuarios más activos (por número de apuntes)
@@ -1038,9 +1014,6 @@ export class StudentNotesService {
    * Admin: Obtener todos los apuntes del sistema con filtros
    */
   async getAllNotesForAdmin(query: any = {}): Promise<PaginatedResult<StudentNote>> {
-    console.log('🚨 ADMIN DEBUG: getAllNotesForAdmin called unexpectedly!');
-    console.log('🚨 ADMIN DEBUG: query:', query);
-    console.log('🚨 ADMIN DEBUG: Call stack:', new Error().stack);
     const { 
       page: pageParam = 1, 
       limit: limitParam = 20, 
@@ -1082,9 +1055,6 @@ export class StudentNotesService {
 
     // Aplicar paginación
     const offset = (page - 1) * limit;
-    console.log('DEBUG - page:', page, 'type:', typeof page);
-    console.log('DEBUG - limit:', limit, 'type:', typeof limit);
-    console.log('DEBUG - offset:', offset, 'type:', typeof offset);
     queryBuilder.skip(offset).take(limit);
 
     const [data, total] = await queryBuilder.getManyAndCount();
@@ -1116,7 +1086,6 @@ export class StudentNotesService {
       try {
         await this.googleDriveService.deleteFile(note.driveFileId);
       } catch (error) {
-        console.error('Error deleting file from Drive (admin force delete):', error);
         // Continuar con la eliminación de la nota aunque falle el archivo
       }
     }
@@ -1126,7 +1095,6 @@ export class StudentNotesService {
       const sharedNotesRepository = this.dataSource.getRepository(SharedNote);
       await sharedNotesRepository.delete({ noteId: id });
     } catch (error) {
-      console.error('Error deleting shared notes (admin force delete):', error);
     }
 
     // Eliminar la nota
@@ -1208,7 +1176,6 @@ export class StudentNotesService {
       };
 
     } catch (error) {
-      console.error('Error updating system settings:', error);
       throw new BadRequestException('Error al actualizar la configuración del sistema');
     }
   }
@@ -1268,7 +1235,6 @@ export class StudentNotesService {
       };
 
     } catch (error) {
-      console.error('Error fetching system settings:', error);
       
       // Si falla, devolver configuración por defecto
       const defaultSettings = {
@@ -1323,10 +1289,7 @@ export class StudentNotesService {
         ) AS t(config_key, config_value, config_type, description)
         WHERE NOT EXISTS (SELECT 1 FROM student_notes_config WHERE student_notes_config.config_key = t.config_key);
       `);
-
-      console.log('✅ Student notes config table ensured and populated');
     } catch (error) {
-      console.error('❌ Error ensuring config table exists:', error);
       // No lanzar error aquí para permitir que el sistema funcione con defaults
     }
   }
@@ -1386,19 +1349,6 @@ export class StudentNotesService {
    * Obtener todos los IDs de usuarios (para apuntes) de los hijos de una familia
    */
   private async getFamilyChildrenUserIds(familyUserId: string): Promise<string[]> {
-    console.log('🔧 DEBUG: getFamilyChildrenUserIds called with familyUserId:', familyUserId);
-    
-    // Temporary fix: return the known userIds for familia@mwpanel.com
-    if (familyUserId === 'e3993f35-35f9-4ec9-9f7e-f27556f02eed') {
-      console.log('🔧 DEBUG: Using hardcoded userIds for testing');
-      const hardcodedUserIds = ['4624ebad-c690-4292-ba40-a93a098f9433', 'bf3018ec-cece-4c47-a08a-f5087ee358a5'];
-      console.log('🔧 DEBUG: About to return hardcoded userIds:', hardcodedUserIds);
-      console.log('🔧 DEBUG: Array length:', hardcodedUserIds.length);
-      console.log('🔧 DEBUG: Array type:', typeof hardcodedUserIds);
-      console.log('🔧 DEBUG: Array contents check:', JSON.stringify(hardcodedUserIds));
-      return hardcodedUserIds;
-    }
-    
     const result = await this.dataSource.query(`
       SELECT s."userId"
       FROM family_students fs
@@ -1406,11 +1356,7 @@ export class StudentNotesService {
       INNER JOIN students s ON s.id = fs."studentId"
       WHERE f."primaryContactId" = $1 OR f."secondaryContactId" = $1
     `, [familyUserId]);
-
-    console.log('🔧 DEBUG: Raw query result:', result);
-    const userIds = result.map(row => row.userId);
-    console.log('🔧 DEBUG: Mapped userIds:', userIds);
-    return userIds;
+    return result.map(row => row.userId);
   }
 
   /**
@@ -1420,84 +1366,59 @@ export class StudentNotesService {
     familyUserId: string, 
     query: { page?: number; limit?: number; type?: string; childId?: string; search?: string; subject?: string } = {}
   ): Promise<PaginatedResult<StudentNote>> {
-    console.log('🚨🚨🚨 PAGINATION FIX METHOD EXECUTING!!! 🚨🚨🚨');
-    console.log('🚨 PAGINATION FIX: getChildrenNotesForFamily called');
-    console.log('🚨 PAGINATION FIX: query:', JSON.stringify(query));
-    
-    try {
-      const page = query.page || 1;
-      const limit = query.limit || 10;
-      console.log('🚨 PAGINATION FIX: Using page:', page, 'limit:', limit);
-      
-      // Get family children user IDs
-      const userIds = await this.getFamilyChildrenUserIds(familyUserId);
-      console.log('🚨 PAGINATION FIX: Found userIds:', userIds?.length || 0);
-      
-      if (!userIds || userIds.length === 0) {
-        console.log('🚨 PAGINATION FIX: No children found, returning empty');
-        return {
-          data: [],
-          total: 0,
-          page,
-          currentPage: page,
-          limit,
-          totalPages: 0
-        };
-      }
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 10));
+    let userIds = await this.getFamilyChildrenUserIds(familyUserId);
 
-      // Simple query without complex filtering first
-      console.log('🚨 PAGINATION FIX: Creating simple query...');
-      const queryBuilder = this.noteRepository
-        .createQueryBuilder('note')
-        .leftJoinAndSelect('note.author', 'author')
-        .leftJoinAndSelect('author.profile', 'profile')
-        .leftJoinAndSelect('note.subject', 'subject')
-        .where('note.authorId IN (:...userIds)', { userIds })
-        .orderBy('note.createdAt', 'DESC');
-
-      console.log('🚨 PAGINATION FIX: Executing query...');
-      const allNotes = await queryBuilder.getMany();
-      console.log('🚨 PAGINATION FIX: Query returned', allNotes.length, 'notes');
-
-      // Apply family access filtering
-      console.log('🚨 PAGINATION FIX: Applying family access filter...');
-      const filteredNotes = await this.familyAccessService.filterNotesForFamily(allNotes, familyUserId);
-      console.log('🚨 PAGINATION FIX: After family filter:', filteredNotes.length, 'notes');
-
-      // Apply pagination
-      const total = filteredNotes.length;
-      const totalPages = Math.ceil(total / limit);
-      const skip = (page - 1) * limit;
-      const paginatedNotes = filteredNotes.slice(skip, skip + limit);
-      
-      console.log('🚨 PAGINATION FIX: Final pagination:', {
-        total,
-        page,
-        limit,
-        skip,
-        totalPages,
-        resultLength: paginatedNotes.length
-      });
-
-      return {
-        data: paginatedNotes,
-        total,
-        page,
-        currentPage: page,
-        limit,
-        totalPages
-      };
-    } catch (error) {
-      console.error('🚨 PAGINATION ERROR:', error);
-      return {
-        data: [],
-        total: 0,
-        page: 1,
-        currentPage: 1,
-        limit: 10,
-        totalPages: 0
-      };
+    if (query.childId) {
+      await this.verifyFamilyStudentAccess(familyUserId, query.childId);
+      const child = await this.dataSource.query(
+        'SELECT "userId" FROM students WHERE id = $1',
+        [query.childId],
+      );
+      userIds = child.length ? [child[0].userId] : [];
     }
+      
+    if (userIds.length === 0) {
+      return { data: [], total: 0, page, currentPage: page, limit, totalPages: 0 };
+    }
+
+    const queryBuilder = this.noteRepository
+      .createQueryBuilder('note')
+      .leftJoinAndSelect('note.author', 'author')
+      .leftJoinAndSelect('author.profile', 'profile')
+      .leftJoinAndSelect('note.subject', 'subject')
+      .where('note.authorId IN (:...userIds)', { userIds })
+      .orderBy('note.createdAt', 'DESC');
+
+    if (query.type) {
+      queryBuilder.andWhere('note.type = :type', { type: query.type });
+    }
+    if (query.subject) {
+      queryBuilder.andWhere('subject.id = :subjectId', { subjectId: query.subject });
+    }
+    if (query.search?.trim()) {
+      queryBuilder.andWhere(
+        '(LOWER(note.title) LIKE :search OR LOWER(note.content) LIKE :search)',
+        { search: `%${query.search.trim().toLowerCase()}%` },
+      );
+    }
+
+    const allNotes = await queryBuilder.getMany();
+    const filteredNotes = await this.familyAccessService.filterNotesForFamily(allNotes, familyUserId);
+
+    const total = filteredNotes.length;
+    const totalPages = Math.ceil(total / limit);
+    const skip = (page - 1) * limit;
+
+    return {
+      data: filteredNotes.slice(skip, skip + limit),
+      total,
+      page,
+      currentPage: page,
+      limit,
+      totalPages,
+    };
   }
 
   /**

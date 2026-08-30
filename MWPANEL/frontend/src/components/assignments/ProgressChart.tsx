@@ -67,7 +67,7 @@ const CHART_COLORS = {
   success: '#52c41a',
   warning: '#faad14',
   error: '#ff4d4f',
-  purple: '#722ed1',
+  purple: '#6D9F83',
   cyan: '#13c2c2',
   orange: '#fa8c16',
   pink: '#eb2f96'

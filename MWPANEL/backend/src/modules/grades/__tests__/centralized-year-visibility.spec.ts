@@ -18,6 +18,7 @@ import { HuggingFaceMCPService } from '../../../services/ai/huggingface-mcp.serv
 import { GradeReportsService } from '../services/grade-reports.service';
 import { AIInsightsService } from '../services/ai-insights.service';
 import { LomloeGradeModeService } from '../../criterion-assessment/services/lomloe-grade-mode.service';
+import { GradebookRollupService } from '../services/gradebook-rollup.service';
 
 describe('CentralizedGradesService.getStudentCentralizedGrades (year + visibility)', () => {
   let service: CentralizedGradesService;
@@ -56,6 +57,7 @@ describe('CentralizedGradesService.getStudentCentralizedGrades (year + visibilit
         { provide: GradeReportsService, useValue: noop },
         { provide: AIInsightsService, useValue: noop },
         { provide: LomloeGradeModeService, useValue: { getMode: jest.fn().mockResolvedValue('parallel') } },
+        { provide: GradebookRollupService, useValue: noop },
       ],
     }).compile();
 

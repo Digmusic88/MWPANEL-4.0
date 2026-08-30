@@ -19,4 +19,12 @@ export class DashboardController {
   getStats() {
     return this.dashboardService.getStats();
   }
+
+  @Get('center-stats')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Obtener estadísticas agregadas del centro educativo' })
+  @ApiResponse({ status: 200, description: 'Indicadores agregados, sin datos personales' })
+  getCenterStats() {
+    return this.dashboardService.getCenterStats();
+  }
 }

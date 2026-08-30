@@ -53,7 +53,6 @@ export class TeachersService {
   }
 
   async create(createTeacherDto: CreateTeacherDto): Promise<Teacher> {
-    console.log(`🔍 [TeachersService] CREATE method called with employeeNumber: ${createTeacherDto.employeeNumber || 'undefined'}`);
     
     const {
       employeeNumber,
@@ -98,7 +97,6 @@ export class TeachersService {
     } else {
       // Generate automatic employee number
       finalEmployeeNumber = await this.employeeNumberService.generateUniqueEmployeeNumber();
-      console.log(`🔍 [TeachersService] Generated employee number: ${finalEmployeeNumber}`);
     }
 
     // Hash password
@@ -192,7 +190,6 @@ export class TeachersService {
     // Handle password change if newPassword is provided - use entity virtual field
     if (newPassword && newPassword.trim() !== '') {
       teacher.user.password = newPassword; // This will trigger @BeforeUpdate hook
-      console.log(`Setting new password for teacher user: ${teacher.user.email}`);
     }
 
     // Update profile entity
@@ -286,6 +283,82 @@ export class TeachersService {
     return dashboardData;
   }
 
+  async getTeacherOverview(userId: string) {
+    const teacher = await this.teachersRepository.findOne({
+      where: { user: { id: userId } },
+      relations: ['user', 'user.profile', 'subjectAssignments', 'tutoredClasses', 'tutoredClasses.students'],
+    });
+    if (!teacher) {
+      const user = await this.usersRepository.findOne({
+        where: { id: userId },
+        relations: ['profile'],
+      });
+      return {
+        teacher: {
+          firstName: user?.profile?.firstName || '',
+          department: user?.profile?.department || 'Sin departamento',
+          position: user?.profile?.position || 'Profesor',
+          employeeNumber: null,
+          specialties: [],
+        },
+        kpis: { totalClasses: 0, totalStudents: 0, totalSubjects: 0, weeklyHours: 0 },
+        pending: { grading: 0, attendance: 0 },
+        recentEvaluations: [],
+      };
+    }
+
+    const totalClasses = teacher.tutoredClasses?.length || 0;
+    const totalStudents = teacher.tutoredClasses?.reduce((s, cg: any) => s + (cg.students?.length || 0), 0) || 0;
+    const totalSubjects = teacher.subjectAssignments?.length || 0;
+    const weeklyHours = teacher.subjectAssignments?.reduce((s, a: any) => s + (a.weeklyHours || 0), 0) || 0;
+    const studentIds: string[] = teacher.tutoredClasses?.flatMap((cg: any) => (cg.students || []).map((st: any) => st.id)) || [];
+
+    const mgr = this.teachersRepository.manager;
+    const gradingRows = await mgr.query(
+      `SELECT count(*)::int AS n FROM task_submissions sub
+       JOIN tasks t ON t.id = sub."taskId"
+       WHERE t."teacherId" = $1 AND sub.status IN ('submitted','late') AND sub."isGraded" = false`,
+      [teacher.id],
+    );
+    const grading = gradingRows[0]?.n || 0;
+
+    let attendance = 0;
+    if (studentIds.length) {
+      const attRows = await mgr.query(
+        `SELECT count(*)::int AS n FROM attendance_requests WHERE "studentId" = ANY($1) AND status = 'pending'`,
+        [studentIds],
+      );
+      attendance = attRows[0]?.n || 0;
+    }
+
+    const recentEvaluations = await mgr.query(
+      `SELECT e.id, e.status, e."overallScore" AS "overallScore", to_char(e."createdAt",'YYYY-MM-DD') AS date,
+              (up."firstName" || ' ' || up."lastName") AS "studentName",
+              subj.name AS "subjectName"
+       FROM evaluations e
+       JOIN students st ON st.id = e."studentId"
+       JOIN user_profiles up ON up."userId" = st."userId"
+       LEFT JOIN subjects subj ON subj.id = e."subjectId"
+       WHERE e."teacherId" = $1
+       ORDER BY e."createdAt" DESC LIMIT 4`,
+      [teacher.id],
+    );
+
+    const profile: any = teacher.user?.profile;
+    return {
+      teacher: {
+        firstName: profile?.firstName || '',
+        department: profile?.department || 'Sin departamento',
+        position: profile?.position || 'Profesor',
+        employeeNumber: teacher.employeeNumber,
+        specialties: teacher.specialties || [],
+      },
+      kpis: { totalClasses, totalStudents, totalSubjects, weeklyHours },
+      pending: { grading, attendance },
+      recentEvaluations,
+    };
+  }
+
   async findByUserId(userId: string): Promise<Teacher> {
     const teacher = await this.teachersRepository.findOne({
       where: { user: { id: userId } },
@@ -345,34 +418,4 @@ export class TeachersService {
     };
   }
 
-  async getTeacherSchedules(userId: string): Promise<any[]> {
-    const teacher = await this.teachersRepository.findOne({
-      where: { user: { id: userId } },
-      relations: ['user', 'user.profile', 'subjectAssignments', 'subjectAssignments.subject', 'subjectAssignments.classGroup'],
-    });
-
-    if (!teacher) {
-      throw new NotFoundException('Profesor no encontrado');
-    }
-
-    // Generate schedule based on subject assignments
-    // This is a simplified version - in a real system you'd have a schedule entity
-    const schedules = teacher.subjectAssignments?.map((assignment, index) => {
-      const days = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
-      const timeSlots = ['08:00-09:00', '09:00-10:00', '10:30-11:30', '11:30-12:30', '12:30-13:30'];
-      
-      return {
-        id: `schedule-${assignment.id}`,
-        subject: assignment.subject?.name || 'Sin asignatura',
-        classGroup: assignment.classGroup?.name || 'Sin grupo',
-        dayOfWeek: days[index % days.length],
-        timeSlot: timeSlots[index % timeSlots.length],
-        classroom: `Aula ${100 + index}`,
-        duration: assignment.weeklyHours * 60 / 5 || 60, // distribute weekly hours across 5 days
-        isActive: true
-      };
-    }) || [];
-
-    return schedules;
-  }
 }

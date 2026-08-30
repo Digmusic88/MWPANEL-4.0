@@ -16,7 +16,6 @@ export interface StudentSubject {
  * (no todas las asignaturas de la plataforma)
  */
 const useStudentSubjects = () => {
-  console.log('🔍 [useStudentSubjects] Hook initializing...');
   
   const [subjects, setSubjects] = useState<StudentSubject[]>([]);
   const [loading, setLoading] = useState(false);
@@ -31,14 +30,11 @@ const useStudentSubjects = () => {
       setLoading(true);
       setError(null);
       
-      console.log('🔍 [useStudentSubjects] Fetching student subjects...');
       
       // Obtener las asignaturas desde el endpoint de calificaciones del estudiante
       const response = await apiClient.get('/grades/my-grades');
       const data = response.data;
       
-      console.log('📊 [useStudentSubjects] Raw API response:', data);
-      console.log('📋 [useStudentSubjects] SubjectGrades:', data.subjectGrades);
       
       // Extraer las asignaturas del estudiante matriculado
       const studentSubjects = (data.subjectGrades || []).map((subjectGrade: any) => ({
@@ -50,8 +46,6 @@ const useStudentSubjects = () => {
         totalEvaluations: subjectGrade.gradedTasks,
       }));
       
-      console.log('✅ [useStudentSubjects] Processed student subjects:', studentSubjects);
-      console.log(`📈 [useStudentSubjects] Total student subjects: ${studentSubjects.length}`);
       
       setSubjects(studentSubjects);
     } catch (error: any) {

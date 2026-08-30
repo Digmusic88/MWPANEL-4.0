@@ -81,6 +81,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  NotImplementedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
@@ -97,6 +98,9 @@ import { UpdateSubjectDto } from './dto/update-subject.dto';
 import { CreateSubjectAssignmentDto } from './dto/create-subject-assignment.dto';
 import { CreateMultipleAssignmentDto } from './dto/create-multiple-assignment.dto';
 import { UpdateSubjectAssignmentDto } from './dto/update-subject-assignment.dto';
+import { CreateSubjectGroupDto, UpdateSubjectGroupDto, SetGroupStudentsDto } from './dto/subject-group.dto';
+import { GradebookStructureBackfillService } from '../gradebook-structure/services/gradebook-structure-backfill.service';
+import { SchedulesService } from '../schedules/schedules.service';
 // import { GoogleDriveService } from '../educational-resources/services/google-drive.service';
 // import { FolderOrganizationService } from '../educational-resources/services/folder-organization.service';
 
@@ -119,6 +123,8 @@ export class SubjectsService {
     private readonly courseRepository: Repository<Course>,
     @InjectRepository(AcademicYear)
     private readonly academicYearRepository: Repository<AcademicYear>,
+    private readonly gradebookStructureBackfillService: GradebookStructureBackfillService,
+    private readonly schedulesService: SchedulesService,
     // private readonly googleDriveService: GoogleDriveService,
     // private readonly folderOrganizationService: FolderOrganizationService,
   ) {}
@@ -178,15 +184,6 @@ export class SubjectsService {
 
     const savedSubject = await this.subjectRepository.save(subject);
 
-    // Crear carpetas automáticamente en Google Drive para la nueva asignatura
-    try {
-      await this.createSubjectFolders(savedSubject);
-      console.log(`✅ Folders created for subject: ${savedSubject.name}`);
-    } catch (error) {
-      console.error(`❌ Error creating folders for subject ${savedSubject.name}:`, error);
-      // No throw error here - subject creation should succeed even if folder creation fails
-    }
-
     return savedSubject;
   }
 
@@ -240,13 +237,9 @@ export class SubjectsService {
 
     // Handle Google Drive folder deletion if requested
     if (deleteFromDrive) {
-      try {
-        await this.deleteSubjectFolders(subject);
-        console.log(`✅ Google Drive folders deleted for subject: ${subject.name}`);
-      } catch (error) {
-        console.error(`❌ Error deleting folders for subject ${subject.name}:`, error);
-        // Continue with subject deletion even if folder deletion fails
-      }
+      throw new NotImplementedException(
+        'La eliminación de carpetas de Google Drive no está disponible; no se ha eliminado la asignatura',
+      );
     }
 
     await this.subjectRepository.remove(subject);
@@ -311,23 +304,28 @@ export class SubjectsService {
       throw new NotFoundException(`Asignación con ID ${id} no encontrada`);
     }
 
-    // Debug: Log what we got
-    console.log('🔍 [DEBUG] Assignment found:', {
-      id: assignment.id,
-      classGroupId: assignment.classGroup?.id,
-      classGroupName: assignment.classGroup?.name,
-      studentsCount: assignment.classGroup?.students?.length || 'NO STUDENTS ARRAY',
-    });
-
     return assignment;
   }
 
-  async getStudentsByAssignment(assignmentId: string) {
-    console.log('🎯 [SERVICE] getStudentsByAssignment called with ID:', assignmentId);
+  /**
+   * Override aditivo: si la asignación tiene membresía explícita de alumnos, esa es la lista
+   * honrada; si no, cae al grupo base (comportamiento histórico). El caller debe cargar las
+   * relaciones 'students' y 'classGroup.students'.
+   */
+  private resolveAssignmentRoster(assignment: SubjectAssignment): Student[] {
+    if (assignment.students && assignment.students.length > 0) {
+      return assignment.students;
+    }
+    return assignment.classGroup?.students ?? [];
+  }
 
+  async getStudentsByAssignment(assignmentId: string) {
     const assignment = await this.assignmentRepository.findOne({
       where: { id: assignmentId },
       relations: [
+        'students',
+        'students.user',
+        'students.user.profile',
         'classGroup',
         'classGroup.students',
         'classGroup.students.user',
@@ -339,13 +337,23 @@ export class SubjectsService {
       throw new NotFoundException(`Asignación con ID ${assignmentId} no encontrada`);
     }
 
-    if (!assignment.classGroup || !assignment.classGroup.students) {
-      console.log('⚠️ No students found for assignment:', assignmentId);
-      return [];
+    const roster = this.resolveAssignmentRoster(assignment);
+
+    let effectiveRoster = roster;
+    const hasExplicit = assignment.students && assignment.students.length > 0;
+    if (!hasExplicit) {
+      const placedRows = await this.assignmentRepository
+        .createQueryBuilder('a')
+        .innerJoin('a.students', 's')
+        .where('a.subjectId = :subjectId', { subjectId: assignment.subjectId })
+        .andWhere('a.academicYearId = :ay', { ay: assignment.academicYearId })
+        .select('s.id', 'studentId')
+        .getRawMany();
+      const placedIds = new Set(placedRows.map((r: any) => r.studentId));
+      effectiveRoster = roster.filter(s => !placedIds.has(s.id));
     }
 
-    // Filtrar solo estudiantes activos y formatear respuesta
-    const activeStudents = assignment.classGroup.students
+    const activeStudents = effectiveRoster
       .filter(student => student.user?.isActive === true)
       .map(student => ({
         id: student.id,
@@ -361,7 +369,6 @@ export class SubjectsService {
         },
       }));
 
-    console.log('✅ Found', activeStudents.length, 'active students for assignment:', assignmentId);
     return activeStudents;
   }
 
@@ -370,7 +377,6 @@ export class SubjectsService {
    * Útil para selector de estudiantes cuando se quiere elegir entre todos los estudiantes
    */
   async getAllStudentsByTeacher(teacherId: string) {
-    console.log('🎯 [SERVICE] getAllStudentsByTeacher called with teacherId:', teacherId);
 
     // Obtener todas las asignaciones del profesor
     const assignments = await this.assignmentRepository.find({
@@ -384,11 +390,9 @@ export class SubjectsService {
     });
 
     if (!assignments || assignments.length === 0) {
-      console.log('⚠️ No assignments found for teacher:', teacherId);
       return [];
     }
 
-    console.log('📚 Found', assignments.length, 'assignments for teacher');
 
     // Recopilar todos los estudiantes de todas las asignaciones
     const allStudentsMap = new Map();
@@ -418,7 +422,6 @@ export class SubjectsService {
 
     const uniqueStudents = Array.from(allStudentsMap.values());
 
-    console.log('✅ Found', uniqueStudents.length, 'unique students across all assignments');
     return uniqueStudents;
   }
 
@@ -499,7 +502,14 @@ export class SubjectsService {
     });
 
     const savedAssignment = await this.assignmentRepository.save(assignment);
-    console.log(`✅ Asignación creada con ${classGroups.length} grupo(s): ${classGroups.map(g => g.name).join(', ')}`);
+
+    try {
+      await this.gradebookStructureBackfillService.ensureDefaultTabsForAssignment(savedAssignment.id);
+    } catch (e) {
+      // Fail-soft: un fallo al crear las pestañas del cuaderno nunca debe impedir
+      // que la asignatura se cree; se puede reparar más tarde con el backfill manual.
+      console.warn(`No se pudieron crear las pestañas del cuaderno para ${savedAssignment.id}:`, (e as any)?.message);
+    }
 
     return savedAssignment;
   }
@@ -644,7 +654,6 @@ export class SubjectsService {
       // Actualizar también el campo legacy con el primer grupo
       assignment.classGroup = classGroups[0];
       assignment.classGroupId = classGroups[0].id;
-      console.log(`✅ Asignación actualizada con ${classGroups.length} grupo(s): ${classGroups.map(g => g.name).join(', ')}`);
     } else if (classGroupId) {
       // Formato legacy - actualizar un solo grupo
       const classGroup = await this.classGroupRepository.findOne({
@@ -788,7 +797,6 @@ export class SubjectsService {
     }
 
     const createdAssignments: SubjectAssignment[] = [];
-    const createdStudentAssignments: StudentSubjectAssignment[] = [];
 
     // Crear asignaciones para cada combinación de asignatura y grupo
     for (const subjectId of subjectIds) {
@@ -810,76 +818,29 @@ export class SubjectsService {
 
           const savedAssignment = await this.assignmentRepository.save(assignment);
           createdAssignments.push(savedAssignment);
-        }
 
-        // Si hay estudiantes específicos seleccionados para este grupo
-        if (selectedStudentsByGroup && selectedStudentsByGroup[classGroupId]) {
-          const selectedStudentIds = selectedStudentsByGroup[classGroupId];
-          
-          for (const studentId of selectedStudentIds) {
-            // Verificar si ya existe esta asignación específica de estudiante
-            const existingStudentAssignment = await this.studentAssignmentRepository.findOne({
-              where: { teacherId, subjectId, classGroupId, studentId, academicYearId },
-            });
-
-            if (!existingStudentAssignment) {
-              const studentAssignment = this.studentAssignmentRepository.create({
-                teacherId,
-                subjectId,
-                classGroupId,
-                studentId,
-                academicYearId,
-                ...assignmentData,
-              });
-
-              const savedStudentAssignment = await this.studentAssignmentRepository.save(studentAssignment);
-              createdStudentAssignments.push(savedStudentAssignment);
-            }
-          }
-        } else {
-          // Si no hay selección específica, asignar todos los estudiantes activos del grupo
-          const classGroup = classGroups.find(g => g.id === classGroupId);
-          if (classGroup?.students) {
-            // Filtrar solo estudiantes activos
-            const activeStudents = classGroup.students.filter(student => student.user?.isActive === true);
-
-            for (const student of activeStudents) {
-              const existingStudentAssignment = await this.studentAssignmentRepository.findOne({
-                where: { teacherId, subjectId, classGroupId, studentId: student.id, academicYearId },
-              });
-
-              if (!existingStudentAssignment) {
-                const studentAssignment = this.studentAssignmentRepository.create({
-                  teacherId,
-                  subjectId,
-                  classGroupId,
-                  studentId: student.id,
-                  academicYearId,
-                  ...assignmentData,
-                });
-
-                const savedStudentAssignment = await this.studentAssignmentRepository.save(studentAssignment);
-                createdStudentAssignments.push(savedStudentAssignment);
-              }
-            }
+          try {
+            await this.gradebookStructureBackfillService.ensureDefaultTabsForAssignment(savedAssignment.id);
+          } catch (e) {
+            console.warn(`No se pudieron crear las pestañas del cuaderno para ${savedAssignment.id}:`, (e as any)?.message);
           }
         }
       }
     }
 
+    // B1: student_subject_assignments retirado — la membresía flexible vive ahora en
+    // subject_assignment_students (poblada por los endpoints de agrupación, Task 3).
     return {
       assignments: createdAssignments,
-      studentAssignments: createdStudentAssignments,
+      studentAssignments: [],
     };
   }
 
   async getStudentsByClassGroups(classGroupIds: string[]): Promise<Record<string, any[]>> {
-    console.log('🔍 [getStudentsByClassGroups] Called with groupIds:', classGroupIds);
     const result: Record<string, any[]> = {};
 
     try {
       for (const groupId of classGroupIds) {
-        console.log('🔍 [getStudentsByClassGroups] Processing groupId:', groupId);
         
         // Get class group basic info
         const classGroup = await this.classGroupRepository.findOne({
@@ -887,7 +848,6 @@ export class SubjectsService {
         });
 
         if (!classGroup) {
-          console.log('⚠️ [getStudentsByClassGroups] ClassGroup not found:', groupId);
           result[groupId] = [];
           continue;
         }
@@ -903,7 +863,6 @@ export class SubjectsService {
           ORDER BY up."firstName", up."lastName"
         `, [groupId]);
 
-        console.log(`🔍 [getStudentsByClassGroups] Found classGroup: ${classGroup.name} with ${students.length} students`);
         
         result[groupId] = students.map(student => ({
           id: student.id,
@@ -913,7 +872,6 @@ export class SubjectsService {
         }));
       }
 
-      console.log('✅ [getStudentsByClassGroups] Returning result:', Object.keys(result));
       return result;
     } catch (error) {
       console.error('❌ [getStudentsByClassGroups] Error:', error);
@@ -1020,7 +978,7 @@ export class SubjectsService {
       this.assignmentRepository.count(),
       this.subjectRepository
         .createQueryBuilder('subject')
-        .leftJoin('subject_assignments', 'assignment', 'assignment.subjectId = subject.id')
+        .leftJoin('subject_assignments', 'assignment', 'assignment."subjectId" = subject.id')
         .where('assignment.id IS NULL')
         .getCount(),
       this.assignmentRepository
@@ -1067,102 +1025,6 @@ export class SubjectsService {
   // ==================== GOOGLE DRIVE FOLDER MANAGEMENT ====================
 
   /**
-   * Create Google Drive folders for a new subject
-   */
-  private async createSubjectFolders(subject: Subject): Promise<void> {
-    // TODO: Re-enable when folder organization service dependency is fixed
-    console.log(`📁 Subject folder creation temporarily disabled for: ${subject.name}`);
-    return;
-    /*
-    const currentAcademicYear = this.folderOrganizationService.getCurrentAcademicYear();
-    const normalizedSubjectName = this.folderOrganizationService.normalizeSubjectName(subject.name);
-    
-    // Create folders for different educational levels that might use this subject
-    const educationalLevels = ['Educación Primaria', 'Educación Secundaria (ESO)'];
-    
-    for (const educationalLevel of educationalLevels) {
-      // Create basic folder structure for each educational level
-      const folderStructure = this.folderOrganizationService.buildFolderStructure(
-        currentAcademicYear,
-        educationalLevel,
-        normalizedSubjectName,
-        'General' // Generic grade level for subject creation
-      );
-      
-      if (this.folderOrganizationService.validateFolderStructure(folderStructure)) {
-        const folderPath = this.folderOrganizationService.buildFolderPath(folderStructure);
-        
-        console.log(`📁 Creating subject folder: ${folderPath.fullPath}`);
-        
-        try {
-          await this.googleDriveService.createFolderHierarchy(folderPath.hierarchy);
-        } catch (error) {
-          console.warn(`Warning: Could not create folder for ${educationalLevel}:`, error.message);
-        }
-      }
-    }
-    */
-  }
-
-  /**
-   * Delete Google Drive folders for a subject
-   */
-  private async deleteSubjectFolders(subject: Subject): Promise<void> {
-    // TODO: Re-enable when folder organization service dependency is fixed
-    console.log(`📁 Subject folder deletion temporarily disabled for: ${subject.name}`);
-    return;
-    /*
-    const currentAcademicYear = this.folderOrganizationService.getCurrentAcademicYear();
-    const normalizedSubjectName = this.folderOrganizationService.normalizeSubjectName(subject.name);
-    
-    // Try to find and delete folders for different educational levels
-    const educationalLevels = ['Educación Primaria', 'Educación Secundaria (ESO)'];
-    
-    for (const educationalLevel of educationalLevels) {
-      try {
-        const folderStructure = this.folderOrganizationService.buildFolderStructure(
-          currentAcademicYear,
-          educationalLevel,
-          normalizedSubjectName,
-          'General'
-        );
-        
-        const folderPath = this.folderOrganizationService.buildFolderPath(folderStructure);
-        
-        // Navigate to the subject folder
-        let currentParentId = '0AECljEUrD7hRUk9PVA'; // Shared drive root
-        
-        for (const folderName of folderPath.hierarchy) {
-          const folderId = await this.googleDriveService.findFolderByName(folderName, currentParentId);
-          if (folderId) {
-            currentParentId = folderId;
-          } else {
-            console.log(`Folder not found: ${folderName} in ${educationalLevel}`);
-            break;
-          }
-        }
-        
-        // If we found the subject folder, check if it has contents
-        if (currentParentId !== '0AECljEUrD7hRUk9PVA') {
-          const contents = await this.googleDriveService.getFolderContents(currentParentId);
-          
-          if (contents.length === 0) {
-            // Empty folder, safe to delete
-            await this.googleDriveService.deleteFolder(currentParentId);
-            console.log(`✅ Deleted empty subject folder: ${normalizedSubjectName} in ${educationalLevel}`);
-          } else {
-            console.log(`⚠️ Subject folder contains ${contents.length} files, not deleting: ${normalizedSubjectName} in ${educationalLevel}`);
-          }
-        }
-        
-      } catch (error) {
-        console.warn(`Warning: Could not process folder deletion for ${educationalLevel}:`, error.message);
-      }
-    }
-    */
-  }
-
-  /**
    * Check if a subject has any files in Google Drive
    */
   async checkSubjectFolderContents(subjectId: string): Promise<{
@@ -1170,12 +1032,10 @@ export class SubjectsService {
     fileCount: number;
     folders: { educationalLevel: string; fileCount: number }[];
   }> {
-    // TODO: Re-enable when folder organization service dependency is fixed
-    return {
-      hasFiles: false,
-      fileCount: 0,
-      folders: []
-    };
+    await this.findOneSubject(subjectId);
+    throw new NotImplementedException(
+      'La inspección de carpetas de Google Drive no está disponible',
+    );
     /*
     const subject = await this.findOneSubject(subjectId);
     const currentAcademicYear = this.folderOrganizationService.getCurrentAcademicYear();
@@ -1234,5 +1094,208 @@ export class SubjectsService {
     
     return result;
     */
+  }
+
+  // ==================== B1: AGRUPACIONES FLEXIBLES (kanban) ====================
+
+  private toStudentCard(student: Student): {
+    id: string; firstName: string; lastName: string; enrollmentNumber: string; baseGroup: string | null;
+  } {
+    const cg = (student.classGroups && student.classGroups[0]) || null;
+    return {
+      id: student.id,
+      firstName: student.user?.profile?.firstName || '',
+      lastName: student.user?.profile?.lastName || '',
+      enrollmentNumber: student.enrollmentNumber,
+      baseGroup: cg ? cg.name : null,
+    };
+  }
+
+  async getSubjectGroups(subjectId: string, academicYearId: string) {
+    const assignments = await this.assignmentRepository.find({
+      where: { subjectId, academicYearId },
+      relations: [
+        'teacher', 'teacher.user', 'teacher.user.profile',
+        'students', 'students.user', 'students.user.profile', 'students.classGroups',
+        'classGroup', 'classGroup.students', 'classGroup.students.user',
+        'classGroup.students.user.profile', 'classGroup.students.classGroups',
+        'classGroups', 'classGroups.students', 'classGroups.students.user',
+        'classGroups.students.user.profile', 'classGroups.students.classGroups',
+      ],
+    });
+
+    // Pool de candidatos = unión de alumnos activos de los grupos base de TODAS las asignaciones
+    const poolMap = new Map<string, Student>();
+    const addActive = (list?: Student[]) => {
+      (list || []).forEach(s => {
+        if (s.user?.isActive === true && !poolMap.has(s.id)) poolMap.set(s.id, s);
+      });
+    };
+    for (const a of assignments) {
+      addActive(a.classGroup?.students);
+      (a.classGroups || []).forEach(cg => addActive(cg.students));
+      addActive(a.students); // por si un explícito no está en ningún grupo base
+    }
+
+    // Agrupaciones con nombre = columnas; recogemos quién está colocado
+    const placed = new Set<string>();
+    const groups = assignments
+      .filter(a => a.name != null)
+      .map(a => {
+        const members = (a.students || []).filter(s => s.user?.isActive === true);
+        members.forEach(s => placed.add(s.id));
+        const teacherProfile = a.teacher?.user?.profile;
+        return {
+          assignmentId: a.id,
+          name: a.name as string,
+          teacher: a.teacher
+            ? { id: a.teacher.id, name: `${teacherProfile?.firstName || ''} ${teacherProfile?.lastName || ''}`.trim() }
+            : null,
+          students: members.map(s => this.toStudentCard(s)),
+        };
+      });
+
+    const bolsa = Array.from(poolMap.values())
+      .filter(s => !placed.has(s.id))
+      .map(s => this.toStudentCard(s));
+
+    return { subjectId, academicYearId, groups, bolsa };
+  }
+
+  async createSubjectGroup(subjectId: string, dto: CreateSubjectGroupDto): Promise<SubjectAssignment> {
+    const subject = await this.subjectRepository.findOne({ where: { id: subjectId } });
+    if (!subject) throw new NotFoundException('Asignatura no encontrada');
+    const teacher = await this.teacherRepository.findOne({ where: { id: dto.teacherId } });
+    if (!teacher) throw new NotFoundException('Profesor no encontrado');
+    const academicYear = await this.academicYearRepository.findOne({ where: { id: dto.academicYearId } });
+    if (!academicYear) throw new NotFoundException('Año académico no encontrado');
+
+    const baseIds = dto.baseClassGroupIds || [];
+    const baseGroups = baseIds.length
+      ? await this.classGroupRepository.find({ where: { id: In(baseIds) } })
+      : [];
+
+    const assignment = this.assignmentRepository.create({
+      name: dto.name,
+      teacherId: dto.teacherId,
+      subjectId,
+      academicYearId: dto.academicYearId,
+      classGroupId: baseGroups[0]?.id ?? null, // legacy scalar: primer grupo base (o null)
+      classGroups: baseGroups,                 // M2M: orígenes de la Bolsa
+      weeklyHours: 0,
+    });
+    const saved = await this.assignmentRepository.save(assignment);
+
+    try {
+      await this.gradebookStructureBackfillService.ensureDefaultTabsForAssignment(saved.id);
+    } catch (e) {
+      console.warn(`No se pudieron crear las pestañas del cuaderno para la agrupación ${saved.id}:`, (e as any)?.message);
+    }
+
+    return saved;
+  }
+
+  async updateSubjectGroup(assignmentId: string, dto: UpdateSubjectGroupDto): Promise<SubjectAssignment> {
+    const assignment = await this.assignmentRepository.findOne({ where: { id: assignmentId } });
+    if (!assignment) throw new NotFoundException('Agrupación no encontrada');
+    if (assignment.name == null) {
+      throw new BadRequestException('La asignación indicada no es una agrupación flexible');
+    }
+    if (dto.name !== undefined) assignment.name = dto.name;
+    if (dto.teacherId !== undefined) {
+      const teacher = await this.teacherRepository.findOne({ where: { id: dto.teacherId } });
+      if (!teacher) throw new NotFoundException('Profesor no encontrado');
+      assignment.teacherId = dto.teacherId;
+    }
+    return this.assignmentRepository.save(assignment);
+  }
+
+  async deleteSubjectGroup(assignmentId: string): Promise<{ deleted: boolean }> {
+    const assignment = await this.assignmentRepository.findOne({ where: { id: assignmentId } });
+    if (!assignment) throw new NotFoundException('Agrupación no encontrada');
+    if (assignment.name == null) {
+      throw new BadRequestException('La asignación indicada no es una agrupación flexible');
+    }
+    await this.assignmentRepository.manager.transaction(async (m) => {
+      // Las categorías del cuaderno (RESTRICT) bloquean el borrado en cascada de los tabs; se borran primero.
+      await m.query(
+        'DELETE FROM gradebook_categories WHERE "tabId" IN (SELECT id FROM gradebook_tabs WHERE "subjectAssignmentId" = $1)',
+        [assignmentId],
+      );
+      // Las sesiones de horario (FK NO ACTION) bloquean el borrado de la asignación; se borran primero.
+      await m.query('DELETE FROM schedule_sessions WHERE "subjectAssignmentId" = $1', [assignmentId]);
+      // Borrar la asignación cascada a gradebook_tabs (CASCADE) y subject_assignment_students (CASCADE).
+      await m.query('DELETE FROM subject_assignments WHERE id = $1', [assignmentId]);
+    });
+    return { deleted: true };
+  }
+
+  private timeRangesOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
+    // "HH:MM:SS" comparables lexicográficamente (ancho fijo)
+    return aStart < bEnd && bStart < aEnd;
+  }
+
+  private dayLabel(d: number): string {
+    return ['', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes'][d] || `día ${d}`;
+  }
+
+  async setSubjectGroupStudents(assignmentId: string, dto: SetGroupStudentsDto) {
+    const assignment = await this.assignmentRepository.findOne({
+      where: { id: assignmentId },
+      relations: ['students'],
+    });
+    if (!assignment) throw new NotFoundException('Agrupación no encontrada');
+    if (assignment.name == null) {
+      throw new BadRequestException('La asignación indicada no es una agrupación flexible');
+    }
+
+    const students = dto.studentIds.length
+      ? await this.studentRepository.find({
+          where: { id: In(dto.studentIds) },
+          relations: ['user', 'user.profile', 'classGroups'],
+        })
+      : [];
+
+    // GUARD DURO: un alumno no puede quedar en dos clases a la misma hora.
+    const targetSlots = await this.schedulesService.getAssignmentSlots(assignmentId);
+    if (targetSlots.length) {
+      for (const s of students) {
+        const otherSlots = await this.schedulesService.getStudentScheduleSlots(s.id, assignmentId);
+        for (const t of targetSlots) {
+          if (!t.timeSlot) continue;
+          for (const o of otherSlots) {
+            if (!o.timeSlot) continue;
+            if (t.dayOfWeek === o.dayOfWeek &&
+                this.timeRangesOverlap(t.timeSlot.startTime, t.timeSlot.endTime, o.timeSlot.startTime, o.timeSlot.endTime)) {
+              const nombre = `${s.user?.profile?.firstName || ''} ${s.user?.profile?.lastName || ''}`.trim() || 'El alumno';
+              const otra = o.subjectAssignment?.subject?.name || 'otra clase';
+              throw new BadRequestException(
+                `${nombre} ya tiene ${otra} el ${this.dayLabel(t.dayOfWeek)} a las ${t.timeSlot.startTime.slice(0, 5)} — no puede estar en dos clases a la vez`,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // Invariante: un alumno, una agrupación por asignatura×año → quitarlos de las hermanas
+    const siblings = await this.assignmentRepository.find({
+      where: { subjectId: assignment.subjectId, academicYearId: assignment.academicYearId },
+      relations: ['students'],
+    });
+    for (const sib of siblings) {
+      if (sib.id === assignmentId) continue;
+      const before = sib.students?.length ?? 0;
+      sib.students = (sib.students || []).filter(s => !dto.studentIds.includes(s.id));
+      if ((sib.students?.length ?? 0) !== before) await this.assignmentRepository.save(sib);
+    }
+
+    assignment.students = students;
+    await this.assignmentRepository.save(assignment);
+
+    return {
+      assignmentId,
+      students: students.map(s => this.toStudentCard(s)),
+    };
   }
 }

@@ -1,0 +1,337 @@
+.messaging-editor {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #d9e2dc;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.messaging-editor:hover {
+  border-color: #9bb9a8;
+}
+
+.messaging-editor--focused {
+  border-color: #579172;
+  box-shadow: 0 0 0 3px rgba(87, 145, 114, 0.14);
+}
+
+.messaging-editor--recording {
+  border-color: #fecaca;
+  background: #fffafa;
+}
+
+.messaging-editor__format-panel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid #e7ece8;
+  background: #f7faf8;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.messaging-editor__format-group,
+.messaging-editor__non-recording-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.messaging-editor__format-separator {
+  width: 1px;
+  height: 24px;
+  flex: 0 0 1px;
+  background: #dfe7e1;
+}
+
+.messaging-editor__tool.ant-btn,
+.messaging-editor__action.ant-btn,
+.messaging-editor__attachment-action .ant-btn {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  color: #4b6355;
+  box-shadow: none;
+}
+
+.messaging-editor__tool.ant-btn-primary,
+.messaging-editor__action.ant-btn-primary {
+  color: #fff;
+  background: #3f7559;
+}
+
+.messaging-editor__font-size {
+  width: 106px;
+}
+
+.messaging-editor__font-size .ant-select-selector {
+  min-height: 40px !important;
+  border-color: transparent !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.messaging-editor__font-size .ant-select-selection-item {
+  line-height: 38px !important;
+  font-size: 13px;
+  color: #4b6355;
+}
+
+.messaging-editor__body {
+  min-width: 0;
+}
+
+.messaging-editor__body[hidden] {
+  display: none;
+}
+
+.messaging-editor__input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  outline: none;
+  color: #1f2937;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.messaging-editor__input[aria-disabled='true'] {
+  cursor: not-allowed;
+  color: #6b7280;
+  background: #f9fafb;
+}
+
+.messaging-editor__input:empty::before {
+  content: attr(data-placeholder);
+  color: #8b9490;
+  pointer-events: none;
+}
+
+.messaging-editor__input p {
+  margin: 0;
+}
+
+.messaging-editor__input p + p {
+  margin-top: 4px;
+}
+
+.messaging-editor__input ul,
+.messaging-editor__input ol {
+  margin: 6px 0;
+  padding-left: 24px;
+}
+
+.messaging-editor__input a {
+  color: #357a58;
+  text-decoration: underline;
+}
+
+.messaging-editor__action-bar {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  gap: 2px;
+  padding: 4px 7px 7px;
+}
+
+.messaging-editor__attachment-action[hidden] {
+  display: none;
+}
+
+.messaging-editor__voice-action {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.messaging-editor--recording .messaging-editor__action-bar,
+.messaging-editor--recording .messaging-editor__voice-action {
+  width: 100%;
+  flex: 1;
+}
+
+.messaging-editor--recording .messaging-editor__non-recording-actions {
+  display: none;
+}
+
+.messaging-editor__shortcut {
+  min-width: 0;
+  margin-left: auto;
+  padding-inline: 8px;
+  color: #8b9490;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.messaging-editor__send.ant-btn {
+  width: 42px;
+  min-width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-color: #3f7559;
+  background: #3f7559;
+  box-shadow: 0 5px 12px rgba(87, 145, 114, 0.24);
+}
+
+.messaging-editor__send.ant-btn:not(:disabled):hover,
+.messaging-editor__send.ant-btn:not(:disabled):focus-visible {
+  border-color: #315e47;
+  background: #315e47;
+}
+
+.messaging-editor__emoji-picker {
+  width: min(336px, calc(100vw - 44px));
+  max-height: min(420px, 55vh);
+  padding-right: 3px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.messaging-editor__emoji-section + .messaging-editor__emoji-section {
+  margin-top: 10px;
+}
+
+.messaging-editor__emoji-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 5px 2px;
+  background: #fff;
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.messaging-editor__emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.messaging-editor__emoji {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 21px;
+  line-height: 1;
+  transition:
+    background-color 120ms ease,
+    transform 120ms ease;
+}
+
+.messaging-editor__emoji:hover,
+.messaging-editor__emoji:focus-visible {
+  background: #edf6f1;
+}
+
+.messaging-editor__emoji:focus-visible {
+  outline: 3px solid rgba(63, 117, 89, 0.4);
+  outline-offset: 1px;
+}
+
+.messaging-editor__emoji:active {
+  transform: scale(0.9);
+}
+
+.messaging-editor__link-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.messaging-editor__link-fields label {
+  margin-top: 4px;
+  color: #4b5563;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .messaging-editor {
+    border-radius: 15px;
+  }
+
+  .messaging-editor__format-panel {
+    padding: 5px 6px;
+  }
+
+  .messaging-editor__tool.ant-btn,
+  .messaging-editor__action.ant-btn,
+  .messaging-editor__attachment-action .ant-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .messaging-editor__font-size .ant-select-selector {
+    min-height: 44px !important;
+  }
+
+  .messaging-editor__font-size .ant-select-selection-item {
+    line-height: 42px !important;
+  }
+
+  .messaging-editor__input {
+    padding: 11px 12px 7px;
+    font-size: 16px;
+  }
+
+  .messaging-editor__action-bar {
+    min-height: 52px;
+    padding: 3px 5px 5px;
+  }
+
+  .messaging-editor__shortcut {
+    display: none;
+  }
+
+  .messaging-editor__send.ant-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    flex-basis: 44px;
+  }
+
+  .messaging-editor__emoji-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+
+  .messaging-editor__emoji {
+    min-height: 40px;
+    font-size: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .messaging-editor,
+  .messaging-editor__emoji {
+    transition: none;
+  }
+}

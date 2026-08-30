@@ -151,10 +151,8 @@ export class AdminPermissionController {
   @Get()
   @ApiOperation({ summary: 'Listar todos los permisos con filtros' })
   async findAll(@Query() query: QueryPermissionsDto) {
-    console.log('🔍 [AdminPermissionController] findAll called with query:', JSON.stringify(query));
     try {
       const permissions = await this.permissionService.findAll(query);
-      console.log('✅ [AdminPermissionController] Found', permissions.length, 'permissions');
       return {
         success: true,
         data: permissions.map(p => this.transformPermission(p)),

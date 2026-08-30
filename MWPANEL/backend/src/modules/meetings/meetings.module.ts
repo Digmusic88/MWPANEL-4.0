@@ -58,6 +58,5 @@ import { CommunicationsModule } from '../communications/communications.module';
 })
 export class MeetingsModule {
   constructor() {
-    console.log('🏢 MEETINGS MODULE LOADED - Sistema de gestión de reuniones disponible');
   }
 }

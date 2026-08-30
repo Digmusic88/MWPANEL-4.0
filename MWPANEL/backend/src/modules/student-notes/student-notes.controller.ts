@@ -87,7 +87,6 @@ export class StudentNotesController {
       });
       return user;
     } catch (error) {
-      console.log('🚨 Token verification failed:', error.message);
       return null;
     }
   }
@@ -149,32 +148,14 @@ export class StudentNotesController {
     @UploadedFile() file: Express.Multer.File,
     @Body() uploadDto: UploadNoteFileDto,
   ) {
-    console.log('🔥🔥🔥 UPLOAD ENDPOINT HIT - DEBUGGING VALIDATION');
-    console.log('🔥 User ID:', user?.id);
-    console.log('🔥 File received:', {
-      originalname: file?.originalname,
-      mimetype: file?.mimetype,
-      size: file?.size,
-      buffer: file?.buffer ? `Buffer(${file.buffer.length} bytes)` : 'NO BUFFER'
-    });
-    console.log('🔥 Upload DTO received:', {
-      title: uploadDto?.title,
-      content: uploadDto?.content,
-      isPrivate: uploadDto?.isPrivate,
-      tags: uploadDto?.tags,
-      metadata: uploadDto?.metadata,
-      subjectId: uploadDto?.subjectId
-    });
     
     // Verificar si el archivo fue rechazado por el filtro
     if (!file) {
-      console.log('🚨 NO FILE RECEIVED - REJECTED BY MULTER FILTER');
       throw new Error('Archivo no válido o no recibido');
     }
     
     // Verificar validación básica de DTO
     if (!uploadDto?.title || uploadDto.title.trim().length === 0) {
-      console.log('🚨 VALIDATION ERROR: Title is required');
       throw new Error('Título es requerido');
     }
     
@@ -182,19 +163,14 @@ export class StudentNotesController {
     if (uploadDto.metadata && typeof uploadDto.metadata === 'string') {
       try {
         uploadDto.metadata = JSON.parse(uploadDto.metadata as string);
-        console.log('🔥 Metadata parsed successfully:', uploadDto.metadata);
       } catch (error) {
-        // Si no se puede parsear, dejar como está
-        console.warn('Could not parse metadata JSON:', uploadDto.metadata);
       }
     }
     
     try {
       const result = await this.studentNotesService.uploadFileNote(user.id, file, uploadDto);
-      console.log('🔥 Upload successful, result:', result);
       return result;
     } catch (error) {
-      console.log('🚨 SERVICE ERROR:', error.message);
       throw error;
     }
   }
@@ -205,13 +181,10 @@ export class StudentNotesController {
   @ApiResponse({ status: 200, description: 'Estadísticas de apuntes' })
   @ApiResponse({ status: 401, description: 'No autorizado' })
   async getStatistics(@CurrentUser() user: User) {
-    console.log('🎯 CONTROLLER: getStatistics called for user:', user.id);
     try {
       const result = await this.studentNotesService.getNotesStatistics(user.id);
-      console.log('🎯 CONTROLLER: Service returned:', JSON.stringify(result, null, 2));
       return result;
     } catch (error) {
-      console.error('🎯 CONTROLLER ERROR:', error);
       throw error;
     }
   }
@@ -243,9 +216,6 @@ export class StudentNotesController {
     @CurrentUser() user: User,
     @Res({ passthrough: true }) res: Response,
   ) {
-    console.log('📁📁📁 ID/STREAM ENDPOINT HIT!');
-    console.log('📁 ID received:', id);
-    console.log('📁 User:', user?.email, 'Role:', user?.role);
     
     try {
       // Si es admin, usar método especial que no verifica autoría
@@ -259,14 +229,11 @@ export class StudentNotesController {
         'Access-Control-Allow-Headers': 'Origin, X-Requested-With, Content-Type, Accept, Authorization, Cache-Control',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, PUT, DELETE',
       });
-
-      console.log('📁 File stream successful!');
       return new StreamableFile(fileStream.stream, {
         type: fileStream.contentType,
         disposition: `inline; filename="${fileStream.fileName}"`,
       });
     } catch (error) {
-      console.error('🚨 File stream error:', error.message);
       throw error;
     }
   }
@@ -284,9 +251,6 @@ export class StudentNotesController {
     @CurrentUser() user: User,
     @Res({ passthrough: true }) res: Response,
   ) {
-    console.log('📁🔑 ADMIN STREAM ENDPOINT HIT!');
-    console.log('📁 ID received:', id);
-    console.log('📁 Admin user:', user?.email);
 
     try {
       const { stream, contentType, fileName } = await this.studentNotesService.streamFileForAdmin(id);
@@ -302,7 +266,6 @@ export class StudentNotesController {
 
       return new StreamableFile(stream);
     } catch (error) {
-      console.error('🚨 Admin file stream error:', error.message);
       throw error;
     }
   }
@@ -320,9 +283,6 @@ export class StudentNotesController {
     @CurrentUser() user: User,
     @Res({ passthrough: true }) res: Response,
   ) {
-    console.log('📁🔗 SHARED NOTE STREAM ENDPOINT HIT!');
-    console.log('📁 Shared Note ID received:', sharedNoteId);
-    console.log('📁 User:', user?.id);
     
     try {
       const fileStream = await this.sharedNotesService.streamSharedFile(sharedNoteId, user.id);
@@ -333,14 +293,11 @@ export class StudentNotesController {
         'Access-Control-Allow-Headers': 'Origin, X-Requested-With, Content-Type, Accept, Authorization, Cache-Control',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, PUT, DELETE',
       });
-
-      console.log('📁 Shared file stream successful!');
       return new StreamableFile(fileStream.stream, {
         type: fileStream.contentType,
         disposition: `inline; filename="${fileStream.fileName}"`,
       });
     } catch (error) {
-      console.error('🚨 Shared file stream error:', error.message);
       throw error;
     }
   }
@@ -358,10 +315,6 @@ export class StudentNotesController {
     @Param('sharedNoteId', ParseUUIDPipe) sharedNoteId: string,
     @CurrentUser() user: User,
   ) {
-    console.log('🚫 REVOKE SHARED NOTE endpoint hit:', {
-      sharedNoteId,
-      userId: user.id
-    });
     
     await this.sharedNotesService.revokeSharedNote(sharedNoteId, user.id);
 
@@ -382,10 +335,6 @@ export class StudentNotesController {
     @Param('sharedNoteId', ParseUUIDPipe) sharedNoteId: string,
     @CurrentUser() user: User,
   ) {
-    console.log('🗑️ REMOVE EXPIRED SHARED NOTE endpoint hit:', {
-      sharedNoteId,
-      userId: user.id
-    });
     
     await this.sharedNotesService.removeExpiredSharedNote(sharedNoteId, user.id);
     
@@ -424,10 +373,6 @@ export class StudentNotesController {
     @CurrentUser() user: User,
     @Res({ passthrough: true }) res: Response,
   ) {
-    console.log('⬇️ DOWNLOAD SHARED FILE endpoint hit:', {
-      sharedNoteId,
-      userId: user.id
-    });
     
     try {
       const fileStream = await this.sharedNotesService.streamSharedFile(sharedNoteId, user.id);
@@ -439,14 +384,11 @@ export class StudentNotesController {
         'Access-Control-Allow-Headers': 'Origin, X-Requested-With, Content-Type, Accept, Authorization, Cache-Control',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, PUT, DELETE',
       });
-
-      console.log('⬇️ Download successful!');
       return new StreamableFile(fileStream.stream, {
         type: fileStream.contentType,
         disposition: `attachment; filename="${fileStream.fileName}"`,
       });
     } catch (error) {
-      console.error('🚨 Download error:', error.message);
       throw error;
     }
   }
@@ -463,10 +405,6 @@ export class StudentNotesController {
     @CurrentUser() user: User,
     @Res({ passthrough: true }) res: Response,
   ) {
-    console.log('📊 EXPORT POWERPOINT endpoint hit:', {
-      noteId: id,
-      userId: user.id
-    });
     
     try {
       const note = await this.studentNotesService.getNoteById(id, user);
@@ -483,14 +421,11 @@ export class StudentNotesController {
         'Content-Disposition': `attachment; filename="${note.title || 'presentacion'}.pptx"`,
         'Access-Control-Allow-Origin': '*',
       });
-
-      console.log('📊 PowerPoint export successful!');
       return new StreamableFile(Buffer.from(pptxBuffer), {
         type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
         disposition: `attachment; filename="${note.title || 'presentacion'}.pptx"`,
       });
     } catch (error) {
-      console.error('🚨 PowerPoint export error:', error.message);
       throw error;
     }
   }
@@ -521,7 +456,6 @@ export class StudentNotesController {
   @ApiResponse({ status: 200, description: 'Lista de compañeros de clase' })
   @ApiResponse({ status: 401, description: 'No autorizado' })
   async getClassmates(@CurrentUser() user: User) {
-    console.log('🤝 GET CLASSMATES endpoint hit for user:', user.id);
     
     const classmates = await this.sharedNotesService.getClassmates(user.id);
     
@@ -538,7 +472,6 @@ export class StudentNotesController {
   @ApiResponse({ status: 200, description: 'Lista de profesores' })
   @ApiResponse({ status: 401, description: 'No autorizado' })
   async getStudentTeachers(@CurrentUser() user: User) {
-    console.log('👨‍🏫 GET TEACHERS endpoint hit for user:', user.id);
     
     const teachers = await this.sharedNotesService.getStudentTeachers(user.id);
     
@@ -561,12 +494,6 @@ export class StudentNotesController {
     @Body() shareNoteDto: ShareNoteDto,
     @CurrentUser() user: User,
   ) {
-    console.log('📤 SHARE NOTE endpoint hit - STEP 1');
-    console.log('📤 noteId:', noteId);
-    console.log('📤 user exists:', !!user);
-    console.log('📤 shareNoteDto:', shareNoteDto);
-    
-    console.log('📤 STEP 2 - About to call service');
     
     try {
       const sharedNotes = await this.sharedNotesService.shareNote(
@@ -574,8 +501,6 @@ export class StudentNotesController {
         user.id, 
         shareNoteDto
       );
-      
-      console.log('📤 STEP 3 - Service completed, length:', sharedNotes?.length);
 
       return {
         success: true,
@@ -594,7 +519,6 @@ export class StudentNotesController {
         }`,
       };
     } catch (error) {
-      console.error('📤 ERROR in controller:', error.message);
       throw error;
     }
   }
@@ -608,7 +532,6 @@ export class StudentNotesController {
     @Query() query: SharedNotesQueryDto,
     @CurrentUser() user: User,
   ) {
-    console.log('📥 GET SHARED WITH ME endpoint hit for user:', user.id);
     
     const result = await this.sharedNotesService.getSharedWithMe(user.id, query);
 
@@ -636,7 +559,6 @@ export class StudentNotesController {
     @Query() query: SharedNotesQueryDto,
     @CurrentUser() user: User,
   ) {
-    console.log('📤 GET SHARED BY ME endpoint hit for user:', user.id);
     
     const result = await this.sharedNotesService.getSharedByMe(user.id, query);
 
@@ -666,10 +588,6 @@ export class StudentNotesController {
     @Param('id', ParseUUIDPipe) sharedNoteId: string,
     @CurrentUser() user: User,
   ) {
-    console.log('👁️ RECORD ACCESS endpoint hit:', {
-      sharedNoteId,
-      userId: user.id
-    });
     
     await this.sharedNotesService.recordAccess(sharedNoteId, user.id);
 
@@ -733,7 +651,6 @@ export class StudentNotesController {
   @ApiResponse({ status: 401, description: 'No autorizado' })
   @ApiResponse({ status: 403, description: 'Solo administradores' })
   async forceCleanupExpiredSharedNotes(@CurrentUser() user: User) {
-    console.log('🚨 FORCE CLEANUP called by admin:', user.email);
     const result = await this.sharedNotesCleanupService.forceCleanupExpiredSharedNotes();
     return result;
   }
@@ -924,9 +841,6 @@ export class StudentNotesController {
     @Query('childId') childId?: string,
     @Query('search') search?: string,
   ): Promise<any> {
-    console.log('🚨 CONTROLLER DEBUG: getMyChildrenNotes called');
-    console.log('🚨 CONTROLLER DEBUG: user:', user.email, user.id);
-    console.log('🚨 CONTROLLER DEBUG: pageParam:', pageParam, 'limitParam:', limitParam, 'search:', search);
     const page = pageParam ? parseInt(pageParam, 10) : 1;
     const limit = limitParam ? parseInt(limitParam, 10) : 10; // Changed default from 20 to 10
     
@@ -1027,7 +941,6 @@ export class StudentNotesController {
     @CurrentUser() user: User,
     @Res({ passthrough: true }) res: Response,
   ) {
-    console.log('📁👨‍👩‍👧‍👦 FAMILY FILE STREAM - ID:', id, 'Family user:', user?.email);
     
     try {
       const fileStream = await this.studentNotesService.streamFileForFamily(user.id, id);
@@ -1038,14 +951,11 @@ export class StudentNotesController {
         'Access-Control-Allow-Headers': 'Origin, X-Requested-With, Content-Type, Accept, Authorization, Cache-Control',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, PUT, DELETE',
       });
-
-      console.log('📁👨‍👩‍👧‍👦 Family file stream successful!');
       return new StreamableFile(fileStream.stream, {
         type: fileStream.contentType,
         disposition: `inline; filename="${fileStream.fileName}"`,
       });
     } catch (error) {
-      console.error('🚨👨‍👩‍👧‍👦 Family file stream error:', error.message);
       throw error;
     }
   }
@@ -1057,11 +967,9 @@ export class StudentNotesController {
   @ApiResponse({ status: 401, description: 'No autorizado' })
   @ApiResponse({ status: 403, description: 'Solo administradores' })
   async getSystemSettings(@CurrentUser() user: User) {
-    console.log('🔧 GET /admin/settings called by user:', user.email);
     
     try {
       const currentSettings = await this.studentNotesService.getSystemSettings();
-      console.log('✅ Settings retrieved successfully:', currentSettings);
       
       return {
         success: true,
@@ -1069,7 +977,6 @@ export class StudentNotesController {
         message: 'Configuración obtenida exitosamente'
       };
     } catch (error) {
-      console.error('❌ Error in getSystemSettings controller:', error);
       throw error;
     }
   }
@@ -1206,21 +1113,15 @@ export class StudentNotesController {
         message: `Escaneo completado. Revisadas: ${result.scanned} notas, Flagged: ${result.flagged}`
       };
     } catch (error) {
-      console.log('🔧 SCAN CONTROLLER: Error caught:', error.message);
-      console.log('🔧 SCAN CONTROLLER: Error code:', error.code);
       
       // Si es un error de restricción única (reporte duplicado), devolver respuesta exitosa
       if (error.code === '23505' || error.message?.includes('duplicate key value violates unique constraint')) {
-        console.log('🔧 SCAN CONTROLLER: Duplicate constraint detected, returning success with note about existing reports');
         return {
           success: true,
           data: { scanned: 0, flagged: 0 },
           message: 'Escaneo completado. Las notas ya tienen reportes existentes (sin duplicados creados)'
         };
       }
-      
-      // Para otros errores, relanzar
-      console.log('🔧 SCAN CONTROLLER: Re-throwing non-duplicate error');
       throw error;
     }
   }
@@ -1244,7 +1145,6 @@ export class StudentNotesController {
   @ApiResponse({ status: 200, description: 'Notificaciones de moderación obtenidas exitosamente' })
   async getUserModerationNotifications(@CurrentUser() user: User) {
     try {
-      console.log(`📧 MODERATION NOTIFICATIONS START: User ${user.email} (${user.role}) requesting notifications`);
       
       // Obtener notificaciones directamente del repositorio
       const notificationRepository = this.dataSource.getRepository('Notification');
@@ -1258,70 +1158,16 @@ export class StudentNotesController {
         take: 50
       });
 
-      console.log(`📧 MODERATION NOTIFICATIONS: Found ${notifications.length} notifications for user ${user.email}`);
-      console.log(`📧 MODERATION NOTIFICATIONS: Sample data:`, notifications.slice(0, 2));
-
       return {
         success: true,
         data: notifications,
         message: `Encontradas ${notifications.length} notificaciones de moderación`
       };
     } catch (error) {
-      console.error('❌ MODERATION NOTIFICATIONS: Error getting notifications:', error);
       return {
         success: false,
         data: [],
         message: 'Error al obtener notificaciones de moderación'
-      };
-    }
-  }
-
-  @Get('debug/family-notifications')
-  @Roles(UserRole.FAMILY)
-  @ApiOperation({ summary: 'DEBUG: Notificaciones específicas para familias' })
-  @ApiResponse({ status: 200, description: 'Debug de notificaciones familiares' })
-  async debugFamilyNotifications(@CurrentUser() user: User) {
-    try {
-      console.log(`🔍 FAMILY DEBUG: User ${user.email} (${user.id}) requesting family notifications`);
-      
-      const notificationRepository = this.dataSource.getRepository('Notification');
-      
-      // Obtener TODAS las notificaciones del usuario para debug
-      const allNotifications = await notificationRepository.find({
-        where: { userId: user.id },
-        order: { createdAt: 'DESC' }
-      });
-
-      // Obtener solo las de moderación
-      const moderationNotifications = await notificationRepository.find({
-        where: { 
-          userId: user.id,
-          type: 'MODERATION' 
-        },
-        order: { createdAt: 'DESC' }
-      });
-
-      console.log(`🔍 FAMILY DEBUG: Total notifications: ${allNotifications.length}, Moderation: ${moderationNotifications.length}`);
-
-      return {
-        success: true,
-        debug: {
-          userId: user.id,
-          userEmail: user.email,
-          userRole: user.role,
-          totalNotifications: allNotifications.length,
-          moderationNotifications: moderationNotifications.length,
-          allNotificationsTypes: allNotifications.map(n => ({ type: n.type, title: n.title, createdAt: n.createdAt })),
-          moderationData: moderationNotifications
-        },
-        message: `Debug completado para familia ${user.email}`
-      };
-    } catch (error) {
-      console.error('❌ FAMILY DEBUG: Error:', error);
-      return {
-        success: false,
-        error: error.message,
-        message: 'Error en debug de familia'
       };
     }
   }
@@ -1367,11 +1213,6 @@ export class StudentNotesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: User,
   ) {
-    console.log('🔥🔥🔥 BACKEND DELETE ENDPOINT HIT!');
-    console.log('🔥 ID received:', id);
-    console.log('🔥 User:', user?.id);
-    console.log('🔥 Full request params:', { id });
-    console.log('🔥 Request timestamp:', new Date().toISOString());
     await this.studentNotesService.deleteNote(id, user.id);
     return { message: 'Apunte eliminado exitosamente' };
   }
@@ -1392,30 +1233,12 @@ export class StudentNotesController {
     @Param('noteId', ParseUUIDPipe) noteId: string,
     @CurrentUser() user: User,
   ) {
-    try {
-      // Verificar que la familia tiene acceso al apunte
-      const note = await this.studentNotesService.getChildNoteForFamily(user.id, noteId);
-      
-      // Si llegamos aquí, la familia tiene acceso. 
-      // Por ahora retornar comentarios vacíos ya que los comentarios están asociados a shared notes
-      // pero los padres ven apuntes directos, no compartidos
-      // En el futuro aquí se implementaría la lógica para obtener comentarios asociados al apunte
-      const comments = [];
-      
-      return {
-        success: true,
-        data: comments,
-        message: 'Comentarios obtenidos exitosamente'
-      };
-    } catch (error) {
-      // Si hay error verificando acceso, retornar comentarios vacíos en lugar de error
-      console.log('Family note comments access verification failed:', error.message);
-      return {
-        success: true,
-        data: [],
-        message: 'Sin comentarios disponibles'
-      };
-    }
+    const comments = await this.sharedNoteCommentsService.getCommentsForFamilyNote(noteId, user.id);
+    return {
+      success: true,
+      data: comments,
+      message: 'Comentarios obtenidos exitosamente'
+    };
   }
 
   @Delete('family/comments/:commentId')
@@ -1430,9 +1253,7 @@ export class StudentNotesController {
     @Param('commentId', ParseUUIDPipe) commentId: string,
     @CurrentUser() user: User,
   ) {
-    // Por ahora, simular eliminación exitosa
-    // En una implementación completa, verificaríamos que el comentario pertenece a un apunte de un hijo de esta familia
-    
+    await this.sharedNoteCommentsService.deleteCommentAsFamily(commentId, user.id);
     return {
       success: true,
       message: 'Comentario eliminado exitosamente'
@@ -1576,13 +1397,12 @@ export class StudentNotesController {
   }
 
   @Post('cron/moderation/process-expired')
-  @Public()
+  @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Procesar reportes vencidos (cron job)' })
   @ApiResponse({ status: 200, description: 'Cron job ejecutado' })
   async cronProcessExpiredReports() {
     try {
       const result = await this.moderationService.processExpiredReports();
-      console.log(`🕒 CRON: Expired reports processed:`, result);
       return {
         success: true,
         message: 'Cron job ejecutado exitosamente',
@@ -1590,7 +1410,6 @@ export class StudentNotesController {
         timestamp: new Date()
       };
     } catch (error) {
-      console.error('❌ CRON: Error processing expired reports:', error);
       return {
         success: false,
         message: 'Error en cron job',

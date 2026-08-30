@@ -41,6 +41,7 @@ export const useTeacherNotificationBadges = () => {
    */
   const calculateBadgesFromModules = useCallback(async (): Promise<TeacherBadgeCount> => {
     const badgeResults: TeacherBadgeCount = {};
+    let partialFailure = false;
 
     try {
       // 1. Tasks - Use real pending grading endpoint
@@ -50,7 +51,7 @@ export const useTeacherNotificationBadges = () => {
         badgeResults.tasks = Array.isArray(pendingSubmissions) ? pendingSubmissions.length : 0;
       } catch (error) {
         console.warn('Could not fetch pending grading tasks:', error);
-        badgeResults.tasks = 0;
+        partialFailure = true;
       }
 
       // 2. Messages - Use real unread messages endpoint
@@ -59,7 +60,7 @@ export const useTeacherNotificationBadges = () => {
         badgeResults.messages = messagesResponse.data?.count || 0;
       } catch (error) {
         console.warn('Could not fetch unread messages:', error);
-        badgeResults.messages = 0;
+        partialFailure = true;
       }
 
       // 3. Notifications - Use real unread notifications endpoint
@@ -68,7 +69,7 @@ export const useTeacherNotificationBadges = () => {
         badgeResults.notifications = notificationsResponse.data?.count || 0;
       } catch (error) {
         console.warn('Could not fetch unread notifications:', error);
-        badgeResults.notifications = 0;
+        partialFailure = true;
       }
 
       // 4. Activities - Use teacher summary endpoint
@@ -76,59 +77,25 @@ export const useTeacherNotificationBadges = () => {
         const activitiesResponse = await apiClient.get('/activities/summary');
         const summary = activitiesResponse.data;
         // Extract pending assessments from the summary
-        const pendingAssessments = summary?.pendingAssessments || summary?.activitiesToday || 0;
-        badgeResults.activities = typeof pendingAssessments === 'number' ? pendingAssessments : 0;
-      } catch (error) {
-        console.warn('Could not fetch activities summary:', error);
-        badgeResults.activities = 0;
-      }
-
-      // 5. Task Statistics - For additional task metrics
-      try {
-        const statsResponse = await apiClient.get('/tasks/teacher/statistics');
-        const stats = statsResponse.data;
-        // Add overdue tasks to task count if available
-        const overdueTasks = stats?.overdueTasks || 0;
-        if (overdueTasks > 0) {
-          badgeResults.tasks = (badgeResults.tasks || 0) + overdueTasks;
+        if (typeof summary?.pendingAssessments === 'number') {
+          badgeResults.activities = summary.pendingAssessments;
         }
       } catch (error) {
-        console.warn('Could not fetch task statistics:', error);
-        // This is optional, so no need to set anything
+        console.warn('Could not fetch activities summary:', error);
+        partialFailure = true;
       }
 
-      // 6. Evaluations - Only show real pending evaluations from API
-      try {
-        // TODO: Implement real evaluations endpoint when available
-        // For now, no fake badges - only show real data
-        badgeResults.evaluations = 0;
-      } catch {
-        badgeResults.evaluations = 0;
-      }
-
-      // 7. Rubrics - Only show real pending rubrics from API  
-      try {
-        // TODO: Implement real rubrics endpoint when available
-        // For now, no fake badges - only show real data
-        badgeResults.rubrics = 0;
-      } catch {
-        badgeResults.rubrics = 0;
-      }
-
-      // 8. Meetings - Show pending meeting bookings count
+      // 5. Meetings - Show pending meeting bookings count
       try {
         const meetingsResponse = await apiClient.get('/teacher/meetings/bookings/pending/count');
         badgeResults.meetings = meetingsResponse.data?.count || 0;
       } catch (error) {
         console.warn('Could not fetch pending meetings:', error);
-        badgeResults.meetings = 0;
+        partialFailure = true;
       }
 
-      // 9. Resources - Basic calculation for now
-      try {
-        badgeResults.resources = 0; // Will implement when endpoint is identified
-      } catch {
-        badgeResults.resources = 0;
+      if (partialFailure) {
+        setError('Algunos contadores no se pudieron actualizar');
       }
 
     } catch (globalError) {
@@ -146,14 +113,10 @@ export const useTeacherNotificationBadges = () => {
       setLoading(true);
       setError(null);
 
-      console.log('🔔 TEACHER BADGES: Calculating from existing endpoints');
-
       // Calculate badges directly from working module endpoints
       const calculatedBadges = await calculateBadgesFromModules();
       setBadges(calculatedBadges);
       setLastFetch(new Date());
-
-      console.log('✅ TEACHER BADGES: Successfully calculated', calculatedBadges);
 
     } catch (err: any) {
       console.error('❌ Error fetching teacher badges:', err);
@@ -164,30 +127,6 @@ export const useTeacherNotificationBadges = () => {
       setLoading(false);
     }
   }, [calculateBadgesFromModules]);
-
-  /**
-   * Clear badge for specific module (local state only)
-   */
-  const clearBadge = useCallback(async (moduleType: string, resourceId?: string) => {
-    try {
-      console.log(`🔔 CLEARING BADGE: ${moduleType}`, resourceId ? `for resource ${resourceId}` : 'all');
-
-      // Update local state immediately
-      setBadges(prev => ({
-        ...prev,
-        [moduleType]: 0,
-      }));
-
-      // Refresh badges after a short delay to get updated counts
-      setTimeout(() => {
-        fetchBadges();
-      }, 1000);
-
-    } catch (err: any) {
-      console.error(`❌ Error clearing badge for ${moduleType}:`, err);
-      setError(`Error al limpiar badge de ${moduleType}`);
-    }
-  }, [fetchBadges]);
 
   /**
    * Refresh all badges
@@ -242,7 +181,6 @@ export const useTeacherNotificationBadges = () => {
     // Actions
     fetchBadges,
     refreshBadges,
-    clearBadge,
     
     // Computed values
     getBadgeCount,

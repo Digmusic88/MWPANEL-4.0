@@ -42,6 +42,8 @@ export class EnrollmentsController {
              sv.name AS "serviceName", e.service_id AS "serviceId", g.name AS "groupName",
              secretaria.fn_resolve_monthly_fee(e.id) AS "monthlyFee",
              e.student_id AS "studentId",
+             e.notes AS "notes", e.created_at AS "enrolledAt",
+             g2.full_name AS "contactoNombre", g2.phone AS "contactoTelefono", g2.email AS "contactoEmail",
              (SELECT count(*)::int FROM secretaria.charges c WHERE c.enrollment_id=e.id AND c.status='pagado') AS "paidCharges",
              (SELECT count(*)::int FROM secretaria.charges c WHERE c.enrollment_id=e.id AND c.status='pendiente') AS "pendingCharges",
              (SELECT COALESCE(sum(c.amount_due),0) FROM secretaria.charges c WHERE c.enrollment_id=e.id AND c.status='pendiente') AS "pendingAmount"
@@ -50,6 +52,13 @@ export class EnrollmentsController {
       LEFT JOIN secretaria.v_alumnos_escuela va ON va.mwpanel_student_id = st.mwpanel_student_id
       JOIN secretaria.services sv ON sv.id = e.service_id
       LEFT JOIN secretaria.groups g ON g.id = e.group_id
+      LEFT JOIN LATERAL (
+        SELECT g2.full_name, g2.phone, g2.email
+        FROM secretaria.guardians g2
+        WHERE g2.family_id = st.family_id
+        ORDER BY g2.is_primary_contact DESC, g2.id ASC
+        LIMIT 1
+      ) g2 ON true
       ${where}
       ORDER BY "studentName" ASC`, params);
   }
@@ -72,8 +81,43 @@ export class EnrollmentsController {
       WHERE g.academic_year_id=$1
       ORDER BY g.sort_order, g.name`, [yid, serviceId]);
     const students = await this.ds.query(`
-      SELECT e.id AS "enrollmentId", e.group_id AS "groupId", e.status, e.notes AS "comment",
-             COALESCE(NULLIF(TRIM(COALESCE(st.first_name,'')||' '||COALESCE(st.last_name,'')),''), va.first_name||' '||va.last_name) AS "studentName"
+      SELECT e.id AS "enrollmentId", e.student_id AS "studentId", e.group_id AS "groupId",
+             e.status, e.notes AS "comment",
+             COALESCE(NULLIF(TRIM(COALESCE(st.first_name,'')||' '||COALESCE(st.last_name,'')),''), va.first_name||' '||va.last_name) AS "studentName",
+             COALESCE((
+               SELECT json_agg(json_build_object(
+                        'id', ea.id,
+                        'serviceId', sva.id,
+                        'serviceName', sva.name,
+                        'groupId', ea.group_id,
+                        'groupName', ga.name,
+                        'groupNames', COALESCE((
+                          SELECT json_agg(group_row.name ORDER BY group_row.name)
+                          FROM (
+                            SELECT ge.name
+                            FROM secretaria.groups ge
+                            WHERE ge.id=ea.group_id
+                            UNION
+                            SELECT gap.name
+                            FROM secretaria.apoyo_assignments aa
+                            JOIN secretaria.groups gap ON gap.id=aa.group_id
+                            WHERE aa.enrollment_id=ea.id
+                            UNION
+                            SELECT gda.name
+                            FROM secretaria.danza_assignments da
+                            JOIN secretaria.groups gda ON gda.id=da.group_id
+                            WHERE da.enrollment_id=ea.id
+                          ) group_row
+                        ), '[]'::json),
+                        'status', ea.status
+                      ) ORDER BY sva.name, ga.name NULLS LAST, ea.id)
+               FROM secretaria.enrollments ea
+               JOIN secretaria.services sva ON sva.id=ea.service_id
+               LEFT JOIN secretaria.groups ga ON ga.id=ea.group_id
+               WHERE ea.student_id=st.id
+                 AND ea.academic_year_id=e.academic_year_id
+                 AND ea.status IN ('matriculado','preinscrito','lista_espera','pendiente')
+             ), '[]'::json) AS "activeEnrollments"
       FROM secretaria.enrollments e
       JOIN secretaria.students st ON st.id=e.student_id
       LEFT JOIN secretaria.v_alumnos_escuela va ON va.mwpanel_student_id=st.mwpanel_student_id

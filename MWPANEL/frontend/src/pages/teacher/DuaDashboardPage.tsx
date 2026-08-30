@@ -12,16 +12,12 @@ import {
   Row,
   Col,
   Typography,
-  Space,
   Button,
   Dropdown,
-  Menu,
   Card,
 } from 'antd';
 import {
-  BookOutlined,
   PlusOutlined,
-  DownloadOutlined,
   SettingOutlined,
   UserAddOutlined,
   FileTextOutlined,
@@ -30,12 +26,13 @@ import {
 import DuaDashboard from '../../components/dua/DuaDashboard';
 import { useAuth } from '../../hooks/useAuth';
 import { DuaPageHeader } from '../../components/dua/DuaPageHeader';
+import { Page } from '@/components/ui';
 
 const DuaDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [selectedClassGroup, setSelectedClassGroup] = useState<string | undefined>();
-  const isAdmin = user?.role === 'ADMIN';
+  const isAdmin = user?.role?.toLowerCase() === 'admin';
   const base = isAdmin ? '/admin/dua' : '/teacher/dua';
 
   const quickActions = [
@@ -66,23 +63,11 @@ const DuaDashboardPage: React.FC = () => {
     },
   ];
 
-  const settingsMenu = (
-    <Menu>
-      <Menu.Item key="export" icon={<DownloadOutlined />}>
-        Exportar Informe
-      </Menu.Item>
-      <Menu.Item key="settings" icon={<SettingOutlined />}>
-        Configuración DUA
-      </Menu.Item>
-    </Menu>
-  );
-
   return (
-    <div style={{ padding: 16 }}>
+    <Page>
       <DuaPageHeader
-        title="Dashboard DUA"
-        subtitle="Vista general del sistema de Diseño Universal para el Aprendizaje"
-        icon={<BookOutlined />}
+        title="Apoyo educativo (DUA)"
+        subtitle="Perfiles, medidas de apoyo y seguimiento de su efectividad"
         actions={
           <>
             {!isAdmin && (
@@ -100,9 +85,14 @@ const DuaDashboardPage: React.FC = () => {
                 Acciones Rápidas
               </Dropdown.Button>
             )}
-            <Dropdown overlay={settingsMenu} placement="bottomRight">
-              <Button icon={<SettingOutlined />} />
-            </Dropdown>
+            {!isAdmin && (
+              <Button
+                icon={<SettingOutlined />}
+                onClick={() => navigate(`${base}/config`)}
+              >
+                Configuración
+              </Button>
+            )}
           </>
         }
       />
@@ -115,12 +105,28 @@ const DuaDashboardPage: React.FC = () => {
               <Card
                 hoverable
                 onClick={action.onClick}
-                style={{ textAlign: 'center', cursor: 'pointer' }}
+                style={{
+                  height: '100%',
+                  cursor: 'pointer',
+                  borderColor: 'var(--mw-border)',
+                  boxShadow: 'var(--mw-shadow-sm)',
+                }}
+                styles={{ body: { display: 'flex', alignItems: 'center', gap: 12, padding: 16 } }}
               >
-                <div style={{ fontSize: 32, color: '#1890ff', marginBottom: 8 }}>
+                <div style={{
+                  width: 40,
+                  height: 40,
+                  flexShrink: 0,
+                  borderRadius: 8,
+                  display: 'grid',
+                  placeItems: 'center',
+                  fontSize: 18,
+                  color: 'var(--mw-primary-dark)',
+                  background: 'rgba(109, 159, 131, 0.14)',
+                }}>
                   {action.icon}
                 </div>
-                <Typography.Text>{action.label}</Typography.Text>
+                <Typography.Text strong>{action.label}</Typography.Text>
               </Card>
             </Col>
           ))}
@@ -130,9 +136,9 @@ const DuaDashboardPage: React.FC = () => {
       {/* Main Dashboard */}
       <DuaDashboard
         classGroupId={selectedClassGroup}
-        view={user?.role === 'ADMIN' ? 'admin' : 'teacher'}
+        view={isAdmin ? 'admin' : 'teacher'}
       />
-    </div>
+    </Page>
   );
 };
 

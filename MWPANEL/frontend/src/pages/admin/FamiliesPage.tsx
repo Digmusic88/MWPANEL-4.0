@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import dayjs from 'dayjs'
 import {
   Card,
-  Table,
   Button,
   Space,
   Typography,
@@ -25,7 +24,6 @@ import {
   Descriptions,
   Badge,
   Checkbox,
-  Statistic,
 } from 'antd'
 import InteractiveButton from '@components/animations/InteractiveButton'
 import ScrollReveal from '@components/animations/ScrollReveal'
@@ -57,9 +55,10 @@ import apiClient from '@services/apiClient'
 import BirthdayIcon from '../../components/common/BirthdayIcon'
 import { useAuthStore } from '@store/authStore'
 import BulkResendCredentialsModal from '../../components/families/BulkResendCredentialsModal'
-import ResponsiveTable, { useResponsiveColumns } from '../../components/common/ResponsiveTable'
+import { useResponsiveColumns } from '../../components/common/ResponsiveTable'
 import ResponsiveModal from '../../components/common/ResponsiveModal'
 import { useResponsive } from '../../hooks/useResponsive'
+import { Page, PageHeader, StatCard, DataTable, FilterBar } from '@/components/ui'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -129,13 +128,26 @@ const relationshipColors = {
 
 /** Genera una contraseña segura y memorable */
 const generatePassword = (): string => {
-  const words = ['Sol', 'Luna', 'Mar', 'Cielo', 'Flor', 'Rio', 'Paz', 'Arte', 'Luz', 'Casa', 'Vida', 'Amor']
-  const numbers = ['2025', '123', '456', '789', '321', '654']
-  const symbols = ['!', '@', '#', '*']
-  const word = words[Math.floor(Math.random() * words.length)]
-  const num = numbers[Math.floor(Math.random() * numbers.length)]
-  const sym = symbols[Math.floor(Math.random() * symbols.length)]
-  return `${word}${num}${sym}`
+  const groups = [
+    'ABCDEFGHJKLMNPQRSTUVWXYZ',
+    'abcdefghijkmnopqrstuvwxyz',
+    '23456789',
+    '!@#$%*_-',
+  ]
+  const randomIndex = (length: number): number => {
+    const max = Math.floor(256 / length) * length
+    const value = new Uint8Array(1)
+    do crypto.getRandomValues(value); while (value[0] >= max)
+    return value[0] % length
+  }
+  const characters = groups.map(group => group[randomIndex(group.length)])
+  const all = groups.join('')
+  while (characters.length < 14) characters.push(all[randomIndex(all.length)])
+  for (let index = characters.length - 1; index > 0; index -= 1) {
+    const swapIndex = randomIndex(index + 1)
+    ;[characters[index], characters[swapIndex]] = [characters[swapIndex], characters[index]]
+  }
+  return characters.join('')
 }
 
 const FamiliesPage: React.FC = () => {
@@ -163,7 +175,6 @@ const FamiliesPage: React.FC = () => {
     try {
       // Incluir familias inactivas para poder gestionarlas
       const response = await apiClient.get('/families?includeInactive=true')
-      console.log('Families data received:', response.data)
 
       // Validate families data
       const validFamilies = (response.data || []).filter(family => {
@@ -172,24 +183,10 @@ const FamiliesPage: React.FC = () => {
           return false
         }
         if (!family.primaryContact) {
-          console.warn('Family missing primaryContact:', family)
           return false
         }
         return true
       })
-
-      console.log('Valid families after filtering:', validFamilies.length)
-
-      // Debug: mostrar familias inactivas
-      const inactiveFamilies = validFamilies.filter(f => f.primaryContact && !f.primaryContact.isActive)
-      console.log('📊 Familias inactivas encontradas:', inactiveFamilies.length)
-      if (inactiveFamilies.length > 0) {
-        console.log('📋 Primeras 3 familias inactivas:', inactiveFamilies.slice(0, 3).map(f => ({
-          id: f.id,
-          email: f.primaryContact?.email,
-          isActive: f.primaryContact?.isActive
-        })))
-      }
 
       setFamilies(validFamilies)
     } catch (error) {
@@ -217,7 +214,6 @@ const FamiliesPage: React.FC = () => {
 
   // Resetear página cuando cambia el filtro o búsqueda
   useEffect(() => {
-    console.log('🔄 Filtro cambiado, reseteando página a 1')
     setCurrentPage(1)
   }, [statusFilter, searchText])
 
@@ -297,12 +293,12 @@ const FamiliesPage: React.FC = () => {
                 label: `🎓 ${studentName} (${familyStudent.student?.enrollmentNumber || ''})`,
               })
             }
-          } catch (studentError) {
-            console.error('Error processing student:', studentError, familyStudent)
+          } catch {
+            console.error('Error processing student')
           }
         })
-      } catch (familyError) {
-        console.error('Error processing family in search options:', familyError, family)
+      } catch {
+        console.error('Error processing family in search options')
       }
     })
 
@@ -320,13 +316,6 @@ const FamiliesPage: React.FC = () => {
   if (!Array.isArray(families)) {
     console.error('Families is not an array:', families)
   }
-
-  // Debug: Estado del filtro ANTES de filtrar
-  console.log('🎯 INICIANDO FILTRADO:', {
-    statusFilter,
-    searchText,
-    totalFamilies: safeFamilies.length
-  })
 
   const filteredFamilies = safeFamilies.filter(family => {
     // Ultra-safe filtering - return false immediately for any invalid data
@@ -397,33 +386,12 @@ const FamiliesPage: React.FC = () => {
         (statusFilter === 'dual' && family.secondaryContact) ||
         (statusFilter === 'single' && !family.secondaryContact)
 
-      // Debug del filtro - MEJORADO
-      if (statusFilter === 'inactive' && family.primaryContact && family.primaryContact.isActive === false) {
-        console.log('🔍 Familia INACTIVA detectada:', {
-          email: family.primaryContact?.email,
-          isActive: family.primaryContact?.isActive,
-          searchText,
-          matchesSearch,
-          matchesStatus,
-          finalResult: matchesSearch && matchesStatus
-        })
-      }
-
       return matchesSearch && matchesStatus
     } catch (error) {
-      console.error('Error filtering family:', error, family)
+      console.error('Error filtering family:', error)
       return false
     }
   })
-
-  // Debug: Log de familias filtradas
-  console.log(`🎯 Filtro aplicado: "${statusFilter}" - Resultados: ${filteredFamilies.length} familias`)
-  if (statusFilter === 'inactive') {
-    console.log('📋 Familias inactivas en resultado final:', filteredFamilies.map(f => ({
-      email: f.primaryContact?.email,
-      isActive: f.primaryContact?.isActive
-    })))
-  }
 
   // Table columns - made responsive with mobile optimizations
   const baseColumns: (ColumnsType<Family>[number] & { hideOnMobile?: boolean; hideOnTablet?: boolean })[] = [
@@ -675,12 +643,6 @@ const FamiliesPage: React.FC = () => {
   }
 
   const handleEditFamily = (family: Family) => {
-    console.log('🔧 ADMIN FAMILIES - handleEditFamily called with:', {
-      familyId: family.id,
-      primaryEmail: family.primaryContact?.email,
-      hasSecondaryContact: !!family.secondaryContact
-    })
-    
     setEditingFamily(family)
     setCurrentStep(0)
     
@@ -690,12 +652,6 @@ const FamiliesPage: React.FC = () => {
     
     // Set form values with proper state synchronization
     setTimeout(() => {
-      console.log('🔧 ADMIN FAMILIES - Setting form values with family:', {
-        familyId: family.id,
-        primaryEmail: family.primaryContact?.email,
-        hasSecondaryContact: hasSecondary
-      })
-      
       form.setFieldsValue({
         // Primary contact
         primaryEmail: family.primaryContact?.email || '',
@@ -729,15 +685,6 @@ const FamiliesPage: React.FC = () => {
         })) || []
       })
       
-      // Verify that form values were set correctly
-      setTimeout(() => {
-        const currentValues = form.getFieldsValue()
-        console.log('🔧 ADMIN FAMILIES - Form values after setting:', {
-          primaryEmail: currentValues.primaryEmail,
-          primaryNewPassword: currentValues.primaryNewPassword,
-          hasSecondaryContact: currentValues.hasSecondaryContact
-        })
-      }, 100)
     }, 0)
     
     setIsModalVisible(true)
@@ -957,11 +904,9 @@ const FamiliesPage: React.FC = () => {
       const studentFields = ['students']
       
       // Validate each step individually
-      console.log('🔧 ADMIN FAMILIES - Validating primary contact fields...')
       await form.validateFields(primaryFields)
       
       if (hasSecondary && secondaryFields.length > 0) {
-        console.log('🔧 ADMIN FAMILIES - Validating secondary contact fields...')
         await form.validateFields(secondaryFields)
       }
       
@@ -1000,16 +945,6 @@ const FamiliesPage: React.FC = () => {
         // Students
         students: allValues.students || []
       }
-      console.log('🔧 ADMIN FAMILIES - Processed values:', values)
-      
-      console.log('🔧 ADMIN FAMILIES - Form values received:', {
-        primaryNewPassword: values.primaryNewPassword ? 'SET (length: ' + values.primaryNewPassword.length + ')' : 'NOT SET',
-        secondaryNewPassword: values.secondaryNewPassword ? 'SET (length: ' + values.secondaryNewPassword.length + ')' : 'NOT SET',
-        primaryEmail: values.primaryEmail,
-        secondaryEmail: values.secondaryEmail,
-        hasSecondaryContact: values.hasSecondaryContact
-      })
-      
       // Helper function to remove undefined/null values
       const filterEmptyValues = (obj: any) => {
         const filtered: any = {}
@@ -1189,90 +1124,78 @@ const FamiliesPage: React.FC = () => {
   ]
 
   return (
-    <div className="space-y-6">
+    <Page>
       {/* Header - Mobile Optimized */}
       <FadeInUp>
-        <div className={`flex ${isMobile ? 'flex-col gap-4' : 'justify-between'} items-${isMobile ? 'start' : 'center'}`}>
-          <div>
-            <Title level={2} className="!mb-2">
-              Gestión Integral de Familias
-            </Title>
-            <Text type="secondary">
-              Control completo de familias con sistema de acceso dual y comunicaciones
-            </Text>
-          </div>
-          <Space className={isMobile ? 'flex-wrap w-full' : ''}>
-            <InteractiveButton
-              variant="secondary"
-              icon={<DownloadOutlined />}
-              onClick={() => handleDownloadCredentials(false)}
-              disabled={loading}
-              className={isMobile ? 'flex-1' : ''}
-            >
-              {isMobile ? 'Credenciales' : 'Descargar Credenciales'}
-            </InteractiveButton>
-            <InteractiveButton
-              variant="secondary"
-              icon={<SendOutlined />}
-              onClick={handleBulkResendCredentials}
-              className={isMobile ? 'flex-1' : ''}
-            >
-              {isMobile ? 'Envío' : 'Envío Masivo'}
-            </InteractiveButton>
-            <InteractiveButton
-              variant="primary"
-              icon={<PlusOutlined />}
-              onClick={handleAddFamily}
-              className={isMobile ? 'flex-1' : ''}
-            >
-              {isMobile ? 'Nueva' : 'Nueva Familia'}
-            </InteractiveButton>
-          </Space>
-        </div>
+        <PageHeader
+          title="Gestión Integral de Familias"
+          subtitle="Control completo de familias con sistema de acceso dual y comunicaciones"
+          actions={
+            <Space className={isMobile ? 'flex-wrap w-full' : ''}>
+              <InteractiveButton
+                variant="secondary"
+                icon={<DownloadOutlined />}
+                onClick={() => handleDownloadCredentials(false)}
+                disabled={loading}
+                className={isMobile ? 'flex-1' : ''}
+              >
+                {isMobile ? 'Credenciales' : 'Descargar Credenciales'}
+              </InteractiveButton>
+              <InteractiveButton
+                variant="secondary"
+                icon={<SendOutlined />}
+                onClick={handleBulkResendCredentials}
+                className={isMobile ? 'flex-1' : ''}
+              >
+                {isMobile ? 'Envío' : 'Envío Masivo'}
+              </InteractiveButton>
+              <InteractiveButton
+                variant="primary"
+                icon={<PlusOutlined />}
+                onClick={handleAddFamily}
+                className={isMobile ? 'flex-1' : ''}
+              >
+                {isMobile ? 'Nueva' : 'Nueva Familia'}
+              </InteractiveButton>
+            </Space>
+          }
+        />
       </FadeInUp>
 
       {/* Global Statistics */}
       <ScrollReveal direction="up" delay={0.1}>
         <Row gutter={[16, 16]}>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Total Familias"
-                value={totalFamilies}
-                prefix={<TeamOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              title="Total Familias"
+              value={totalFamilies}
+              icon={<TeamOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Familias Activas"
-                value={activeFamilies}
-                prefix={<UserOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
+            <StatCard
+              title="Familias Activas"
+              value={activeFamilies}
+              icon={<UserOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Doble Acceso"
-                value={dualAccessFamilies}
-                prefix={<UserAddOutlined />}
-                valueStyle={{ color: '#722ed1' }}
-              />
-            </Card>
+            <StatCard
+              title="Doble Acceso"
+              value={dualAccessFamilies}
+              icon={<UserAddOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Acceso Individual"
-                value={singleAccessFamilies}
-                prefix={<HomeOutlined />}
-                valueStyle={{ color: '#fa8c16' }}
-              />
-            </Card>
+            <StatCard
+              title="Acceso Individual"
+              value={singleAccessFamilies}
+              icon={<HomeOutlined />}
+              tone="amber"
+            />
           </Col>
         </Row>
       </ScrollReveal>
@@ -1289,35 +1212,37 @@ const FamiliesPage: React.FC = () => {
           }}
         >
           <div className={`flex gap-4 items-center ${isMobile ? 'flex-col' : 'flex-wrap'}`}>
-            <AutoComplete
-              placeholder="Buscar familias..."
-              value={searchText}
-              options={searchOptions}
-              onSearch={handleSearchChange}
-              onSelect={handleSearchSelect}
-              onChange={handleSearchChange}
-              className={isMobile ? 'w-full' : 'w-64'}
-              allowClear
-            >
-              <Input
-                prefix={<SearchOutlined />}
-                style={{ borderRadius: '8px' }}
-              />
-            </AutoComplete>
+            <FilterBar>
+              <AutoComplete
+                placeholder="Buscar familias..."
+                value={searchText}
+                options={searchOptions}
+                onSearch={handleSearchChange}
+                onSelect={handleSearchSelect}
+                onChange={handleSearchChange}
+                className={isMobile ? 'w-full' : 'w-64'}
+                allowClear
+              >
+                <Input
+                  prefix={<SearchOutlined />}
+                  style={{ borderRadius: '8px' }}
+                />
+              </AutoComplete>
 
-            <Select
-              value={statusFilter}
-              onChange={setStatusFilter}
-              className={isMobile ? 'w-full' : 'w-48'}
-              suffixIcon={<FilterOutlined />}
-              style={{ borderRadius: '8px' }}
-            >
-              <Option value="all">Todas las familias</Option>
-              <Option value="active">Contactos activos</Option>
-              <Option value="inactive">Contactos inactivos</Option>
-              <Option value="dual">Doble acceso</Option>
-              <Option value="single">Acceso individual</Option>
-            </Select>
+              <Select
+                value={statusFilter}
+                onChange={setStatusFilter}
+                className={isMobile ? 'w-full' : 'w-48'}
+                suffixIcon={<FilterOutlined />}
+                style={{ borderRadius: '8px' }}
+              >
+                <Option value="all">Todas las familias</Option>
+                <Option value="active">Contactos activos</Option>
+                <Option value="inactive">Contactos inactivos</Option>
+                <Option value="dual">Doble acceso</Option>
+                <Option value="single">Acceso individual</Option>
+              </Select>
+            </FilterBar>
 
             <Text type="secondary" className={isMobile ? 'text-center' : ''}>
               {filteredFamilies.length} familia(s) encontrada(s)
@@ -1337,17 +1262,7 @@ const FamiliesPage: React.FC = () => {
             padding: isMobile ? '12px' : '24px'
           }}
         >
-          {/* Debug: Verificar datos antes de render */}
-          {console.log('📊 ANTES DE RENDERIZAR TABLA:', {
-            filteredFamiliesLength: filteredFamilies.length,
-            loading,
-            statusFilter,
-            primeras3: filteredFamilies.slice(0, 3).map(f => ({
-              email: f.primaryContact?.email,
-              isActive: f.primaryContact?.isActive
-            }))
-          })}
-          <ResponsiveTable
+          <DataTable
             columns={columns}
             dataSource={filteredFamilies}
             loading={loading}
@@ -1358,10 +1273,7 @@ const FamiliesPage: React.FC = () => {
               pageSize: isMobile ? 5 : 10,
               showSizeChanger: !isMobile,
               showQuickJumper: !isMobile,
-              onChange: (page) => {
-                console.log('📄 Cambio de página:', page)
-                setCurrentPage(page)
-              },
+              onChange: setCurrentPage,
               showTotal: (total, range) => `${range[0]}-${range[1]} de ${total} familias`
             }}
             mobileCardRender={(record, index) => (
@@ -1407,7 +1319,7 @@ const FamiliesPage: React.FC = () => {
                           {record.primaryContact?.isActive ? 'Activo' : 'Inactivo'}
                         </Tag>
                         {record.students && record.students.length > 0 && (
-                          <Tag color="purple" className="text-xs">
+                          <Tag color="green" className="text-xs">
                             {record.students.length} estudiante(s)
                           </Tag>
                         )}
@@ -1544,7 +1456,7 @@ const FamiliesPage: React.FC = () => {
                 <Tag color={viewingFamily.secondaryContact ? 'green' : 'blue'}>
                   {viewingFamily.secondaryContact ? 'Doble Acceso' : 'Acceso Individual'}
                 </Tag>
-                <Tag color="purple">
+                <Tag color="green">
                   {viewingFamily.students?.length || 0} estudiante(s)
                 </Tag>
               </Space>
@@ -2208,7 +2120,7 @@ const FamiliesPage: React.FC = () => {
         onCancel={handleBulkResendCancel}
         onSuccess={handleBulkResendSuccess}
       />
-    </div>
+    </Page>
   )
 }
 

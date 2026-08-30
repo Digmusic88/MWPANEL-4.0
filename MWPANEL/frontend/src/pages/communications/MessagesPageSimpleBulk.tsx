@@ -52,15 +52,11 @@ const MessagesPageSimpleBulk: React.FC = () => {
   const [sendMethod, setSendMethod] = useState<'individual' | 'group'>('individual');
   const [form] = Form.useForm();
 
-  console.log('🔍 SIMPLE BULK: Component rendering, user role:', user?.role);
-  console.log('🔍 SIMPLE BULK: Send method state:', sendMethod);
 
   const fetchMessages = async () => {
     try {
       setLoading(true);
-      console.log('🔍 SIMPLE BULK: Fetching messages...');
       const response = await apiClient.get('/communications/messages');
-      console.log('🔍 SIMPLE BULK: Messages fetched:', response.data?.length || 0, 'messages');
       setMessages(response.data || []);
     } catch (error) {
       console.error('🔍 SIMPLE BULK: Error fetching messages:', error);
@@ -73,9 +69,7 @@ const MessagesPageSimpleBulk: React.FC = () => {
 
   const fetchAvailableRecipients = async () => {
     try {
-      console.log('🔍 SIMPLE BULK: Fetching recipients...');
       const response = await apiClient.get('/communications/available-recipients');
-      console.log('🔍 SIMPLE BULK: Recipients fetched:', response.data?.length || 0, 'recipients');
       setAvailableRecipients(response.data || []);
     } catch (error) {
       console.error('🔍 SIMPLE BULK: Error fetching recipients:', error);
@@ -92,8 +86,6 @@ const MessagesPageSimpleBulk: React.FC = () => {
   const handleCreateMessage = async (values: any) => {
     try {
       setLoading(true);
-      console.log('🔍 SIMPLE BULK: Creating message with values:', values);
-      console.log('🔍 SIMPLE BULK: Send method:', sendMethod);
 
       const response = await apiClient.post('/communications/messages', values);
       message.success('Mensaje enviado exitosamente');
@@ -158,7 +150,6 @@ const MessagesPageSimpleBulk: React.FC = () => {
             type="primary"
             icon={<PlusOutlined />}
             onClick={() => {
-              console.log('🔍 SIMPLE BULK: Opening modal, user role:', user?.role);
               setModalVisible(true);
               setSendMethod('individual');
               form.resetFields();
@@ -187,13 +178,11 @@ const MessagesPageSimpleBulk: React.FC = () => {
         }
         open={modalVisible}
         onCancel={() => {
-          console.log('🔍 SIMPLE BULK: Modal cancelled');
           setModalVisible(false);
           form.resetFields();
           setSendMethod('individual');
         }}
         onOk={() => {
-          console.log('🔍 SIMPLE BULK: Modal OK clicked, submitting form');
           form.submit();
         }}
         width={1200}
@@ -207,7 +196,6 @@ const MessagesPageSimpleBulk: React.FC = () => {
           onFinish={handleCreateMessage}
           onValuesChange={(changedValues) => {
             if (changedValues.sendMethod) {
-              console.log('🔍 SIMPLE BULK: Send method changed to:', changedValues.sendMethod);
               setSendMethod(changedValues.sendMethod);
             }
           }}

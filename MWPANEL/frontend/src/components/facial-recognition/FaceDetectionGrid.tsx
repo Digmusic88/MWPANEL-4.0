@@ -97,10 +97,7 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
 
   // Búsqueda de estudiantes con debounce para una cara específica
   const searchStudents = debounce(async (search: string, faceId: string) => {
-    console.log('🔍 Buscando estudiantes con término:', search, 'para cara:', faceId);
-    
     if (search.length < 2) {
-      console.log('🔍 Búsqueda muy corta, limpiando lista');
       setStudentResults(prev => ({ ...prev, [faceId]: [] }));
       setSearchLoading(prev => ({ ...prev, [faceId]: false }));
       return;
@@ -111,17 +108,12 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
     activeSearchRef.current = faceId;
     
     try {
-      console.log('🔍 Token desde auth store:', accessToken ? 'OK' : 'NO ENCONTRADO');
-      
       if (!accessToken) {
-        console.error('🔍 ERROR: No hay token de autenticación disponible');
         message.error('No se encontró token de autenticación');
         return;
       }
 
       const url = `/api/face-detections/search-students?search=${encodeURIComponent(search)}`;
-      console.log('🔍 Llamando a URL:', url);
-
       const response = await fetch(url, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -129,26 +121,14 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
         }
       });
 
-      console.log('🔍 Respuesta status:', response.status);
-
       if (response.ok) {
         const result = await response.json();
-        console.log('🔍 Respuesta completa:', result);
-        console.log('🔍 Estudiantes encontrados:', result.data?.length || 0);
-        
         if (result.success && result.data) {
           setStudentResults(prev => ({ ...prev, [faceId]: result.data }));
-          if (result.data.length === 0) {
-            console.log('🔍 No se encontraron estudiantes para la búsqueda:', search);
-          }
         } else {
-          console.error('🔍 Respuesta con formato inesperado:', result);
           setStudentResults(prev => ({ ...prev, [faceId]: [] }));
         }
       } else {
-        const errorData = await response.text();
-        console.error('🔍 Error en respuesta:', response.status, errorData);
-        
         if (response.status === 401) {
           message.error('Token de autenticación inválido o expirado');
         } else if (response.status === 403) {
@@ -157,8 +137,7 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
           message.error(`Error en búsqueda: ${response.status}`);
         }
       }
-    } catch (error) {
-      console.error('🔍 Error en búsqueda:', error);
+    } catch {
       message.error('Error de conexión al buscar estudiantes');
     } finally {
       setSearchLoading(prev => ({ ...prev, [faceId]: false }));
@@ -167,8 +146,6 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
 
   // Manejar cambio de término de búsqueda para una cara específica (optimizado)
   const handleSearchChange = useCallback((value: string, faceId: string) => {
-    console.log('🔍 Cambio de búsqueda para cara:', faceId, 'término:', value);
-    
     // Actualizar el término de búsqueda para esta cara específica
     setSearchTerms(prev => ({ ...prev, [faceId]: value }));
 
@@ -181,9 +158,6 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
 
   // Asignar cara a estudiante (optimizado)
   const handleAssignFace = useCallback(async (faceId: string, studentId: string) => {
-    console.log('🔍 Asignando cara:', faceId, 'a estudiante:', studentId);
-    console.log('🔍 Usuario actual:', user?.id);
-    
     setAssigningFace(faceId);
     try {
       if (!accessToken) {
@@ -196,8 +170,6 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
         assignedById: user?.id || null
       };
       
-      console.log('🔍 Body de la petición:', requestBody);
-
       const response = await fetch(`/api/face-detections/${faceId}/assign`, {
         method: 'POST',
         headers: {
@@ -235,12 +207,9 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
           return newLoading;
         });
       } else {
-        const errorData = await response.text();
-        console.error('🔍 Error al asignar cara:', response.status, errorData);
-        message.error(`Error asignando cara: ${response.status} - ${errorData}`);
+        message.error(`Error asignando cara: ${response.status}`);
       }
-    } catch (error) {
-      console.error('🔍 Error en asignación:', error);
+    } catch {
       message.error('Error asignando cara al estudiante');
     } finally {
       setAssigningFace(null);
@@ -288,11 +257,7 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
     let correctedThumbnailUrl = face.thumbnailUrl;
     if (correctedThumbnailUrl && correctedThumbnailUrl.startsWith('/api/uploads/')) {
       correctedThumbnailUrl = correctedThumbnailUrl.replace('/api/uploads/', '/uploads/');
-      console.log('🔧 Corrigiendo URL de thumbnail:', face.thumbnailUrl, '→', correctedThumbnailUrl);
     }
-    
-    // Generar URL de imagen placeholder si no hay thumbnail
-    const imageUrl = correctedThumbnailUrl || `https://via.placeholder.com/200x200/f0f0f0/d9d9d9?text=Cara+${index + 1}`;
 
     return (
       <motion.div
@@ -311,18 +276,37 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
         >
           {/* Imagen de la cara */}
           <div style={{ position: 'relative', height: '200px', overflow: 'hidden', marginBottom: '16px' }}>
-            <Image
-              src={imageUrl}
-              alt={`Cara ${index + 1}`}
-              style={{
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-                borderRadius: '8px'
-              }}
-              preview={false}
-              fallback="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMIAAADDCAYAAADQvc6UAAABRWlDQ1BJQ0MgUHJvZmlsZQAAKJFjYGASSSwoyGFhYGDIzSspCnJ3UoiIjFJgf8LAzCDLwMfAzSCTmFxc4BgQ4ANUwgCjUcG3awyMIPqyLsis7PPOq3QdDFcvjV3jOD1boQVTPQrgSkktTgbSf4A4LbmgqISBgTEFyFYuLykAsTuAbJEioKOA7DkgdjqEvQHEToKwj4DVhAQ5A9k3gGyB5IxEoBmML4BsnSQk8XQkNtReEOBxcfXxUQg1Mjc0dyHgXNJBSWpFCYh2zi+oLMpMzyhRcASGUqqCZ16yno6CkYGRAQMDKMwhqj/fAIcloxgHQqxAjIHBEugw5sUIsSQpBobtQPdLciLEVJYzMPBHMDBsayhILEqEO4DxG0txmrERhM29nYGBddr//5/DGRjYNRkY/l7////39v///y4Dmn+LgeHANwDrkl1AuO+pmgAAADhlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAAqACAAQAAAABAAAAwqADAAQAAAABAAAAwwAAAAD9b/HnAAAHlklEQVR4Ae3dP3Ik1RnG4W+FgYzN2rJkOHFiSI7elMEbcGrXrl07HbmyOoA3YOzUFiGilYOVnbgCZyAH3oARBQoTO18ZgnGF3sHOAOPNDNjMhQy4EGvUJCJEwzDCpOHh6Lef+nG5VJL/VJsoBJy6FhLXRIqA+7VzPv/9qx64cRGCIAhBcAMKgiIoBBCBOxA"
-            />
+            {correctedThumbnailUrl ? (
+              <Image
+                src={correctedThumbnailUrl}
+                alt={`Cara ${index + 1}`}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  borderRadius: '8px'
+                }}
+                preview={false}
+              />
+            ) : (
+              <div
+                role="img"
+                aria-label={`Vista previa no disponible para la cara ${index + 1}`}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'var(--mw-surface-muted, #eef5f0)',
+                  color: 'var(--mw-text-muted, #6b7d70)',
+                  borderRadius: 8,
+                  fontSize: 52,
+                }}
+              >
+                <UserOutlined />
+              </div>
+            )}
             
             {/* Indicador de estado */}
             <div
@@ -414,15 +398,12 @@ export const FaceDetectionGrid: React.FC<FaceDetectionGridProps> = memo(({
                   }))
                 }
                 onSearch={(value) => {
-                  console.log('🔍 onSearch llamado para cara:', face.id, 'valor:', value);
                   handleSearchChange(value, face.id);
                 }}
                 onSelect={(value) => {
-                  console.log('🔍 onSelect llamado para cara:', face.id, 'estudiante:', value);
                   handleAssignFace(face.id, value);
                 }}
                 onFocus={() => {
-                  console.log('🔍 onFocus llamado para cara:', face.id);
                   activeSearchRef.current = face.id;
                 }}
                 filterOption={false}

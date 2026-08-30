@@ -73,11 +73,7 @@ const PendingTasksWidget: React.FC<PendingTasksWidgetProps> = ({
   } = useQuery({
     queryKey: ['pendingTasks'],
     queryFn: async () => {
-      console.log('🔵 FRONTEND - Making API call to pending widget endpoint');
-      console.log('🔵 FRONTEND - Current URL: /tasks/student/pending-widget');
       const response = await apiClient.get('/tasks/student/pending-widget');
-      console.log('🔵 FRONTEND - Response received:', response.data);
-      console.log('🔵 FRONTEND - Response length:', response.data?.length || 0);
       return response.data || [];
     },
     refetchInterval: 5 * 60 * 1000, // Auto-refresh cada 5 minutos

@@ -23,7 +23,6 @@ import {
   Row,
   Col,
   Tabs,
-  Statistic,
   List,
   Progress,
   Empty,
@@ -57,7 +56,8 @@ import {
 import type { ColumnsType } from 'antd/es/table'
 import apiClient from '@services/apiClient'
 import { GenerateAutoReportButton } from '@/components/student-reports/auto/GenerateAutoReportButton'
-import ResponsiveTable, { useResponsiveColumns } from '../../components/common/ResponsiveTable'
+import { useResponsiveColumns } from '../../components/common/ResponsiveTable'
+import { PageHeader, StatCard, FilterBar, DataTable } from '@/components/ui'
 import ResponsiveModal from '../../components/common/ResponsiveModal'
 import { useResponsive } from '../../hooks/useResponsive'
 import BirthdayIcon from '../../components/common/BirthdayIcon'
@@ -185,11 +185,6 @@ const StudentManagementPage: React.FC = () => {
     try {
       // Incluir estudiantes inactivos para poder gestionarlos
       const response = await apiClient.get('/students?includeInactive=true')
-      console.log('📡 [FRONTEND] Students count:', response.data?.length)
-      if (response.data?.[0]) {
-        console.log('📡 [FRONTEND] First student birthDate field:', response.data[0].birthDate)
-        console.log('📡 [FRONTEND] First student user.profile.dateOfBirth:', response.data[0]?.user?.profile?.dateOfBirth)
-      }
       setStudents(response.data)
     } catch (error) {
       message.error('Error al cargar estudiantes')
@@ -421,7 +416,7 @@ const StudentManagementPage: React.FC = () => {
           {record.classGroups && record.classGroups.length > 0 ? (
             <Space wrap>
               {record.classGroups.slice(0, 2).map(group => (
-                <Tag key={group.id} color="purple" className="text-xs">
+                <Tag key={group.id} color="green" className="text-xs">
                   {group.name}
                 </Tag>
               ))}
@@ -603,10 +598,6 @@ const StudentManagementPage: React.FC = () => {
   }
 
   const handleEditStudent = (student: Student) => {
-    console.log('📖 [FRONTEND] handleEditStudent called for student:', student.user?.profile?.firstName)
-    console.log('📖 [FRONTEND] student.birthDate:', student.birthDate)
-    console.log('📖 [FRONTEND] student.user?.profile?.dateOfBirth:', student.user?.profile?.dateOfBirth)
-    
     setEditingStudent(student)
     
     const formData = {
@@ -619,8 +610,6 @@ const StudentManagementPage: React.FC = () => {
       birthDate: student.birthDate ? dayjs(student.birthDate) : null,
       educationalLevelId: student.educationalLevel?.id,
     }
-    
-    console.log('📖 [FRONTEND] birthDate for form:', formData.birthDate)
     
     form.setFieldsValue(formData)
     setIsModalVisible(true)
@@ -724,34 +713,20 @@ const StudentManagementPage: React.FC = () => {
 
   const handleSubmit = async (values: any) => {
     try {
-      console.log('🔍 [FRONTEND] Form values received:', JSON.stringify(values, null, 2))
-      console.log('🔍 [FRONTEND] values.birthDate:', values.birthDate)
-      console.log('🔍 [FRONTEND] typeof values.birthDate:', typeof values.birthDate)
-      
       const submitData = {
         ...values,
         birthDate: values.birthDate ? dayjs(values.birthDate).format('YYYY-MM-DD') : undefined,
         newPassword: undefined,
       }
       
-      console.log('🔍 [FRONTEND] submitData before cleanup:', JSON.stringify(submitData, null, 2))
-      
       Object.keys(submitData).forEach(key => {
         if (submitData[key] === undefined) {
-          console.log('🔍 [FRONTEND] Removing undefined field:', key)
           delete submitData[key]
         }
       })
-      
-      console.log('🔍 [FRONTEND] Final submitData to send:', JSON.stringify(submitData, null, 2))
 
       if (editingStudent) {
-        console.log('🔍 [FRONTEND] Sending PATCH request to:', `/students/${editingStudent.id}`)
-        console.log('🔍 [FRONTEND] With data:', JSON.stringify(submitData, null, 2))
-        
         await apiClient.patch(`/students/${editingStudent.id}`, submitData)
-        
-        console.log('🔍 [FRONTEND] PATCH request completed successfully')
         
         if (values.newPassword && values.newPassword.trim() !== '') {
           await handlePasswordChange(editingStudent.user.id, values.newPassword)
@@ -835,78 +810,65 @@ const StudentManagementPage: React.FC = () => {
     <div className="space-y-6">
       {/* Header */}
       <FadeInUp>
-        <div className="flex justify-between items-center">
-          <div>
-            <Title level={2} className="!mb-2">
-              Gestión Integral de Estudiantes
-            </Title>
-            <Text type="secondary">
-              Control completo de estudiantes, asistencia y rendimiento académico
-            </Text>
-          </div>
-          <Space>
-            <InteractiveButton 
-              variant="secondary" 
-              icon={<DownloadOutlined />}
-              onClick={() => handleDownloadCredentials(false)}
-              disabled={loading}
-            >
-              {isMobile ? 'Credenciales' : 'Descargar Credenciales'}
-            </InteractiveButton>
-            <InteractiveButton 
-              variant="primary" 
-              icon={<PlusOutlined />}
-              onClick={handleAddStudent}
-            >
-              {isMobile ? 'Nuevo' : 'Nuevo Estudiante'}
-            </InteractiveButton>
-          </Space>
-        </div>
+        <PageHeader
+          title="Gestión Integral de Estudiantes"
+          subtitle="Control completo de estudiantes, asistencia y rendimiento académico"
+          actions={
+            <Space>
+              <InteractiveButton
+                variant="secondary"
+                icon={<DownloadOutlined />}
+                onClick={() => handleDownloadCredentials(false)}
+                disabled={loading}
+              >
+                {isMobile ? 'Credenciales' : 'Descargar Credenciales'}
+              </InteractiveButton>
+              <InteractiveButton
+                variant="primary"
+                icon={<PlusOutlined />}
+                onClick={handleAddStudent}
+              >
+                {isMobile ? 'Nuevo' : 'Nuevo Estudiante'}
+              </InteractiveButton>
+            </Space>
+          }
+        />
       </FadeInUp>
 
       {/* Global Statistics */}
       <ScrollReveal direction="up" delay={0.1}>
         <Row gutter={[16, 16]}>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Total Estudiantes"
-                value={totalStudents}
-                prefix={<TeamOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              tone="blue"
+              title="Total Estudiantes"
+              value={totalStudents}
+              icon={<TeamOutlined />}
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Estudiantes Activos"
-                value={activeStudents}
-                prefix={<CheckCircleOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
+            <StatCard
+              tone="green"
+              title="Estudiantes Activos"
+              value={activeStudents}
+              icon={<CheckCircleOutlined />}
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Estudiantes Inactivos"
-                value={inactiveStudents}
-                prefix={<CloseCircleOutlined />}
-                valueStyle={{ color: '#ff4d4f' }}
-              />
-            </Card>
+            <StatCard
+              tone="red"
+              title="Estudiantes Inactivos"
+              value={inactiveStudents}
+              icon={<CloseCircleOutlined />}
+            />
           </Col>
           <Col xs={24} sm={12} md={6}>
-            <Card>
-              <Statistic
-                title="Asistencia Promedio"
-                value={averageAttendance}
-                prefix={<BarChartOutlined />}
-                suffix="%"
-                valueStyle={{ color: averageAttendance >= 80 ? '#52c41a' : '#faad14' }}
-              />
-            </Card>
+            <StatCard
+              tone={averageAttendance >= 80 ? 'green' : 'amber'}
+              title="Asistencia Promedio"
+              value={`${averageAttendance}%`}
+              icon={<BarChartOutlined />}
+            />
           </Col>
         </Row>
       </ScrollReveal>
@@ -918,7 +880,15 @@ const StudentManagementPage: React.FC = () => {
             <TabPane tab={<span><UserOutlined />Estudiantes</span>} key="students">
               {/* Filters */}
               <div className="mb-6">
-                <div className={`flex gap-4 items-center ${isMobile ? 'flex-col' : 'flex-wrap'}`}>
+                <FilterBar
+                  onClear={() => {
+                    setSearchText('')
+                    setSearchOptions([])
+                    setStatusFilter('all')
+                    setLevelFilter('all')
+                    setGroupFilter('all')
+                  }}
+                >
                   <AutoComplete
                     placeholder="Buscar estudiantes..."
                     value={searchText}
@@ -931,7 +901,7 @@ const StudentManagementPage: React.FC = () => {
                   >
                     <Input prefix={<SearchOutlined />} />
                   </AutoComplete>
-                  
+
                   <Select
                     value={statusFilter}
                     onChange={setStatusFilter}
@@ -974,11 +944,12 @@ const StudentManagementPage: React.FC = () => {
                   <Text type="secondary" className={isMobile ? 'text-center' : ''}>
                     {filteredStudents.length} estudiante(s) encontrado(s)
                   </Text>
-                </div>
+                </FilterBar>
               </div>
 
               {/* Students Table */}
-              <ResponsiveTable
+              <DataTable
+                emptyTitle="No hay estudiantes"
                 columns={columns}
                 dataSource={filteredStudents}
                 loading={loading}
@@ -1218,7 +1189,7 @@ const StudentManagementPage: React.FC = () => {
                       {viewingStudent.classGroups && viewingStudent.classGroups.length > 0 ? (
                         <Space wrap>
                           {viewingStudent.classGroups.map(classGroup => (
-                            <Tag key={classGroup.id} color="purple">
+                            <Tag key={classGroup.id} color="green">
                               {classGroup.name}
                             </Tag>
                           ))}
@@ -1282,14 +1253,7 @@ const StudentManagementPage: React.FC = () => {
                 >
                   Iniciar Sesión como Usuario
                 </Button>
-                <Button
-                  type="default"
-                  block
-                  icon={<BarChartOutlined />}
-                  onClick={() => message.info('Función de reportes en desarrollo')}
-                >
-                  Generar Reporte
-                </Button>
+                <GenerateAutoReportButton studentId={viewingStudent.id} basePath="/admin/reports" block />
                 {currentAcademicYear?.name && (
                   <SyncExpedienteButton
                     studentId={viewingStudent.id}
@@ -1418,7 +1382,7 @@ const StudentManagementPage: React.FC = () => {
               label="Número de Matrícula"
               rules={[{ required: true, message: 'El número de matrícula es requerido' }]}
             >
-              <Input placeholder="MT-2024-001" />
+              <Input placeholder={`MT-${new Date().getFullYear()}-001`} />
             </Form.Item>
             <Form.Item
               name="birthDate"

@@ -14,7 +14,7 @@ export class CustomTab {
   @Column({ type: 'text', nullable: true })
   description: string;
 
-  @Column({ length: 7, default: '#1890ff' })
+  @Column({ length: 7, default: '#6D9F83' })
   color: string;
 
   @Column({ length: 50, default: 'FolderOutlined' })

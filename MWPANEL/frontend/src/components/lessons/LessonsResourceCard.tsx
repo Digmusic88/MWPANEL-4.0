@@ -39,25 +39,18 @@ const LessonsResourceCard: React.FC<LessonsResourceCardProps> = ({
   viewMode = 'grid'
 }) => {
   const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
-    console.log('🔧 LessonsResourceCard handleMenuClick called with key:', key);
-    console.log('🔧 Resource:', resource);
-    console.log('🔧 onEdit function available:', typeof onEdit);
     
     switch (key) {
       case 'preview':
-        console.log('🔧 Calling onPreview');
         onPreview?.(resource);
         break;
       case 'edit':
-        console.log('🔧 Calling onEdit');
         onEdit?.(resource);
         break;
       case 'share':
-        console.log('🔧 Calling onShare');
         onShare?.(resource);
         break;
       case 'delete':
-        console.log('🔧 Calling onDelete');
         onDelete?.(resource);
         break;
     }
@@ -107,7 +100,7 @@ const LessonsResourceCard: React.FC<LessonsResourceCardProps> = ({
       'FILE': '#1890ff',
       'YOUTUBE_LINK': '#ff4d4f',
       'WEB_LINK': '#52c41a',
-      'INTERNAL_DOC': '#722ed1',
+      'INTERNAL_DOC': '#6D9F83',
       'PRESENTATION': '#fa8c16',
       'TSX_ARTIFACT': '#13c2c2'
     };
@@ -162,15 +155,14 @@ const LessonsResourceCard: React.FC<LessonsResourceCardProps> = ({
         break;
       
       case 'TSX_ARTIFACT':
-        console.log('🎨 Rendering TSX card with resource.name:', resource.name);
         return (
-          <div className="h-32 bg-gradient-to-br from-blue-400 to-purple-600 flex flex-col items-center justify-center relative">
+          <div className="h-32 bg-[#6D9F83] flex flex-col items-center justify-center relative">
             <CodeOutlined className="text-white text-3xl mb-2" />
             <div className="text-white text-xs font-bold text-center px-2 truncate max-w-full">
               {resource.name || 'Sin título'}
             </div>
             <div className="absolute top-2 right-2">
-              <Tag color="purple" size="small">TSX</Tag>
+              <Tag color="green" size="small">TSX</Tag>
             </div>
           </div>
         );

@@ -9,6 +9,8 @@ import { AcademicCalendar } from '../students/entities/academic-calendar.entity'
 import { EducationalLevel } from '../students/entities/educational-level.entity';
 import { SubjectAssignment } from '../students/entities/subject-assignment.entity';
 import { AcademicYear } from '../students/entities/academic-year.entity';
+import { Student } from '../students/entities/student.entity';
+import { FamilyAccessModule } from '../../common/family-access/family-access.module';
 
 @Module({
   imports: [
@@ -20,7 +22,9 @@ import { AcademicYear } from '../students/entities/academic-year.entity';
       EducationalLevel,
       SubjectAssignment,
       AcademicYear,
+      Student,
     ]),
+    FamilyAccessModule,
   ],
   controllers: [SchedulesController],
   providers: [SchedulesService],

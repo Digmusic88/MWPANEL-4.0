@@ -9,7 +9,7 @@ LOG_FILE="/var/log/mw-panel-disk-alert.log"
 ALERT_THRESHOLD=80
 CRITICAL_THRESHOLD=90
 ADMIN_EMAIL="info@mundoworld.school"
-RESEND_API_KEY="re_4i33V69C_8cBXkLJ3jT4gNg4zKurTcSHS"
+RESEND_API_KEY="${RESEND_API_KEY:-$(sed -n 's/^RESEND_API_KEY=//p' /opt/mw-panel/.env | head -n 1)}"
 ALERT_SENT_FILE="/tmp/disk_alert_sent"
 HOSTNAME=$(hostname)
 
@@ -20,6 +20,11 @@ log() {
 send_email() {
     local subject="$1"
     local body="$2"
+
+    if [ -z "$RESEND_API_KEY" ]; then
+        log "ERROR: RESEND_API_KEY no está configurada; no se puede enviar la alerta"
+        return 1
+    fi
 
     curl -s -X POST 'https://api.resend.com/emails' \
         -H "Authorization: Bearer $RESEND_API_KEY" \
@@ -50,14 +55,15 @@ if [ "$DISK_USAGE" -ge "$CRITICAL_THRESHOLD" ]; then
     if [ ! -f "${ALERT_SENT_FILE}_critical_${TODAY}" ]; then
         log "⚠️ CRÍTICO: Disco al ${DISK_USAGE}% - Ejecutando limpieza automática"
 
-        # Ejecutar limpieza automática
-        /opt/mw-panel/scripts/auto-cleanup-backups.sh >> "$LOG_FILE" 2>&1
+        # Ejecutar solo mantenimiento conservador. Esta ruta no elimina backups,
+        # uploads, bases de datos, volúmenes ni imágenes en uso.
+        MW_DISK_SUPPRESS_ALERT=1 /opt/mw-panel/scripts/disk-maintenance-daily.sh >> "$LOG_FILE" 2>&1
 
         # Obtener nuevo uso después de limpieza
         NEW_USAGE=$(df / | tail -1 | awk '{print $5}' | sed 's/%//')
         NEW_AVAILABLE=$(df -h / | tail -1 | awk '{print $4}')
 
-        SUBJECT="🚨 CRÍTICO: Disco al ${DISK_USAGE}% en ${HOSTNAME}"
+        SUBJECT="🚨 CRÍTICO: Disco llegó al ${DISK_USAGE}% en ${HOSTNAME} (ahora ${NEW_USAGE}%)"
         BODY="<h2>⚠️ Alerta Crítica de Disco</h2>
 <p><strong>Servidor:</strong> ${HOSTNAME}</p>
 <p><strong>Uso antes de limpieza:</strong> ${DISK_USAGE}%</p>
@@ -84,7 +90,12 @@ if [ "$DISK_USAGE" -ge "$CRITICAL_THRESHOLD" ]; then
 # Nivel WARNING (>80%)
 elif [ "$DISK_USAGE" -ge "$ALERT_THRESHOLD" ]; then
     if [ ! -f "${ALERT_SENT_FILE}_warning_${TODAY}" ]; then
-        log "⚠️ WARNING: Disco al ${DISK_USAGE}%"
+        log "⚠️ WARNING: Disco al ${DISK_USAGE}% - Ejecutando mantenimiento preventivo"
+
+        # No espera al umbral crítico: retira solo cachés y temporales validados.
+        MW_DISK_SUPPRESS_ALERT=1 /opt/mw-panel/scripts/disk-maintenance-daily.sh >> "$LOG_FILE" 2>&1
+        DISK_USAGE=$(df / | tail -1 | awk '{print $5}' | sed 's/%//')
+        DISK_AVAILABLE=$(df -h / | tail -1 | awk '{print $4}')
 
         SUBJECT="⚠️ Alerta: Disco al ${DISK_USAGE}% en ${HOSTNAME}"
         BODY="<h2>⚠️ Alerta de Espacio en Disco</h2>
@@ -94,9 +105,7 @@ elif [ "$DISK_USAGE" -ge "$ALERT_THRESHOLD" ]; then
 <p><strong>Espacio total:</strong> ${DISK_TOTAL}</p>
 <p><strong>Fecha:</strong> $(date '+%Y-%m-%d %H:%M:%S')</p>
 <hr>
-<p>El disco está alcanzando el límite. La limpieza automática se ejecutará a las 3:00 AM.</p>
-<p><strong>Para limpiar ahora:</strong></p>
-<pre>/opt/mw-panel/scripts/auto-cleanup-backups.sh</pre>"
+<p>Se ha ejecutado mantenimiento preventivo de cachés y temporales seguros. Las copias de seguridad y los datos de producción no se han tocado.</p>"
 
         if send_email "$SUBJECT" "$BODY"; then
             log "✅ Email de alerta enviado a $ADMIN_EMAIL"

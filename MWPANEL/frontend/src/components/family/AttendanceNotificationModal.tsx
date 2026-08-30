@@ -294,7 +294,7 @@ const AttendanceNotificationModal: React.FC<AttendanceNotificationModalProps> = 
                 </Descriptions.Item>
               )}
 
-              {alert.metadata.grade && (
+              {alert.metadata.grade !== null && alert.metadata.grade !== undefined && (
                 <Descriptions.Item label="Calificación">
                   {alert.metadata.grade}%
                 </Descriptions.Item>
@@ -402,50 +402,6 @@ const AttendanceNotificationModal: React.FC<AttendanceNotificationModalProps> = 
                 </Descriptions.Item>
               </Descriptions>
 
-              {/* Action Buttons - Only show if pending */}
-              {alert.metadata.status === 'pending' && (
-                <div style={{ marginTop: 16, textAlign: 'center' }}>
-                  <Space size="middle">
-                    <Button 
-                      type="primary" 
-                      icon={<CheckCircleOutlined />}
-                      style={{ 
-                        backgroundColor: '#52c41a', 
-                        borderColor: '#52c41a',
-                        minWidth: 120 
-                      }}
-                      onClick={() => {
-                        // TODO: Implement approve logic
-                        console.log('Aprobar solicitud:', alert.id);
-                        alert.metadata.status = 'approved';
-                        onMarkAsViewed?.(alert.id);
-                        onClose();
-                      }}
-                    >
-                      ✅ Aprobar
-                    </Button>
-                    
-                    <Button 
-                      danger 
-                      icon={<WarningOutlined />}
-                      style={{ minWidth: 120 }}
-                      onClick={() => {
-                        // TODO: Implement reject logic
-                        console.log('Rechazar solicitud:', alert.id);
-                        alert.metadata.status = 'rejected';
-                        onMarkAsViewed?.(alert.id);
-                        onClose();
-                      }}
-                    >
-                      ❌ Rechazar
-                    </Button>
-                  </Space>
-                  
-                  <div style={{ marginTop: 12, fontSize: '12px', color: '#666' }}>
-                    💡 La familia será notificada automáticamente de tu decisión
-                  </div>
-                </div>
-              )}
             </div>
           </>
         )}

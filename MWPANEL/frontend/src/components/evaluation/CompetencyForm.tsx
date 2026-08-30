@@ -45,7 +45,7 @@
  * 
  * INTEGRACIÓN CON RADAR CHART:
  * - Conversión automática de datos para visualización
- * - Muestra solo competencias evaluadas (score > 0)
+ * - Muestra todas las competencias activas, incluido un 0 válido
  * - Incluye observaciones en vista previa
  * - Configuración responsive del gráfico
  * 
@@ -201,7 +201,7 @@ const CompetencyForm: React.FC<CompetencyFormProps> = ({
 
   const getRadarData = () => {
     return evaluations
-      .filter(evaluation => evaluation.isActive && evaluation.score > 0)
+      .filter(evaluation => evaluation.isActive && Number.isFinite(evaluation.score))
       .map(evaluation => {
         const competency = competencies.find(c => c.id === evaluation.competencyId)
         return {
@@ -365,15 +365,15 @@ const CompetencyForm: React.FC<CompetencyFormProps> = ({
                         {/* Score Input */}
                         <Col xs={24} md={8}>
                           <Form.Item
-                            label="Puntuación (1-10)"
+                            label="Puntuación (0-10)"
                             name={`score_${competency.id}`}
                             rules={activeCompetencies.has(competency.id) ? [
                               { required: true, message: 'La puntuación es obligatoria' },
-                              { type: 'number', min: 1, max: 10, message: 'Debe estar entre 1 y 10' },
+                              { type: 'number', min: 0, max: 10, message: 'Debe estar entre 0 y 10' },
                             ] : []}
                           >
                             <InputNumber
-                              min={1}
+                              min={0}
                               max={10}
                               step={0.1}
                               precision={1}

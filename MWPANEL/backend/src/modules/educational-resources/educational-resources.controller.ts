@@ -50,6 +50,7 @@ import {
   UploadedFile,
   ParseUUIDPipe,
   ForbiddenException,
+  BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import * as multer from 'multer';
@@ -130,7 +131,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: any,
   ) {
-    console.log('🗑️ DELETE RESOURCE - resource ID:', id, 'user:', user?.id);
     
     try {
       await this.educationalResourcesService.deleteResource(id);
@@ -138,7 +138,6 @@ export class EducationalResourcesController {
         message: 'Recurso eliminado correctamente'
       };
     } catch (error) {
-      console.error('❌ ERROR deleting resource:', error);
       throw error;
     }
   }
@@ -151,28 +150,7 @@ export class EducationalResourcesController {
     @Query(ValidationPipe) filters: ResourceFiltersDto,
     @CurrentUser() user: any,
   ) {
-    console.log('🔍 CONTROLLER DEBUG - filters received:', filters);
-    console.log('🔍 CONTROLLER DEBUG - user:', user?.id);
-    
-    try {
-      const result = await this.educationalResourcesService.getResourcesList(filters, user.id);
-      console.log('🔍 CONTROLLER DEBUG - service returned:', { 
-        total: result.total, 
-        resourceCount: result.resources.length 
-      });
-      return result;
-    } catch (error) {
-      console.error('❌ CONTROLLER ERROR:', error);
-      return {
-        resources: [],
-        total: 0,
-        page: 1,
-        totalPages: 0,
-        hasNextPage: false,
-        hasPreviousPage: false,
-        error: error.message
-      };
-    }
+    return this.educationalResourcesService.getResourcesList(filters, user.id);
   }
 
   @Post('create-link')
@@ -244,9 +222,6 @@ export class EducationalResourcesController {
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: any,
   ) {
-    console.log('🔍 UPLOAD DEBUG - Received data:', JSON.stringify(createResourceDto, null, 2));
-    console.log('🔍 UPLOAD DEBUG - File info:', file ? { name: file.originalname, size: file.size, type: file.mimetype } : 'NO FILE');
-    console.log('🔍 UPLOAD DEBUG - User info:', { id: user?.id, email: user?.email, role: user?.role });
     
     try {
       if (!file) {
@@ -254,14 +229,10 @@ export class EducationalResourcesController {
       }
       // Usar authorId del DTO si está presente (admin), sino usar user.id (profesor)
       const authorId = createResourceDto.authorId || user.id;
-      console.log('🔍 UPLOAD DEBUG - Using authorId:', authorId);
       
       const result = await this.educationalResourcesService.createResource(createResourceDto, authorId, file);
-      console.log('✅ UPLOAD DEBUG - Success!');
       return result;
     } catch (error) {
-      console.error('❌ UPLOAD DEBUG - Error:', error);
-      console.error('❌ UPLOAD DEBUG - Error stack:', error.stack);
       throw error;
     }
   }
@@ -279,10 +250,10 @@ export class EducationalResourcesController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
   @ApiOperation({ summary: 'Get subjects metadata' })
   @ApiResponse({ status: 200, description: 'Subjects retrieved successfully' })
-  async getSubjects() {
-    console.log('🔍 METADATA: Getting subjects');
-    const subjects = await this.educationalResourcesService.getSubjects();
-    console.log('📚 METADATA: Returning', subjects.length, 'subjects');
+  async getSubjects(@CurrentUser() user: any) {
+    const subjects = await this.educationalResourcesService.getSubjects(
+      user?.role === UserRole.TEACHER || user?.role === UserRole.ADMIN,
+    );
     return { data: subjects };
   }
 
@@ -291,9 +262,7 @@ export class EducationalResourcesController {
   @ApiOperation({ summary: 'Get educational levels metadata' })
   @ApiResponse({ status: 200, description: 'Educational levels retrieved successfully' })
   async getEducationalLevels() {
-    console.log('🔍 METADATA: Getting educational levels');
     const levels = await this.educationalResourcesService.getEducationalLevels();
-    console.log('🎓 METADATA: Returning', levels.length, 'levels');
     return { data: levels };
   }
 
@@ -321,6 +290,17 @@ export class EducationalResourcesController {
     return { data: favorites };
   }
 
+  @Post(':id/favorite')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
+  @ApiOperation({ summary: 'Toggle favorite status for a resource (own favorites only)' })
+  @ApiResponse({ status: 200, description: 'Favorite toggled successfully' })
+  async toggleFavorite(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.educationalResourcesService.toggleFavorite(id, user.id);
+  }
+
   @Get('status/google-drive')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Get Google Drive connection status' })
@@ -339,7 +319,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: any,
   ) {
-    console.log('🔍 GET RESOURCE BY ID - resource ID:', id, 'user:', user?.id);
 
     try {
       const resource = await this.educationalResourcesService.getResourceById(id, user.id);
@@ -349,45 +328,12 @@ export class EducationalResourcesController {
 
       // DEBUG: Log assignments data before returning
       if (resource.assignments && resource.assignments.length > 0) {
-        console.log('📤 CONTROLLER RETURNING ASSIGNMENTS:', resource.assignments.length);
         resource.assignments.forEach((assignment, index) => {
-          console.log(`📤 Assignment ${index + 1} SERIALIZED:`, JSON.stringify({
-            id: assignment.id,
-            studentId: assignment.studentId,
-            classGroupId: assignment.classGroupId,
-            hasStudent: !!assignment.student,
-            hasStudentProfile: !!assignment.student?.profile,
-            studentData: assignment.student ? {
-              id: assignment.student.id,
-              email: assignment.student.email,
-              hasProfile: !!assignment.student.profile,
-              profileData: assignment.student.profile ? {
-                firstName: assignment.student.profile.firstName,
-                lastName: assignment.student.profile.lastName
-              } : null
-            } : null,
-            hasClassGroup: !!assignment.classGroup,
-            classGroupData: assignment.classGroup ? {
-              id: assignment.classGroup.id,
-              name: assignment.classGroup.name
-            } : null,
-            hasAssignedBy: !!assignment.assignedBy,
-            assignedByData: assignment.assignedBy ? {
-              id: assignment.assignedBy.id,
-              email: assignment.assignedBy.email,
-              hasProfile: !!assignment.assignedBy.profile,
-              profileData: assignment.assignedBy.profile ? {
-                firstName: assignment.assignedBy.profile.firstName,
-                lastName: assignment.assignedBy.profile.lastName
-              } : null
-            } : null
-          }, null, 2));
         });
       }
 
       return { data: resource };
     } catch (error) {
-      console.error('❌ ERROR getting resource by ID:', error);
       throw error;
     }
   }
@@ -402,13 +348,11 @@ export class EducationalResourcesController {
     @Body() updateResourceDto: UpdateResourceDto,
     @CurrentUser() user: any,
   ) {
-    console.log('🔄 UPDATE RESOURCE - resource ID:', id, 'user:', user?.id, 'updates:', updateResourceDto);
 
     try {
       const resource = await this.educationalResourcesService.updateResource(id, updateResourceDto);
       return { data: resource, message: 'Recurso actualizado correctamente' };
     } catch (error) {
-      console.error('❌ ERROR updating resource:', error);
       throw error;
     }
   }
@@ -418,41 +362,12 @@ export class EducationalResourcesController {
   @ApiOperation({ summary: 'Get real analytics data for educational resources' })
   @ApiResponse({ status: 200, description: 'Analytics data retrieved successfully' })
   async getAnalytics(@CurrentUser() user: any) {
-    console.log('📊 ANALYTICS ENDPOINT - user:', user?.id);
     
     try {
       const analytics = await this.educationalResourcesService.getAnalytics();
       return { data: analytics };
     } catch (error) {
-      console.error('❌ ANALYTICS ERROR:', error);
       throw error;
-    }
-  }
-
-  @Get('debug/test')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  @ApiOperation({ summary: 'Debug test endpoint' })
-  async debugTest(@CurrentUser() user: any) {
-    console.log('🔍 DEBUG TEST ENDPOINT HIT - user:', user?.id);
-    
-    try {
-      // Direct database query bypassing service
-      const rawQuery = 'SELECT COUNT(*) as total FROM educational_resources WHERE "isActive" = true';
-      const result = await this.educationalResourcesService['resourceRepository'].query(rawQuery);
-      console.log('🔍 RAW QUERY RESULT:', result);
-      
-      return {
-        message: 'Debug test endpoint working',
-        user: user?.id,
-        rawQueryResult: result,
-        timestamp: new Date().toISOString()
-      };
-    } catch (error) {
-      console.error('❌ DEBUG TEST ERROR:', error);
-      return {
-        error: error.message,
-        stack: error.stack
-      };
     }
   }
 
@@ -494,11 +409,6 @@ export class EducationalResourcesController {
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: any,
   ) {
-    console.log('🔍 DEBUGGING google-drive-upload received data:');
-    console.log('📝 DTO:', JSON.stringify(createResourceDto, null, 2));
-    console.log('📁 File:', file ? `${file.originalname} (${file.size} bytes)` : 'NO FILE');
-    console.log('👤 User:', user?.id);
-    
     if (!file) {
       throw new Error('Archivo requerido para subida a Google Drive');
     }
@@ -515,7 +425,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: any,
   ) {
-    console.log('🔍 SET PUBLIC PERMISSIONS - resource ID:', id, 'user:', user?.id);
     
     try {
       const result = await this.educationalResourcesService.setResourcePublic(id, user.id);
@@ -524,7 +433,6 @@ export class EducationalResourcesController {
         message: 'Permisos públicos configurados correctamente'
       };
     } catch (error) {
-      console.error('❌ ERROR setting public permissions:', error);
       throw error;
     }
   }
@@ -538,7 +446,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: any,
   ) {
-    console.log('🔍 CHECK PUBLIC PERMISSIONS - resource ID:', id, 'user:', user?.id);
     
     try {
       const isPublic = await this.educationalResourcesService.checkResourcePublic(id, user.id);
@@ -547,19 +454,8 @@ export class EducationalResourcesController {
         message: isPublic ? 'El archivo es público' : 'El archivo no es público'
       };
     } catch (error) {
-      console.error('❌ ERROR checking public permissions:', error);
       throw error;
     }
-  }
-
-  @Get('test-delete/:id')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  async testDeleteResource(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: any,
-  ) {
-    console.log('🗑️ TEST DELETE RESOURCE - resource ID:', id, 'user:', user?.id);
-    return { message: 'Test endpoint working', id, userId: user?.id };
   }
 
   @Post(':id/view')
@@ -571,7 +467,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: any,
   ) {
-    console.log('👁️ RECORD VIEW - resource ID:', id, 'user:', user?.id);
     
     try {
       await this.educationalResourcesService.recordView(id, user.id, 'web');
@@ -579,7 +474,6 @@ export class EducationalResourcesController {
         message: 'Vista registrada correctamente'
       };
     } catch (error) {
-      console.error('❌ ERROR recording view:', error);
       throw error;
     }
   }
@@ -593,7 +487,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: any,
   ) {
-    console.log('👁️ GET RESOURCE VIEWERS - resource ID:', id, 'user:', user?.id);
 
     try {
       // RGPD: un profesor solo ve las visualizaciones de recursos de los que es autor
@@ -606,7 +499,6 @@ export class EducationalResourcesController {
       const viewers = await this.educationalResourcesService.getResourceViewers(id);
       return { data: viewers };
     } catch (error) {
-      console.error('❌ ERROR getting resource viewers:', error);
       throw error;
     }
   }
@@ -616,7 +508,6 @@ export class EducationalResourcesController {
   @ApiOperation({ summary: 'Set public permissions for all existing resources (Admin only)' })
   @ApiResponse({ status: 200, description: 'Batch operation completed' })
   async batchSetPublic(@CurrentUser() user: any) {
-    console.log('🔍 BATCH SET PUBLIC - user:', user?.id);
     
     try {
       const result = await this.educationalResourcesService.batchSetPublicPermissions(user.id);
@@ -625,7 +516,6 @@ export class EducationalResourcesController {
         message: `Operación completada. ${result.successful} archivos configurados como públicos, ${result.failed} fallaron.`
       };
     } catch (error) {
-      console.error('❌ ERROR in batch set public:', error);
       throw error;
     }
   }
@@ -640,8 +530,6 @@ export class EducationalResourcesController {
     @Body() assignResourceDto: AssignResourceDto,
     @CurrentUser() user: any,
   ) {
-    console.log('📋 ASSIGN RESOURCE - resourceId:', resourceId, 'user:', user?.id);
-    console.log('📋 Assignment data:', assignResourceDto);
     
     try {
       // RGPD: validar que el destino pertenece al profesor
@@ -695,7 +583,6 @@ export class EducationalResourcesController {
         message: 'Recurso asignado exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR assigning resource:', error);
       throw error;
     }
   }
@@ -710,7 +597,6 @@ export class EducationalResourcesController {
     @Param('assignmentId', ParseUUIDPipe) assignmentId: string,
     @CurrentUser() user: any,
   ) {
-    console.log('🗑️ REMOVE ASSIGNMENT - resourceId:', resourceId, 'assignmentId:', assignmentId, 'user:', user?.id);
     
     try {
       await this.educationalResourcesService.removeAssignment(assignmentId, user.id);
@@ -718,7 +604,6 @@ export class EducationalResourcesController {
         message: 'Asignación eliminada exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR removing assignment:', error);
       throw error;
     }
   }
@@ -731,7 +616,6 @@ export class EducationalResourcesController {
     @Param('teacherId', ParseUUIDPipe) teacherId: string,
     @CurrentUser() user: any,
   ) {
-    console.log('👥 GET TEACHER STUDENTS - teacherId:', teacherId, 'user:', user?.id);
 
     // RGPD: un profesor solo puede consultar sus propios alumnos
     if (user?.role === UserRole.TEACHER && user.teacherId !== teacherId) {
@@ -744,7 +628,6 @@ export class EducationalResourcesController {
         data: students
       };
     } catch (error) {
-      console.error('❌ ERROR getting teacher students:', error);
       throw error;
     }
   }
@@ -757,7 +640,6 @@ export class EducationalResourcesController {
     @Param('teacherId', ParseUUIDPipe) teacherId: string,
     @CurrentUser() user: any,
   ) {
-    console.log('🏫 GET TEACHER CLASS GROUPS - teacherId:', teacherId, 'user:', user?.id);
 
     // RGPD: un profesor solo puede consultar sus propios grupos
     if (user?.role === UserRole.TEACHER && user.teacherId !== teacherId) {
@@ -770,7 +652,6 @@ export class EducationalResourcesController {
         data: classGroups
       };
     } catch (error) {
-      console.error('❌ ERROR getting teacher class groups:', error);
       throw error;
     }
   }
@@ -780,21 +661,7 @@ export class EducationalResourcesController {
   @ApiOperation({ summary: 'Get subjects that have assigned resources for current student' })
   @ApiResponse({ status: 200, description: 'Subjects with assigned resources retrieved successfully' })
   async getSubjectsWithAssignedResources(@CurrentUser() user: any, @Query('academicYearId') academicYearId?: string) {
-    console.log('🎯 GET SUBJECTS WITH ASSIGNED RESOURCES - user:', user?.id, 'role:', user?.role);
-
-    try {
-      // CRITICAL FIX: Assignments use user.id directly as studentId
-      console.log('🔍 Using user.id directly for subjects:', user.id);
-
-      const subjects = await this.educationalResourcesService.getSubjectsWithAssignedResources(user.id, academicYearId);
-
-      console.log('✅ Found', subjects.length, 'subjects with assigned resources for user:', user.id);
-
-      return subjects;
-    } catch (error) {
-      console.error('❌ ERROR getting subjects with assigned resources:', error);
-      return [];
-    }
+    return this.educationalResourcesService.getSubjectsWithAssignedResources(user.id, academicYearId);
   }
 
   @Get('assigned')
@@ -802,22 +669,7 @@ export class EducationalResourcesController {
   @ApiOperation({ summary: 'Get resources assigned to current student' })
   @ApiResponse({ status: 200, description: 'Assigned resources retrieved successfully' })
   async getAssignedResources(@CurrentUser() user: any, @Query('academicYearId') academicYearId?: string) {
-    console.log('🎓 GET ASSIGNED RESOURCES - user:', user?.id, 'role:', user?.role);
-
-    try {
-      // CRITICAL FIX: Assignments use user.id directly as studentId
-      // So we pass user.id directly to the service
-      console.log('🔍 Using user.id directly for assignments:', user.id);
-
-      const assignedResources = await this.educationalResourcesService.getAssignedResourcesForStudent(user.id, academicYearId);
-
-      console.log('✅ Found', assignedResources.length, 'assigned resources for user:', user.id);
-
-      return assignedResources;
-    } catch (error) {
-      console.error('❌ ERROR getting assigned resources:', error);
-      return [];
-    }
+    return this.educationalResourcesService.getAssignedResourcesForStudent(user.id, academicYearId);
   }
 
   // ==================== ASSIGNMENT STUDENT MANAGEMENT ====================
@@ -832,7 +684,6 @@ export class EducationalResourcesController {
     @Param('assignmentId', ParseUUIDPipe) assignmentId: string,
     @CurrentUser() user: any,
   ) {
-    console.log('👥 GET ASSIGNMENT STUDENTS - assignmentId:', assignmentId, 'user:', user?.id);
 
     try {
       await this.assertAssignmentAccess(user, assignmentId);
@@ -842,7 +693,6 @@ export class EducationalResourcesController {
         message: 'Estudiantes obtenidos exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR getting assignment students:', error);
       throw error;
     }
   }
@@ -857,7 +707,6 @@ export class EducationalResourcesController {
     @Body() body: { studentId: string },
     @CurrentUser() user: any,
   ) {
-    console.log('🚫 EXCLUDE STUDENT - assignmentId:', assignmentId, 'studentId:', body.studentId, 'user:', user?.id);
 
     try {
       await this.assertAssignmentAccess(user, assignmentId);
@@ -866,7 +715,6 @@ export class EducationalResourcesController {
         message: 'Estudiante excluido de la asignación exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR excluding student:', error);
       throw error;
     }
   }
@@ -881,7 +729,6 @@ export class EducationalResourcesController {
     @Body() body: { studentId: string },
     @CurrentUser() user: any,
   ) {
-    console.log('✅ INCLUDE STUDENT - assignmentId:', assignmentId, 'studentId:', body.studentId, 'user:', user?.id);
 
     try {
       await this.assertAssignmentAccess(user, assignmentId);
@@ -890,7 +737,6 @@ export class EducationalResourcesController {
         message: 'Estudiante incluido en la asignación exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR including student:', error);
       throw error;
     }
   }
@@ -904,7 +750,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) resourceId: string,
     @CurrentUser() user: any,
   ) {
-    console.log('📋 GET ASSIGNMENTS - resourceId:', resourceId, 'user:', user?.id);
     
     try {
       const assignments = await this.educationalResourcesService.getResourceAssignments(resourceId);
@@ -912,7 +757,6 @@ export class EducationalResourcesController {
         data: assignments
       };
     } catch (error) {
-      console.error('❌ ERROR getting assignments:', error);
       throw error;
     }
   }
@@ -932,7 +776,6 @@ export class EducationalResourcesController {
     },
     @CurrentUser() user: any,
   ) {
-    console.log('📋 SIMPLE ASSIGN - data:', assignmentData, 'user:', user?.id);
     
     try {
       // RGPD: validar que el destino pertenece al profesor
@@ -970,7 +813,6 @@ export class EducationalResourcesController {
         message: `Recurso asignado correctamente a ${assignmentData.assignmentType === 'class' ? 'clase' : 'estudiante'}`
       };
     } catch (error) {
-      console.error('❌ ERROR simple assign:', error);
       throw error;
     }
   }
@@ -990,19 +832,16 @@ export class EducationalResourcesController {
     @Query('subjectId') subjectId: string,
     @CurrentUser() user: any,
   ) {
-    console.log('📁 GET FOLDERS - subjectId:', subjectId, 'userId:', user?.id, 'role:', user?.role);
 
     try {
       // Admin and students can see all folders, teachers only see their own
       const teacherId = (user.role === 'admin' || user.role === 'student') ? null : user.id;
       const folders = await this.educationalResourcesService.getFolders(teacherId, subjectId);
-      console.log('📁 Returning', folders.length, 'folders for role:', user.role);
       return {
         data: folders,
         message: 'Carpetas obtenidas exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR getting folders:', error);
       throw error;
     }
   }
@@ -1015,7 +854,6 @@ export class EducationalResourcesController {
     @Param('subjectId', ParseUUIDPipe) subjectId: string,
     @CurrentUser() user: any,
   ) {
-    console.log('🌳 GET FOLDERS HIERARCHY - subjectId:', subjectId, 'teacherId:', user?.id);
 
     try {
       const hierarchy = await this.educationalResourcesService.getFoldersHierarchy(user.id, subjectId);
@@ -1024,7 +862,6 @@ export class EducationalResourcesController {
         message: 'Jerarquía de carpetas obtenida exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR getting folder hierarchy:', error);
       throw error;
     }
   }
@@ -1038,7 +875,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: any,
   ) {
-    console.log('📁 GET FOLDER BY ID - folderId:', id, 'teacherId:', user?.id);
 
     try {
       const folder = await this.educationalResourcesService.getFolderById(id, user.id);
@@ -1047,7 +883,6 @@ export class EducationalResourcesController {
         message: 'Carpeta obtenida exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR getting folder by ID:', error);
       throw error;
     }
   }
@@ -1061,7 +896,6 @@ export class EducationalResourcesController {
     @Body() createFolderDto: CreateFolderDto,
     @CurrentUser() user: any,
   ) {
-    console.log('📁 CREATE FOLDER - data:', createFolderDto, 'teacherId:', user?.id);
 
     try {
       const folder = await this.educationalResourcesService.createFolder(createFolderDto, user.id);
@@ -1070,7 +904,6 @@ export class EducationalResourcesController {
         message: 'Carpeta creada exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR creating folder:', error);
       throw error;
     }
   }
@@ -1085,7 +918,6 @@ export class EducationalResourcesController {
     @Body() updateFolderDto: UpdateFolderDto,
     @CurrentUser() user: any,
   ) {
-    console.log('📁 UPDATE FOLDER - folderId:', id, 'data:', updateFolderDto, 'teacherId:', user?.id);
 
     try {
       const folder = await this.educationalResourcesService.updateFolder(id, updateFolderDto, user.id);
@@ -1094,7 +926,6 @@ export class EducationalResourcesController {
         message: 'Carpeta actualizada exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR updating folder:', error);
       throw error;
     }
   }
@@ -1109,7 +940,6 @@ export class EducationalResourcesController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: any,
   ) {
-    console.log('📁 DELETE FOLDER - folderId:', id, 'teacherId:', user?.id);
 
     try {
       await this.educationalResourcesService.deleteFolder(id, user.id);
@@ -1117,7 +947,6 @@ export class EducationalResourcesController {
         message: 'Carpeta eliminada exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR deleting folder:', error);
       throw error;
     }
   }
@@ -1130,7 +959,6 @@ export class EducationalResourcesController {
     @Body() moveData: { resourceIds: string[]; folderId: string | null },
     @CurrentUser() user: any,
   ) {
-    console.log('📁 MOVE RESOURCES - data:', moveData, 'teacherId:', user?.id);
 
     try {
       await this.educationalResourcesService.moveResourcesToFolder(
@@ -1142,9 +970,32 @@ export class EducationalResourcesController {
         message: `${moveData.resourceIds.length} recurso(s) movido(s) exitosamente`
       };
     } catch (error) {
-      console.error('❌ ERROR moving resources:', error);
       throw error;
     }
+  }
+
+  @Post('clone-to-academic-year')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Clone resources, a folder tree, or a subject catalogue to another academic year' })
+  async cloneToAcademicYear(
+    @Body() body: {
+      resourceIds?: string[];
+      folderId?: string;
+      subjectId?: string;
+      targetAcademicYearId: string;
+      targetGradeLevel?: string;
+    },
+    @CurrentUser() user: any,
+  ) {
+    if (!body.targetAcademicYearId) {
+      throw new BadRequestException('Selecciona un curso académico de destino');
+    }
+    const result = await this.educationalResourcesService.cloneResourcesToAcademicYear(
+      body,
+      user.id,
+      user.role === UserRole.ADMIN,
+    );
+    return { data: result, message: `${result.cloned} recurso(s) clonados correctamente` };
   }
 
   // ==================== DRAG & DROP ENDPOINTS ====================
@@ -1158,7 +1009,6 @@ export class EducationalResourcesController {
     @Body() reorderData: any,
     @CurrentUser() user: any,
   ) {
-    console.log('🔄 REORDER RESOURCES - teacherId:', user?.id, 'resources:', reorderData?.resources?.length);
 
     try {
       await this.educationalResourcesService.reorderResources(
@@ -1169,7 +1019,6 @@ export class EducationalResourcesController {
         message: 'Recursos reordenados exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR reordering resources:', error);
       throw error;
     }
   }
@@ -1183,7 +1032,6 @@ export class EducationalResourcesController {
     @Body() moveData: any,
     @CurrentUser() user: any,
   ) {
-    console.log('📦 MOVE RESOURCE - resourceId:', moveData?.resourceId, 'to folder:', moveData?.targetFolderId);
 
     try {
       await this.educationalResourcesService.moveResourceToFolder(
@@ -1196,7 +1044,6 @@ export class EducationalResourcesController {
         message: 'Recurso movido exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR moving resource:', error);
       throw error;
     }
   }
@@ -1210,7 +1057,6 @@ export class EducationalResourcesController {
     @Body() reorderData: any,
     @CurrentUser() user: any,
   ) {
-    console.log('📁 REORDER FOLDERS - teacherId:', user?.id, 'folders:', reorderData?.folders?.length);
 
     try {
       await this.educationalResourcesService.reorderFolders(
@@ -1221,7 +1067,6 @@ export class EducationalResourcesController {
         message: 'Carpetas reordenadas exitosamente'
       };
     } catch (error) {
-      console.error('❌ ERROR reordering folders:', error);
       throw error;
     }
   }

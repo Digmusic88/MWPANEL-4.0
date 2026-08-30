@@ -13,6 +13,8 @@ import { AttachmentComment } from '../entities/attachment-comment.entity';
 import { Task } from '../../tasks/entities/task.entity';
 import { Activity } from '../../activities/entities/activity.entity';
 import { User } from '../../users/entities/user.entity';
+import { FamilyAccessService } from '../../../common/family-access/family-access.service';
+import { Student } from '../../students/entities/student.entity';
 
 @Injectable()
 export class AttachmentPermissionGuard implements CanActivate {
@@ -25,6 +27,9 @@ export class AttachmentPermissionGuard implements CanActivate {
     private tasksRepository: Repository<Task>,
     @InjectRepository(Activity)
     private activitiesRepository: Repository<Activity>,
+    @InjectRepository(Student)
+    private studentsRepository: Repository<Student>,
+    private readonly familyAccess: FamilyAccessService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -44,7 +49,7 @@ export class AttachmentPermissionGuard implements CanActivate {
     }
 
     // Check permissions based on endpoint and method
-    const endpoint = this.getEndpointType(request.route?.path || request.url);
+    const endpoint = this.getEndpointType(request.route?.path || request.url, method);
 
     switch (endpoint) {
       case 'upload':
@@ -66,17 +71,16 @@ export class AttachmentPermissionGuard implements CanActivate {
     }
   }
 
-  private getEndpointType(path: string): string {
+  private getEndpointType(path: string, method: string): string {
     if (path.includes('/upload')) return 'upload';
     if (path.includes('/download')) return 'download';
     if (path.includes('/comments')) return 'comment';
     if (path.includes('/folders')) return 'folders';
     if (path.includes('/restore')) return 'update';
     
-    const method = path.toLowerCase();
-    if (method.includes('post')) return 'upload';
-    if (method.includes('patch')) return 'update';
-    if (method.includes('delete')) return 'delete';
+    if (method === 'POST') return 'upload';
+    if (method === 'PATCH' || method === 'PUT') return 'update';
+    if (method === 'DELETE') return 'delete';
     
     return 'view';
   }
@@ -229,7 +233,14 @@ export class AttachmentPermissionGuard implements CanActivate {
         'subjectAssignment',
         'subjectAssignment.classGroup',
         'subjectAssignment.classGroup.students',
+        'subjectAssignment.classGroup.students.user',
         'subjectAssignment.teacher',
+        'subjectAssignment.teacher.user',
+        'subjectAssignment.classGroups',
+        'subjectAssignment.classGroups.students',
+        'subjectAssignment.classGroups.students.user',
+        'subjectAssignment.students',
+        'subjectAssignment.students.user',
         'activity',
         'activity.subjectAssignment',
         'activity.subjectAssignment.classGroup',
@@ -294,10 +305,11 @@ export class AttachmentPermissionGuard implements CanActivate {
   private async isTeacherOfTask(teacherId: string, taskId: string): Promise<boolean> {
     const task = await this.tasksRepository.findOne({
       where: { id: taskId },
-      relations: ['subjectAssignment', 'subjectAssignment.teacher'],
+      relations: ['teacher', 'teacher.user', 'subjectAssignment', 'subjectAssignment.teacher', 'subjectAssignment.teacher.user'],
     });
 
-    return task?.subjectAssignment?.teacher?.id === teacherId;
+    return task?.teacher?.user?.id === teacherId
+      || task?.subjectAssignment?.teacher?.user?.id === teacherId;
   }
 
   private async isStudentInTask(studentId: string, taskId: string): Promise<boolean> {
@@ -307,28 +319,67 @@ export class AttachmentPermissionGuard implements CanActivate {
         'subjectAssignment',
         'subjectAssignment.classGroup',
         'subjectAssignment.classGroup.students',
+        'subjectAssignment.classGroup.students.user',
+        'subjectAssignment.classGroups',
+        'subjectAssignment.classGroups.students',
+        'subjectAssignment.classGroups.students.user',
+        'subjectAssignment.students',
+        'subjectAssignment.students.user',
       ],
     });
 
-    const students = task?.subjectAssignment?.classGroup?.students || [];
-    return students.some((student) => student.id === studentId);
+    return this.getTaskStudents(task).some((student) => student.user?.id === studentId);
   }
 
   private async isFamilyOfStudentInTask(
     familyId: string,
     taskId: string,
   ): Promise<boolean> {
-    // Implementation would check if any of the family's children are in the task
-    // This requires the family-student relationship structure
-    return false; // Placeholder
+    const task = await this.tasksRepository.findOne({
+      where: { id: taskId },
+      relations: [
+        'subjectAssignment',
+        'subjectAssignment.classGroup',
+        'subjectAssignment.classGroup.students',
+        'subjectAssignment.classGroups',
+        'subjectAssignment.classGroups.students',
+        'subjectAssignment.students',
+      ],
+    });
+    if (!task?.visibleToFamilies) return false;
+
+    const accessChecks = this.getTaskStudents(task).map((student) =>
+      this.familyAccess.canFamilyAccessStudent(familyId, student.id),
+    );
+    return (await Promise.all(accessChecks)).some(Boolean);
   }
 
   private async isFamilyOfStudent(
     familyId: string,
     studentId: string,
   ): Promise<boolean> {
-    // Implementation would check if the family is related to the student
-    // This requires the family-student relationship structure
-    return false; // Placeholder
+    const student = await this.findStudentByUserId(studentId);
+    return student
+      ? this.familyAccess.canFamilyAccessStudent(familyId, student.id)
+      : false;
+  }
+
+  private getTaskStudents(task: Task | null): Student[] {
+    if (!task?.subjectAssignment) return [];
+    const assignment = task.subjectAssignment;
+    const students = [
+      ...(assignment.classGroup?.students || []),
+      ...(assignment.classGroups || []).flatMap((group) => group.students || []),
+      ...(assignment.students || []),
+    ];
+    return [...new Map(students.map((student) => [student.id, student])).values()];
+  }
+
+  private async findStudentByUserId(userId: string): Promise<Student | undefined> {
+    const student = await this.studentsRepository.findOne({
+      where: { user: { id: userId } },
+      relations: ['user'],
+    });
+    return student || undefined;
   }
 }

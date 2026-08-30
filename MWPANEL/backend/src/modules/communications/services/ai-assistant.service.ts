@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ForbiddenException, HttpException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -6,6 +6,9 @@ import axios from 'axios';
 import { SystemSetting } from '../../settings/entities/system-setting.entity';
 import { User } from '../../users/entities/user.entity';
 import { Student } from '../../students/entities/student.entity';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
+import { decryptSecret } from '../../settings/utils/secret-setting.crypto';
+import { AiUsageDaily } from '../entities/ai-usage-daily.entity';
 
 export interface AIOptions {
   tone?: 'formal' | 'empático' | 'informativo' | 'neutro';
@@ -54,8 +57,6 @@ export interface UsageStats {
 @Injectable()
 export class AIAssistantService {
   private readonly logger = new Logger(AIAssistantService.name);
-  private readonly userUsageCache = new Map<string, { count: number; lastReset: Date }>();
-
   constructor(
     private readonly configService: ConfigService,
     @InjectRepository(SystemSetting)
@@ -64,6 +65,8 @@ export class AIAssistantService {
     private readonly userRepository: Repository<User>,
     @InjectRepository(Student)
     private readonly studentRepository: Repository<Student>,
+    @InjectRepository(AiUsageDaily)
+    private readonly aiUsageRepository: Repository<AiUsageDaily>,
   ) {}
 
   async generateResponse(messageContent: string, options: AIOptions = {}): Promise<AIResponse> {
@@ -71,7 +74,7 @@ export class AIAssistantService {
     
     try {
       // Increment usage counter
-      await this.incrementUserUsage(options.userId);
+      await this.reserveUserUsage(options.userId, options.userRole);
 
       // Build context for AI
       const context = await this.buildContext(messageContent, options);
@@ -80,6 +83,7 @@ export class AIAssistantService {
       const response = await this.callAIProvider(context, options);
       
       const responseTime = Date.now() - startTime;
+      await this.markUsageSuccessful(options.userId, responseTime);
       this.logger.log(`AI response generated in ${responseTime}ms for user ${options.userId}`);
 
       return {
@@ -89,6 +93,7 @@ export class AIAssistantService {
       };
     } catch (error) {
       this.logger.error('Error generating AI response:', error);
+      if (error instanceof HttpException) throw error;
       throw new BadRequestException('No se pudo generar una respuesta automática');
     }
   }
@@ -98,7 +103,7 @@ export class AIAssistantService {
     
     try {
       // Increment usage counter
-      await this.incrementUserUsage(options.userId);
+      await this.reserveUserUsage(options.userId, options.userRole);
 
       // Build context for message composition
       const context = await this.buildComposeContext(intention, options);
@@ -110,6 +115,7 @@ export class AIAssistantService {
       });
       
       const responseTime = Date.now() - startTime;
+      await this.markUsageSuccessful(options.userId, responseTime);
       this.logger.log(`AI message composed in ${responseTime}ms for user ${options.userId}`);
 
       return {
@@ -119,6 +125,7 @@ export class AIAssistantService {
       };
     } catch (error) {
       this.logger.error('Error composing AI message:', error);
+      if (error instanceof HttpException) throw error;
       throw new BadRequestException('No se pudo componer el mensaje automático');
     }
   }
@@ -136,8 +143,9 @@ export class AIAssistantService {
       // Verificar que hay al menos una API key configurada
       const provider = await this.getAIProvider();
       const apiKey = await this.getAPIKey(provider);
+      const model = await this.getAIModel(provider);
       
-      return enabledSetting.parsedValue && !!apiKey;
+      return enabledSetting.parsedValue && !!apiKey && !!model;
     } catch (error) {
       this.logger.error('Error checking if AI service is enabled:', error);
       return false;
@@ -174,7 +182,7 @@ export class AIAssistantService {
       return this.configService.get<string>(envKeyMap[provider], '');
     }
     
-    return keySetting.value;
+    return decryptSecret(keySetting.value);
   }
 
   private async getAIModel(provider: string): Promise<string> {
@@ -189,14 +197,7 @@ export class AIAssistantService {
       where: { key: modelMap[provider] }
     });
     
-    const defaultModels = {
-      'anthropic': 'claude-opus-4-7',
-      'openai': 'gpt-3.5-turbo',
-      'gemini': 'gemini-1.5-flash',
-      'openrouter': 'openai/gpt-3.5-turbo'
-    };
-    
-    return modelSetting?.value || defaultModels[provider];
+    return modelSetting?.value || '';
   }
 
   async canUserUseAI(userId: string, userRole: string): Promise<boolean> {
@@ -212,7 +213,7 @@ export class AIAssistantService {
 
   async getUserPermissions(userId: string, userRole: string): Promise<UserPermissions> {
     const dailyLimit = await this.getDailyLimit(userRole);
-    const usage = this.getUserDailyUsage(userId);
+    const usage = await this.getUserDailyUsage(userId);
     
     return {
       canUseAI: ['teacher', 'admin'].includes(userRole),
@@ -227,41 +228,31 @@ export class AIAssistantService {
     const provider = await this.getAIProvider();
     const model = await this.getAIModel(provider);
     
-    let modelsAvailable: string[];
-    switch (provider) {
-      case 'anthropic':
-        modelsAvailable = ['claude-haiku-4-5', 'claude-sonnet-4-6', 'claude-opus-4-7'];
-        break;
-      case 'openai':
-        modelsAvailable = ['gpt-3.5-turbo', 'gpt-4', 'gpt-4-turbo-preview'];
-        break;
-      case 'gemini':
-        modelsAvailable = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-1.0-pro'];
-        break;
-      case 'openrouter':
-        modelsAvailable = ['openai/gpt-3.5-turbo', 'openai/gpt-4-turbo-preview', 'anthropic/claude-3-haiku', 'meta-llama/llama-2-70b-chat'];
-        break;
-      default:
-        modelsAvailable = ['claude-opus-4-7'];
-    }
-    
     return {
       enabled,
       provider,
       currentModel: model,
-      modelsAvailable,
+      modelsAvailable: model ? [model] : [],
     };
   }
 
   async getUserUsageStats(userId: string): Promise<UsageStats> {
-    const cacheEntry = this.userUsageCache.get(userId);
-    
+    const aggregate = await this.aiUsageRepository.createQueryBuilder('usage')
+      .select('COALESCE(SUM(usage.requestCount), 0)', 'totalRequests')
+      .addSelect('COALESCE(SUM(usage.successfulRequests), 0)', 'successfulRequests')
+      .addSelect('COALESCE(SUM(usage.totalResponseTimeMs), 0)', 'totalResponseTimeMs')
+      .addSelect('MAX(usage.lastUsedAt)', 'lastUsed')
+      .where('usage.userId = :userId', { userId })
+      .getRawOne();
+    const successfulRequests = Number(aggregate?.successfulRequests || 0);
     return {
-      totalRequests: cacheEntry?.count || 0,
-      successfulRequests: cacheEntry?.count || 0, // Simplificado por ahora
-      todayUsage: this.getUserDailyUsage(userId),
-      averageResponseTime: 2500, // Mock - en producción sería calculado
-      lastUsed: cacheEntry?.lastReset,
+      totalRequests: Number(aggregate?.totalRequests || 0),
+      successfulRequests,
+      todayUsage: await this.getUserDailyUsage(userId),
+      averageResponseTime: successfulRequests
+        ? Math.round(Number(aggregate?.totalResponseTimeMs || 0) / successfulRequests)
+        : 0,
+      lastUsed: aggregate?.lastUsed ? new Date(aggregate.lastUsed) : undefined,
     };
   }
 
@@ -643,7 +634,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
       case 'openrouter':
         return this.callOpenRouterAPI(context, options);
       default:
-        return this.getFallbackResponse(options);
+        throw new ServiceUnavailableException('Proveedor de IA no compatible');
     }
   }
 
@@ -651,14 +642,13 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
     const apiKey = await this.getAPIKey('anthropic');
     
     if (!apiKey) {
-      this.logger.warn('🔑 Anthropic API key not configured, using fallback');
-      return this.getFallbackResponse(options);
+      throw new ServiceUnavailableException('Anthropic no está configurado');
     }
 
     try {
       const model = await this.getAIModel('anthropic');
       this.logger.log(`🤖 Calling Anthropic API with model: ${model}`);
-      this.logger.log(`🔑 API key length: ${apiKey.length} characters, starts with: ${apiKey.substring(0, 15)}...`);
+      this.logger.debug('Proveedor Anthropic configurado con credencial');
       
       const requestPayload = {
         model,
@@ -670,8 +660,6 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
           },
         ],
       };
-      
-      this.logger.log(`📝 Request payload: ${JSON.stringify({...requestPayload, messages: [{role: 'user', content: `${context.substring(0, 50)}...`}]})}`);
       
       const response = await axios.post(
         'https://api.anthropic.com/v1/messages',
@@ -697,8 +685,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
           confidence: 0.85,
         };
       } else {
-        this.logger.warn('⚠️ Unexpected Anthropic response structure:', JSON.stringify(response.data));
-        return this.getFallbackResponse(options);
+        throw new Error('Respuesta de Anthropic no válida');
       }
     } catch (error) {
       this.logger.error('❌ Anthropic API error details:', {
@@ -707,7 +694,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
         statusText: error.response?.statusText,
         data: error.response?.data,
       });
-      return this.getFallbackResponse(options);
+      throw new ServiceUnavailableException('Anthropic no está disponible');
     }
   }
 
@@ -715,8 +702,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
     const apiKey = await this.getAPIKey('openai');
     
     if (!apiKey) {
-      this.logger.warn('OpenAI API key not configured, using fallback');
-      return this.getFallbackResponse(options);
+      throw new ServiceUnavailableException('OpenAI no está configurado');
     }
 
     try {
@@ -749,7 +735,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
       };
     } catch (error) {
       this.logger.error('OpenAI API error:', error);
-      return this.getFallbackResponse(options);
+      throw new ServiceUnavailableException('OpenAI no está disponible');
     }
   }
 
@@ -757,8 +743,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
     const apiKey = await this.getAPIKey('gemini');
     
     if (!apiKey) {
-      this.logger.warn('Gemini API key not configured, using fallback');
-      return this.getFallbackResponse(options);
+      throw new ServiceUnavailableException('Gemini no está configurado');
     }
 
     try {
@@ -784,15 +769,16 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
         },
       };
       
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.substring(0, 10)}...`;
-      this.logger.log(`🌐 Making request to: ${url.replace(/key=.*/, 'key=***')}`);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      this.logger.log(`🌐 Making request to Gemini generateContent`);
       
       const response = await axios.post(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        url,
         requestPayload,
         {
           headers: {
             'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
           },
           timeout: 10000,
         }
@@ -809,8 +795,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
           confidence: 0.85,
         };
       } else {
-        this.logger.warn('⚠️ Unexpected Gemini response structure:', JSON.stringify(response.data));
-        return this.getFallbackResponse(options);
+        throw new Error('Respuesta de Gemini no válida');
       }
     } catch (error) {
       this.logger.error('❌ Gemini API error details:', {
@@ -819,7 +804,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
         statusText: error.response?.statusText,
         data: error.response?.data,
       });
-      return this.getFallbackResponse(options);
+      throw new ServiceUnavailableException('Gemini no está disponible');
     }
   }
 
@@ -827,14 +812,13 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
     const apiKey = await this.getAPIKey('openrouter');
     
     if (!apiKey) {
-      this.logger.warn('🔑 OpenRouter API key not configured, using fallback');
-      return this.getFallbackResponse(options);
+      throw new ServiceUnavailableException('OpenRouter no está configurado');
     }
 
     try {
       const model = await this.getAIModel('openrouter');
       this.logger.log(`🤖 Calling OpenRouter API with model: ${model}`);
-      this.logger.log(`🔑 API key length: ${apiKey.length} characters, starts with: ${apiKey.substring(0, 15)}...`);
+      this.logger.debug('Proveedor OpenRouter configurado con credencial');
       
       const requestPayload = {
         model,
@@ -848,8 +832,6 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
         temperature: 0.7,
       };
       
-      this.logger.log(`📝 Request payload: ${JSON.stringify({...requestPayload, messages: [{role: 'user', content: `${context.substring(0, 50)}...`}]})}`);
-      
       const response = await axios.post(
         'https://openrouter.ai/api/v1/chat/completions',
         requestPayload,
@@ -857,7 +839,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${apiKey}`,
-            'HTTP-Referer': 'https://plataforma.mundoworld.school',
+            'HTTP-Referer': PUBLIC_PLATFORM_URL,
             'X-Title': 'MW Panel - AI Assistant',
           },
           timeout: 10000, // 10 segundos timeout
@@ -875,8 +857,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
           confidence: 0.85,
         };
       } else {
-        this.logger.warn('⚠️ Unexpected OpenRouter response structure:', JSON.stringify(response.data));
-        return this.getFallbackResponse(options);
+        throw new Error('Respuesta de OpenRouter no válida');
       }
     } catch (error) {
       this.logger.error('❌ OpenRouter API error details:', {
@@ -885,7 +866,7 @@ GENERA ÚNICAMENTE EL MENSAJE COMPLETO (incluyendo saludo a ${contextInfo.recipi
         statusText: error.response?.statusText,
         data: error.response?.data,
       });
-      return this.getFallbackResponse(options);
+      throw new ServiceUnavailableException('OpenRouter no está disponible');
     }
   }
 
@@ -1025,34 +1006,49 @@ Saludos.`;
     }
   }
 
-  private getUserDailyUsage(userId: string): number {
-    const cacheEntry = this.userUsageCache.get(userId);
-    
-    if (!cacheEntry) {
-      return 0;
-    }
-
-    // Reset counter if it's a new day
-    const today = new Date();
-    const lastReset = cacheEntry.lastReset;
-    
-    if (!lastReset || today.toDateString() !== lastReset.toDateString()) {
-      this.userUsageCache.set(userId, { count: 0, lastReset: today });
-      return 0;
-    }
-
-    return cacheEntry.count;
+  private async getUserDailyUsage(userId: string): Promise<number> {
+    if (!userId) return 0;
+    const usage = await this.aiUsageRepository.findOne({
+      where: { userId, usageDate: this.currentUsageDate() },
+    });
+    return usage?.requestCount || 0;
   }
 
-  private async incrementUserUsage(userId: string): Promise<void> {
+  private async reserveUserUsage(userId: string, userRole?: string): Promise<void> {
     if (!userId) return;
+    const limit = await this.getDailyLimit(userRole || 'teacher');
+    const rows = await this.aiUsageRepository.query(`
+      INSERT INTO "ai_usage_daily" ("userId", "usageDate", "requestCount", "lastUsedAt")
+      VALUES ($1, $2, 1, NOW())
+      ON CONFLICT ("userId", "usageDate") DO UPDATE
+      SET "requestCount" = "ai_usage_daily"."requestCount" + 1,
+          "lastUsedAt" = NOW()
+      WHERE "ai_usage_daily"."requestCount" < $3
+      RETURNING "requestCount"
+    `, [userId, this.currentUsageDate(), limit]);
+    if (!rows.length) throw new ForbiddenException('Has alcanzado el límite diario de solicitudes de IA');
+  }
 
-    const currentUsage = this.getUserDailyUsage(userId);
-    const today = new Date();
-    
-    this.userUsageCache.set(userId, {
-      count: currentUsage + 1,
-      lastReset: today,
-    });
+  private async markUsageSuccessful(userId: string, responseTimeMs: number): Promise<void> {
+    if (!userId) return;
+    await this.aiUsageRepository.increment(
+      { userId, usageDate: this.currentUsageDate() },
+      'successfulRequests',
+      1,
+    );
+    await this.aiUsageRepository.increment(
+      { userId, usageDate: this.currentUsageDate() },
+      'totalResponseTimeMs',
+      responseTimeMs,
+    );
+  }
+
+  private currentUsageDate(): string {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Madrid',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
   }
 }

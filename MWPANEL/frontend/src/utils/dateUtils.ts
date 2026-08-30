@@ -380,7 +380,6 @@ export async function getCurrentSystemTime(): Promise<{
 export function invalidateTimezoneCache(): void {
   cachedTimezoneConfig = null;
   cacheTimestamp = 0;
-  console.log('🕐 Cache de timezone invalidado en frontend');
 }
 
 /**
@@ -403,12 +402,10 @@ function initializeTimezoneConfig() {
       autoDST: true,
     };
     cacheTimestamp = Date.now();
-    console.log('🕐 Timezone inicializado con configuración por defecto Madrid');
   }
 
   // Intentar cargar la configuración real del servidor en segundo plano
   getTimezoneConfig().catch(() => {
-    console.log('🕐 No se pudo cargar configuración del servidor, usando Madrid por defecto');
   });
 }
 

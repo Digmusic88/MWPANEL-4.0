@@ -10,6 +10,7 @@ import { Task } from '../tasks/entities/task.entity';
 import { Activity } from '../activities/entities/activity.entity';
 import { Evaluation } from '../evaluations/entities/evaluation.entity';
 import { AttendanceRecord } from '../attendance/entities/attendance-record.entity';
+import { AcademicYear } from './entities/academic-year.entity';
 import * as bcrypt from 'bcrypt';
 
 @Injectable()
@@ -23,22 +24,9 @@ export class StudentsService {
     private userProfileRepository: Repository<UserProfile>,
     @InjectRepository(EducationalLevel)
     private educationalLevelsRepository: Repository<EducationalLevel>,
+    @InjectRepository(AcademicYear)
+    private academicYearsRepository: Repository<AcademicYear>,
   ) {}
-
-  // Helper para generar año académico en formato correcto (ej: "2025-2026")
-  private generateAcademicYear(): string {
-    const currentDate = new Date();
-    const currentYear = currentDate.getFullYear();
-    const currentMonth = currentDate.getMonth() + 1; // JavaScript months are 0-indexed
-    
-    // Si estamos en enero-agosto, el año académico empezó el año anterior
-    // Si estamos en septiembre-diciembre, el año académico empezó este año
-    if (currentMonth >= 9) {
-      return `${currentYear}-${currentYear + 1}`;
-    } else {
-      return `${currentYear - 1}-${currentYear}`;
-    }
-  }
 
   async findAll(includeInactive: boolean = false): Promise<Student[]> {
     const whereCondition = includeInactive ? {} : { user: { isActive: true } };
@@ -82,12 +70,8 @@ export class StudentsService {
   }
 
   async searchByName(searchTerm: string): Promise<Student[]> {
-    console.log('🔍 [StudentsService] searchByName llamado con término:', searchTerm);
-    
     try {
       // Usar query raw SQL directa para evitar problemas con TypeORM
-      console.log('🔍 [StudentsService] Ejecutando query raw SQL...');
-      
       const rawResults = await this.studentsRepository.query(`
         SELECT 
           s.id,
@@ -120,16 +104,6 @@ export class StudentsService {
         ORDER BY up."lastName" ASC, up."firstName" ASC
         LIMIT 20
       `, [`%${searchTerm}%`]);
-      
-      console.log('🔍 [StudentsService] Raw query retornó:', rawResults.length, 'resultados');
-      
-      if (rawResults.length > 0) {
-        console.log('🔍 [StudentsService] Primer resultado:', {
-          firstName: rawResults[0].profile_firstName,
-          lastName: rawResults[0].profile_lastName,
-          enrollmentNumber: rawResults[0].enrollmentNumber
-        });
-      }
       
       // Convertir resultados raw a objetos Student
       const students = rawResults.map(row => {
@@ -171,12 +145,9 @@ export class StudentsService {
         return student;
       });
       
-      console.log('🔍 [StudentsService] Retornando', students.length, 'estudiantes convertidos');
       return students;
       
     } catch (error) {
-      console.error('🔍 [StudentsService] Error en searchByName:', error);
-      console.error('🔍 [StudentsService] Stack trace:', error.stack);
       throw error;
     }
   }
@@ -193,9 +164,9 @@ export class StudentsService {
       .leftJoinAndSelect('student.educationalLevel', 'educationalLevel')
       .leftJoinAndSelect('student.course', 'course')
       .leftJoinAndSelect('student.classGroups', 'classGroups')
-      .leftJoin('subject_assignments', 'sa', 'sa.classGroupId = classGroups.id')
-      .leftJoin('teachers', 'teacher', 'teacher.id = sa.teacherId')
-      .where('teacher.userId = :teacherId', { teacherId })
+      .leftJoin('subject_assignments', 'sa', 'sa."classGroupId" = "classGroups".id')
+      .leftJoin('teachers', 'teacher', 'teacher.id = sa."teacherId"')
+      .where('teacher."userId" = :teacherId', { teacherId })
       .andWhere('user.isActive = :isActive', { isActive: true })
       .distinctOn(['student.id'])
       .orderBy('student.id')
@@ -219,12 +190,12 @@ export class StudentsService {
       .leftJoinAndSelect('student.educationalLevel', 'educationalLevel')
       .leftJoinAndSelect('student.course', 'course')
       .leftJoinAndSelect('student.classGroups', 'classGroups')
-      .leftJoin('subject_assignments', 'sa', 'sa.classGroupId = classGroups.id')
-      .leftJoin('teachers', 'subjectTeacher', 'subjectTeacher.id = sa.teacherId')
-      .leftJoin('teachers', 'tutorTeacher', 'tutorTeacher.id = classGroups.tutorId')
+      .leftJoin('subject_assignments', 'sa', 'sa."classGroupId" = "classGroups".id')
+      .leftJoin('teachers', 'subjectTeacher', '"subjectTeacher".id = sa."teacherId"')
+      .leftJoin('teachers', 'tutorTeacher', '"tutorTeacher".id = "classGroups"."tutorId"')
       .where('user.isActive = :isActive', { isActive: true })
       .andWhere(
-        '(subjectTeacher.userId = :userId OR tutorTeacher.userId = :userId)',
+        '("subjectTeacher"."userId" = :userId OR "tutorTeacher"."userId" = :userId)',
         { userId },
       )
       .distinctOn(['student.id'])
@@ -242,12 +213,12 @@ export class StudentsService {
     const count = await this.studentsRepository
       .createQueryBuilder('student')
       .leftJoin('student.classGroups', 'classGroups')
-      .leftJoin('subject_assignments', 'sa', 'sa.classGroupId = classGroups.id')
-      .leftJoin('teachers', 'subjectTeacher', 'subjectTeacher.id = sa.teacherId')
-      .leftJoin('teachers', 'tutorTeacher', 'tutorTeacher.id = classGroups.tutorId')
+      .leftJoin('subject_assignments', 'sa', 'sa."classGroupId" = "classGroups".id')
+      .leftJoin('teachers', 'subjectTeacher', '"subjectTeacher".id = sa."teacherId"')
+      .leftJoin('teachers', 'tutorTeacher', '"tutorTeacher".id = "classGroups"."tutorId"')
       .where('student.id = :studentId', { studentId })
       .andWhere(
-        '(subjectTeacher.userId = :userId OR tutorTeacher.userId = :userId)',
+        '("subjectTeacher"."userId" = :userId OR "tutorTeacher"."userId" = :userId)',
         { userId },
       )
       .getCount();
@@ -313,18 +284,10 @@ export class StudentsService {
   }
 
   async update(id: string, updateStudentDto: any): Promise<Student> {
-    console.log('🚨🚨🚨 [STUDENTS SERVICE] UPDATE METHOD CALLED!');
-    console.log('🚨 [STUDENTS SERVICE] Student ID:', id);
-    console.log('🚨 [STUDENTS SERVICE] Update data:', JSON.stringify(updateStudentDto, null, 2));
-    
     const student = await this.findOne(id);
-    console.log('🚨 [STUDENTS SERVICE] Found student:', student ? 'YES' : 'NO');
     
     const { email, firstName, lastName, phone, dni, enrollmentNumber, newPassword, educationalLevelId, birthDate } = updateStudentDto;
     
-    console.log('🚨 [STUDENTS SERVICE] Extracted birthDate:', birthDate);
-    console.log('🚨 [STUDENTS SERVICE] birthDate type:', typeof birthDate);
-
     // Update user email if provided
     if (email && email !== student.user.email) {
       const existingUser = await this.usersRepository.findOne({ where: { email } });
@@ -372,11 +335,6 @@ export class StudentsService {
 
     // Update birth date if provided - Update both student.birthDate AND user.profile.dateOfBirth
     if (birthDate !== undefined) {
-      console.log('🚨 [STUDENTS SERVICE] UPDATING BIRTHDATE!');
-      console.log('🚨 [STUDENTS SERVICE] Old student.birthDate:', student.birthDate);
-      console.log('🚨 [STUDENTS SERVICE] Old user.profile.dateOfBirth:', student.user?.profile?.dateOfBirth);
-      console.log('🚨 [STUDENTS SERVICE] New birthDate value:', birthDate);
-      
       const newBirthDate = birthDate ? new Date(birthDate) : null;
       
       // Update student.birthDate
@@ -385,24 +343,10 @@ export class StudentsService {
       // Also update user.profile.dateOfBirth to keep them in sync
       if (student.user?.profile) {
         student.user.profile.dateOfBirth = newBirthDate;
-        console.log('🚨 [STUDENTS SERVICE] Updated user.profile.dateOfBirth to:', student.user.profile.dateOfBirth);
       }
-      
-      console.log('🚨 [STUDENTS SERVICE] Final student.birthDate:', student.birthDate);
-    } else {
-      console.log('🚨 [STUDENTS SERVICE] birthDate is undefined, not updating');
     }
 
-    console.log('🔧 [DEBUG] Final student data before save:', {
-      id: student.id,
-      birthDate: student.birthDate,
-      firstName: student.user?.profile?.firstName,
-      lastName: student.user?.profile?.lastName
-    });
-
     const savedStudent = await this.studentsRepository.save(student);
-    console.log('🔧 [DEBUG] Student saved successfully with birthDate:', savedStudent.birthDate);
-    
     return savedStudent;
   }
 
@@ -445,7 +389,6 @@ export class StudentsService {
     if (student.user?.profile) {
       student.user.profile.avatarUrl = photoUrl;
       await this.userProfileRepository.save(student.user.profile);
-      console.log(`✅ Updated avatarUrl for student ${id}: ${photoUrl}`);
     } else {
       console.warn(`⚠️ No user profile found for student ${id}`);
     }
@@ -460,7 +403,6 @@ export class StudentsService {
     if (student.user?.profile) {
       student.user.profile.avatarUrl = null;
       await this.userProfileRepository.save(student.user.profile);
-      console.log(`✅ Removed avatarUrl for student ${id}`);
     } else {
       console.warn(`⚠️ No user profile found for student ${id}`);
     }
@@ -651,11 +593,14 @@ export class StudentsService {
       throw new NotFoundException('Estudiante no encontrado');
     }
 
-    console.log('📊 Getting statistics for student:', student.id);
 
     // Get academic information and statistics
     const academicInfo = await this.getStudentAcademicInfo(student.id);
     const statistics = await this.calculateStudentStatistics(student.id);
+    const currentAcademicYear = await this.academicYearsRepository.findOne({
+      where: { isCurrent: true },
+      select: ['name'],
+    });
 
     return {
       // Academic Information
@@ -667,7 +612,7 @@ export class StudentsService {
           section: cg.section
         })) || [],
         enrollmentNumber: student.enrollmentNumber,
-        academicYear: this.generateAcademicYear(),
+        academicYear: currentAcademicYear?.name || 'No configurado',
       },
       // Statistics
       statistics
@@ -695,7 +640,6 @@ export class StudentsService {
         }))
       };
     } catch (error) {
-      console.error('Error getting student academic info:', error);
       return {
         totalSubjects: 0,
         subjects: []
@@ -756,7 +700,6 @@ export class StudentsService {
         taskCompletionRate: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0
       };
     } catch (error) {
-      console.error('Error calculating student statistics:', error);
       return {
         totalEvaluations: 0,
         attendanceRate: 0,

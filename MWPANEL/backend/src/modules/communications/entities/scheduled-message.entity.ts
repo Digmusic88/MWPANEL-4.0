@@ -9,6 +9,7 @@ import {
   Index,
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
+import { MessagePriority } from './message.entity';
 
 export enum ScheduledTargetType {
   INDIVIDUAL = 'individual',
@@ -49,8 +50,8 @@ export class ScheduledMessage {
   @Column({ name: 'content_type', default: 'html' })
   contentType: string;
 
-  @Column({ default: 'normal' })
-  priority: string;
+  @Column({ default: MessagePriority.NORMAL })
+  priority: MessagePriority;
 
   @Column({
     type: 'enum',

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Card,
-  Table,
   Typography,
   Space,
   Tag,
@@ -11,7 +10,6 @@ import {
   message,
   Row,
   Col,
-  Statistic,
   Divider,
   List,
   Empty,
@@ -28,6 +26,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '@services/apiClient';
 import { useResponsive } from '../../hooks/useResponsive';
+import { Page, PageHeader, StatCard, DataTable, SectionCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 
@@ -170,10 +169,6 @@ const TeacherClassesPage: React.FC = () => {
     safeNavigate(`/teacher/grades?classId=${classGroup.id}`);
   };
 
-  const handleManageEvaluations = (classGroup: ClassGroup) => {
-    safeNavigate(`/teacher/evaluations?classId=${classGroup.id}`);
-  };
-
   const handleViewSubjectAssignment = (assignment: any) => {
     safeNavigate(`/teacher/subject-assignment/${assignment.id}`);
   };
@@ -269,13 +264,6 @@ const TeacherClassesPage: React.FC = () => {
             >
               Calificaciones
             </Button>
-            <Button
-              size="small"
-              icon={<FileTextOutlined />}
-              onClick={() => handleManageEvaluations(record)}
-            >
-              Evaluaciones
-            </Button>
           </Space>
         </Space>
       ),
@@ -354,13 +342,6 @@ const TeacherClassesPage: React.FC = () => {
             onClick={() => handleManageGrades(classGroup)}
           >
             Notas
-          </Button>
-          <Button
-            size="small"
-            icon={<FileTextOutlined />}
-            onClick={() => handleManageEvaluations(classGroup)}
-          >
-            Evaluaciones
           </Button>
         </Space>
       </div>
@@ -540,70 +521,55 @@ const TeacherClassesPage: React.FC = () => {
     );
   }
 
+  const profileSubtitle = teacherProfile
+    ? `${teacherProfile.user.profile.firstName} ${teacherProfile.user.profile.lastName} • ${teacherProfile.user.profile.department} • ${myClasses.length} ${myClasses.length === 1 ? 'clase' : 'clases'} como tutor`
+    : undefined;
+
   return (
-    <div className="space-y-6">
+    <Page>
       {/* Header */}
-      <div>
-        <Title level={2} className="!mb-2">
-          Mis Clases
-        </Title>
-        {teacherProfile && (
-          <Text type="secondary">
-            {teacherProfile.user.profile.firstName} {teacherProfile.user.profile.lastName} • 
-            {teacherProfile.user.profile.department} • 
-            {myClasses.length} {myClasses.length === 1 ? 'clase' : 'clases'} como tutor
-          </Text>
-        )}
-      </div>
+      <PageHeader title="Mis Clases" subtitle={profileSubtitle} />
 
       {/* Statistics Cards */}
       <Row gutter={[16, 16]}>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Clases como Tutor"
-              value={myClasses.length}
-              prefix={<BookOutlined />}
-            />
-          </Card>
+          <StatCard
+            title="Clases como Tutor"
+            value={myClasses.length}
+            icon={<BookOutlined />}
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Asignaturas que Enseño"
-              value={totalSubjectAssignments}
-              prefix={<FileTextOutlined />}
-              valueStyle={{ color: '#52c41a' }}
-            />
-          </Card>
+          <StatCard
+            title="Asignaturas que Enseño"
+            value={totalSubjectAssignments}
+            icon={<FileTextOutlined />}
+            tone="green"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Estudiantes en Asignaturas"
-              value={totalSubjectStudents}
-              prefix={<TeamOutlined />}
-              valueStyle={{ color: '#1890ff' }}
-            />
-          </Card>
+          <StatCard
+            title="Estudiantes en Asignaturas"
+            value={totalSubjectStudents}
+            icon={<TeamOutlined />}
+            tone="blue"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Total Estudiantes (Tutor)"
-              value={totalStudents}
-              prefix={<UserOutlined />}
-            />
-          </Card>
+          <StatCard
+            title="Total Estudiantes (Tutor)"
+            value={totalStudents}
+            icon={<UserOutlined />}
+          />
         </Col>
       </Row>
 
       {/* Classes Table/Cards */}
-      <Card 
+      <SectionCard
         title="Mis Clases como Tutor"
         extra={
-          <Button 
-            type="primary" 
+          <Button
+            type="primary"
             onClick={() => safeNavigate('/teacher/schedule')}
           >
             Ver Horario
@@ -630,7 +596,7 @@ const TeacherClassesPage: React.FC = () => {
                 {myClasses.map(renderMobileCard)}
               </div>
             ) : (
-              <Table
+              <DataTable
                 columns={columns}
                 dataSource={myClasses}
                 rowKey="id"
@@ -644,16 +610,16 @@ const TeacherClassesPage: React.FC = () => {
             )}
           </>
         )}
-      </Card>
+      </SectionCard>
 
       {/* Subject Assignments Table/Cards */}
-      <Card
+      <SectionCard
+        icon={<FileTextOutlined style={{ color: '#52c41a' }} />}
         title={
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <FileTextOutlined style={{ color: '#52c41a' }} />
+          <>
             <span>Mis Asignaturas</span>
-            <Tag color="green">{totalSubjectAssignments}</Tag>
-          </div>
+            <Tag color="green" style={{ marginLeft: 8 }}>{totalSubjectAssignments}</Tag>
+          </>
         }
         extra={
           <Button
@@ -684,7 +650,7 @@ const TeacherClassesPage: React.FC = () => {
                 {mySubjectAssignments.map(renderSubjectAssignmentMobileCard)}
               </div>
             ) : (
-              <Table
+              <DataTable
                 columns={subjectAssignmentColumns}
                 dataSource={mySubjectAssignments}
                 rowKey="id"
@@ -698,11 +664,11 @@ const TeacherClassesPage: React.FC = () => {
             )}
           </>
         )}
-      </Card>
+      </SectionCard>
 
       {/* Additional Info */}
       {myClasses.length > 0 && (
-        <Card title="Información Adicional">
+        <SectionCard title="Información Adicional">
           <Row gutter={[16, 16]}>
             <Col xs={24} md={12}>
               <Title level={4}>Acciones Rápidas</Title>
@@ -711,7 +677,6 @@ const TeacherClassesPage: React.FC = () => {
                 dataSource={[
                   { title: 'Gestionar Asistencia', action: () => safeNavigate('/teacher/attendance') },
                   { title: 'Ver Calificaciones', action: () => safeNavigate('/teacher/grades') },
-                  { title: 'Crear Evaluación', action: () => safeNavigate('/teacher/evaluations') },
                   { title: 'Gestionar Tareas', action: () => safeNavigate('/teacher/tasks') },
                 ]}
                 renderItem={(item) => (
@@ -731,16 +696,16 @@ const TeacherClassesPage: React.FC = () => {
                     cls.courses?.map(course => course.cycle?.educationalLevel?.name) || []
                   ).filter(Boolean)
                 )).map(level => (
-                  <Tag key={level} color="purple" style={{ marginBottom: '4px' }}>
+                  <Tag key={level} color="green" style={{ marginBottom: '4px' }}>
                     {level}
                   </Tag>
                 ))}
               </div>
             </Col>
           </Row>
-        </Card>
+        </SectionCard>
       )}
-    </div>
+    </Page>
   );
 };
 

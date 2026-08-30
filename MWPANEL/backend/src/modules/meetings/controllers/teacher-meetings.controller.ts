@@ -63,11 +63,6 @@ export class TeacherMeetingsController {
     @CurrentUser('id') teacherId: string,
   ): Promise<{ message: string; slots: MeetingSlotResponseDto[] }> {
     // Temporary debug log to see the received data
-    console.log('=== DEBUG BULK SLOTS ===');
-    console.log('Received createDto:', JSON.stringify(createDto, null, 2));
-    console.log('createDto.slots type:', typeof createDto.slots);
-    console.log('createDto.slots isArray:', Array.isArray(createDto.slots));
-    console.log('========================');
     
     const slots = await this.meetingsService.createBulkSlots(createDto, teacherId);
     
@@ -146,9 +141,8 @@ export class TeacherMeetingsController {
     @Param('id') slotId: string,
     @CurrentUser('id') teacherId: string,
   ): Promise<{ icalContent: string }> {
-    // TODO: Implement calendar export functionality
     return {
-      icalContent: '',
+      icalContent: await this.meetingsService.exportSlotToCalendar(slotId, teacherId),
     };
   }
 
@@ -199,19 +193,10 @@ export class TeacherMeetingsController {
       };
     }>;
   }> {
-    console.log('🔍 [Controller] getMyBookings called with teacherId (userId):', teacherId);
-    console.log('🔍 [Controller] Filters:', JSON.stringify(filters));
 
     const bookings = await this.meetingsService.getTeacherBookings(teacherId, filters);
 
-    console.log(`🔍 [Controller] Found ${bookings.length} bookings for teacher`);
     if (bookings.length > 0) {
-      console.log('🔍 [Controller] First booking:', JSON.stringify({
-        id: bookings[0].id,
-        status: bookings[0].status,
-        slotId: bookings[0].slot?.id,
-        familyId: bookings[0].family?.id
-      }));
     }
 
     return {
@@ -309,7 +294,6 @@ export class TeacherMeetingsController {
     @CurrentUser('id') teacherId: string,
     @Body() body: { spaceId?: string; notes?: string },
   ): Promise<{ message: string; booking: any }> {
-    console.log('🔍 [Controller] confirmBooking called with:', { bookingId, teacherId, body });
 
     const booking = await this.meetingsService.confirmBookingByTeacher(
       bookingId,
@@ -340,7 +324,6 @@ export class TeacherMeetingsController {
     @CurrentUser('id') teacherId: string,
     @Body() body: { reason: string },
   ): Promise<{ message: string; booking: any }> {
-    console.log('🔍 [Controller] denyBooking called with:', { bookingId, teacherId, reason: body.reason });
 
     const booking = await this.meetingsService.denyBookingByTeacher(
       bookingId,
@@ -368,7 +351,6 @@ export class TeacherMeetingsController {
     @CurrentUser('id') teacherId: string,
     @Body() body: { spaceId: string | null },
   ): Promise<{ message: string; booking: any }> {
-    console.log('🔍 [Controller] assignSpace called with:', { bookingId, teacherId, spaceId: body.spaceId });
 
     const booking = await this.meetingsService.assignSpaceByTeacher(
       bookingId,
@@ -439,11 +421,9 @@ export class TeacherMeetingsController {
       }>;
     }>;
   }> {
-    console.log('🔍 [Controller] getFamiliesWithoutBooking called with:', { periodId, teacherId });
 
     const families = await this.meetingsService.getFamiliesWithoutBookingInPeriod(periodId, teacherId);
 
-    console.log(`🔍 [Controller] Found ${families.length} families without booking`);
 
     return { families };
   }
@@ -459,7 +439,6 @@ export class TeacherMeetingsController {
     @CurrentUser('id') teacherId: string,
     @Body() body: { familyId: string; studentId: string; notes?: string },
   ): Promise<{ message: string; booking: any }> {
-    console.log('🔍 [Controller] assignSlotToFamily called with:', { slotId, teacherId, body });
 
     const booking = await this.meetingsService.assignSlotToFamily(
       slotId,
@@ -539,7 +518,6 @@ export class TeacherMeetingsController {
       completed: number;
     };
   }> {
-    console.log('🔍 [Controller] getFamilyMeetingsHistory called with:', { familyId, teacherId });
 
     const result = await this.meetingsService.getFamilyMeetingsHistoryForTeacher(familyId, teacherId);
 

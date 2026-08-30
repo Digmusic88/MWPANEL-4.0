@@ -37,7 +37,6 @@ import { User, UserRole } from '../src/modules/users/entities/user.entity';
 import { AssignmentCampaign } from '../src/modules/assignments/entities/assignment-campaign.entity';
 
 // Tipos y enums
-import { AssignmentPermission } from '../src/modules/assignments/guards/assignment-permissions.guard';
 import { CampaignType, CampaignStatus } from '../src/modules/assignments/entities/assignment-campaign.entity';
 import { TargetType } from '../src/modules/assignments/entities/campaign-target.entity';
 

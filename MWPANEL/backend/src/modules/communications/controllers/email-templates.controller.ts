@@ -33,6 +33,7 @@ import {
   CloneEmailTemplateDto
 } from '../dto/email-template.dto';
 import { EmailTemplate, EmailTemplateType } from '../entities/email-template.entity';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 @ApiTags('Communications - Email Templates')
 @ApiBearerAuth()
@@ -167,8 +168,8 @@ export class EmailTemplatesController {
       userEmail: 'juan.perez@ejemplo.com',
       userRole: 'student',
       schoolName: 'Mundo World School',
-      platformUrl: 'https://plataforma.mundoworld.school',
-      logoUrl: 'https://plataforma.mundoworld.school/assets/logo-MWSchool.png',
+      platformUrl: PUBLIC_PLATFORM_URL,
+      logoUrl: `${PUBLIC_PLATFORM_URL}/assets/logo-MWSchool.png`,
       currentDate: new Date().toLocaleDateString('es-ES'),
       currentYear: new Date().getFullYear(),
       supportEmail: 'soporte@mundoworld.school',

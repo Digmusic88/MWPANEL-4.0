@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { BookOutlined } from '@ant-design/icons';
 import AccommodationSystem from '../../components/dua/AccommodationSystem';
 import { DuaPageHeader } from '../../components/dua/DuaPageHeader';
+import { Page } from '@/components/ui';
 
 const DuaAccommodationsPage: React.FC = () => {
   const navigate = useNavigate();
@@ -29,7 +30,7 @@ const DuaAccommodationsPage: React.FC = () => {
   }, [navigate]);
 
   return (
-    <div style={{ padding: 16 }}>
+    <Page>
       <DuaPageHeader
         title="Sistema de Acomodaciones DUA"
         subtitle="Gestiona las acomodaciones del Diseño Universal para el Aprendizaje para tus estudiantes"
@@ -38,7 +39,7 @@ const DuaAccommodationsPage: React.FC = () => {
 
       {/* Main Content */}
       <AccommodationSystem />
-    </div>
+    </Page>
   );
 };
 

@@ -12,18 +12,20 @@ function caRepoMock(existing: any[] = []) {
 
 describe('rollupForStudentCriteria', () => {
   const linkRepo = { find: jest.fn(async () => [{ evaluationCriterionId: 'C1', basicKnowledgeId: 'K1' }]) } as any;
-  const wbkaSvc = { saberStateValuesForCriteria: jest.fn(async () => new Map([['C1', [2]]])) } as any; // saber K1 = ACHIEVED
-  const derivation = { gatherScores: jest.fn(async () => [40]) } as any;                                   // nota 40 → estado 0
+  // Q7 proporcional: saberNumericScoresForCriteria ya devuelve valores 0-100 resueltos (aquí K1
+  // sin numericScore propio → su equivalente colapsado 0/50/100, ACHIEVED=100).
+  const wbkaSvc = { saberNumericScoresForCriteria: jest.fn(async () => new Map([['C1', [100]]])) } as any;
+  const derivation = { gatherScores: jest.fn(async () => [40]) } as any;                                   // nota 40 (0-100, ya proporcional)
   const saRepo = { findOne: jest.fn(async () => ({ id: 'SA', teacherId: 'T' })) } as any;
   const applicable = { getForAssignment: jest.fn(async () => ({ groups: [] })) } as any;
 
-  it('escribe derived_saber con la media de saberes+notas', async () => {
+  it('escribe derived_saber con la media proporcional de saberes+notas', async () => {
     const caRepo = caRepoMock([]);
     const svc = new CriterionRollupService(caRepo, linkRepo, saRepo, wbkaSvc, derivation, applicable);
     const writes = await svc.rollupForStudentCriteria('S', 'SA', ['C1'], 'P', 'T');
-    // saber [2] + nota 40 (0) → media 1 → IN_PROGRESS (50)
+    // saber 100 + nota 40 → media 70 → IN_PROGRESS (umbral achieved=80), normalizedScore=70 (proporcional, no 50)
     expect(caRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      evaluationCriterionId: 'C1', source: 'derived_saber', levelValue: 'IN_PROGRESS', normalizedScore: 50,
+      evaluationCriterionId: 'C1', source: 'derived_saber', levelValue: 'IN_PROGRESS', normalizedScore: 70,
     }));
     expect(writes).toBe(1);
   });
@@ -35,6 +37,18 @@ describe('rollupForStudentCriteria', () => {
     expect(caRepo.save).not.toHaveBeenCalled();
     expect(caRepo.delete).not.toHaveBeenCalled();
   });
+
+  it('proporcional real: banda de rúbrica al 75% se refleja tal cual, no colapsada a 50/100', async () => {
+    const caRepo = caRepoMock([]);
+    const numericWbkaSvc = { saberNumericScoresForCriteria: jest.fn(async () => new Map([['C1', [75]]])) } as any;
+    const noWorkDerivation = { gatherScores: jest.fn(async () => []) } as any;
+    const svc = new CriterionRollupService(caRepo, linkRepo, saRepo, numericWbkaSvc, noWorkDerivation, applicable);
+    await svc.rollupForStudentCriteria('S', 'SA', ['C1'], 'P', 'T');
+    // 75% → ACHIEVED es a partir de 80, así que 75 → IN_PROGRESS, pero normalizedScore=75 (proporcional)
+    expect(caRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      evaluationCriterionId: 'C1', levelValue: 'IN_PROGRESS', normalizedScore: 75,
+    }));
+  });
 });
 
 describe('rollupForWork', () => {
@@ -42,11 +56,11 @@ describe('rollupForWork', () => {
   const derivation = { gatherScores: jest.fn(async () => [40]) } as any;
   const applicable = { getForAssignment: jest.fn(async () => ({ groups: [] })) } as any;
 
-  it('resuelve periodo y teacherId y delega en rollupForStudentCriteria (nota entra vía saberStateValuesForCriteria/gatherScores)', async () => {
+  it('resuelve periodo y teacherId y delega en rollupForStudentCriteria (nota entra vía saberNumericScoresForCriteria/gatherScores)', async () => {
     const caRepo = caRepoMock([]);
     const wbkaSvc = {
       resolvePeriodId: jest.fn(async () => 'P'),
-      saberStateValuesForCriteria: jest.fn(async () => new Map([['C1', [2]]])),
+      saberNumericScoresForCriteria: jest.fn(async () => new Map([['C1', [100]]])),
     } as any;
     const saRepo = { findOne: jest.fn(async () => ({ id: 'SA', teacherId: 'T' })) } as any;
     const svc = new CriterionRollupService(caRepo, linkRepo, saRepo, wbkaSvc, derivation, applicable);
@@ -61,7 +75,7 @@ describe('rollupForWork', () => {
 
   it('no escribe nada si no puede resolver el periodo (fail-soft)', async () => {
     const caRepo = caRepoMock([]);
-    const wbkaSvc = { resolvePeriodId: jest.fn(async () => null), saberStateValuesForCriteria: jest.fn() } as any;
+    const wbkaSvc = { resolvePeriodId: jest.fn(async () => null), saberNumericScoresForCriteria: jest.fn() } as any;
     const saRepo = { findOne: jest.fn(async () => ({ id: 'SA', teacherId: 'T' })) } as any;
     const svc = new CriterionRollupService(caRepo, linkRepo, saRepo, wbkaSvc, derivation, applicable);
 
@@ -72,7 +86,7 @@ describe('rollupForWork', () => {
 
   it('no escribe nada si la asignatura no tiene teacherId (fail-soft)', async () => {
     const caRepo = caRepoMock([]);
-    const wbkaSvc = { resolvePeriodId: jest.fn(async () => 'P'), saberStateValuesForCriteria: jest.fn() } as any;
+    const wbkaSvc = { resolvePeriodId: jest.fn(async () => 'P'), saberNumericScoresForCriteria: jest.fn() } as any;
     const saRepo = { findOne: jest.fn(async () => ({ id: 'SA' })) } as any; // sin teacherId
     const svc = new CriterionRollupService(caRepo, linkRepo, saRepo, wbkaSvc, derivation, applicable);
 
@@ -84,7 +98,7 @@ describe('rollupForWork', () => {
 
 describe('rollupForAssignment', () => {
   const linkRepo = { find: jest.fn(async () => [{ evaluationCriterionId: 'C1', basicKnowledgeId: 'K1' }]) } as any;
-  const wbkaSvc = { saberStateValuesForCriteria: jest.fn(async () => new Map([['C1', [2]]])) } as any;
+  const wbkaSvc = { saberNumericScoresForCriteria: jest.fn(async () => new Map([['C1', [100]]])) } as any;
   const derivation = { gatherScores: jest.fn(async () => [40]) } as any;
   const saRepo = { findOne: jest.fn(async () => ({ id: 'SA', teacherId: 'T' })) } as any;
   // Mismo shape que consume rollupForAssignment: groups[].criteria[].id

@@ -42,7 +42,7 @@ export class DanzaController {
 
   // --- Task 6: Board + assignments ---
 
-  @Get('board')
+  @Get('board') @Roles('secretaria_admin','secretaria_staff','direccion')
   async board(@Query('academicYearId') yearId: string) {
     const danzaSvc = await this.ds.query(`SELECT id FROM secretaria.services WHERE code='DANZA' LIMIT 1`);
     const svcId = danzaSvc[0]?.id;
@@ -53,12 +53,46 @@ export class DanzaController {
       FROM secretaria.groups g JOIN secretaria.programs p ON p.id=g.program_id
       WHERE g.academic_year_id=$1 AND p.service_id=$2 ORDER BY g.sort_order, g.name`, [yearId, svcId]);
     const studentsRaw = await this.ds.query(`
-      SELECT e.id AS "enrollmentId", e.status, e.notes AS comment,
+      SELECT e.id AS "enrollmentId", e.student_id AS "studentId", e.status, e.notes AS comment,
         COALESCE(NULLIF(TRIM(COALESCE(st.first_name,'')||' '||COALESCE(st.last_name,'')),''), va.first_name||' '||va.last_name) AS "studentName",
         secretaria.fn_resolve_danza_monthly(e.id) AS monthly,
         secretaria.fn_resolve_danza_maillot(e.id) AS maillot,
         COALESCE((SELECT json_agg(json_build_object('id', da.id, 'groupId', da.group_id, 'weekday', da.weekday, 'startTime', to_char(da.start_time,'HH24:MI'), 'room', da.room) ORDER BY da.weekday, da.start_time)
-                  FROM secretaria.danza_assignments da WHERE da.enrollment_id=e.id), '[]'::json) AS assignments
+                  FROM secretaria.danza_assignments da WHERE da.enrollment_id=e.id), '[]'::json) AS assignments,
+        COALESCE((
+          SELECT json_agg(json_build_object(
+                   'id', ea.id,
+                   'serviceId', sva.id,
+                   'serviceName', sva.name,
+                   'groupId', ea.group_id,
+                   'groupName', ga.name,
+                   'groupNames', COALESCE((
+                     SELECT json_agg(group_row.name ORDER BY group_row.name)
+                     FROM (
+                       SELECT ge.name
+                       FROM secretaria.groups ge
+                       WHERE ge.id=ea.group_id
+                       UNION
+                       SELECT gap.name
+                       FROM secretaria.apoyo_assignments aa
+                       JOIN secretaria.groups gap ON gap.id=aa.group_id
+                       WHERE aa.enrollment_id=ea.id
+                       UNION
+                       SELECT gda.name
+                       FROM secretaria.danza_assignments da_active
+                       JOIN secretaria.groups gda ON gda.id=da_active.group_id
+                       WHERE da_active.enrollment_id=ea.id
+                     ) group_row
+                   ), '[]'::json),
+                   'status', ea.status
+                 ) ORDER BY sva.name, ga.name NULLS LAST, ea.id)
+          FROM secretaria.enrollments ea
+          JOIN secretaria.services sva ON sva.id=ea.service_id
+          LEFT JOIN secretaria.groups ga ON ga.id=ea.group_id
+          WHERE ea.student_id=st.id
+            AND ea.academic_year_id=e.academic_year_id
+            AND ea.status IN ('matriculado','preinscrito','lista_espera','pendiente')
+        ), '[]'::json) AS "activeEnrollments"
       FROM secretaria.enrollments e
       JOIN secretaria.students st ON st.id=e.student_id
       LEFT JOIN secretaria.v_alumnos_escuela va ON va.mwpanel_student_id=st.mwpanel_student_id

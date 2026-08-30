@@ -10,23 +10,17 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { ConfigService } from '@nestjs/config';
-import { Resend } from 'resend';
 import { Task, TaskStatus } from '../../tasks/entities/task.entity';
 import { Student } from '../../students/entities/student.entity';
 import { Family, FamilyStudent } from '../../users/entities/family.entity';
 import { EmailAutomationService } from './email-automation.service';
 import { EmailService } from './email.service';
 import { EmailEventType } from '../entities/email-automation.entity';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 @Injectable()
 export class OverdueTasksService {
   private readonly logger = new Logger(OverdueTasksService.name);
-
-  // Integración directa con Resend (método que funciona 100%)
-  private resend: Resend;
-  private readonly fromEmail = 'no-reply@mundoworld.school';
-  private readonly fromName = 'Mundo World School';
 
   constructor(
     @InjectRepository(Task)
@@ -39,17 +33,7 @@ export class OverdueTasksService {
     private familyStudentRepository: Repository<FamilyStudent>,
     private emailAutomationService: EmailAutomationService,
     private emailService: EmailService,
-    private configService: ConfigService,
-  ) {
-    // Inicializar Resend directamente (mismo patrón que GradeNotificationsService)
-    const resendApiKey = this.configService.get<string>('RESEND_API_KEY');
-    if (resendApiKey) {
-      this.resend = new Resend(resendApiKey);
-      this.logger.log('✅ Resend initialized for OverdueTasksService');
-    } else {
-      this.logger.warn('⚠️ RESEND_API_KEY not found for OverdueTasksService');
-    }
-  }
+  ) {}
 
   /**
    * Cron job que se ejecuta cada día a las 8:00 AM para detectar tareas vencidas
@@ -285,7 +269,7 @@ export class OverdueTasksService {
   }
 
   /**
-   * Enviar email real de tarea vencida usando Resend directamente
+   * Enviar email real de tarea vencida mediante el servicio central
    */
   private async sendOverdueTaskEmail(
     recipientEmail: string,
@@ -307,7 +291,7 @@ export class OverdueTasksService {
           currentDate: taskData.currentDate,
         };
 
-        // ⭐ USAR RESEND DIRECTAMENTE (método que funciona 100%)
+        // El contenido específico se entrega al servicio central de correo.
         const htmlContent = this.generateOverdueTaskHTML(emailVariables, taskData);
         const textContent = this.generateOverdueTaskText(emailVariables, taskData);
         
@@ -420,7 +404,7 @@ export class OverdueTasksService {
             </div>
             
             <div class="btn-container">
-              <a href="https://plataforma.mundoworld.school/family" class="btn">
+              <a href="${PUBLIC_PLATFORM_URL}/family" class="btn">
                 Ver Dashboard Familiar
               </a>
             </div>
@@ -434,8 +418,8 @@ export class OverdueTasksService {
           <div class="footer">
             <p><strong>MW Panel 2.0</strong> - Sistema de Gestión Educativa</p>
             <div class="footer-links">
-              <a href="https://plataforma.mundoworld.school">Acceder al Sistema</a> |
-              <a href="https://plataforma.mundoworld.school/family">Panel Familiar</a>
+              <a href="${PUBLIC_PLATFORM_URL}">Acceder al Sistema</a> |
+              <a href="${PUBLIC_PLATFORM_URL}/family">Panel Familiar</a>
             </div>
             <p style="font-size: 12px; margin-top: 15px;">
               Para cambiar sus preferencias de notificación o contactar con el centro, 
@@ -478,7 +462,7 @@ IMPORTANTE: Para evitar futuras penalizaciones académicas, por favor contacte c
 y con el profesor correspondiente para organizar la entrega de la tarea lo antes posible.
 
 Puede revisar todas las tareas y el progreso académico completo accediendo al Panel Familiar:
-https://plataforma.mundoworld.school/family
+${PUBLIC_PLATFORM_URL}/family
 
 ---
 Este correo ha sido generado automáticamente por MW Panel 2.0
@@ -489,9 +473,7 @@ acceda a su panel familiar en la plataforma.
     `.trim();
   }
 
-  /**
-   * Envío directo de email usando Resend (método que funciona 100%)
-   */
+  /** Envía mediante el servicio central, que aplica proveedor, política y auditoría. */
   private async sendEmailDirectly(
     recipientEmail: string,
     subject: string,
@@ -499,24 +481,18 @@ acceda a su panel familiar en la plataforma.
     textContent: string,
   ): Promise<void> {
     try {
-      this.logger.log(`📧 [DIRECT] Sending overdue task email to: ${recipientEmail}`);
-
-      if (!this.resend) {
-        throw new Error('Resend provider not initialized');
-      }
-
-      const result = await this.resend.emails.send({
-        from: `${this.fromName} <${this.fromEmail}>`,
+      await this.emailService.sendEmail({
         to: recipientEmail,
-        subject: subject,
-        html: htmlContent,
-        text: textContent,
+        subject,
+        htmlContent,
+        textContent,
+        triggerEvent: 'task_overdue',
+        triggerResourceType: 'task',
       });
-
-      this.logger.log(`✅ [DIRECT] Overdue task email sent successfully to: ${recipientEmail} (ID: ${result.data.id})`);
+      this.logger.log(`✅ Aviso de tarea vencida registrado para ${recipientEmail}`);
 
     } catch (error) {
-      this.logger.error(`❌ [DIRECT] Failed to send overdue task email to: ${recipientEmail}`, error);
+      this.logger.error(`❌ No se pudo registrar el aviso de tarea vencida para ${recipientEmail}`, error);
       throw error;
     }
   }

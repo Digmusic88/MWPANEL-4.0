@@ -29,9 +29,9 @@ const C = {
   text:        '#1E1E30',
   textSec:     '#6B6B7B',
   textMuted:   '#9B9BAB',
-  primary:     '#2C5F8A',
-  primaryDark: '#1E4A72',
-  primaryLight:'#EEF5FA',
+  primary:     '#6D9F83',
+  primaryDark: '#47735C',
+  primaryLight:'#EEF7F1',
   success:     '#579172',
   error:       '#C43030',
 }
@@ -42,7 +42,7 @@ const C = {
 const features = [
   { icon: <BookOutlined />,     title: 'Gestión Académica', desc: 'Evaluación por competencias', color: C.primary },
   { icon: <TeamOutlined />,     title: 'Comunicación',      desc: 'Familias y profesores',        color: '#4A7F5E' },
-  { icon: <CalendarOutlined />, title: 'Calendario',        desc: 'Horarios y eventos',            color: '#6B52A3' },
+  { icon: <CalendarOutlined />, title: 'Calendario',        desc: 'Horarios y eventos',            color: '#55784C' },
   { icon: <SafetyOutlined />,   title: 'Seguridad',         desc: 'Datos siempre protegidos',      color: '#B45309' },
 ]
 
@@ -128,39 +128,6 @@ const LoginPage: React.FC = () => {
         overflow: 'hidden',
       }}
     >
-      {/* Subtle dot-grid background */}
-      <div
-        aria-hidden
-        style={{
-          position: 'absolute', inset: 0, pointerEvents: 'none',
-          backgroundImage: `radial-gradient(circle at 1px 1px, ${C.border} 1px, transparent 0)`,
-          backgroundSize: '28px 28px',
-          opacity: 0.45,
-        }}
-      />
-
-      {/* Top-right radial glow */}
-      <div
-        aria-hidden
-        style={{
-          position: 'absolute', top: -150, right: -150,
-          width: 500, height: 500, borderRadius: '50%',
-          background: `radial-gradient(circle, rgba(44, 95, 138, 0.07) 0%, transparent 70%)`,
-          pointerEvents: 'none',
-        }}
-      />
-
-      {/* Bottom-left radial glow */}
-      <div
-        aria-hidden
-        style={{
-          position: 'absolute', bottom: -100, left: -100,
-          width: 400, height: 400, borderRadius: '50%',
-          background: `radial-gradient(circle, rgba(44, 95, 138, 0.05) 0%, transparent 70%)`,
-          pointerEvents: 'none',
-        }}
-      />
-
       {/* ── Main container ── */}
       <motion.div
         style={{ width: '100%', maxWidth: 400, position: 'relative', zIndex: 1 }}
@@ -227,7 +194,7 @@ const LoginPage: React.FC = () => {
                   <div
                     style={{
                       width: 56, height: 56, borderRadius: '50%',
-                      background: `linear-gradient(135deg, ${C.success} 0%, #3F6E58 100%)`,
+                      background: C.success,
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       margin: '0 auto',
                       boxShadow: '0 4px 16px rgba(46, 125, 82, 0.28)',
@@ -475,7 +442,7 @@ const LoginPage: React.FC = () => {
             style={{ height: 38, display: 'block', margin: '0 auto 8px', opacity: 0.5 }}
           />
           <p style={{ fontSize: 11, color: C.textMuted }}>
-            © 2026 Mundo World School · Todos los derechos reservados
+            © {new Date().getFullYear()} Mundo World School · Todos los derechos reservados
           </p>
         </motion.div>
       </motion.div>

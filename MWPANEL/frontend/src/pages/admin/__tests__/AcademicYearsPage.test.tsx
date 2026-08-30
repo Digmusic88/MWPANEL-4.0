@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import AcademicYearsPage from '../AcademicYearsPage';
+import { MemoryRouter } from 'react-router-dom';
 
 // Mock apiClient — the page calls apiClient.get('/academic-years') directly
 vi.mock('../../../services/apiClient', () => ({
@@ -60,23 +61,24 @@ const sampleYears = [
 ];
 
 describe('AcademicYearsPage', () => {
+  const renderPage = () => render(<MemoryRouter><AcademicYearsPage /></MemoryRouter>);
   beforeEach(async () => {
     const apiClient = (await import('../../../services/apiClient')).default as any;
     apiClient.get.mockResolvedValue({ data: sampleYears });
   });
 
   it('muestra el badge "Actual" para el año isCurrent', async () => {
-    render(<AcademicYearsPage />);
+    renderPage();
     expect(await screen.findByText('Actual')).toBeInTheDocument();
   });
 
   it('muestra el badge "Archivado" para el año isArchived', async () => {
-    render(<AcademicYearsPage />);
+    renderPage();
     expect(await screen.findByText('Archivado')).toBeInTheDocument();
   });
 
   it('el botón Archivar del año isCurrent está deshabilitado', async () => {
-    render(<AcademicYearsPage />);
+    renderPage();
     // Wait for the table to render
     await screen.findByText('Actual');
 

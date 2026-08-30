@@ -28,6 +28,8 @@ import { EvaluationPeriod } from '../../evaluations/entities/evaluation-period.e
 import { mapGradePeriodToPeriodTypes } from './grade-period-bridge';
 import { LomloeGradeModeService } from '../../criterion-assessment/services/lomloe-grade-mode.service';
 import { applyLomloeMode } from './lomloe-mode.util';
+import { GradebookRollupService } from './gradebook-rollup.service';
+import { EvaluationGovernanceService } from '../../evaluations/services/evaluation-governance.service';
 
 export interface GradeCalculationRequest {
   studentId: string;
@@ -35,6 +37,8 @@ export interface GradeCalculationRequest {
   period?: GradePeriod;
   forceRecalculation?: boolean;
   includeAI?: boolean;
+  /** Solo para llamadas internas que ya validaron la matrícula de la asignación. */
+  membershipValidated?: boolean;
 }
 
 export interface GradeAggregationResult {
@@ -91,26 +95,9 @@ export class CentralizedGradesService {
     private aiInsightsService: AIInsightsService,
     private dataSource: DataSource,
     private readonly lomloeGradeMode: LomloeGradeModeService,
+    private readonly gradebookRollup: GradebookRollupService,
+    private readonly governance: EvaluationGovernanceService = null as any,
   ) {}
-
-  /**
-   * Elimina calificaciones simuladas/incorrectas para una asignación
-   */
-  async deleteSimulatedGrades(subjectAssignmentId: string): Promise<void> {
-    this.logger.log(`🗑️ Eliminando calificaciones simuladas para asignación: ${subjectAssignmentId}`);
-    
-    // Buscar calificaciones con datos simulados (sourceIds que empiecen con 'task')
-    const simulatedGrades = await this.centralizedGradeRepository
-      .createQueryBuilder('grade')
-      .where('grade.subjectAssignmentId = :subjectAssignmentId', { subjectAssignmentId })
-      .andWhere("grade.breakdown::text LIKE '%\"task1\"%' OR grade.breakdown::text LIKE '%\"task2\"%'")
-      .getMany();
-    
-    if (simulatedGrades.length > 0) {
-      await this.centralizedGradeRepository.remove(simulatedGrades);
-      this.logger.log(`🗑️ Eliminadas ${simulatedGrades.length} calificaciones simuladas`);
-    }
-  }
 
   /**
    * Obtiene todos los estudiantes para una asignación de materia
@@ -118,24 +105,41 @@ export class CentralizedGradesService {
   async getStudentsForSubjectAssignment(subjectAssignmentId: string): Promise<Student[]> {
     this.logger.log(`👥 Obteniendo estudiantes para asignación: ${subjectAssignmentId}`);
     
-    // Obtener la asignación para obtener el grupo de clase
+    // La asignación puede usar el grupo legacy, varios grupos y/o alumnado
+    // explícito. Las tres fuentes son aditivas y deben deduplicarse.
     const subjectAssignment = await this.subjectAssignmentRepository.findOne({
       where: { id: subjectAssignmentId },
-      relations: ['classGroup'],
+      relations: ['classGroup', 'classGroups', 'students', 'students.user'],
     });
     
     if (!subjectAssignment) {
       throw new NotFoundException(`Asignación de materia no encontrada: ${subjectAssignmentId}`);
     }
     
-    // Obtener estudiantes del grupo de clase
-    const students = await this.studentRepository
-      .createQueryBuilder('student')
-      .innerJoin('student.classGroups', 'classGroup')
-      .where('classGroup.id = :classGroupId', { classGroupId: subjectAssignment.classGroup.id })
-      .getMany();
+    const groupIds = new Set<string>();
+    if (subjectAssignment.classGroup?.id) groupIds.add(subjectAssignment.classGroup.id);
+    for (const group of subjectAssignment.classGroups || []) {
+      if (group?.id) groupIds.add(group.id);
+    }
+
+    const studentsById = new Map<string, Student>();
+    for (const student of subjectAssignment.students || []) {
+      studentsById.set(student.id, student);
+    }
+
+    if (groupIds.size > 0) {
+      const groupedStudents = await this.studentRepository
+        .createQueryBuilder('student')
+        .innerJoin('student.classGroups', 'classGroup')
+        .leftJoinAndSelect('student.user', 'user')
+        .where('classGroup.id IN (:...groupIds)', { groupIds: [...groupIds] })
+        .getMany();
+      for (const student of groupedStudents) studentsById.set(student.id, student);
+    }
+
+    const students = [...studentsById.values()];
     
-    this.logger.log(`👥 Encontrados ${students.length} estudiantes en el grupo`);
+    this.logger.log(`👥 Encontrados ${students.length} estudiantes en la asignación`);
     return students;
   }
 
@@ -147,6 +151,14 @@ export class CentralizedGradesService {
     this.logger.log(`🎯 Iniciando cálculo centralizado para estudiante ${request.studentId}`);
 
     try {
+      if (!request.membershipValidated) {
+        const assignmentStudents = await this.getStudentsForSubjectAssignment(request.subjectAssignmentId);
+        const enrolledStudent = assignmentStudents.find(student => student.id === request.studentId);
+        if (!enrolledStudent || enrolledStudent.user?.isActive !== true) {
+          throw new BadRequestException('El estudiante no pertenece a esta asignación o su cuenta no está activa');
+        }
+      }
+
       // 1. Obtener configuración de calificación
       const configuration = await this.getGradeConfiguration(request.subjectAssignmentId);
       
@@ -570,6 +582,7 @@ export class CentralizedGradesService {
     ]);
 
     return {
+      subjectAssignmentId,
       tasks: taskSubmissions || [],
       activities: activityAssessments || [],
       evaluations: competencyEvaluations || [],
@@ -664,6 +677,14 @@ export class CentralizedGradesService {
         lastUpdate = criteriaResult.lastUpdate;
         break;
 
+      case GradeComponent.CUADERNO:
+        const cuadernoResult = await this.processCuaderno(sourceData);
+        rawScore = cuadernoResult.score;
+        itemCount = cuadernoResult.count;
+        sourceIds = cuadernoResult.ids;
+        lastUpdate = cuadernoResult.lastUpdate;
+        break;
+
       default:
         this.logger.warn(`⚠️ Componente no implementado: ${component}`);
         return null;
@@ -744,6 +765,101 @@ export class CentralizedGradesService {
       totalWeight += weight;
     }
     return totalWeight > 0 ? weightedSum / totalWeight : 0;
+  }
+
+  /**
+   * Componente CUADERNO: reúne los ítems calificados de tasks/activities/exams
+   * (los únicos que viven dentro de una GradebookCategory) y delega el cálculo
+   * de la media ponderada en 3 niveles en GradebookRollupService. Sustituye a
+   * TASKS/EXAMS/ACTIVITIES/EVALUATIONS para cualquier config migrada (Task 2);
+   * esos métodos siguen existiendo intactos para configs no migradas.
+   */
+  private async processCuaderno(
+    sourceData: any,
+  ): Promise<{ score: number; count: number; ids: string[]; lastUpdate: Date }> {
+    const items: Array<{
+      id: string;
+      score: number;
+      categoryId: string | null;
+      columnWeight?: number | null;
+      individualWeight?: number | null;
+      updatedAt: number;
+    }> = [];
+
+    const gradedTasks = (sourceData.tasks || []).filter((t: any) => t.isGraded && t.finalGrade !== null);
+    for (const t of gradedTasks) {
+      const grade = Number(t.finalGrade);
+      let score = 0;
+      if (!isNaN(grade)) {
+        score = t.task.rubricId
+          ? Math.max(0, Math.min(100, grade))
+          : Math.max(0, Math.min(100, (grade / (Number(t.task.maxPoints) || 100)) * 100));
+      }
+      items.push({
+        id: t.id,
+        score,
+        categoryId: t.task.categoryId ?? null,
+        columnWeight: t.task.weight,
+        individualWeight: t.weight,
+        updatedAt: t.gradedAt?.getTime() || 0,
+      });
+    }
+
+    const scoredActivities = (sourceData.activities || []).filter(
+      (a: any) => a.activity.valuationType === 'score' && !isNaN(parseFloat(a.value)),
+    );
+    for (const a of scoredActivities) {
+      const score = parseFloat(a.value);
+      const maxScore = Number(a.activity.maxScore) || 10;
+      items.push({
+        id: a.id,
+        score: Math.max(0, Math.min(100, (score / maxScore) * 100)),
+        categoryId: a.activity.categoryId ?? null,
+        columnWeight: a.activity.weight,
+        individualWeight: a.weight,
+        updatedAt: a.assessedAt?.getTime() || 0,
+      });
+    }
+
+    const gradedExams = (sourceData.exams || []).filter((e: any) => {
+      const g = Number(e.numericGrade);
+      return e.numericGrade !== null && e.numericGrade !== undefined && !isNaN(g);
+    });
+    for (const e of gradedExams) {
+      const grade = Number(e.numericGrade);
+      const maxPoints = Number(e.task?.maxPoints) || 100;
+      items.push({
+        id: e.id,
+        score: Math.max(0, Math.min(100, (grade / maxPoints) * 100)),
+        categoryId: e.task?.categoryId ?? null,
+        columnWeight: e.task?.weight,
+        individualWeight: e.weight,
+        updatedAt: e.gradedAt?.getTime() || 0,
+      });
+    }
+
+    if (items.length === 0) {
+      return { score: 0, count: 0, ids: [], lastUpdate: new Date(0) };
+    }
+
+    const { score, itemCount } = await this.gradebookRollup.computeCuadernoScore(
+      sourceData.subjectAssignmentId,
+      items.map((i) => ({
+        score: i.score,
+        categoryId: i.categoryId,
+        columnWeight: i.columnWeight,
+        individualWeight: i.individualWeight,
+      })),
+    );
+
+    const countedItems = items.filter((i) => !!i.categoryId);
+
+    return {
+      score,
+      count: itemCount,
+      ids: countedItems.map((i) => i.id),
+      lastUpdate: new Date(Math.max(0, ...countedItems.map((i) => i.updatedAt))),
+    };
   }
 
   private processTasks(tasks: TaskSubmission[], config: any): any {
@@ -919,9 +1035,10 @@ export class CentralizedGradesService {
   }
 
   private calculateGradeMetrics(breakdown: GradeBreakdown[], sourceData: any): GradeMetrics {
-    const totalItems = breakdown.reduce((sum, item) => sum + item.itemCount, 0);
-    const completedItems = totalItems;
-    const pendingItems = 0; // Por implementar
+    const completedItems = breakdown.reduce((sum, item) => sum + item.itemCount, 0);
+    const observedSourceItems = Number(sourceData?.totalSources) || 0;
+    const totalItems = Math.max(completedItems, observedSourceItems);
+    const pendingItems = Math.max(0, totalItems - completedItems);
     
     const scores = breakdown.map(item => item.normalizedScore);
     const averageScore = scores.length > 0 ? scores.reduce((sum, s) => sum + s, 0) / scores.length : 0;
@@ -931,7 +1048,9 @@ export class CentralizedGradesService {
       : 0;
     const standardDeviation = Math.sqrt(variance);
 
-    const lastUpdateDate = new Date(Math.max(...breakdown.map(item => item.lastUpdate.getTime())));
+    const lastUpdateDate = breakdown.length > 0
+      ? new Date(Math.max(...breakdown.map(item => item.lastUpdate.getTime())))
+      : new Date(0);
     
     // Calcular calidad de datos basada en completitud y confianza
     const dataQuality = breakdown.length > 0 
@@ -944,7 +1063,9 @@ export class CentralizedGradesService {
       pendingItems,
       averageScore,
       standardDeviation,
-      trend: 'stable', // Por implementar análisis de tendencia
+      // No se conserva aún una serie comparable por periodo en esta agregación.
+      // Declararlo evita convertir ausencia de evidencia en una falsa estabilidad.
+      trend: 'insufficient_data',
       lastUpdateDate,
       dataQuality,
     };
@@ -959,7 +1080,7 @@ export class CentralizedGradesService {
       // Obtener datos del estudiante si están disponibles
       const studentData = sourceData.studentInfo || { id: 'unknown' };
       
-      // Usar el servicio especializado de IA
+      // Análisis pedagógico determinista; no se presenta como una llamada de IA.
       return await this.aiInsightsService.generateStudentInsights(
         studentData,
         breakdown,
@@ -967,7 +1088,7 @@ export class CentralizedGradesService {
         sourceData.historicalData,
       );
     } catch (error) {
-      this.logger.error(`❌ Error generando insights de IA: ${error.message}`);
+      this.logger.error(`Error generando el análisis automático: ${error.message}`);
       return null;
     }
   }
@@ -1049,7 +1170,7 @@ export class CentralizedGradesService {
   }
 
   private async getTaskSubmissions(studentId: string, subjectAssignmentId: string, period?: GradePeriod, range?: { start: string; end: string } | null): Promise<TaskSubmission[]> {
-    const taskWhere: any = { subjectAssignmentId };
+    const taskWhere: any = { subjectAssignmentId, isActive: true };
     if (range) taskWhere.assignedDate = Between(range.start, range.end);
     return this.taskSubmissionRepository.find({
       where: {
@@ -1066,7 +1187,7 @@ export class CentralizedGradesService {
     subjectAssignmentId: string,
     range?: { start: string; end: string } | null,
   ): Promise<ExamGrade[]> {
-    const taskWhere: any = { subjectAssignmentId };
+    const taskWhere: any = { subjectAssignmentId, isActive: true };
     if (range) taskWhere.assignedDate = Between(range.start, range.end);
     return this.examGradeRepository.find({
       where: {
@@ -1079,7 +1200,7 @@ export class CentralizedGradesService {
   }
 
   private async getActivityAssessments(studentId: string, subjectAssignmentId: string, period?: GradePeriod, range?: { start: string; end: string } | null): Promise<ActivityAssessment[]> {
-    const activityWhere: any = { subjectAssignmentId };
+    const activityWhere: any = { subjectAssignmentId, isActive: true };
     if (range) activityWhere.assignedDate = Between(range.start, range.end);
     return this.activityAssessmentRepository.find({
       where: {
@@ -1092,14 +1213,29 @@ export class CentralizedGradesService {
   }
 
   private async getCompetencyEvaluations(studentId: string, subjectAssignmentId: string, period?: GradePeriod): Promise<CompetencyEvaluation[]> {
+    const assignment = await this.subjectAssignmentRepository.findOne({
+      where: { id: subjectAssignmentId },
+    });
+    if (!assignment) {
+      throw new NotFoundException('Asignación de materia no encontrada');
+    }
+
+    const evaluationWhere: any = {
+      student: { id: studentId },
+      subject: { id: assignment.subjectId },
+      teacher: { id: assignment.teacherId },
+      period: { type: In(mapGradePeriodToPeriodTypes(period)) },
+    };
+    if (assignment.academicYearId) {
+      evaluationWhere.academicYearId = assignment.academicYearId;
+    }
+
     return this.competencyEvaluationRepository.find({
       where: {
-        evaluation: {
-          student: { id: studentId },
-          // TODO: Ajustar según la relación real con subject assignment
-        },
+        evaluation: evaluationWhere,
+        isActive: true,
       },
-      relations: ['evaluation', 'competency'],
+      relations: ['evaluation', 'evaluation.period', 'competency'],
       order: { updatedAt: 'DESC' },
     });
   }
@@ -1166,6 +1302,17 @@ export class CentralizedGradesService {
   }
 
   private async saveOrUpdateCentralizedGrade(data: any): Promise<CentralizedGrade> {
+    if (
+      typeof data.finalGrade !== 'number'
+      || !Number.isFinite(data.finalGrade)
+      || data.finalGrade < 0
+      || data.finalGrade > 100
+    ) {
+      throw new BadRequestException(
+        'El cálculo produjo una calificación inválida; no se ha guardado ningún valor',
+      );
+    }
+
     const existingGrade = await this.centralizedGradeRepository.findOne({
       where: {
         studentId: data.request.studentId,
@@ -1175,12 +1322,11 @@ export class CentralizedGradesService {
     });
 
     if (existingGrade) {
+      const evaluationPeriod = await this.governance?.assertGradeWritable(existingGrade.academicYearId, existingGrade.period);
+      const previousGrade = Number(existingGrade.finalGrade);
       // Actualizar calificación existente
-      // Validate finalGrade before saving
-      const validFinalGrade = (isNaN(data.finalGrade) || !isFinite(data.finalGrade)) ? 0 : data.finalGrade;
-      
       await this.centralizedGradeRepository.update(existingGrade.id, {
-        finalGrade: validFinalGrade,
+        finalGrade: data.finalGrade,
         breakdown: data.breakdown,
         metrics: data.metrics,
         aiInsights: data.aiInsights,
@@ -1189,23 +1335,25 @@ export class CentralizedGradesService {
         dataSourceIds: data.sourceData.totalSources > 0 ? ['updated'] : [],
       });
 
-      return this.centralizedGradeRepository.findOne({ where: { id: existingGrade.id } });
+      const saved = await this.centralizedGradeRepository.findOne({ where: { id: existingGrade.id } });
+      if (this.governance && previousGrade !== Number(data.finalGrade)) await this.governance.appendAudit({ entityType: 'centralized_grade', entityId: existingGrade.id, action: 'recalculated', academicYearId: existingGrade.academicYearId, evaluationPeriodId: evaluationPeriod?.id, reason: 'Recálculo automático por cambio en las evidencias', previousValue: { finalGrade: previousGrade }, newValue: { finalGrade: data.finalGrade, sourceCount: data.sourceData.totalSources } });
+      return saved;
     } else {
       // Crear nueva calificación centralizada
-      // Validate finalGrade before saving
-      const validFinalGrade = (isNaN(data.finalGrade) || !isFinite(data.finalGrade)) ? 0 : data.finalGrade;
-      
       this.logger.log(`🔍 SERVICE - Creating new grade with studentId: ${data.request.studentId}`);
 
+      const assignment = await this.subjectAssignmentRepository.findOne({ where: { id: data.request.subjectAssignmentId } });
+      await this.governance?.assertGradeWritable(assignment?.academicYearId, data.request.period || GradePeriod.CONTINUOUS);
       const newGrade = this.centralizedGradeRepository.create({
         studentId: data.request.studentId,
         subjectAssignmentId: data.request.subjectAssignmentId,
         teacherId: data.configuration.teacherId,
         subjectId: data.configuration.subjectId,
         gradeConfigurationId: data.configuration.id,
+        academicYearId: assignment?.academicYearId || null,
         period: data.request.period || GradePeriod.CONTINUOUS,
         status: GradeStatus.DRAFT,
-        finalGrade: validFinalGrade,
+        finalGrade: data.finalGrade,
         breakdown: data.breakdown,
         metrics: data.metrics,
         aiInsights: data.aiInsights,
@@ -1220,7 +1368,9 @@ export class CentralizedGradesService {
         dataIntegrity: data.metrics.dataQuality,
       });
 
-      return this.centralizedGradeRepository.save(newGrade);
+      const saved = await this.centralizedGradeRepository.save(newGrade);
+      await this.governance?.appendAudit({ entityType: 'centralized_grade', entityId: saved.id, action: 'created_by_calculation', academicYearId: saved.academicYearId, reason: 'Creación automática desde evidencias del cuaderno', newValue: { finalGrade: saved.finalGrade, period: saved.period, sourceCount: data.sourceData.totalSources } });
+      return saved;
     }
   }
 
@@ -1328,20 +1478,24 @@ export class CentralizedGradesService {
     const { subjectAssignmentId, studentIds, period, includeAI } = bulkDto;
     
     // Si no se especifican estudiantes, obtener todos de la asignación
-    let targetStudentIds = studentIds;
-    if (!targetStudentIds || targetStudentIds.length === 0) {
-      const assignment = await this.subjectAssignmentRepository.findOne({
-        where: { id: subjectAssignmentId },
-        relations: ['classGroup.students', 'classGroup.students.user'],
-      });
+    const assignmentStudents = await this.getStudentsForSubjectAssignment(subjectAssignmentId);
+    const activeStudentIds = new Set(
+      assignmentStudents
+        .filter(student => student.user?.isActive === true)
+        .map(student => student.id),
+    );
 
-      if (!assignment) {
-        throw new NotFoundException('Asignación de materia no encontrada');
+    let targetStudentIds: string[];
+    if (!studentIds || studentIds.length === 0) {
+      targetStudentIds = [...activeStudentIds];
+    } else {
+      targetStudentIds = [...new Set<string>(studentIds as string[])];
+      const invalidStudentIds = targetStudentIds.filter(studentId => !activeStudentIds.has(studentId));
+      if (invalidStudentIds.length > 0) {
+        throw new BadRequestException(
+          'La solicitud incluye estudiantes que no pertenecen a la asignación o están inactivos',
+        );
       }
-
-      // Filtrar solo estudiantes activos
-      const activeStudents = assignment.classGroup.students.filter(s => s.user?.isActive === true);
-      targetStudentIds = activeStudents.map(s => s.id);
     }
 
     const results = [];
@@ -1354,6 +1508,7 @@ export class CentralizedGradesService {
           period,
           includeAI: includeAI || false,
           forceRecalculation: true,
+          membershipValidated: true,
         });
 
         results.push({
@@ -1403,6 +1558,8 @@ export class CentralizedGradesService {
           continue;
         }
 
+        const evaluationPeriod = await this.governance?.assertGradeWritable(grade.academicYearId, grade.period);
+
         // Publicar la calificación
         grade.publish(userId);
         
@@ -1411,6 +1568,7 @@ export class CentralizedGradesService {
         }
 
         await this.centralizedGradeRepository.save(grade);
+        await this.governance?.appendAudit({ entityType: 'centralized_grade', entityId: grade.id, action: 'published', actorUserId: userId, academicYearId: grade.academicYearId, evaluationPeriodId: evaluationPeriod?.id, reason: options.comments || 'Publicación de calificaciones', newValue: { status: grade.status, finalGrade: grade.finalGrade, visibleToFamily: grade.visibleToFamily } });
         results.successful.push(gradeId);
 
         // Si se solicita notificar a familias
@@ -1446,6 +1604,8 @@ export class CentralizedGradesService {
           result.failed.push({ gradeId, error: 'Calificación no encontrada' });
           continue;
         }
+        const evaluationPeriod = await this.governance?.assertGradeWritable(grade.academicYearId, grade.period);
+        const previous = { visibleToFamily: grade.visibleToFamily, visibleToStudent: grade.visibleToStudent, status: grade.status };
         grade.visibleToFamily = visible;
         grade.visibleToStudent = visible;
         if (visible) {
@@ -1460,6 +1620,7 @@ export class CentralizedGradesService {
           reason: visible ? 'Nota publicada a familias' : 'Nota ocultada a familias',
         });
         await this.centralizedGradeRepository.save(grade);
+        await this.governance?.appendAudit({ entityType: 'centralized_grade', entityId: grade.id, action: 'visibility_changed', actorUserId: userId, academicYearId: grade.academicYearId, evaluationPeriodId: evaluationPeriod?.id, reason: visible ? 'Publicación para familias' : 'Ocultación para familias', previousValue: previous, newValue: { visibleToFamily: grade.visibleToFamily, visibleToStudent: grade.visibleToStudent, status: grade.status } });
         result.updated.push(gradeId);
       } catch (error) {
         result.failed.push({ gradeId, error: error.message });
@@ -1484,6 +1645,8 @@ export class CentralizedGradesService {
     if (!grade) {
       throw new NotFoundException('Calificación no encontrada');
     }
+    const evaluationPeriod = await this.governance?.assertGradeWritable(grade.academicYearId, grade.period);
+    if (!comments?.trim()) throw new BadRequestException('Debe indicar el motivo del cambio de estado');
 
     const previousStatus = grade.status;
     grade.status = status;
@@ -1495,7 +1658,9 @@ export class CentralizedGradesService {
       reason: comments,
     });
 
-    return this.centralizedGradeRepository.save(grade);
+    const saved = await this.centralizedGradeRepository.save(grade);
+    await this.governance?.appendAudit({ entityType: 'centralized_grade', entityId: grade.id, action: 'status_changed', actorUserId: userId, academicYearId: grade.academicYearId, evaluationPeriodId: evaluationPeriod?.id, reason: comments, previousValue: { status: previousStatus }, newValue: { status } });
+    return saved;
   }
 
   /**
@@ -1503,7 +1668,7 @@ export class CentralizedGradesService {
    */
   async updateGradeComments(
     gradeId: string,
-    updates: { teacherComments?: string; internalNotes?: string },
+    updates: { teacherComments?: string; internalNotes?: string; reason?: string },
     userId: string,
   ): Promise<CentralizedGrade> {
     const grade = await this.centralizedGradeRepository.findOne({
@@ -1513,6 +1678,9 @@ export class CentralizedGradesService {
     if (!grade) {
       throw new NotFoundException('Calificación no encontrada');
     }
+    const evaluationPeriod = await this.governance?.assertGradeWritable(grade.academicYearId, grade.period);
+    if (!updates.reason?.trim()) throw new BadRequestException('Debe indicar el motivo del cambio');
+    const previous = { teacherComments: grade.teacherComments, internalNotes: grade.internalNotes };
 
     if (updates.teacherComments !== undefined) {
       grade.teacherComments = updates.teacherComments;
@@ -1529,7 +1697,9 @@ export class CentralizedGradesService {
       changes: updates,
     });
 
-    return this.centralizedGradeRepository.save(grade);
+    const saved = await this.centralizedGradeRepository.save(grade);
+    await this.governance?.appendAudit({ entityType: 'centralized_grade', entityId: grade.id, action: 'comments_changed', actorUserId: userId, academicYearId: grade.academicYearId, evaluationPeriodId: evaluationPeriod?.id, reason: updates.reason, previousValue: previous, newValue: { teacherComments: grade.teacherComments, internalNotes: grade.internalNotes } });
+    return saved;
   }
 
   /**
@@ -1540,99 +1710,6 @@ export class CentralizedGradesService {
       this.logger.log(`🚀 *** ENTERING getTeacherGradesSummary METHOD *** teacherId: ${teacherId}, period: ${period || 'all'}`);
       this.logger.log(`🎯 Getting teacher grades summary for teacher: ${teacherId}, period: ${period || 'all'}`);
       
-      // First check if there are any centralized grades for this teacher
-      const totalGrades = await this.centralizedGradeRepository.count({
-        where: { teacherId },
-      });
-
-      this.logger.log(`📊 Found ${totalGrades} total grades for teacher ${teacherId}`);
-
-      if (false && totalGrades === 0) { // DISABLED: Let main query handle assignments with/without grades
-        // No grades found - return empty summary with teacher's subject assignments
-        const teacher = await this.teacherRepository.findOne({
-          where: { id: teacherId },
-          relations: ['user.profile'],
-        });
-
-        if (!teacher) {
-          throw new NotFoundException(`Teacher with ID ${teacherId} not found`);
-        }
-
-        // Get teacher's subject assignments with actual student counts
-        const assignments = await this.subjectAssignmentRepository.find({
-          where: { teacherId },
-          relations: ['subject', 'classGroup'],
-        });
-
-        this.logger.log(`👨‍🏫 Teacher ${teacherId} has ${assignments.length} subject assignments but no centralized grades yet`);
-        this.logger.log(`🔍 Assignment details: ${JSON.stringify(assignments.map(a => ({ id: a.id, subject: a.subject.name, class: a.classGroup.name, classId: a.classGroup.id })))}`);
-
-        // Calculate actual student counts for each assignment using raw query
-        const subjectSummaries = [];
-        
-        for (const assignment of assignments) {
-          try {
-            this.logger.log(`🔄 Processing assignment: ${assignment.subject.name} in class ${assignment.classGroup.name} (ID: ${assignment.classGroup.id})`);
-            
-            // Direct raw query to count students
-            const studentCountQuery = `
-              SELECT COUNT(*) as count 
-              FROM class_students 
-              WHERE "classId" = $1
-            `;
-            
-            this.logger.log(`🔍 Executing query: ${studentCountQuery} with parameter: ${assignment.classGroup.id}`);
-            const result = await this.studentRepository.query(studentCountQuery, [assignment.classGroup.id]);
-            this.logger.log(`🔍 Raw query result: ${JSON.stringify(result)}`);
-            
-            const studentCount = parseInt(result[0]?.count || '0');
-            
-            this.logger.log(`📊 Class ${assignment.classGroup.name} (${assignment.subject.name}): ${studentCount} students`);
-
-            subjectSummaries.push({
-              subject: assignment.subject,
-              studentCount: studentCount,
-              averageGrade: 0,
-              passingRate: 0,
-              grades: [],
-              assignment: {
-                id: assignment.id,
-                classGroup: assignment.classGroup,
-              },
-            });
-          } catch (error) {
-            this.logger.error(`❌ Error counting students for ${assignment.classGroup.name}: ${error.message}`);
-            subjectSummaries.push({
-              subject: assignment.subject,
-              studentCount: 0,
-              averageGrade: 0,
-              passingRate: 0,
-              grades: [],
-              assignment: {
-                id: assignment.id,
-                classGroup: assignment.classGroup,
-              },
-            });
-          }
-        }
-
-        const totalStudents = subjectSummaries.reduce((sum, summary) => sum + summary.studentCount, 0);
-
-        return {
-          teacher: { 
-            id: teacherId,
-            name: `${teacher.user.profile.firstName} ${teacher.user.profile.lastName}`,
-          },
-          period: period || 'all',
-          totalSubjects: assignments.length,
-          totalStudents: totalStudents,
-          overallAverage: 0,
-          subjectSummaries: subjectSummaries,
-          isEmpty: true,
-          message: 'No se han calculado calificaciones centralizadas aún. Las calificaciones se generarán automáticamente cuando haya evaluaciones disponibles.',
-        };
-      }
-
       // Modified query to include ALL teacher assignments, not just those with grades
       let gradesQuery = `
         SELECT 
@@ -1647,26 +1724,81 @@ export class CentralizedGradesService {
           up."lastName" as student_last_name,
           st."enrollmentNumber" as student_enrollment_number,
           sa.id as subject_assignment_id,
-          cg2.name as class_group_name,
+          COALESCE((
+            SELECT STRING_AGG(group_names.name, ', ' ORDER BY group_names.name)
+            FROM (
+              SELECT DISTINCT linked_group.name
+              FROM subject_assignment_class_groups sacg
+              JOIN class_groups linked_group ON linked_group.id = sacg."classGroupId"
+              WHERE sacg."subjectAssignmentId" = sa.id
+              UNION
+              SELECT legacy_group.name
+              FROM class_groups legacy_group
+              WHERE legacy_group.id = sa."classGroupId"
+            ) group_names
+          ), 'Grupo sin nombre') as class_group_name,
+          (SELECT COUNT(DISTINCT roster."studentId")
+             FROM (
+               SELECT cs."studentId"
+               FROM subject_assignment_class_groups sacg
+               JOIN class_students cs ON cs."classId" = sacg."classGroupId"
+               WHERE sacg."subjectAssignmentId" = sa.id
+               UNION
+               SELECT cs."studentId"
+               FROM class_students cs
+               WHERE cs."classId" = sa."classGroupId"
+               UNION
+               SELECT sas."studentId"
+               FROM subject_assignment_students sas
+               WHERE sas."subjectAssignmentId" = sa.id
+             ) roster) as roster_student_count,
           sa."teacherId" as assignment_teacher_id
         FROM subject_assignments sa
+        JOIN academic_years ay
+          ON ay.id = sa."academicYearId"
+         AND ay."isCurrent" = true
         JOIN subjects s ON sa."subjectId" = s.id
-        JOIN class_groups cg2 ON sa."classGroupId" = cg2.id
-        LEFT JOIN centralized_grades cg ON cg.subject_assignment_id = sa.id
+        LEFT JOIN centralized_grades cg
+          ON cg.subject_assignment_id = sa.id
+         AND cg.period = $2
         LEFT JOIN students st ON cg.student_id = st.id
         LEFT JOIN users u ON st."userId" = u.id
         LEFT JOIN user_profiles up ON u.id = up."userId"
         WHERE sa."teacherId" = $1
       `;
 
-      const queryParams = [teacherId];
+      const requestedPeriod = period || GradePeriod.CONTINUOUS;
+      const queryParams = [teacherId, requestedPeriod];
       // I-1: SIEMPRE filtrar por periodo (por defecto 'continuous', la nota global de curso).
       // Sin este filtro, al existir filas por trimestre además de la continua, cada alumno se
       // contaría N veces (studentCount y medias infladas) en este resumen sin scope de periodo.
-      gradesQuery += ` AND cg.period = $2`;
-      queryParams.push(period || GradePeriod.CONTINUOUS);
-
       const rawGrades = await this.centralizedGradeRepository.query(gradesQuery, queryParams);
+      const [teacherRosterRow] = await this.centralizedGradeRepository.query(`
+        WITH current_assignments AS (
+          SELECT sa.id, sa."classGroupId"
+          FROM subject_assignments sa
+          JOIN academic_years ay
+            ON ay.id = sa."academicYearId"
+           AND ay."isCurrent" = true
+          WHERE sa."teacherId" = $1
+        )
+        SELECT COUNT(DISTINCT roster.student_id)::int AS count
+        FROM current_assignments current_assignment
+        JOIN LATERAL (
+          SELECT cs."studentId" AS student_id
+          FROM subject_assignment_class_groups sacg
+          JOIN class_students cs ON cs."classId" = sacg."classGroupId"
+          WHERE sacg."subjectAssignmentId" = current_assignment.id
+          UNION
+          SELECT cs."studentId"
+          FROM class_students cs
+          WHERE cs."classId" = current_assignment."classGroupId"
+          UNION
+          SELECT sas."studentId"
+          FROM subject_assignment_students sas
+          WHERE sas."subjectAssignmentId" = current_assignment.id
+        ) roster ON true
+      `, [teacherId]);
       this.logger.log(`📋 Loaded ${rawGrades.length} grades with raw SQL query`);
 
       // SIMPLIFIED APPROACH: Create subject summaries directly from raw data
@@ -1684,7 +1816,7 @@ export class CentralizedGradesService {
               name: raw.subject_name || 'Asignatura sin nombre',
               code: raw.subject_code || 'SIN-COD'
             },
-            studentCount: 0,
+            studentCount: Number(raw.roster_student_count) || 0,
             averageGrade: null,
             passingRate: 0,
             grades: [],
@@ -1704,10 +1836,12 @@ export class CentralizedGradesService {
             id: raw.id,
             subjectId: raw.subject_id,
             studentId: raw.student_id,
-            finalGrade: (() => {
-              const parsed = parseFloat(raw.final_grade || 0);
-              return isNaN(parsed) ? 0 : parsed;
-            })(),
+            finalGrade: raw.final_grade === null || raw.final_grade === undefined
+              ? null
+              : (() => {
+                  const parsed = Number(raw.final_grade);
+                  return Number.isFinite(parsed) ? parsed : null;
+                })(),
             subject: {
               id: raw.subject_id,
               name: raw.subject_name || 'Asignatura desconocida',
@@ -1728,8 +1862,14 @@ export class CentralizedGradesService {
               }
             },
             // Escala porcentual 0-100: aprobado a partir de 50%
-            isPassing: () => (parseFloat(raw.final_grade || 0)) >= 50,
-            needsAttention: () => (parseFloat(raw.final_grade || 0)) < 50
+            isPassing: () => {
+              const parsed = Number(raw.final_grade);
+              return raw.final_grade !== null && raw.final_grade !== undefined && Number.isFinite(parsed) && parsed >= 50;
+            },
+            needsAttention: () => {
+              const parsed = Number(raw.final_grade);
+              return raw.final_grade !== null && raw.final_grade !== undefined && Number.isFinite(parsed) && parsed < 50;
+            }
           };
           
           subjectSummaries[assignmentId].grades.push(gradeObj);
@@ -1741,19 +1881,19 @@ export class CentralizedGradesService {
 
       // Calcular estadísticas para cada materia
       Object.values(subjectSummaries).forEach((summary: any) => {
-        summary.studentCount = summary.grades.length;
         // Filtrar grades con finalGrade válido para el cálculo del promedio
         const validGrades = summary.grades.filter(g => g.finalGrade !== null && g.finalGrade !== undefined && !isNaN(g.finalGrade));
         summary.averageGrade = validGrades.length > 0
           ? validGrades.reduce((sum, g) => sum + g.finalGrade, 0) / validGrades.length
           : null;
-        summary.passingRate = summary.studentCount > 0
-          ? (summary.grades.filter(g => g.isPassing()).length / summary.studentCount) * 100
+        summary.passingRate = validGrades.length > 0
+          ? (summary.grades.filter(g => g.isPassing()).length / validGrades.length) * 100
           : 0;
       });
 
       // Calculate overall average from all assignments
       const allGrades = Object.values(subjectSummaries).flatMap((summary: any) => summary.grades);
+      const totalStudents = Number(teacherRosterRow?.count) || 0;
       const validOverallGrades = allGrades.filter(g => g.finalGrade !== null && g.finalGrade !== undefined && !isNaN(g.finalGrade));
       const overallAverage = validOverallGrades.length > 0 
         ? validOverallGrades.reduce((sum, g) => sum + g.finalGrade, 0) / validOverallGrades.length 
@@ -1764,12 +1904,13 @@ export class CentralizedGradesService {
 
       return {
         teacher: { id: teacherId },
-        period: period || 'all',
+        period: requestedPeriod,
         totalSubjects: Object.keys(subjectSummaries).length,
-        totalStudents: allGrades.length,
+        totalStudents,
         overallAverage: overallAverage,
         subjectSummaries: Object.values(subjectSummaries),
-        isEmpty: false,
+        isEmpty: validOverallGrades.length === 0,
+        message: validOverallGrades.length === 0 ? 'No hay calificaciones centralizadas para este período.' : undefined,
       };
 
     } catch (error) {
@@ -2029,16 +2170,39 @@ export class CentralizedGradesService {
    * Verifica acceso de profesor a estudiante
    */
   async verifyTeacherAccess(teacherId: string, studentId: string): Promise<boolean> {
-    // Verificar si el profesor tiene asignaciones con el estudiante
-    const assignment = await this.subjectAssignmentRepository
-      .createQueryBuilder('assignment')
-      .leftJoin('assignment.classGroup', 'classGroup')
-      .leftJoin('classGroup.students', 'student')
-      .where('assignment.teacherId = :teacherId', { teacherId })
-      .andWhere('student.id = :studentId', { studentId })
-      .getOne();
+    const rows = await this.subjectAssignmentRepository.query(`
+      SELECT 1
+      FROM subject_assignments assignment
+      JOIN academic_years academic_year
+        ON academic_year.id = assignment."academicYearId"
+       AND academic_year."isCurrent" = true
+      WHERE assignment."teacherId" = $1
+        AND (
+          EXISTS (
+            SELECT 1
+            FROM subject_assignment_students direct_member
+            WHERE direct_member."subjectAssignmentId" = assignment.id
+              AND direct_member."studentId" = $2
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM subject_assignment_class_groups assignment_group
+            JOIN class_students class_member
+              ON class_member."classId" = assignment_group."classGroupId"
+            WHERE assignment_group."subjectAssignmentId" = assignment.id
+              AND class_member."studentId" = $2
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM class_students legacy_member
+            WHERE legacy_member."classId" = assignment."classGroupId"
+              AND legacy_member."studentId" = $2
+          )
+        )
+      LIMIT 1
+    `, [teacherId, studentId]);
 
-    return !!assignment;
+    return rows.length > 0;
   }
 
   /** RGPD: ¿el profesor (Teacher.id) es titular de esta asignación de materia? */
@@ -2052,6 +2216,26 @@ export class CentralizedGradesService {
     return !!assignment;
   }
 
+  /** RGPD: todas las notas indicadas deben pertenecer al profesor solicitante. */
+  async verifyTeacherOwnsGrades(teacherId: string, gradeIds: string[]): Promise<boolean> {
+    const uniqueGradeIds = [...new Set(gradeIds.filter(Boolean))];
+    if (uniqueGradeIds.length === 0) return false;
+    const ownedCount = await this.centralizedGradeRepository.count({
+      where: {
+        id: In(uniqueGradeIds),
+        teacherId,
+      },
+    });
+    return ownedCount === uniqueGradeIds.length;
+  }
+
+  /** RGPD: una configuración de ponderaciones solo puede gestionarla su profesor titular. */
+  async verifyTeacherOwnsConfiguration(teacherId: string, configurationId: string): Promise<boolean> {
+    return (await this.gradeConfigurationRepository.count({
+      where: { id: configurationId, teacherId },
+    })) === 1;
+  }
+
   /**
    * Valida una configuración de calificaciones
    */
@@ -2061,6 +2245,23 @@ export class CentralizedGradesService {
     }
 
     // Validar que los pesos sumen 100%
+    const supportedComponents = new Set([
+      GradeComponent.CUADERNO,
+      GradeComponent.CRITERIA,
+      GradeComponent.TASKS,
+      GradeComponent.EXAMS,
+      GradeComponent.ACTIVITIES,
+      GradeComponent.EVALUATIONS,
+      GradeComponent.RUBRICS,
+    ]);
+    const unsupported = Object.entries(configuration.weightConfiguration)
+      .filter(([, config]: [string, any]) => config?.enabled)
+      .map(([component]) => component)
+      .filter((component) => !supportedComponents.has(component as GradeComponent));
+    if (unsupported.length > 0) {
+      throw new BadRequestException(`Componentes sin fuente de cálculo: ${unsupported.join(', ')}`);
+    }
+
     const weights = Object.values(configuration.weightConfiguration);
     const totalWeight = weights.reduce((sum: number, config: any) => 
       sum + (config.enabled ? config.weight || 0 : 0), 0

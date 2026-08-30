@@ -197,7 +197,7 @@ const ConversationList: React.FC<ConversationListProps> = ({
                   {conversation.title || (isGroup ? 'Grupo sin nombre' : participantName)}
                 </Title>
                 {isGroup ? (
-                  <Tag color="purple" className="text-xs py-0 px-1">
+                  <Tag color="green" className="text-xs py-0 px-1">
                     {conversation.participantCount || 0}
                   </Tag>
                 ) : (

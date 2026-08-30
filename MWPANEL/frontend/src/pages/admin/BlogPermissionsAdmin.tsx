@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Card,
-  Table,
   Button,
   Modal,
   Transfer,
@@ -24,8 +23,9 @@ import {
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../services/apiClient';
+import { Page, PageHeader, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 interface Teacher {
   teacherId: string;
@@ -199,38 +199,34 @@ const BlogPermissionsAdmin: React.FC = () => {
   }
 
   return (
-    <div className="p-6">
-      <div className="mb-6">
-        <Title level={3} className="mb-2">
-          <TeamOutlined className="mr-2" />
-          Permisos de Publicacion del Blog
-        </Title>
-        <Text type="secondary">
-          Gestiona que profesores pueden publicar en que grupos de clase. Los
-          profesores solo podran crear publicaciones visibles para los grupos que
-          tengan asignados.
-        </Text>
-      </div>
+    <>
+      <Page>
+        <PageHeader
+          title="Permisos de Publicación del Blog"
+          subtitle="Gestiona qué profesores pueden publicar en qué grupos de clase. Los profesores solo podrán crear publicaciones visibles para los grupos que tengan asignados."
+          icon={<TeamOutlined />}
+        />
 
-      <Card>
-        {teachers.length === 0 ? (
-          <Empty
-            description="No hay profesores registrados"
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-          />
-        ) : (
-          <Table
-            dataSource={teachers}
-            columns={columns}
-            rowKey="teacherId"
-            pagination={{
-              pageSize: 10,
-              showSizeChanger: true,
-              showTotal: (total) => `${total} profesores`,
-            }}
-          />
-        )}
-      </Card>
+        <Card>
+          {teachers.length === 0 ? (
+            <Empty
+              description="No hay profesores registrados"
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+            />
+          ) : (
+            <DataTable
+              dataSource={teachers}
+              columns={columns}
+              rowKey="teacherId"
+              pagination={{
+                pageSize: 10,
+                showSizeChanger: true,
+                showTotal: (total) => `${total} profesores`,
+              }}
+            />
+          )}
+        </Card>
+      </Page>
 
       {/* Edit Permissions Modal */}
       <Modal
@@ -287,7 +283,7 @@ const BlogPermissionsAdmin: React.FC = () => {
           />
         </div>
       </Modal>
-    </div>
+    </>
   );
 };
 

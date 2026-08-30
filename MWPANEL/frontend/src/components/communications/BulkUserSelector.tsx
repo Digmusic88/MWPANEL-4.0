@@ -123,7 +123,7 @@ const BulkUserSelector: React.FC<BulkUserSelectorProps> = ({
 
   const getRoleIcon = (role: string) => {
     switch (role) {
-      case 'admin': return <CrownOutlined className="text-purple-500" />;
+      case 'admin': return <CrownOutlined className="text-emerald-600" />;
       case 'teacher': return <BookOutlined className="text-blue-500" />;
       case 'family': return <HomeOutlined className="text-green-500" />;
       case 'student': return <UserOutlined className="text-yellow-600" />;
@@ -198,7 +198,7 @@ const BulkUserSelector: React.FC<BulkUserSelectorProps> = ({
               )}
 
               {user.subjectName && (
-                <div className="text-xs text-purple-600 mt-1">
+                <div className="text-xs text-emerald-700 mt-1">
                   Materia: {user.subjectName}
                 </div>
               )}

@@ -10,7 +10,6 @@ import {
   Progress,
   Tag,
   Timeline,
-  Statistic,
   Button,
   Space,
   Tooltip,
@@ -18,9 +17,7 @@ import {
   Badge,
   List,
   Avatar,
-  Table,
   Modal,
-  Space,
   Divider,
   message,
 } from 'antd';
@@ -48,9 +45,11 @@ import useGrades, { StudentGrades, GradeDetail } from '../../hooks/useGrades';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatNumber, formatPercentage } from '@utils/numberFormat';
 import { useAuthStore } from '@store/authStore';
+import { Page, PageHeader, StatCard, DataTable, SectionCard } from '@/components/ui';
 import dayjs from 'dayjs';
 import 'dayjs/locale/es';
 import apiClient from '@services/apiClient';
+import { lomloeNumericGrade } from '@/utils/lomloe';
 
 dayjs.locale('es');
 
@@ -81,8 +80,15 @@ interface ExamGrade {
       firstName: string;
       lastName: string;
     };
+    rubric?: {
+      id: string;
+      name: string;
+      allLevels: Array<{ id: string; name: string; scoreValue: number }>;
+    } | null;
   };
   numericGrade: number | string;
+  originalGrade?: number | string;
+  originalScale?: number;
   letterGrade?: string;
   emojiGrade?: string;
   comments?: string;
@@ -90,6 +96,8 @@ interface ExamGrade {
   evaluationType?: string;
   rubricScores?: any[];
   gradeScale?: string;
+  centerGrade?: number;
+  lomloeGrade?: number;
   gradedAt: string;
   createdAt?: string;
   gradedByTeacher?: {
@@ -123,13 +131,10 @@ const TestYourselfGradesPage: React.FC = () => {
       setError(null);
       
       // Get the current student's exam grades
-      console.log('🎓 [STUDENT FRONTEND] Fetching exam grades...');
       const response = await apiClient.get('/tasks/student-test-grades');
-      console.log('🎓 [STUDENT FRONTEND] Received data:', response.data);
       
       // El endpoint devuelve { success: true, data: [...] }
       const examGradesData = response.data?.data || response.data || [];
-      console.log('🎓 [STUDENT FRONTEND] Processed exam grades:', examGradesData);
       setExamGrades(examGradesData);
     } catch (error: any) {
       const errorMessage = error.response?.data?.message || 'Error al cargar Test Yourself';
@@ -166,6 +171,15 @@ const TestYourselfGradesPage: React.FC = () => {
     return 'Numérica';
   };
 
+  const getCenterGrade = (examGrade: ExamGrade): number => {
+    if (examGrade.centerGrade !== undefined) return Number(examGrade.centerGrade);
+    const original = Number(examGrade.numericGrade);
+    const max = Number(examGrade.gradeScale);
+    return Number.isFinite(max) && max > 0
+      ? Math.max(0, Math.min(100, (original / max) * 100))
+      : Math.max(0, Math.min(100, original));
+  };
+
   const getFormattedGrade = (examGrade: ExamGrade): string => {
     if (examGrade.emojiGrade) {
       const emojiLabels = {
@@ -186,7 +200,7 @@ const TestYourselfGradesPage: React.FC = () => {
       return `${examGrade.numericGrade} (${examGrade.letterGrade})`;
     }
     
-    return formatNumber(parseFloat(examGrade.numericGrade.toString()));
+    return `${formatNumber(parseFloat(examGrade.numericGrade.toString()))}/${examGrade.gradeScale || 100}`;
   };
 
   const calculateStats = () => {
@@ -201,9 +215,9 @@ const TestYourselfGradesPage: React.FC = () => {
       };
     }
 
-    const average = examGrades.reduce((sum, grade) => sum + parseFloat(grade.numericGrade.toString()), 0) / examGrades.length;
-    const excellentCount = examGrades.filter(grade => parseFloat(grade.numericGrade.toString()) >= 90).length;
-    const passedCount = examGrades.filter(grade => parseFloat(grade.numericGrade.toString()) >= 50).length;
+    const average = examGrades.reduce((sum, grade) => sum + getCenterGrade(grade), 0) / examGrades.length;
+    const excellentCount = examGrades.filter(grade => getCenterGrade(grade) >= 90).length;
+    const passedCount = examGrades.filter(grade => getCenterGrade(grade) >= 50).length;
 
     // Find best subject by average
     const subjectAverages = {};
@@ -212,7 +226,7 @@ const TestYourselfGradesPage: React.FC = () => {
       if (!subjectAverages[subjectName]) {
         subjectAverages[subjectName] = { total: 0, count: 0 };
       }
-      subjectAverages[subjectName].total += parseFloat(grade.numericGrade.toString());
+      subjectAverages[subjectName].total += getCenterGrade(grade);
       subjectAverages[subjectName].count += 1;
     });
 
@@ -268,23 +282,27 @@ const TestYourselfGradesPage: React.FC = () => {
           <div style={{ 
             fontSize: '18px', 
             fontWeight: 'bold', 
-            color: getGradeColor(parseFloat(record.numericGrade.toString())),
+            color: getGradeColor(getCenterGrade(record)),
             marginBottom: '4px'
           }}>
             {getFormattedGrade(record)}
           </div>
+          <Text type="secondary" style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>
+            Centro {getCenterGrade(record).toFixed(2)}/100 · LOMLOE{' '}
+            {(record.lomloeGrade ?? lomloeNumericGrade(getCenterGrade(record)) ?? 0).toFixed(2)}/10
+          </Text>
           <Progress
-            percent={parseFloat(record.numericGrade.toString())}
-            status={getProgressStatus(parseFloat(record.numericGrade.toString()))}
+            percent={getCenterGrade(record)}
+            status={getProgressStatus(getCenterGrade(record))}
             size="small"
             showInfo={false}
-            strokeColor={getGradeColor(parseFloat(record.numericGrade.toString()))}
+            strokeColor={getGradeColor(getCenterGrade(record))}
           />
           <Tag 
-            color={getGradeColor(parseFloat(record.numericGrade.toString()))}
+            color={getGradeColor(getCenterGrade(record))}
             style={{ marginTop: '4px', fontSize: '10px' }}
           >
-            {getGradeLabel(parseFloat(record.numericGrade.toString()))}
+            {getGradeLabel(getCenterGrade(record))}
           </Tag>
         </div>
       ),
@@ -337,31 +355,6 @@ const TestYourselfGradesPage: React.FC = () => {
   // Función para obtener detalles de rúbrica usando datos existentes
   const showRubricDetails = (examGrade: ExamGrade) => {
     try {
-      console.log('🔍 [TEST YOURSELF DEBUG] Building rubric details from existing data:', examGrade);
-      console.log('🔍 [TEST YOURSELF DEBUG] rubricScores:', examGrade.rubricScores);
-
-      // Función para generar contenido de celda educativo
-      const generateCellContent = (levelName: string, criterionName: string): string => {
-        const level = levelName.toLowerCase();
-        const criterion = criterionName.toLowerCase();
-
-        if (level.includes('excelente')) {
-          return `El estudiante demuestra un dominio excepcional en ${criterion}, superando las expectativas del nivel.`;
-        } else if (level.includes('bueno')) {
-          return `El estudiante muestra un buen desempeño en ${criterion}, cumpliendo satisfactoriamente con los objetivos.`;
-        } else if (level.includes('suficiente')) {
-          return `El estudiante alcanza un nivel suficiente en ${criterion}, cumpliendo con los requisitos mínimos.`;
-        } else if (level.includes('mejorable')) {
-          return `El estudiante presenta dificultades en ${criterion} y necesita refuerzo adicional.`;
-        } else if (level.includes('insuficiente')) {
-          return `El estudiante no alcanza el nivel esperado en ${criterion} y requiere apoyo significativo.`;
-        } else if (level.includes('nulo')) {
-          return `El estudiante no demuestra evidencia de logro en ${criterion}.`;
-        } else {
-          return `Nivel ${levelName} alcanzado en ${criterion}.`;
-        }
-      };
-
       // Extraer criterios únicos de rubricScores
       const criteriaSet = new Set<string>();
       const criteriaList: any[] = [];
@@ -383,7 +376,6 @@ const TestYourselfGradesPage: React.FC = () => {
       let levelsList: any[] = [];
       if (examGrade.task?.rubric?.allLevels && examGrade.task.rubric.allLevels.length > 0) {
         levelsList = examGrade.task.rubric.allLevels;
-        console.log('✅ [LEVELS] Using rubric allLevels from backend:', levelsList.length, 'levels');
       } else {
         // Fallback: extraer niveles únicos de los scores
         const levelsSet = new Set<string>();
@@ -397,16 +389,22 @@ const TestYourselfGradesPage: React.FC = () => {
             });
           }
         });
-        console.log('⚠️ [LEVELS] Fallback: Using levels from scores:', levelsList.length, 'levels');
       }
 
       // Calcular puntuación total y máxima
       const totalScore = examGrade.rubricScores?.reduce((sum: number, score: any) =>
         sum + parseFloat(score.points || 0), 0) || 0;
 
-      // Calcular máximo posible (asumiendo que el nivel máximo es el más alto encontrado)
-      const maxLevelScore = Math.max(...(examGrade.rubricScores?.map((s: any) => parseFloat(s.points) || 0) || [4]));
-      const maxPossibleScore = criteriaList.length * maxLevelScore;
+      const availableLevelValues = levelsList
+        .map((level: any) => Number(level.scoreValue))
+        .filter(Number.isFinite);
+      const maxLevelScore = availableLevelValues.length > 0
+        ? Math.max(...availableLevelValues)
+        : null;
+      const maxPossibleScore = maxLevelScore === null
+        ? null
+        : criteriaList.length * maxLevelScore;
+      const centerPercentage = Number(examGrade.centerGrade ?? examGrade.numericGrade);
 
       // Construir la estructura de rubric details usando los datos que ya tenemos
       const rubricDetailsData = {
@@ -419,8 +417,8 @@ const TestYourselfGradesPage: React.FC = () => {
         },
         assessment: {
           totalScore: totalScore,
-          maxPossibleScore: maxPossibleScore || 100,
-          percentage: maxPossibleScore > 0 ? (totalScore / maxPossibleScore) * 100 : parseFloat(examGrade.numericGrade?.toString() || '0'),
+          maxPossibleScore,
+          percentage: Number.isFinite(centerPercentage) ? centerPercentage : 0,
           teacherFeedback: examGrade.comments || null
         },
         rubric: {
@@ -429,12 +427,8 @@ const TestYourselfGradesPage: React.FC = () => {
           criteria: criteriaList
         },
         evaluationDetails: examGrade.rubricScores?.map((score: any) => {
-          // Obtener el cellContent real del backend, o generar uno si no existe
-          const cellContent = score.cell_content || generateCellContent(score.level_name, score.criterion_name);
-
-          console.log(`🔍 [CELL CONTENT] Criterio: ${score.criterion_name}, Nivel: ${score.level_name}`);
-          console.log(`🔍 [CELL CONTENT] cell_content del backend: "${score.cell_content}"`);
-          console.log(`🔍 [CELL CONTENT] cellContent final: "${cellContent}"`);
+          // Mostrar únicamente el contenido real de la celda de rúbrica.
+          const cellContent = score.cell_content || null;
 
           return {
             criterion: {
@@ -447,21 +441,16 @@ const TestYourselfGradesPage: React.FC = () => {
               id: score.level_id,
               name: score.level_name,
               scoreValue: parseFloat(score.points),
-              description: `Nivel: ${score.level_name}`,
+              description: null,
               cellContent: cellContent
             }
           };
         }) || []
       };
 
-      console.log('✅ [TEST YOURSELF DEBUG] Built rubric details:', rubricDetailsData);
-      console.log('✅ [TEST YOURSELF DEBUG] Criteria count:', rubricDetailsData.rubric.criteria.length);
-      console.log('✅ [TEST YOURSELF DEBUG] Levels count:', rubricDetailsData.rubric.levels.length);
-
       setRubricDetails(rubricDetailsData);
       setRubricDetailsVisible(true);
     } catch (error: any) {
-      console.error('❌ [TEST YOURSELF DEBUG] Error building rubric details:', error);
       message.error('Error al construir los detalles de la evaluación');
     }
   };
@@ -477,7 +466,7 @@ const TestYourselfGradesPage: React.FC = () => {
       <Modal
         title={
           <div className="flex items-center gap-2">
-            <TableOutlined className="text-purple-600" />
+            <TableOutlined className="text-[#579172]" />
             <span>Detalles de Evaluación con Rúbrica</span>
             {rubricDetails?.rubric?.name && (
               <Text type="secondary" className="font-normal">
@@ -499,14 +488,17 @@ const TestYourselfGradesPage: React.FC = () => {
         {rubricDetails && (
           <div className="space-y-6">
             {/* Resumen de calificación */}
-            <Card className="bg-gradient-to-r from-green-50 to-blue-50">
+            <Card className="bg-[#f3f8f5] border-[#cfe0d6]">
               <div className="flex justify-between items-center">
                 <div>
                   <Title level={4} className="!mb-2 text-green-700">
                     📊 Resultado Final
                   </Title>
                   <div className="text-3xl font-bold text-green-600">
-                    {rubricDetails.assessment.totalScore}/{rubricDetails.assessment.maxPossibleScore}
+                    {rubricDetails.assessment.totalScore}
+                    {rubricDetails.assessment.maxPossibleScore !== null
+                      ? `/${rubricDetails.assessment.maxPossibleScore}`
+                      : ' puntos'}
                   </div>
                   <div className="text-lg text-green-700">
                     {Math.round(rubricDetails.assessment.percentage)}% de logro
@@ -727,73 +719,56 @@ const TestYourselfGradesPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: isMobile ? '16px' : '24px' }}>
-      {/* Header */}
-      <Row justify="space-between" align="middle" style={{ marginBottom: 24 }}>
-        <Col>
-          <Title level={2}>
-            <ThunderboltOutlined style={{ marginRight: 8, color: '#1890ff' }} />
-            Mis Test Yourself
-          </Title>
-          <Text type="secondary">
-            Historial completo de tus evaluaciones Test Yourself
-          </Text>
-        </Col>
-      </Row>
+    <Page>
+      <PageHeader
+        icon={<ThunderboltOutlined />}
+        title="Mis Test Yourself"
+        subtitle="Historial completo de tus evaluaciones Test Yourself"
+      />
 
       {/* Statistics Cards */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
         <Col xs={24} sm={12} lg={6}>
-          <Card>
-            <Statistic
-              title="Estado General"
-              value="En progreso"
-              prefix={<TrophyOutlined />}
-              valueStyle={{ color: '#1890ff' }}
-            />
-            <Progress
-              percent={75}
-              status="active"
-              showInfo={false}
-              strokeColor="#1890ff"
-            />
-          </Card>
+          <StatCard
+            title="Estado General"
+            value="En progreso"
+            icon={<TrophyOutlined />}
+            tone="blue"
+            subLabel={
+              <Progress
+                percent={75}
+                status="active"
+                showInfo={false}
+                strokeColor="#1890ff"
+              />
+            }
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card>
-            <Statistic
-              title="Test Completados"
-              value={stats.totalExams}
-              prefix={<CheckCircleOutlined />}
-              valueStyle={{ color: '#1890ff' }}
-            />
-          </Card>
+          <StatCard
+            title="Test Completados"
+            value={stats.totalExams}
+            icon={<CheckCircleOutlined />}
+            tone="blue"
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card>
-            <Statistic
-              title="Excelentes"
-              value={stats.excellentCount}
-              prefix={<StarOutlined />}
-              valueStyle={{ color: '#52c41a' }}
-            />
-            <Text type="secondary" style={{ fontSize: '12px' }}>
-              {stats.excellentCount} evaluaciones excelentes
-            </Text>
-          </Card>
+          <StatCard
+            title="Excelentes"
+            value={stats.excellentCount}
+            icon={<StarOutlined />}
+            tone="green"
+            subLabel={`${stats.excellentCount} evaluaciones excelentes`}
+          />
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card>
-            <Statistic
-              title="Aprobados"
-              value={stats.passedCount}
-              prefix={<CheckCircleOutlined />}
-              valueStyle={{ color: '#faad14' }}
-            />
-            <Text type="secondary" style={{ fontSize: '12px' }}>
-              {stats.passedCount} evaluaciones aprobadas
-            </Text>
-          </Card>
+          <StatCard
+            title="Aprobados"
+            value={stats.passedCount}
+            icon={<CheckCircleOutlined />}
+            tone="amber"
+            subLabel={`${stats.passedCount} evaluaciones aprobadas`}
+          />
         </Col>
       </Row>
 
@@ -832,7 +807,7 @@ const TestYourselfGradesPage: React.FC = () => {
       )}
 
       {/* Debug Information - Hidden in production */}
-      {process.env.NODE_ENV === 'development' && (
+      {import.meta.env.DEV && (
         <Card style={{ marginBottom: 24, backgroundColor: '#f0f9ff', border: '1px solid #1890ff' }}>
           <Alert
             message="Debug Info - Test Yourself"
@@ -872,18 +847,14 @@ const TestYourselfGradesPage: React.FC = () => {
             }, {} as Record<string, ExamGrade[]>);
 
             return Object.entries(gradesBySubject).map(([subjectName, subjectGrades]) => (
-              <Card 
+              <SectionCard
                 key={subjectName}
-                title={
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <BookOutlined style={{ color: '#1890ff' }} />
-                    <span>{subjectName}</span>
-                    <Badge count={subjectGrades.length} style={{ backgroundColor: '#52c41a' }} />
-                  </div>
-                }
+                icon={<BookOutlined />}
+                title={subjectName}
+                extra={<Badge count={subjectGrades.length} style={{ backgroundColor: '#52c41a' }} />}
                 style={{ marginBottom: 24 }}
               >
-                <Table
+                <DataTable
                   dataSource={subjectGrades}
                   columns={columns}
                   rowKey="id"
@@ -891,7 +862,7 @@ const TestYourselfGradesPage: React.FC = () => {
                     pageSize: 5,
                     showSizeChanger: false,
                     showQuickJumper: false,
-                    showTotal: (total, range) => 
+                    showTotal: (total, range) =>
                       `${range[0]}-${range[1]} de ${total} test yourself`,
                   }}
                   scroll={{ x: 800 }}
@@ -922,15 +893,15 @@ const TestYourselfGradesPage: React.FC = () => {
                     rowExpandable: (record) => !!record.comments || record.gradeScale !== '1-10',
                   }}
                 />
-              </Card>
+              </SectionCard>
             ));
           })()}
         </div>
       ) : (
-        <Card title="Historial de Test Yourself" style={{ marginBottom: 24 }}>
+        <SectionCard title="Historial de Test Yourself" style={{ marginBottom: 24 }}>
           <Empty
             description={
-              user?.role === 'admin' 
+              user?.role === 'admin'
                 ? "Vista de Test Yourself para estudiantes"
                 : user?.role === 'teacher'
                 ? "Vista de Test Yourself para estudiantes"
@@ -939,7 +910,7 @@ const TestYourselfGradesPage: React.FC = () => {
             image={Empty.PRESENTED_IMAGE_SIMPLE}
           >
             <Text type="secondary">
-              {user?.role === 'admin' 
+              {user?.role === 'admin'
                 ? "Esta sección muestra las calificaciones Test Yourself de los estudiantes. Como administrador, no tienes calificaciones propias."
                 : user?.role === 'teacher'
                 ? "Esta sección muestra las calificaciones Test Yourself de los estudiantes. Como profesor, no tienes calificaciones propias. Puedes ver las calificaciones de tus estudiantes desde la sección de evaluación."
@@ -947,12 +918,12 @@ const TestYourselfGradesPage: React.FC = () => {
               }
             </Text>
           </Empty>
-        </Card>
+        </SectionCard>
       )}
 
       {/* Modal de detalles de rúbrica */}
       {renderRubricModal()}
-    </div>
+    </Page>
   );
 };
 

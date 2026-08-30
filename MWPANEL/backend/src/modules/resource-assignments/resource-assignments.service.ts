@@ -55,7 +55,7 @@ export class ResourceAssignmentsService {
 
       assignments.push({
         resource,
-        student: student as any,
+        student: student.user,
         assignedBy: { id: teacherId } as any,
         assignedAt: new Date(),
         dueDate: dueDate ? new Date(dueDate) : null,
@@ -80,7 +80,7 @@ export class ResourceAssignmentsService {
       for (const student of classGroup.students) {
         assignments.push({
           resource,
-          student: student as any,
+          student: student.user,
           classGroup,
           assignedBy: { id: teacherId } as any,
           assignedAt: new Date(),
@@ -110,13 +110,12 @@ export class ResourceAssignmentsService {
       .leftJoinAndSelect('assignment.student', 'student')
       .leftJoinAndSelect('assignment.classGroup', 'classGroup')
       .leftJoinAndSelect('assignment.assignedBy', 'assignedBy')
-      .leftJoinAndSelect('student.user', 'studentUser')
-      .leftJoinAndSelect('studentUser.profile', 'studentProfile')
+      .leftJoinAndSelect('student.profile', 'studentProfile')
       .leftJoinAndSelect('assignedBy.profile', 'assignedByProfile');
 
     if (userRole === 'student') {
       // Estudiantes solo ven sus propias asignaciones
-      qb.where('studentUser.id = :userId', { userId });
+      qb.where('student.id = :userId', { userId });
     } else if (userRole === 'teacher') {
       // Profesores ven las asignaciones que han creado
       qb.where('assignedBy.id = :userId', { userId });
@@ -161,7 +160,7 @@ export class ResourceAssignmentsService {
       targetId: assignment.classGroup?.id || assignment.student.id,
       targetName: assignment.classGroup 
         ? `${assignment.classGroup.name} - ${assignment.classGroup.section}`
-        : `${(assignment.student as any).profile?.firstName || ''} ${(assignment.student as any).profile?.lastName || ''}`.trim(),
+        : `${assignment.student.profile?.firstName || ''} ${assignment.student.profile?.lastName || ''}`.trim(),
       studentCount: assignment.classGroup ? 1 : undefined, // Esto se podría mejorar
       assignedById: assignment.assignedBy.id,
       assignedByName: `${assignment.assignedBy.profile?.firstName || ''} ${assignment.assignedBy.profile?.lastName || ''}`.trim(),
@@ -185,7 +184,7 @@ export class ResourceAssignmentsService {
       throw new NotFoundException('Asignación no encontrada');
     }
 
-    if ((assignment.student as any).id !== studentUserId) {
+    if (assignment.student.id !== studentUserId) {
       throw new ForbiddenException('No tienes permisos para marcar esta asignación como completada');
     }
 

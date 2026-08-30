@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Typography,
   Space,
   Tag,
@@ -11,12 +10,12 @@ import {
   message,
   Row,
   Col,
-  Statistic,
   Divider,
   Empty,
   List,
   Breadcrumb,
   Select,
+  Tooltip,
 } from 'antd';
 import {
   TeamOutlined,
@@ -27,13 +26,12 @@ import {
   HomeOutlined,
   ArrowLeftOutlined,
   CalendarOutlined,
-  FileTextOutlined,
   MessageOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import apiClient from '@services/apiClient';
-import { useResponsive } from '../../hooks/useResponsive';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
 const { Title, Text } = Typography;
 
@@ -54,6 +52,7 @@ interface Student {
     id: string;
     primaryContact: {
       user: {
+        id: string;
         profile: {
           firstName: string;
           lastName: string;
@@ -101,7 +100,6 @@ interface SubjectAssignment {
 }
 
 const TeacherSubjectStudentsPage: React.FC = () => {
-  const { isMobile, isTablet } = useResponsive();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const assignmentId = searchParams.get('assignmentId');
@@ -161,19 +159,13 @@ const TeacherSubjectStudentsPage: React.FC = () => {
   };
 
   const handleContactParents = (student: Student) => {
-    if (student.family?.id) {
-      navigate(`/teacher/communications?familyId=${student.family.id}&studentId=${student.id}&subjectId=${assignment?.subject.id}`);
-    } else {
-      message.warning('Este estudiante no tiene familia registrada');
-    }
+    navigate('/teacher/communications', {
+      state: { composeParentsForStudentId: student.id },
+    });
   };
 
   const handleViewGrades = (student: Student) => {
     navigate(`/teacher/grades?studentId=${student.id}&subjectId=${assignment?.subject.id}`);
-  };
-
-  const handleViewEvaluations = (student: Student) => {
-    navigate(`/teacher/evaluations?studentId=${student.id}&subjectId=${assignment?.subject.id}`);
   };
 
   const handleViewAttendance = (student: Student) => {
@@ -258,7 +250,6 @@ const TeacherSubjectStudentsPage: React.FC = () => {
               size="small"
               icon={<MessageOutlined />}
               onClick={() => handleContactParents(record)}
-              disabled={!record.family}
             >
               Contactar Padres
             </Button>
@@ -271,13 +262,6 @@ const TeacherSubjectStudentsPage: React.FC = () => {
             </Button>
           </Space>
           <Space wrap>
-            <Button
-              size="small"
-              icon={<FileTextOutlined />}
-              onClick={() => handleViewEvaluations(record)}
-            >
-              Evaluaciones
-            </Button>
             <Button
               size="small"
               icon={<CalendarOutlined />}
@@ -354,7 +338,6 @@ const TeacherSubjectStudentsPage: React.FC = () => {
             size="small"
             icon={<MessageOutlined />}
             onClick={() => handleContactParents(student)}
-            disabled={!student.family}
           >
             Contactar
           </Button>
@@ -364,13 +347,6 @@ const TeacherSubjectStudentsPage: React.FC = () => {
             onClick={() => handleViewGrades(student)}
           >
             Notas
-          </Button>
-          <Button
-            size="small"
-            icon={<FileTextOutlined />}
-            onClick={() => handleViewEvaluations(student)}
-          >
-            Evaluar
           </Button>
           <Button
             size="small"
@@ -397,8 +373,8 @@ const TeacherSubjectStudentsPage: React.FC = () => {
   // Entrada de menú sin asignatura seleccionada: ofrecer un selector.
   if (!assignmentId) {
     return (
-      <div className="space-y-6">
-        <Title level={2} className="!mb-2">Alumnos por Asignatura</Title>
+      <Page>
+        <PageHeader title="Alumnos por Asignatura" />
         <Card>
           {myAssignments.length === 0 ? (
             <Empty
@@ -426,7 +402,7 @@ const TeacherSubjectStudentsPage: React.FC = () => {
             </Space>
           )}
         </Card>
-      </div>
+      </Page>
     );
   }
 
@@ -446,7 +422,7 @@ const TeacherSubjectStudentsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
+    <Page>
       {/* Breadcrumb */}
       <Breadcrumb>
         <Breadcrumb.Item>
@@ -467,57 +443,42 @@ const TeacherSubjectStudentsPage: React.FC = () => {
       </Breadcrumb>
 
       {/* Header */}
-      <div>
-        <Title level={2} className="!mb-2">
-          Estudiantes de {assignment.subject.name}
-        </Title>
-        <Text type="secondary">
-          {assignment.classGroup.name} • {assignment.subject.code} •
-          {assignment.weeklyHours}h semanales •
-          {students.length} estudiantes
-        </Text>
-      </div>
+      <PageHeader
+        title={`Estudiantes de ${assignment.subject.name}`}
+        subtitle={`${assignment.classGroup.name} • ${assignment.subject.code} • ${assignment.weeklyHours}h semanales • ${students.length} estudiantes`}
+      />
 
       {/* Statistics Cards */}
       <Row gutter={[16, 16]}>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Total Estudiantes"
-              value={students.length}
-              prefix={<TeamOutlined />}
-            />
-          </Card>
+          <StatCard
+            title="Total Estudiantes"
+            value={students.length}
+            icon={<TeamOutlined />}
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Con Familia Registrada"
-              value={students.filter(s => s.family).length}
-              prefix={<UserOutlined />}
-              valueStyle={{ color: '#52c41a' }}
-            />
-          </Card>
+          <StatCard
+            title="Con Familia Registrada"
+            value={students.filter(s => s.family).length}
+            icon={<UserOutlined />}
+            tone="green"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Horas Semanales"
-              value={assignment.weeklyHours}
-              suffix="h"
-              prefix={<BookOutlined />}
-              valueStyle={{ color: '#1890ff' }}
-            />
-          </Card>
+          <StatCard
+            title="Horas Semanales"
+            value={`${assignment.weeklyHours}h`}
+            icon={<BookOutlined />}
+            tone="blue"
+          />
         </Col>
         <Col xs={24} sm={6}>
-          <Card>
-            <Statistic
-              title="Año Académico"
-              value={assignment.academicYear.name}
-              prefix={<CalendarOutlined />}
-            />
-          </Card>
+          <StatCard
+            title="Año Académico"
+            value={assignment.academicYear.name}
+            icon={<CalendarOutlined />}
+          />
         </Col>
       </Row>
 
@@ -532,8 +493,10 @@ const TeacherSubjectStudentsPage: React.FC = () => {
         extra={
           <Space>
             <Button
-              onClick={() => handleContactParents(students[0])}
-              disabled={students.filter(s => s.family).length === 0}
+              icon={<MessageOutlined />}
+              onClick={() => navigate('/teacher/communications', {
+                state: { composeParentsForClassGroupId: assignment.classGroup.id },
+              })}
             >
               Contactar Todas las Familias
             </Button>
@@ -560,25 +523,18 @@ const TeacherSubjectStudentsPage: React.FC = () => {
             }
           />
         ) : (
-          <>
-            {isMobile || isTablet ? (
-              <div>
-                {students.map(renderMobileCard)}
-              </div>
-            ) : (
-              <Table
-                columns={columns}
-                dataSource={students}
-                rowKey="id"
-                pagination={{
-                  pageSize: 10,
-                  showSizeChanger: true,
-                  showTotal: (total, range) =>
-                    `${range[0]}-${range[1]} de ${total} estudiantes`,
-                }}
-              />
-            )}
-          </>
+          <DataTable
+            columns={columns}
+            dataSource={students}
+            rowKey="id"
+            mobileCardRender={renderMobileCard}
+            pagination={{
+              pageSize: 10,
+              showSizeChanger: true,
+              showTotal: (total, range) =>
+                `${range[0]}-${range[1]} de ${total} estudiantes`,
+            }}
+          />
         )}
       </Card>
 
@@ -593,10 +549,6 @@ const TeacherSubjectStudentsPage: React.FC = () => {
                 {
                   title: 'Ver Calificaciones del Grupo',
                   action: () => navigate(`/teacher/grades?classGroupId=${assignment.classGroup.id}&subjectId=${assignment.subject.id}`)
-                },
-                {
-                  title: 'Crear Evaluación',
-                  action: () => navigate(`/teacher/evaluations/new?subjectId=${assignment.subject.id}&classGroupId=${assignment.classGroup.id}`)
                 },
                 {
                   title: 'Gestionar Asistencia',
@@ -645,7 +597,7 @@ const TeacherSubjectStudentsPage: React.FC = () => {
           </Col>
         </Row>
       </Card>
-    </div>
+    </Page>
   );
 };
 

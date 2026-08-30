@@ -72,7 +72,8 @@ start_monitoring() {
     cd "$PROJECT_ROOT"
     
     # Iniciar servicios con docker-compose
-    docker-compose -f docker-compose.monitoring.yml up -d
+    docker compose -f docker-compose.prod.yml -f docker-compose.monitoring.yml up -d \
+        prometheus grafana node-exporter postgres-exporter redis-exporter
     
     if [ $? -eq 0 ]; then
         echo -e "${GREEN}✅ Servicios de monitoreo iniciados${NC}"
@@ -129,8 +130,7 @@ show_access_info() {
     echo "=========================================="
     echo -e "🎯 ${GREEN}Prometheus${NC}: http://localhost:9090"
     echo -e "📊 ${GREEN}Grafana${NC}: http://localhost:3001"
-    echo -e "   Usuario: admin"
-    echo -e "   Contraseña: admin123"
+    echo -e "   Utiliza las credenciales de Grafana configuradas en el entorno."
     echo ""
     echo -e "📈 ${GREEN}Métricas MW Panel${NC}: http://localhost:3000/api/metrics"
     echo -e "📈 ${GREEN}Node Exporter${NC}: http://localhost:9100/metrics"

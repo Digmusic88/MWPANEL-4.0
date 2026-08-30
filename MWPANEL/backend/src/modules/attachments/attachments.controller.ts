@@ -71,9 +71,6 @@ export class AttachmentsController {
     @Body() createAttachmentDto: CreateAttachmentDto,
     @CurrentUser() user: User,
   ): Promise<TaskAttachment> {
-    console.log('🔍 ATTACHMENTS CONTROLLER CALLED!!!');
-    console.log('🔍 ATTACHMENTS DEBUG - createAttachmentDto:', createAttachmentDto);
-    console.log('🔍 ATTACHMENTS DEBUG - File:', file?.originalname);
     
     return this.attachmentsService.uploadAttachment(
       file,
@@ -244,8 +241,6 @@ export class AttachmentsController {
     @Body() createVersionDto: CreateVersionDto,
     @CurrentUser() user: User,
   ): Promise<TaskAttachment> {
-    // Implementation would handle version creation
-    // For now, redirect to main upload logic
     const attachment = await this.attachmentsService.getAttachmentById(id, user.id);
     
     const createAttachmentDto: CreateAttachmentDto = {

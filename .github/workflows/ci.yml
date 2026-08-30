@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan current repository contents
+        run: >-
+          docker run --rm
+          -v "$GITHUB_WORKSPACE:/repo:ro"
+          zricethezav/gitleaks:v8.30.1
+          dir /repo --no-banner --redact --exit-code 1
+
+  applications:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Secretaría backend
+            directory: backend
+            lockfile: backend/package-lock.json
+            install: npm ci
+            test: npm test
+            build: npm run build
+          - name: Secretaría frontend
+            directory: frontend
+            lockfile: frontend/package-lock.json
+            install: npm ci
+            test: npm test
+            build: npm run build
+          - name: MW Panel backend
+            directory: MWPANEL/backend
+            lockfile: MWPANEL/backend/package-lock.json
+            install: npm ci
+            test: npm test -- --runInBand
+            build: npm run build
+          - name: MW Panel frontend
+            directory: MWPANEL/frontend
+            lockfile: MWPANEL/frontend/package-lock.json
+            install: npm ci --legacy-peer-deps
+            test: npm test -- --run
+            build: npm run build
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ${{ matrix.lockfile }}
+      - name: Install dependencies
+        working-directory: ${{ matrix.directory }}
+        run: ${{ matrix.install }}
+      - name: Run tests
+        working-directory: ${{ matrix.directory }}
+        run: ${{ matrix.test }}
+      - name: Build
+        working-directory: ${{ matrix.directory }}
+        run: ${{ matrix.build }}
+
+  shell-contracts:
+    name: Shell contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate shell syntax
+        run: >-
+          find scripts MWPANEL/scripts MWPANEL/deploy
+          -type f -name '*.sh' -print0 |
+          xargs -0 -n1 bash -n

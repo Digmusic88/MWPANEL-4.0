@@ -25,8 +25,6 @@ import {
 } from 'antd';
 import {
   SearchOutlined,
-  FilterOutlined,
-  SortAscendingOutlined,
   ReloadOutlined,
   FolderOutlined,
   FileTextOutlined,
@@ -94,7 +92,6 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
   // Initialize filteredFolders when folders data is loaded
   useEffect(() => {
     if (!loading && folders.length >= 0) {
-      console.log('🔍 INITIALIZING FILTERED FOLDERS:', folders.length, 'folders loaded');
       setFilteredFolders(folders);
     }
   }, [folders, loading]);
@@ -115,11 +112,9 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
   useEffect(() => {
     // CRITICAL: Prevent execution during loading to avoid race conditions
     if (loading) {
-      console.log('🔍 FOLDER FILTERING: Skipping filter during loading state');
       return;
     }
     
-    console.log('🔍 FOLDER FILTERING: Processing', folders.length, 'folders with search term:', searchTerm);
     
     if (!searchTerm.trim()) {
       setFilteredFolders(folders);
@@ -136,7 +131,6 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
       setFilteredFolders(filtered);
     }
     
-    console.log('🔍 FOLDER FILTERING: Result', filteredFolders.length, 'filtered folders');
   }, [folders, searchTerm, loading]);
 
   // Notificar cambios de carpeta seleccionada
@@ -166,7 +160,6 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
           )
         : [];
       
-      console.log(`🔍 Loaded ${foldersData?.length || 0} folders, ${validFolders.length} valid`);
       setFolders(validFolders);
     } catch (error) {
       console.error('Error loading folders:', error);
@@ -252,11 +245,9 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
   };
 
   const handleFolderSelect = (folder: RubricFolder | null) => {
-    console.log('🔍 FOLDER SELECTED:', folder);
-    
     // Add validation for folder object
     if (folder && (!folder.id || !folder.name)) {
-      console.error('⚠️ Invalid folder selected:', folder);
+      message.error('La carpeta seleccionada no es válida');
       return;
     }
     
@@ -267,7 +258,7 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
     try {
       setRefreshing(true);
       
-      // Verificar que la carpeta no se esté moviendo a sí misma o a una subcarpeta
+      // La API vuelve a validar ownership y referencias circulares.
       // Add safety filter for undefined folders
       const validFolders = folders.filter(f => f && f.id);
       const folderToMove = validFolders.find(f => f.id === folderId);
@@ -279,8 +270,6 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
         throw new Error('No se puede mover una carpeta a sí misma');
       }
 
-      // TODO: Verificar que no se mueva a una subcarpeta (evitar loop)
-      
       await RubricFoldersApiService.moveFolder({
         folderId,
         targetFolderId
@@ -384,7 +373,6 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
   };
 
   const renderSelectedFolderInfo = () => {
-    console.log('🔍 RENDERING FOLDER INFO: selectedFolder =', selectedFolder);
     
     if (!selectedFolder) return null;
     
@@ -460,7 +448,6 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
 
   // CRITICAL: Prevent rendering and data access during loading
   if (loading) {
-    console.log('🔍 FOLDER MANAGER: Showing loading state, preventing premature renders');
     return (
       <div style={{ textAlign: 'center', padding: '60px 0' }}>
         <Spin size="large" />
@@ -485,18 +472,6 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
                 style={{ width: 300 }}
                 allowClear
               />
-              <Button 
-                icon={<FilterOutlined />}
-                onClick={() => message.info('Filtros avanzados próximamente')}
-              >
-                Filtros
-              </Button>
-              <Button 
-                icon={<SortAscendingOutlined />}
-                onClick={() => message.info('Ordenamiento próximamente')}
-              >
-                Ordenar
-              </Button>
             </Space>
           </Col>
           <Col>

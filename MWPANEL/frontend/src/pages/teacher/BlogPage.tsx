@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Button,
   Space,
   Tag,
@@ -10,10 +9,8 @@ import {
   Input,
   Select,
   message,
-  Typography,
   Row,
   Col,
-  Statistic,
 } from 'antd';
 import {
   PlusOutlined,
@@ -21,14 +18,13 @@ import {
   EyeOutlined,
   FileTextOutlined,
   CommentOutlined,
-  UserOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/authStore';
 import apiClient from '@/services/apiClient';
 import BlogPostViewModal from '@/components/blog/BlogPostViewModal';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
 const { TextArea } = Input;
-const { Title } = Typography;
 
 interface BlogPost {
   id: string;
@@ -303,55 +299,47 @@ const TeacherBlogPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '24px' }}>
-        <Title level={2}>
-          <FileTextOutlined /> Blog del Centro
-        </Title>
+    <Page>
+      <PageHeader
+        title="Blog del Centro"
+        icon={<FileTextOutlined />}
+      />
 
-        {/* Statistics */}
-        <Row gutter={16} style={{ marginBottom: '24px' }}>
-          <Col span={6}>
-            <Card>
-              <Statistic
-                title="Mis Publicaciones"
-                value={stats.totalPosts}
-                prefix={<FileTextOutlined />}
-              />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card>
-              <Statistic
-                title="Publicadas"
-                value={stats.publishedPosts}
-                prefix={<EyeOutlined />}
-                valueStyle={{ color: '#3f8600' }}
-              />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card>
-              <Statistic
-                title="Borradores"
-                value={stats.draftPosts}
-                prefix={<EditOutlined />}
-                valueStyle={{ color: '#cf1322' }}
-              />
-            </Card>
-          </Col>
-          <Col span={6}>
-            <Card>
-              <Statistic
-                title="Visualizaciones"
-                value={stats.totalViews}
-                prefix={<EyeOutlined />}
-                valueStyle={{ color: '#579172' }}
-              />
-            </Card>
-          </Col>
-        </Row>
-      </div>
+      {/* Statistics */}
+      <Row gutter={16} style={{ marginBottom: '24px' }}>
+        <Col span={6}>
+          <StatCard
+            title="Mis Publicaciones"
+            value={stats.totalPosts}
+            icon={<FileTextOutlined />}
+            tone="blue"
+          />
+        </Col>
+        <Col span={6}>
+          <StatCard
+            title="Publicadas"
+            value={stats.publishedPosts}
+            icon={<EyeOutlined />}
+            tone="green"
+          />
+        </Col>
+        <Col span={6}>
+          <StatCard
+            title="Borradores"
+            value={stats.draftPosts}
+            icon={<EditOutlined />}
+            tone="red"
+          />
+        </Col>
+        <Col span={6}>
+          <StatCard
+            title="Visualizaciones"
+            value={stats.totalViews}
+            icon={<EyeOutlined />}
+            tone="teal"
+          />
+        </Col>
+      </Row>
 
       <Card
         title="Mis Publicaciones"
@@ -365,7 +353,7 @@ const TeacherBlogPage: React.FC = () => {
           </Button>
         }
       >
-        <Table
+        <DataTable
           columns={columns}
           dataSource={posts}
           loading={loading}
@@ -374,7 +362,7 @@ const TeacherBlogPage: React.FC = () => {
             pageSize: 10,
             showSizeChanger: true,
             showQuickJumper: true,
-            showTotal: (total, range) => 
+            showTotal: (total, range) =>
               `${range[0]}-${range[1]} de ${total} publicaciones`,
           }}
         />
@@ -483,7 +471,7 @@ const TeacherBlogPage: React.FC = () => {
           setViewPost(null);
         }}
       />
-    </div>
+    </Page>
   );
 };
 

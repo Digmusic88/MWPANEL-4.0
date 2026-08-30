@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import { Button, Space, Typography, Card, Progress, Tooltip } from 'antd';
 import {
   LeftOutlined,
@@ -345,7 +346,7 @@ const PresentationViewer: React.FC<PresentationViewerProps> = ({
                 : `${slide.fontSize || 24}px`,
               lineHeight: '1.6',
             }}
-            dangerouslySetInnerHTML={{ __html: slide.content || '' }}
+            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(slide.content || '') }}
           />
         </div>
       </motion.div>

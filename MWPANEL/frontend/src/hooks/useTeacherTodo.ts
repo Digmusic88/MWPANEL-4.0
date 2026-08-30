@@ -200,7 +200,6 @@ export const useTeacherTodo = () => {
     // Por ahora deshabilitado ya que no hay gateway backend implementado
     // El sistema funciona correctamente con polling cada 30s/2min
     
-    // if (user?.role === 'teacher' && process.env.NODE_ENV === 'production') {
     //   // Solo en producción para evitar problemas de desarrollo
     //   const wsUrl = `${import.meta.env.VITE_WS_URL}/teacher-todo/${user.id}`;
     //   

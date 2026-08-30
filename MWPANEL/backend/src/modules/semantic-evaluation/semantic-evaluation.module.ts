@@ -1,7 +1,6 @@
 import { Module, OnModuleInit } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule } from '@nestjs/config';
-import { SimpleAiController } from './controllers/simple-ai.controller';
 import { SemanticTestController } from './controllers/test.controller';
 import { SemanticEvaluationController } from './controllers/semantic-evaluation.controller';
 import { NlpService } from './services/nlp.service';
@@ -30,7 +29,6 @@ import { BasicKnowledge } from '../competencies/entities/basic-knowledge.entity'
     ]),
   ],
   controllers: [
-    SimpleAiController,
     SemanticTestController,
     SemanticEvaluationController,
   ],
@@ -44,10 +42,8 @@ import { BasicKnowledge } from '../competencies/entities/basic-knowledge.entity'
 })
 export class SemanticEvaluationModule implements OnModuleInit {
   constructor() {
-    console.log('🤖 SemanticEvaluationModule constructor called - Full AI system loading!');
   }
 
   onModuleInit() {
-    console.log('🤖 SemanticEvaluationModule OnModuleInit - Module initialized successfully!');
   }
 }

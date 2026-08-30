@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { API_BASE_URL, backendAssetUrl } from '../config/api';
 
 /**
  * Hook personalizado para gestionar URLs de fotos de perfil de manera consistente
@@ -21,36 +22,23 @@ export const useProfilePhoto = (avatarUrl?: string | null) => {
       correctedUrl = avatarUrl.replace('/api/uploads/', '/uploads/');
     }
 
-    // Si es una ruta relativa que empieza con /uploads/profiles/, usar proxy configurado
+    // Los uploads históricos pueden servirse desde el origen o bajo /api.
     if (correctedUrl.startsWith('/uploads/profiles/')) {
-      if (window.location.hostname === 'plataforma.mundoworld.school') {
-        return `https://plataforma.mundoworld.school${correctedUrl}`;
-      }
-      return `http://localhost:3000${correctedUrl}`;
+      return backendAssetUrl(correctedUrl);
     }
 
-    // Si es una ruta de uploads generica, usar la ruta /api para que nginx proxy al backend
     if (correctedUrl.startsWith('/uploads/')) {
-      if (window.location.hostname === 'plataforma.mundoworld.school') {
-        return `https://plataforma.mundoworld.school/api${correctedUrl}`;
-      }
-      return `http://localhost:3000${correctedUrl}`;
+      return `${API_BASE_URL}${correctedUrl}`;
     }
 
     // Si es una ruta relativa que no empieza con /, agregarla
     if (!correctedUrl.startsWith('/')) {
       const fullPath = `/uploads/${correctedUrl}`;
-      if (window.location.hostname === 'plataforma.mundoworld.school') {
-        return `https://plataforma.mundoworld.school/api${fullPath}`;
-      }
-      return `http://localhost:3000${fullPath}`;
+      return `${API_BASE_URL}${fullPath}`;
     }
 
     // Para cualquier otra ruta relativa
-    if (window.location.hostname === 'plataforma.mundoworld.school') {
-      return `https://plataforma.mundoworld.school/api${correctedUrl}`;
-    }
-    return `http://localhost:3000${correctedUrl}`;
+    return `${API_BASE_URL}${correctedUrl}`;
   }, [avatarUrl]);
 
   return {

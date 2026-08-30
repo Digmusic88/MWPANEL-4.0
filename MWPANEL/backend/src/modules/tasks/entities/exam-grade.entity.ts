@@ -11,6 +11,7 @@ import { Task } from './task.entity';
 import { Student } from '../../students/entities/student.entity';
 import { Teacher } from '../../teachers/entities/teacher.entity';
 import { AcademicYear } from '../../students/entities/academic-year.entity';
+import { toLomloeNumericGrade } from '../../../common/utils/grade-scale';
 
 /**
  * ExamGrade Entity
@@ -201,49 +202,59 @@ export class ExamGrade {
     return this.numericGrade.toString();
   }
 
-  isPassingGrade(passingThreshold: number = 5): boolean {
-    // Para evaluación por emoji
-    if (this.emojiGrade) {
-      return this.emojiGrade === '😊' || this.emojiGrade === '😐';
-    }
-
-    // Para evaluación por rúbrica
-    if (this.rubricScores && this.rubricScores.length > 0) {
-      const totalPoints = this.rubricScores.reduce((sum, score) => sum + score.points, 0);
-      const maxPoints = this.rubricScores.reduce((sum, score) => sum + (score.weight * 10), 0); // Asume máximo 10 pts por criterio
-      const percentage = (totalPoints / maxPoints) * 10; // Convertir a escala 1-10
-      return percentage >= passingThreshold;
-    }
-
-    // Para evaluación numérica tradicional
-    return this.numericGrade >= passingThreshold;
+  isPassingGrade(passingThreshold: number = 50): boolean {
+    // Compatibilidad con consumidores antiguos que todavía expresan el umbral
+    // sobre 10; internamente todas las comparaciones se hacen en porcentaje.
+    const percentageThreshold = passingThreshold <= 10
+      ? passingThreshold * 10
+      : passingThreshold;
+    return this.getGradePercentage() >= percentageThreshold;
   }
 
   getGradePercentage(): number {
     // Para evaluación por emoji
     if (this.emojiGrade) {
-      const emojiValues = { '😊': 100, '😐': 75, '😞': 25 };
-      return emojiValues[this.emojiGrade] || 0;
+      const emojiValues: Record<string, number> = {
+        '😊': 90, happy: 90,
+        '😐': 66, neutral: 66,
+        '😞': 33, sad: 33,
+      };
+      return emojiValues[this.emojiGrade] ?? 0;
     }
 
     // Para evaluación por rúbrica
     if (this.rubricScores && this.rubricScores.length > 0) {
-      const totalPoints = this.rubricScores.reduce((sum, score) => sum + score.points, 0);
-      const maxPoints = this.rubricScores.reduce((sum, score) => sum + (score.weight * 10), 0);
-      return (totalPoints / maxPoints) * 100;
+      const numericGrade = Number(this.numericGrade);
+      if (Number.isFinite(numericGrade)) return Math.max(0, Math.min(100, numericGrade));
+
+      const totalPoints = this.rubricScores.reduce((sum, score) => sum + Number(score.points || 0), 0);
+      const maxPoints = this.rubricScores.reduce((sum, score) => sum + (Number(score.weight || 0) * 10), 0);
+      return maxPoints > 0 ? Math.max(0, Math.min(100, (totalPoints / maxPoints) * 100)) : 0;
     }
 
-    // Para evaluación numérica tradicional
-    switch (this.gradeScale) {
-      case '1-10':
-        return (this.numericGrade / 10) * 100;
-      case '1-4':
-        return (this.numericGrade / 4) * 100;
-      case '0-100':
-        return this.numericGrade;
-      default:
-        return (this.numericGrade / 10) * 100;
-    }
+    // El máximo real de la tarea prevalece sobre etiquetas legacy como `1-10`,
+    // que en datos históricos pueden acompañar valores ya normalizados a 100.
+    const maxPoints = this.getOriginalScaleMaximum();
+    const grade = Number(this.numericGrade);
+    if (!Number.isFinite(grade)) return 0;
+    return Math.max(0, Math.min(100, (grade / maxPoints) * 100));
+  }
+
+  /** Máximo de la escala en la que el profesor introdujo la nota. */
+  getOriginalScaleMaximum(): number {
+    if (this.rubricScores?.length) return 100;
+    const metadataMax = Number(this.metadata?.maxPoints);
+    const taskMax = Number(this.task?.maxPoints);
+    const numericScale = Number(this.gradeScale);
+    const rangeMatch = this.gradeScale?.match(/^(?:0|1)-(\d+(?:\.\d+)?)$/);
+    const rangeMax = rangeMatch ? Number(rangeMatch[1]) : NaN;
+    return [metadataMax, taskMax, numericScale, rangeMax]
+      .find((candidate) => Number.isFinite(candidate) && candidate > 0) ?? 100;
+  }
+
+  /** Vista proporcional oficial 0-10, separada de la nota canónica 0-100. */
+  getLomloeGrade(): number {
+    return toLomloeNumericGrade(this.getGradePercentage()) ?? 0;
   }
 
   getEvaluationType(): 'emoji' | 'score' | 'rubric' {

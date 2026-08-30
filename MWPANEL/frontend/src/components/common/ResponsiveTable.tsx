@@ -44,12 +44,25 @@ function ResponsiveTable<T extends Record<string, any>>({
     },
   }
 
+  // Resuelve el valor de celda igual que Ant Design: sin dataIndex → el record
+  // entero (primer arg que reciben los render tipo `(record) => ...`); dataIndex
+  // en array → ruta anidada; string → propiedad directa. Evita que
+  // `record[undefined]`/`record[['a','b']]` devuelva undefined y rompa renders
+  // que desreferencian su primer parámetro en la vista de cards móvil.
+  const getCellValue = (record: T, dataIndex: any) => {
+    if (dataIndex === undefined || dataIndex === null) return record
+    if (Array.isArray(dataIndex)) {
+      return dataIndex.reduce((acc: any, key: any) => (acc == null ? acc : acc[key]), record)
+    }
+    return record[dataIndex]
+  }
+
   // Renderizado por defecto para cards mobile
   const defaultMobileCardRender = (record: T, index: number) => {
     const columns = tableProps.columns || []
-    
+
     return (
-      <Card 
+      <Card
         key={record.key || index}
         size="small"
         className="mb-3"
@@ -57,10 +70,10 @@ function ResponsiveTable<T extends Record<string, any>>({
       >
         <Space direction="vertical" size="small" className="w-full">
           {columns.slice(0, 4).map((column: any, idx) => {
-            const value = record[column.dataIndex]
-            const renderedValue = column.render 
+            const value = getCellValue(record, column.dataIndex)
+            const renderedValue = column.render
               ? column.render(value, record, index)
-              : value
+              : (column.dataIndex != null ? value : null)
 
             return (
               <div key={idx} className="flex justify-between items-center">
@@ -79,7 +92,10 @@ function ResponsiveTable<T extends Record<string, any>>({
             <div className="flex justify-center pt-2 border-t border-gray-100">
               {(() => {
                 const actionsColumn = columns.find((col: any) => col.key === 'actions' || col.dataIndex === 'actions')
-                return actionsColumn?.render ? actionsColumn.render(null, record, index) : null
+                // antd pasa el record como primer arg cuando la columna no tiene
+                // dataIndex (caso de las columnas de acciones); pasar `record` en
+                // vez de `null` evita romper renders `(record) => ...record...`.
+                return actionsColumn?.render ? actionsColumn.render(record, record, index) : null
               })()}
             </div>
           )}

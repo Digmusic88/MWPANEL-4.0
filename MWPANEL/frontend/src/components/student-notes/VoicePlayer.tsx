@@ -45,8 +45,8 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
       try {
         const { state } = JSON.parse(authData);
         token = state.accessToken;
-      } catch (error) {
-        console.warn('🎵 Failed to parse auth data:', error);
+      } catch {
+        return null;
       }
     }
     return token;
@@ -86,9 +86,6 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
       return;
     }
 
-    // Log para debugging
-    console.log('🎵 VoicePlayer: Intentando cargar audio desde:', audioUrl);
-
     const audio = new Audio();
     audioRef.current = audio;
 
@@ -98,12 +95,6 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
     audio.addEventListener('ended', handleEnded);
     audio.addEventListener('error', handleError);
     audio.addEventListener('canplay', handleCanPlay);
-    audio.addEventListener('loadstart', () => {
-      console.log('🎵 Audio: Iniciando carga...');
-    });
-    audio.addEventListener('loadend', () => {
-      console.log('🎵 Audio: Carga completada');
-    });
 
     // Set initial volume
     audio.volume = state.volume / 100;
@@ -114,7 +105,6 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
 
       if (accessToken) {
         // Para streaming con autenticación, necesitamos usar fetch y crear un blob URL
-        console.log('🎵 Realizando fetch autenticado a:', audioUrl);
         fetch(audioUrl, {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
@@ -122,11 +112,9 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
           },
         })
         .then(response => {
-          console.log('🎵 Response status:', response.status, 'OK:', response.ok);
           if (!response.ok) {
             if (response.status === 401) {
               // Token expirado o inválido - limpiar localStorage y redirigir al login
-              console.warn('🎵 Token expirado - limpiando sesión...');
               localStorage.removeItem('mw-panel-auth');
               window.location.href = '/login';
               return;
@@ -136,13 +124,10 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
           return response.blob();
         })
         .then(blob => {
-          console.log('🎵 Blob recibido, size:', blob.size, 'type:', blob.type);
           const blobUrl = URL.createObjectURL(blob);
           audio.src = blobUrl;
-          console.log('🎵 Audio: Blob URL creada desde backend stream:', blobUrl);
         })
         .catch(fetchError => {
-          console.error('🎵 Error al obtener stream autenticado:', fetchError);
           setState(prev => ({
             ...prev,
             error: `Error de autenticación: ${fetchError.message}`,
@@ -150,7 +135,6 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
           }));
         });
       } else {
-        console.error('🎵 No hay token JWT disponible para streaming autenticado');
         setState(prev => ({
           ...prev,
           error: 'No se encontró token de autenticación',
@@ -177,7 +161,6 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
       // Limpiar blob URLs si las creamos
       if (audio.src && audio.src.startsWith('blob:')) {
         URL.revokeObjectURL(audio.src);
-        console.log('🎵 Blob URL limpiada');
       }
     };
   }, [audioUrl]);
@@ -215,13 +198,8 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
 
   const handleError = (e: Event) => {
     try {
-      console.log('🎵 handleError called with event:', e);
-      
       const audio = e.target as HTMLAudioElement;
-      console.log('🎵 Audio element:', audio);
-      
       const error = audio?.error;
-      console.log('🎵 Audio error object:', error);
       
       let errorMessage = 'Error al cargar el audio';
       let detailedError = 'Error desconocido';
@@ -256,8 +234,6 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
         }
       }
       
-      console.error('🎵 Audio error:', detailedError, 'URL:', audioUrl, 'Event:', e, 'Audio error object:', error);
-      
       setState(prev => ({
         ...prev,
         error: errorMessage,
@@ -266,8 +242,7 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
       }));
       
       message.error(`Error al cargar la nota de voz: ${detailedError}`);
-    } catch (handlerError) {
-      console.error('🚨 Error in handleError function:', handlerError);
+    } catch {
       setState(prev => ({
         ...prev,
         error: 'Error interno del reproductor',
@@ -296,8 +271,7 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
         .then(() => {
           setState(prev => ({ ...prev, isPlaying: true }));
         })
-        .catch((playError) => {
-          console.error('Play error:', playError);
+        .catch(() => {
           message.error('Error al reproducir la nota de voz');
         });
     }
@@ -401,7 +375,7 @@ const VoicePlayer: React.FC<VoicePlayerProps> = ({
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        className="bg-gradient-to-r from-blue-50 to-purple-50 p-6 rounded-lg border border-blue-200"
+        className="bg-[#EEF7F1] p-6 rounded-lg border border-[#DCE7D9]"
       >
         {/* Header */}
         <div className="flex items-center justify-between mb-4">

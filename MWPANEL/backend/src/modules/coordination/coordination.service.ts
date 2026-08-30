@@ -9,6 +9,15 @@ import { CreateCoordinationItemDto } from './dto/create-coordination-item.dto';
 import { UpdateCoordinationItemDto } from './dto/update-coordination-item.dto';
 import { UsersService } from '../users/users.service';
 
+export interface CoordinationSheetFilters {
+  search?: string;
+  isActive?: boolean;
+  permissionLevel?: string;
+  fromDate?: string;
+  toDate?: string;
+  createdBy?: string;
+}
+
 @Injectable()
 export class CoordinationService {
   constructor(
@@ -34,23 +43,47 @@ export class CoordinationService {
     return await this.sheetRepository.save(sheet);
   }
 
-  async findAll(userId: string, userRole: string): Promise<CoordinationSheet[]> {
+  async findAll(userId: string, userRole: string, filters?: CoordinationSheetFilters): Promise<CoordinationSheet[]> {
     try {
-      console.log(`[DEBUG] CoordinationService.findAll called for user ${userId} (${userRole})`);
-      
-      // Simplified query to debug the issue
+
       const query = this.sheetRepository.createQueryBuilder('sheet')
         .orderBy('sheet.created_at', 'DESC');
 
-      // If not admin, filter by visibility rules
+      // RGPD/visibility rule: kept exactly as before, filters below are additive (AND)
       if (userRole !== 'admin') {
-        query.where('(sheet.is_active = true OR sheet.created_by_id = :userId)', { userId });
+        query.andWhere('(sheet.is_active = true OR sheet.created_by_id = :userId)', { userId });
       }
 
-      console.log(`[DEBUG] Executing query...`);
+      if (filters?.search) {
+        query.andWhere('(sheet.title ILIKE :search OR sheet.description ILIKE :search)', {
+          search: `%${filters.search}%`,
+        });
+      }
+
+      if (filters?.isActive !== undefined) {
+        query.andWhere('sheet.is_active = :isActive', { isActive: filters.isActive });
+      }
+
+      if (filters?.permissionLevel) {
+        query.andWhere('sheet.permission_level = :permissionLevel', {
+          permissionLevel: filters.permissionLevel,
+        });
+      }
+
+      if (filters?.fromDate) {
+        query.andWhere('sheet.meeting_date >= :fromDate', { fromDate: filters.fromDate });
+      }
+
+      if (filters?.toDate) {
+        query.andWhere('sheet.meeting_date <= :toDate', { toDate: filters.toDate });
+      }
+
+      if (filters?.createdBy) {
+        query.andWhere('sheet.created_by_id = :createdBy', { createdBy: filters.createdBy });
+      }
+
       const sheets = await query.getMany();
-      console.log(`[DEBUG] Query successful, found ${sheets.length} sheets`);
-      
+
       return sheets;
     } catch (error) {
       console.error('[ERROR] CoordinationService.findAll failed:', error);
@@ -59,11 +92,6 @@ export class CoordinationService {
   }
 
   private enrichSheetWithStats(sheet: CoordinationSheet): CoordinationSheet {
-    // DEBUG: Log para diagnosticar el problema
-    console.log(`[DEBUG] Processing sheet: ${sheet.title}`);
-    console.log(`[DEBUG] Items array:`, sheet.items?.length || 0);
-    console.log(`[DEBUG] Items data:`, sheet.items?.map(i => ({ id: i.id, title: i.item_title, completed: i.is_completed })) || []);
-
     if (!sheet.items) {
       sheet.items = [];
     }
@@ -86,13 +114,6 @@ export class CoordinationService {
     (sheet as any).pending_items = pendingItems;
     (sheet as any).overdue_items = overdueItems;
 
-    console.log(`[DEBUG] Final stats for ${sheet.title}:`, {
-      total_items: totalItems,
-      completed_items: completedItems,
-      pending_items: pendingItems,
-      overdue_items: overdueItems,
-      progress_percentage: progressPercentage
-    });
 
     return sheet;
   }

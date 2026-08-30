@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Post, Query, Request, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -6,6 +6,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
 import { WorkBasicKnowledgeAssessmentService } from './services/work-basic-knowledge-assessment.service';
 import { CriterionRollupService } from './services/criterion-rollup.service';
+import { SaberBackfillService } from './services/saber-backfill.service';
 import { BulkWorkSaberDto } from './dto/work-saber.dto';
 
 const VALID_WORK_TYPES = ['activity', 'task', 'test'];
@@ -17,6 +18,7 @@ export class WorkBasicKnowledgeAssessmentController {
   constructor(
     private readonly service: WorkBasicKnowledgeAssessmentService,
     private readonly rollup: CriterionRollupService,
+    private readonly backfillService: SaberBackfillService,
   ) {}
 
   @Get('cell')
@@ -39,5 +41,27 @@ export class WorkBasicKnowledgeAssessmentController {
       );
     }
     return { saved: res.saved, derived };
+  }
+
+  @Get('student/:studentId/saberes')
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  getStudentSaberes(
+    @Request() req: any,
+    @Param('studentId') studentId: string,
+    @Query('subjectAssignmentId') subjectAssignmentId: string,
+    @Query('evaluationPeriodId') evaluationPeriodId?: string,
+  ) {
+    if (!subjectAssignmentId) {
+      throw new BadRequestException('subjectAssignmentId es obligatorio');
+    }
+    return this.service.getStudentSaberes(
+      req.user.id, req.user.role, studentId, subjectAssignmentId, evaluationPeriodId || undefined,
+    );
+  }
+
+  @Post('backfill')
+  @Roles(UserRole.ADMIN)
+  backfill() {
+    return this.backfillService.backfillAll();
   }
 }

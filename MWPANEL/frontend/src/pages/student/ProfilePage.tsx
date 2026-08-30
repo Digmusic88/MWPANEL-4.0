@@ -1,13 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Card,
   Descriptions,
   Avatar,
   Typography,
   Space,
   Row,
   Col,
-  Statistic,
   Tag,
   Spin,
   Button,
@@ -30,6 +28,7 @@ import {
 } from '@ant-design/icons';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
+import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 
@@ -120,29 +119,28 @@ const ProfilePage: React.FC = () => {
         const authResponse = await apiClient.get('/auth/me');
         if (authResponse.data && authResponse.data.role === 'student') {
           const userData = authResponse.data;
+          const userProfile = userData.profile || {};
           setProfile({
             id: userData.id,
-            enrollmentNumber: 'EST001',
+            enrollmentNumber: '',
             user: {
               id: userData.id,
               email: userData.email,
               isActive: userData.isActive,
               createdAt: userData.createdAt,
               profile: {
-                firstName: userData.profile.firstName,
-                lastName: userData.profile.lastName,
-                dateOfBirth: userData.profile.dateOfBirth,
-                documentNumber: userData.profile.documentNumber,
-                phone: userData.profile.phone,
-                address: userData.profile.address,
-                avatarUrl: userData.profile.avatarUrl,
+                firstName: userProfile.firstName,
+                lastName: userProfile.lastName,
+                dateOfBirth: userProfile.dateOfBirth,
+                documentNumber: userProfile.documentNumber,
+                phone: userProfile.phone,
+                address: userProfile.address,
+                avatarUrl: userProfile.avatarUrl,
               }
             },
-            classGroups: [{
-              id: '1',
-              name: 'Grupo Asignado',
-              section: 'A'
-            }]
+            // No real class-group data is available from this fallback path
+            // (/students/me failed); leave empty rather than fabricate one.
+            classGroups: []
           });
         }
       } catch (authError) {
@@ -155,7 +153,6 @@ const ProfilePage: React.FC = () => {
     try {
       const response = await apiClient.get('/students/me/statistics');
       setStats(response.data);
-      console.log('Student statistics loaded:', response.data);
     } catch (error: any) {
       console.error('Error fetching student statistics:', error);
       // Don't set fallback stats, let the component handle the null state
@@ -185,12 +182,13 @@ const ProfilePage: React.FC = () => {
   }
 
   return (
-    <div className="profile-page">
-      <div style={{ maxWidth: 1000, margin: '0 auto' }}>
+    <Page>
+      <PageHeader title="Mi Perfil" />
+      <div style={{ maxWidth: 1000, margin: '0 auto', width: '100%' }}>
         <Row gutter={[16, 16]}>
           {/* Profile Header */}
           <Col span={24}>
-            <Card>
+            <SectionCard>
               <Space size="large">
                 <Avatar
                   size={100}
@@ -207,94 +205,91 @@ const ProfilePage: React.FC = () => {
                   </Text>
                   <br />
                   <Tag color="blue" style={{ marginTop: 8 }}>
-                    {profile.enrollmentNumber}
+                    {profile.enrollmentNumber || 'Sin matrícula'}
                   </Tag>
                   <Tag color={profile.user.isActive ? 'green' : 'red'}>
                     {profile.user.isActive ? 'Activo' : 'Inactivo'}
                   </Tag>
                 </div>
               </Space>
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Statistics */}
           {stats && (
             <Col span={24}>
-              <Card title="Estadísticas Académicas">
+              <SectionCard title="Estadísticas Académicas">
                 <Row gutter={16}>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Asignaturas"
                       value={stats.academicInfo.totalSubjects}
-                      prefix={<BookOutlined />}
-                      valueStyle={{ color: '#1890ff' }}
+                      icon={<BookOutlined />}
+                      tone="blue"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Evaluaciones"
                       value={stats.statistics.totalEvaluations}
-                      prefix={<TrophyOutlined />}
-                      valueStyle={{ color: '#52c41a' }}
+                      icon={<TrophyOutlined />}
+                      tone="green"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Asistencia"
-                      value={stats.statistics.attendanceRate}
-                      suffix="%"
-                      prefix={<ClockCircleOutlined />}
-                      valueStyle={{ color: '#722ed1' }}
+                      value={`${stats.statistics.attendanceRate}%`}
+                      icon={<ClockCircleOutlined />}
+                      tone="green"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Tareas Pendientes"
                       value={stats.statistics.pendingTasks}
-                      prefix={<CalendarOutlined />}
-                      valueStyle={{ color: stats.statistics.pendingTasks > 0 ? '#faad14' : '#52c41a' }}
+                      icon={<CalendarOutlined />}
+                      tone={stats.statistics.pendingTasks > 0 ? 'amber' : 'green'}
                     />
                   </Col>
                 </Row>
                 <Row gutter={16} style={{ marginTop: 16 }}>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Tareas Completadas"
-                      value={stats.statistics.completedTasks}
-                      suffix={`/${stats.statistics.totalTasks}`}
-                      valueStyle={{ color: '#52c41a' }}
+                      value={`${stats.statistics.completedTasks}/${stats.statistics.totalTasks}`}
+                      tone="green"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="% Tareas Completadas"
-                      value={stats.statistics.taskCompletionRate}
-                      suffix="%"
-                      valueStyle={{ color: stats.statistics.taskCompletionRate >= 80 ? '#52c41a' : '#faad14' }}
+                      value={`${stats.statistics.taskCompletionRate}%`}
+                      tone={stats.statistics.taskCompletionRate >= 80 ? 'green' : 'amber'}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Días de Asistencia"
                       value={stats.statistics.attendanceDays}
-                      valueStyle={{ color: '#1890ff' }}
+                      tone="blue"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Año Académico"
                       value={stats.academicInfo.academicYear}
-                      valueStyle={{ color: '#722ed1' }}
+                      tone="green"
                     />
                   </Col>
                 </Row>
-              </Card>
+              </SectionCard>
             </Col>
           )}
 
           {/* Personal Information */}
           <Col xs={24} lg={12}>
-            <Card
+            <SectionCard
               title="Información Personal"
             >
               <Descriptions column={1} size="small">
@@ -302,36 +297,36 @@ const ProfilePage: React.FC = () => {
                   {profile.user.profile.firstName} {profile.user.profile.lastName}
                 </Descriptions.Item>
                 <Descriptions.Item label="Número de Matrícula">
-                  {profile.enrollmentNumber}
+                  {profile.enrollmentNumber || 'No disponible'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Documento de Identidad">
                   {profile.user.profile.documentNumber || 'No especificado'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Fecha de Nacimiento">
-                  {profile.user.profile.dateOfBirth 
+                  {profile.user.profile.dateOfBirth
                     ? dayjs(profile.user.profile.dateOfBirth).format('DD/MM/YYYY')
                     : 'No especificada'
                   }
                 </Descriptions.Item>
               </Descriptions>
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Contact Information */}
           <Col xs={24} lg={12}>
-            <Card title="Información de Contacto">
+            <SectionCard title="Información de Contacto">
               <Descriptions column={1} size="small">
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><MailOutlined /> Email</>}
                 >
                   {profile.user.email}
                 </Descriptions.Item>
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><PhoneOutlined /> Teléfono</>}
                 >
                   {profile.user.profile.phone || 'No especificado'}
                 </Descriptions.Item>
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><HomeOutlined /> Dirección</>}
                 >
                   {profile.user.profile.address || 'No especificada'}
@@ -340,18 +335,18 @@ const ProfilePage: React.FC = () => {
                   {dayjs(profile.user.createdAt).format('DD/MM/YYYY')}
                 </Descriptions.Item>
               </Descriptions>
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Academic Information */}
           <Col span={24}>
-            <Card title="Información Académica">
+            <SectionCard title="Información Académica">
               <Descriptions column={2} size="small">
                 <Descriptions.Item label="Año Académico">
                   {stats?.academicInfo.academicYear || new Date().getFullYear()}
                 </Descriptions.Item>
                 <Descriptions.Item label="Número de Matrícula">
-                  {profile.enrollmentNumber}
+                  {profile.enrollmentNumber || 'No disponible'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Estado Académico">
                   <Tag color={profile.user.isActive ? 'green' : 'red'}>
@@ -377,7 +372,7 @@ const ProfilePage: React.FC = () => {
                   </>
                 )}
               </Descriptions>
-              
+
               {/* Subjects List */}
               {stats?.academicInfo.subjects && stats.academicInfo.subjects.length > 0 && (
                 <div style={{ marginTop: 16 }}>
@@ -391,13 +386,13 @@ const ProfilePage: React.FC = () => {
                   </div>
                 </div>
               )}
-            </Card>
+            </SectionCard>
           </Col>
         </Row>
       </div>
 
       {/* Profile is now read-only - password change available in Settings page */}
-    </div>
+    </Page>
   );
 };
 

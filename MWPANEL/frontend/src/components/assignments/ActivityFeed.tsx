@@ -110,7 +110,7 @@ const activityConfig = {
   },
   'progress_updated': {
     icon: <RiseOutlined />,
-    color: '#722ed1',
+    color: '#6D9F83',
     text: 'Progreso actualizado'
   },
   'assignment_completed': {
@@ -144,7 +144,7 @@ const priorityConfig = {
   'LOW': { color: '#52c41a', text: 'Baja' },
   'MEDIUM': { color: '#faad14', text: 'Media' },
   'HIGH': { color: '#ff4d4f', text: 'Alta' },
-  'URGENT': { color: '#722ed1', text: 'Urgente' }
+  'URGENT': { color: '#6D9F83', text: 'Urgente' }
 };
 
 export const ActivityFeed: React.FC<ActivityFeedProps> = ({
@@ -198,8 +198,10 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
       }
 
       const activitiesData = await assignmentsService.progress.getRecentActivities(
-        userId, 
-        limit
+        userId,
+        limit,
+        0,
+        campaignId,
       );
       
       // Filtrar según criterios locales
@@ -257,11 +259,11 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
     try {
       setLoadingMore(true);
       
-      // TODO: Implementar paginación real en el backend
       const moreActivities = await assignmentsService.progress.getRecentActivities(
         userId,
         limit,
-        activities.length // offset
+        activities.length,
+        campaignId,
       );
       
       setActivities(prev => [...prev, ...moreActivities]);
@@ -271,7 +273,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
     } finally {
       setLoadingMore(false);
     }
-  }, [userId, limit, activities.length, hasMore, loadingMore]);
+  }, [userId, campaignId, limit, activities.length, hasMore, loadingMore]);
 
   // Función para formatear descripción de actividad
   const formatActivityDescription = (activity: Activity) => {

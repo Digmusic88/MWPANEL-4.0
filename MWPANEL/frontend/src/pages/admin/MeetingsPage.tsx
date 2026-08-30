@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   Card,
   Button,
-  Table,
   Modal,
   Form,
   Input,
@@ -11,7 +10,6 @@ import {
   message,
   Space,
   Tag,
-  Statistic,
   Row,
   Col,
   Tooltip,
@@ -30,6 +28,7 @@ import {
   ExclamationCircleOutlined,
 } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
+import { Page, PageHeader, StatCard, DataTable, SectionCard } from '@/components/ui';
 import { adminMeetingsService, meetingsService } from '../../services/meetingsService';
 import {
   MeetingPeriod,
@@ -38,7 +37,7 @@ import {
   PeriodStats,
 } from '../../types/meetings';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { TextArea } = Input;
 
 interface EditingPeriod extends Partial<MeetingPeriod> {
@@ -270,29 +269,25 @@ export const MeetingsPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '24px' }}>
-        <Title level={2}>Gestión de Reuniones</Title>
-        <Text type="secondary">
-          Administra los períodos de reuniones entre profesores y familias
-        </Text>
-      </div>
-
-      {/* Botón de crear nuevo período */}
-      <Card style={{ marginBottom: '24px' }}>
-        <Button 
-          type="primary" 
-          icon={<PlusOutlined />}
-          onClick={() => setIsCreateModalVisible(true)}
-          size="large"
-        >
-          Crear Nuevo Período
-        </Button>
-      </Card>
+    <Page>
+      <PageHeader
+        title="Gestión de Reuniones"
+        subtitle="Administra los períodos de reuniones entre profesores y familias"
+        icon={<CalendarOutlined />}
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setIsCreateModalVisible(true)}
+          >
+            Crear Nuevo Período
+          </Button>
+        }
+      />
 
       {/* Tabla de períodos */}
       <Card>
-        <Table
+        <DataTable
           columns={columns}
           dataSource={periods}
           loading={loading}
@@ -303,6 +298,7 @@ export const MeetingsPage: React.FC = () => {
             showQuickJumper: true,
             showTotal: (total) => `Total: ${total} períodos`,
           }}
+          emptyTitle="No hay períodos de reuniones"
         />
       </Card>
 
@@ -499,62 +495,54 @@ export const MeetingsPage: React.FC = () => {
           <div>
             <Row gutter={16} style={{ marginBottom: '24px' }}>
               <Col span={8}>
-                <Card>
-                  <Statistic
-                    title="Total Slots"
-                    value={periodStats.stats.totalSlots}
-                    prefix={<CalendarOutlined />}
-                  />
-                </Card>
+                <StatCard
+                  title="Total Slots"
+                  value={periodStats.stats.totalSlots}
+                  icon={<CalendarOutlined />}
+                  tone="blue"
+                />
               </Col>
               <Col span={8}>
-                <Card>
-                  <Statistic
-                    title="Slots Disponibles"
-                    value={periodStats.stats.availableSlots}
-                    prefix={<CheckCircleOutlined />}
-                    valueStyle={{ color: '#52c41a' }}
-                  />
-                </Card>
+                <StatCard
+                  title="Slots Disponibles"
+                  value={periodStats.stats.availableSlots}
+                  icon={<CheckCircleOutlined />}
+                  tone="green"
+                />
               </Col>
               <Col span={8}>
-                <Card>
-                  <Statistic
-                    title="Slots Reservados"
-                    value={periodStats.stats.bookedSlots}
-                    prefix={<ClockCircleOutlined />}
-                    valueStyle={{ color: '#1890ff' }}
-                  />
-                </Card>
+                <StatCard
+                  title="Slots Reservados"
+                  value={periodStats.stats.bookedSlots}
+                  icon={<ClockCircleOutlined />}
+                  tone="blue"
+                />
               </Col>
             </Row>
 
             <Row gutter={16}>
               <Col span={12}>
-                <Card>
-                  <Statistic
-                    title="Profesores Participando"
-                    value={periodStats.stats.uniqueTeachers}
-                    prefix={<UsergroupAddOutlined />}
-                  />
-                </Card>
+                <StatCard
+                  title="Profesores Participando"
+                  value={periodStats.stats.uniqueTeachers}
+                  icon={<UsergroupAddOutlined />}
+                  tone="green"
+                />
               </Col>
               <Col span={12}>
-                <Card>
-                  <Statistic
-                    title="Familias con Reservas"
-                    value={periodStats.stats.uniqueFamilies}
-                    prefix={<UsergroupAddOutlined />}
-                  />
-                </Card>
+                <StatCard
+                  title="Familias con Reservas"
+                  value={periodStats.stats.uniqueFamilies}
+                  icon={<UsergroupAddOutlined />}
+                  tone="teal"
+                />
               </Col>
             </Row>
 
-            <div style={{ marginTop: '24px' }}>
-              <Title level={4}>Información del Período</Title>
+            <SectionCard title="Información del Período" style={{ marginTop: '24px' }}>
               <p><strong>Período:</strong> {meetingsService.formatDate(selectedPeriod!.startDate)} - {meetingsService.formatDate(selectedPeriod!.endDate)}</p>
               <p><strong>Límite de reservas:</strong> {meetingsService.formatDate(selectedPeriod!.bookingDeadline)}</p>
-              <p><strong>Estado:</strong> 
+              <p><strong>Estado:</strong>
                 <Tag color={selectedPeriod!.isActive ? 'green' : 'red'} style={{ marginLeft: '8px' }}>
                   {selectedPeriod!.isActive ? 'Activo' : 'Inactivo'}
                 </Tag>
@@ -565,11 +553,11 @@ export const MeetingsPage: React.FC = () => {
               {selectedPeriod!.description && (
                 <p><strong>Descripción:</strong> {selectedPeriod!.description}</p>
               )}
-            </div>
+            </SectionCard>
           </div>
         )}
       </Modal>
-    </div>
+    </Page>
   );
 };
 

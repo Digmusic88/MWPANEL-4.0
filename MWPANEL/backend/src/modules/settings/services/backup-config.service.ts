@@ -3,11 +3,21 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { BackupConfig } from '../entities/backup-config.entity';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { IsBoolean, IsIn, IsInt, Matches, Max, Min } from 'class-validator';
 
-export interface BackupConfigDto {
+export class BackupConfigDto {
+  @IsBoolean()
   enableAutoBackup: boolean;
+
+  @IsIn(['daily', 'weekly', 'monthly'])
   backupFrequency: 'daily' | 'weekly' | 'monthly';
+
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   backupTime: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(30)
   retentionCount: number;
 }
 
@@ -29,7 +39,7 @@ export class BackupConfigService {
 
     if (!existingConfig) {
       const defaultConfig = this.backupConfigRepository.create({
-        enableAutoBackup: true,
+        enableAutoBackup: false,
         backupFrequency: 'daily',
         backupTime: '02:00',
         retentionCount: 10,

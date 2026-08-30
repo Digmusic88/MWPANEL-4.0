@@ -46,6 +46,7 @@ import { useDuaProfiles, useCreateDuaProfile, useUpdateDuaProfile } from '../../
 import { EducationalNeedType, SupportLevel } from '../../services/duaService';
 import { DuaPageHeader } from '../../components/dua/DuaPageHeader';
 import apiClient from '../../services/apiClient';
+import { Page } from '@/components/ui';
 
 interface StudentLite {
   id: string;
@@ -256,7 +257,7 @@ const DuaProfileManager: React.FC = () => {
                   <Tag color="red">Alto</Tag> - Apoyo intensivo
                 </Option>
                 <Option value={SupportLevel.INTENSIVE}>
-                  <Tag color="purple">Intensivo</Tag> - Apoyo especializado
+                  <Tag color="green">Intensivo</Tag> - Apoyo especializado
                 </Option>
               </Select>
             </Form.Item>
@@ -418,7 +419,7 @@ const DuaProfileManager: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: 16 }}>
+    <Page>
       <DuaPageHeader
         title="Gestión de Perfiles DUA"
         subtitle="Diseño Universal para el Aprendizaje - Perfiles de accesibilidad"
@@ -526,7 +527,7 @@ const DuaProfileManager: React.FC = () => {
           )}
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

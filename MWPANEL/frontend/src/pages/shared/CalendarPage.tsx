@@ -382,9 +382,7 @@ const CalendarPage: React.FC = () => {
         // Note: Backend handles notifications automatically for class_specific events
       }
 
-      console.log('Evento creado:', eventData);
       const response = await apiClient.post('/calendar', eventData);
-      console.log('Respuesta del servidor:', response.data);
 
       setEvents(prev => [...prev, response.data]);
       setModalVisible(false);
@@ -683,7 +681,7 @@ const CalendarPage: React.FC = () => {
                   color: '#666',
                   textAlign: 'center',
                   padding: '2px 4px',
-                  background: 'linear-gradient(135deg, #f5f5f5, #e8e8e8)',
+                  background: '#f3f5f3',
                   borderRadius: '3px',
                   cursor: 'pointer',
                   border: '1px dashed #ccc',
@@ -698,7 +696,7 @@ const CalendarPage: React.FC = () => {
                   e.currentTarget.style.color = '#333';
                 }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'linear-gradient(135deg, #f5f5f5, #e8e8e8)';
+                  e.currentTarget.style.background = '#f3f5f3';
                   e.currentTarget.style.color = '#666';
                 }}
                 title="Ver todos los eventos del día"
@@ -732,18 +730,9 @@ const CalendarPage: React.FC = () => {
   return (
     <div className="calendar-page">
       <div style={{ padding: '24px' }}>
-        {/* Header */}
+        {/* Controls */}
         <div className="mb-6">
-          <Row justify="space-between" align="middle">
-            <Col>
-              <Title level={2}>
-                <CalendarOutlined className="mr-2" />
-                Calendario Escolar
-              </Title>
-              <Text type="secondary">
-                Gestión de eventos, actividades y fechas importantes
-              </Text>
-            </Col>
+          <Row justify="end" align="middle">
             <Col>
               <Space>
                 <Select
@@ -1855,7 +1844,7 @@ const CalendarPage: React.FC = () => {
                 height: '56px',
                 fontSize: '20px',
                 boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
-                background: 'linear-gradient(135deg, #1890ff, #096dd9)',
+                background: '#579172',
                 border: 'none',
               }}
               title="Crear nuevo evento rápidamente"

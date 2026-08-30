@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Card,
   Table,
   Button,
   Modal,
@@ -16,7 +15,6 @@ import {
   Col,
   Empty,
   Alert,
-  Statistic,
   Popconfirm,
   Tabs,
   List,
@@ -53,8 +51,9 @@ import AttendanceStatsModal from '../../components/teacher/AttendanceStatsModal'
 import GroupAttendanceStatsModal from '../../components/teacher/GroupAttendanceStatsModal';
 import { academiaService, AcademiaGroup, GridStudent } from '@services/academiaService';
 import AcademiaGrid, { Palette } from '../../components/teacher/academia/AcademiaGrid';
+import { Page, PageHeader, StatCard, DataTable, FilterBar, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
 const { TabPane } = Tabs;
@@ -918,134 +917,93 @@ const AttendancePage: React.FC = () => {
     '';
 
   return (
-    <div className={`${isMobile ? 'p-3' : 'p-6'}`}>
-      <Row gutter={isMobile ? [12, 12] : [16, 16]}>
-        <Col span={24}>
-          <Card
-            className="rounded-xl shadow-sm"
-            bodyStyle={{
-              padding: isMobile ? '12px' : '24px'
-            }}
+    <Page>
+      <PageHeader
+        title="Control de Asistencia"
+        subtitle="Gestiona la asistencia diaria y revisa solicitudes"
+        icon={<CalendarOutlined />}
+      />
+
+      <SectionCard bodyStyle={{ padding: isMobile ? '12px' : '24px' }}>
+        <FilterBar>
+          <Select
+            style={{ width: isMobile ? '100%' : 260 }}
+            size={isMobile ? 'large' : 'middle'}
+            value={selectedGroup}
+            onChange={setSelectedGroup}
+            placeholder="Seleccionar grupo"
           >
-            <Space direction="vertical" size={isMobile ? 'middle' : 'large'} style={{ width: '100%' }}>
-              {/* Header */}
-              <div className={isMobile ? 'text-center' : 'flex justify-between items-center'}>
-                <div>
-                  <Title
-                    level={isMobile ? 4 : 2}
-                    style={{ margin: '0 0 4px 0' }}
-                  >
-                    <CalendarOutlined className="mr-2" />
-                    Control de Asistencia
-                  </Title>
-                  <Text
-                    type="secondary"
-                    className={`block ${isMobile ? 'text-center text-xs' : 'text-left text-sm'}`}
-                  >
-                    Gestiona la asistencia diaria y revisa solicitudes
-                  </Text>
-                </div>
-              </div>
+            {classGroups.length > 0 && (
+              <Select.OptGroup label="Mis grupos (mañana)">
+                {classGroups.map(group => (
+                  <Option key={group.id} value={group.id}>
+                    {group.name}
+                  </Option>
+                ))}
+              </Select.OptGroup>
+            )}
+            {academiaGroups.length > 0 && (
+              <Select.OptGroup label="Academia (tarde)">
+                {academiaGroups.map(group => (
+                  <Option key={group.id} value={group.id}>
+                    {group.name}{group.serviceName ? ` · ${group.serviceName}` : ''}
+                  </Option>
+                ))}
+              </Select.OptGroup>
+            )}
+          </Select>
+          <DatePicker
+            value={dayjs(selectedDate)}
+            onChange={(date) => setSelectedDate(date?.format('YYYY-MM-DD') || dayjs().format('YYYY-MM-DD'))}
+            format="DD/MM/YYYY"
+            size={isMobile ? 'large' : 'middle'}
+            style={{ width: isMobile ? '100%' : 200 }}
+            inputReadOnly
+          />
+        </FilterBar>
+      </SectionCard>
 
-              {/* Selectores de grupo y fecha */}
-              <Row gutter={[12, 12]}>
-                <Col xs={24} sm={12}>
-                  <div className={isMobile ? 'mb-2' : ''}>
-                    <Text strong className="block mb-2 text-sm">
-                      Grupo:
-                    </Text>
-                    <Select
-                      style={{ width: '100%' }}
-                      size={isMobile ? 'large' : 'middle'}
-                      value={selectedGroup}
-                      onChange={setSelectedGroup}
-                      placeholder="Seleccionar grupo"
-                    >
-                      {classGroups.length > 0 && (
-                        <Select.OptGroup label="Mis grupos (mañana)">
-                          {classGroups.map(group => (
-                            <Option key={group.id} value={group.id}>
-                              {group.name}
-                            </Option>
-                          ))}
-                        </Select.OptGroup>
-                      )}
-                      {academiaGroups.length > 0 && (
-                        <Select.OptGroup label="Academia (tarde)">
-                          {academiaGroups.map(group => (
-                            <Option key={group.id} value={group.id}>
-                              {group.name}{group.serviceName ? ` · ${group.serviceName}` : ''}
-                            </Option>
-                          ))}
-                        </Select.OptGroup>
-                      )}
-                    </Select>
-                  </div>
-                </Col>
-                <Col xs={24} sm={12}>
-                  <div>
-                    <Text strong className="block mb-2 text-sm">
-                      Fecha:
-                    </Text>
-                    <DatePicker
-                      value={dayjs(selectedDate)}
-                      onChange={(date) => setSelectedDate(date?.format('YYYY-MM-DD') || dayjs().format('YYYY-MM-DD'))}
-                      format="DD/MM/YYYY"
-                      size={isMobile ? 'large' : 'middle'}
-                      style={{ width: '100%' }}
-                      inputReadOnly
-                    />
-                  </div>
-                </Col>
-              </Row>
-            </Space>
-          </Card>
-        </Col>
-
-        {selectedGroup && isAcademiaGroup && (
-          <Col span={24}>
-            <Card
-              title={
-                <span className={isMobile ? 'text-sm' : ''}>
-                  {isMobile
-                    ? `${selectedGroupName} (Tarde) - ${dayjs(selectedDate).format('DD/MM')}`
-                    : `Asistencia Academia (Tarde) - ${selectedGroupName} - ${dayjs(selectedDate).format('DD/MM/YYYY')}`
-                  }
-                </span>
+      {selectedGroup && isAcademiaGroup && (
+        <SectionCard
+          title={
+            <span className={isMobile ? 'text-sm' : ''}>
+              {isMobile
+                ? `${selectedGroupName} (Tarde) - ${dayjs(selectedDate).format('DD/MM')}`
+                : `Asistencia Academia (Tarde) - ${selectedGroupName} - ${dayjs(selectedDate).format('DD/MM/YYYY')}`
               }
-              loading={academiaLoading}
-              size={isMobile ? 'small' : 'default'}
-              bodyStyle={{ padding: isMobile ? '8px' : '24px' }}
-            >
-              {academiaStudents.length > 0 ? (
-                <AcademiaGrid
-                  students={academiaStudents}
-                  value={academiaValue}
-                  palette={ACADEMIA_ATT_PALETTE}
-                  cycle={academiaCycle}
-                  onChange={(id, next) => setAcademiaValue(v => ({ ...v, [id]: next }))}
-                  onSave={saveAcademiaAttendance}
-                  onFillAll={() => setAcademiaValue(Object.fromEntries(academiaStudents.map(s => [s.enrollmentId, 'presente'])))}
-                  fillAllLabel="Todos presente"
-                  saving={academiaSaving}
-                />
-              ) : (
-                <Empty description="Sin alumnos en este grupo de academia" />
-              )}
-            </Card>
-          </Col>
-        )}
+            </span>
+          }
+          loading={academiaLoading}
+          size={isMobile ? 'small' : 'default'}
+          bodyStyle={{ padding: isMobile ? '8px' : '24px' }}
+        >
+          {academiaStudents.length > 0 ? (
+            <AcademiaGrid
+              students={academiaStudents}
+              value={academiaValue}
+              palette={ACADEMIA_ATT_PALETTE}
+              cycle={academiaCycle}
+              onChange={(id, next) => setAcademiaValue(v => ({ ...v, [id]: next }))}
+              onSave={saveAcademiaAttendance}
+              onFillAll={() => setAcademiaValue(Object.fromEntries(academiaStudents.map(s => [s.enrollmentId, 'presente'])))}
+              fillAllLabel="Todos presente"
+              saving={academiaSaving}
+            />
+          ) : (
+            <Empty description="Sin alumnos en este grupo de academia" />
+          )}
+        </SectionCard>
+      )}
 
-        {selectedGroup && !isAcademiaGroup && (
-          <Col span={24}>
-            <Tabs
+      {selectedGroup && !isAcademiaGroup && (
+        <Tabs
               defaultActiveKey="attendance"
               onChange={() => loadAttendanceStats()}
               size={isMobile ? 'small' : 'middle'}
               tabBarStyle={{ marginBottom: isMobile ? 8 : 16 }}
             >
               <TabPane tab={isMobile ? 'Asistencia' : 'Asistencia Diaria'} key="attendance">
-                <Card
+                <SectionCard
                   title={
                     <span className={isMobile ? 'text-sm' : ''}>
                       {isMobile
@@ -1108,13 +1066,13 @@ const AttendancePage: React.FC = () => {
                   ) : (
                     <Empty description="No hay estudiantes en este grupo" />
                   )}
-                </Card>
+                </SectionCard>
               </TabPane>
 
               <TabPane tab={`Solicitudes Pendientes (${pendingRequests.length})`} key="requests">
-                <Card title="Solicitudes de Justificación Pendientes" loading={loading}>
+                <SectionCard title="Solicitudes de Justificación Pendientes" loading={loading}>
                   {pendingRequests.length > 0 ? (
-                    <Table
+                    <DataTable
                       columns={requestsColumns}
                       dataSource={pendingRequests}
                       rowKey="id"
@@ -1125,11 +1083,11 @@ const AttendancePage: React.FC = () => {
                   ) : (
                     <Empty description="No hay solicitudes pendientes" />
                   )}
-                </Card>
+                </SectionCard>
               </TabPane>
 
               <TabPane tab={isMobile ? 'Stats' : 'Estadísticas'} key="stats">
-                <Card
+                <SectionCard
                   title={isMobile ? 'Estadísticas' : 'Estadísticas de Asistencia (Último Mes)'}
                   loading={statsLoading}
                   size={isMobile ? 'small' : 'default'}
@@ -1167,64 +1125,48 @@ const AttendancePage: React.FC = () => {
                             </div>
                             <Row gutter={[8, 8]}>
                               <Col xs={12} sm={6}>
-                                <div
-                                  className="cursor-pointer hover:bg-gray-50 p-2 rounded transition-colors text-center"
+                                <StatCard
+                                  title="Presente"
+                                  value={stat.present}
+                                  tone="green"
                                   onClick={() => handleOpenDetailsModal(
                                     { id: stat.student.id, name: stat.student.name },
                                     AttendanceStatus.PRESENT
                                   )}
-                                >
-                                  <Statistic
-                                    title={<span className="text-xs">Presente</span>}
-                                    value={stat.present}
-                                    valueStyle={{ color: '#16a34a', fontSize: isMobile ? '16px' : '14px' }}
-                                  />
-                                </div>
+                                />
                               </Col>
                               <Col xs={12} sm={6}>
-                                <div
-                                  className="cursor-pointer hover:bg-gray-50 p-2 rounded transition-colors text-center"
+                                <StatCard
+                                  title="Ausente"
+                                  value={stat.absent}
+                                  tone="red"
                                   onClick={() => handleOpenDetailsModal(
                                     { id: stat.student.id, name: stat.student.name },
                                     AttendanceStatus.ABSENT
                                   )}
-                                >
-                                  <Statistic
-                                    title={<span className="text-xs">Ausente</span>}
-                                    value={stat.absent}
-                                    valueStyle={{ color: '#ff4d4f', fontSize: isMobile ? '16px' : '14px' }}
-                                  />
-                                </div>
+                                />
                               </Col>
                               <Col xs={12} sm={6}>
-                                <div
-                                  className="cursor-pointer hover:bg-gray-50 p-2 rounded transition-colors text-center"
+                                <StatCard
+                                  title="Tardanza"
+                                  value={stat.late}
+                                  tone="amber"
                                   onClick={() => handleOpenDetailsModal(
                                     { id: stat.student.id, name: stat.student.name },
                                     AttendanceStatus.LATE
                                   )}
-                                >
-                                  <Statistic
-                                    title={<span className="text-xs">Tardanza</span>}
-                                    value={stat.late}
-                                    valueStyle={{ color: '#faad14', fontSize: isMobile ? '16px' : '14px' }}
-                                  />
-                                </div>
+                                />
                               </Col>
                               <Col xs={12} sm={6}>
-                                <div
-                                  className="cursor-pointer hover:bg-gray-50 p-2 rounded transition-colors text-center"
+                                <StatCard
+                                  title="Justif."
+                                  value={stat.justifiedAbsence}
+                                  tone="blue"
                                   onClick={() => handleOpenDetailsModal(
                                     { id: stat.student.id, name: stat.student.name },
                                     AttendanceStatus.JUSTIFIED_ABSENCE
                                   )}
-                                >
-                                  <Statistic
-                                    title={<span className="text-xs">Justif.</span>}
-                                    value={stat.justifiedAbsence}
-                                    valueStyle={{ color: '#1890ff', fontSize: isMobile ? '16px' : '14px' }}
-                                  />
-                                </div>
+                                />
                               </Col>
                             </Row>
                             <div className="mt-3 text-center">
@@ -1247,12 +1189,10 @@ const AttendancePage: React.FC = () => {
                   ) : (
                     <Empty description="No hay estadísticas disponibles" />
                   )}
-                </Card>
+                </SectionCard>
               </TabPane>
             </Tabs>
-          </Col>
-        )}
-      </Row>
+      )}
 
       {/* Modal para crear/editar registro */}
       <Modal
@@ -1500,7 +1440,7 @@ const AttendancePage: React.FC = () => {
           endDate={dayjs().format('YYYY-MM-DD')}
         />
       )}
-    </div>
+    </Page>
   );
 };
 

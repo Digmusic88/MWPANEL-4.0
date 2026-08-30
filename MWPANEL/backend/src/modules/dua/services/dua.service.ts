@@ -12,6 +12,7 @@ import { Repository } from 'typeorm';
 import { DuaProfile } from '../entities/dua-profile.entity';
 import { DuaAccommodation } from '../entities/dua-accommodation.entity';
 import { AccommodationEffectiveness } from '../entities/accommodation-effectiveness.entity';
+import { DuaUserConfiguration } from '../entities/dua-user-configuration.entity';
 import { CreateDuaProfileDto, UpdateDuaProfileDto } from '../dto/dua-profile.dto';
 
 @Injectable()
@@ -25,6 +26,8 @@ export class DuaService {
     private duaAccommodationRepository: Repository<DuaAccommodation>,
     @InjectRepository(AccommodationEffectiveness)
     private accommodationEffectivenessRepository: Repository<AccommodationEffectiveness>,
+    @InjectRepository(DuaUserConfiguration)
+    private duaUserConfigurationRepository: Repository<DuaUserConfiguration>,
   ) {}
 
   /**
@@ -221,15 +224,18 @@ export class DuaService {
     });
 
     // Acomodaciones pendientes de aprobación
-    const pendingAccommodations = await this.duaAccommodationRepository.find({
-      where: {
-        status: 'PENDING' as any,
-        isActive: true,
-        ...(filters.evaluatedBy && { requestedById: filters.evaluatedBy }),
-      },
-      order: { createdAt: 'DESC' },
-      take: 5,
-    });
+    const pendingQuery = this.duaAccommodationRepository.createQueryBuilder('accommodation')
+      .where('accommodation.status = :status', { status: 'PENDING' })
+      .andWhere('accommodation.isActive = :isActive', { isActive: true });
+    if (filters.evaluatedBy) {
+      pendingQuery
+        .innerJoin('accommodation.requestedBy', 'pendingRequestingTeacher')
+        .andWhere('pendingRequestingTeacher.userId = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
+    }
+    const pendingAccommodations = await pendingQuery
+      .orderBy('accommodation.createdAt', 'DESC')
+      .take(5)
+      .getMany();
 
     return {
       statistics,
@@ -259,7 +265,9 @@ export class DuaService {
     // Filtrar por evaluador si está especificado
     if (filters.evaluatedBy) {
       profileQueryBuilder.andWhere('profile.evaluatedBy = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
-      accommodationQueryBuilder.andWhere('accommodation.requestedById = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
+      accommodationQueryBuilder
+        .innerJoin('accommodation.requestedBy', 'overviewRequestingTeacher')
+        .andWhere('overviewRequestingTeacher.userId = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
     }
 
     profileQueryBuilder.andWhere('profile.isActive = :isActive', { isActive: true });
@@ -271,6 +279,7 @@ export class DuaService {
     // 2. Datos para gráfico de tendencia de acomodaciones (Line Chart)
     const accommodationsTrend = await this.duaAccommodationRepository
       .createQueryBuilder('accommodation')
+      .leftJoin('accommodation.requestedBy', 'overviewTrendTeacher')
       .select("DATE_TRUNC('month', accommodation.createdAt)", 'date')
       .addSelect('accommodation.type', 'type')
       .addSelect('COUNT(*)', 'count')
@@ -279,65 +288,22 @@ export class DuaService {
         filters.startDate ? { startDate: filters.startDate } : {})
       .andWhere(filters.endDate ? 'accommodation.createdAt <= :endDate' : '1=1', 
         filters.endDate ? { endDate: filters.endDate } : {})
-      .andWhere(filters.evaluatedBy ? 'accommodation.requestedById = :evaluatedBy' : '1=1', 
+      .andWhere(filters.evaluatedBy ? 'overviewTrendTeacher.userId = :evaluatedBy' : '1=1',
         filters.evaluatedBy ? { evaluatedBy: filters.evaluatedBy } : {})
       .groupBy("DATE_TRUNC('month', accommodation.createdAt)")
       .addGroupBy('accommodation.type')
       .orderBy("DATE_TRUNC('month', accommodation.createdAt)", 'ASC')
       .getRawMany();
 
-    // 3. Distribución de efectividad (Pie Chart) - Datos simulados temporalmente
-    const effectivenessDistribution = [
-      { rating: 'Alta', value: Math.floor(Math.random() * 15) + 5 },
-      { rating: 'Media', value: Math.floor(Math.random() * 20) + 10 },
-      { rating: 'Baja', value: Math.floor(Math.random() * 10) + 2 }
-    ];
-
-    // 4. Progreso de estudiantes basado en datos simulados temporalmente
-    const progressMetricsQuery = {
-      avgRating: (Math.random() * 2 + 3).toFixed(1), // Entre 3.0 y 5.0
-      total: Math.floor(Math.random() * 50) + 10 // Entre 10 y 60
-    };
-    
-    const avgRating = parseFloat(progressMetricsQuery.avgRating) || 3.5;
-    const totalEvaluations = parseInt(progressMetricsQuery.total.toString()) || 0;
-    
-    // Calcular métricas basadas en efectividad real con variación realista
-    const baseScore = avgRating;
+    const effectiveness = await this.getEffectivenessSummary(filters);
+    const effectivenessDistribution = effectiveness.distribution;
     const studentProgressMetrics = [
-      { 
-        metric: 'Comprensión', 
-        value: Math.round((baseScore + (Math.random() * 0.6 - 0.3)) * 10) / 10, 
-        student: 'Promedio General' 
-      },
-      { 
-        metric: 'Participación', 
-        value: Math.round((baseScore + (Math.random() * 0.4 - 0.2)) * 10) / 10, 
-        student: 'Promedio General' 
-      },
-      { 
-        metric: 'Autonomía', 
-        value: Math.round((baseScore - 0.2 + (Math.random() * 0.4)) * 10) / 10, 
-        student: 'Promedio General' 
-      },
-      { 
-        metric: 'Colaboración', 
-        value: Math.round((baseScore + 0.1 + (Math.random() * 0.3 - 0.15)) * 10) / 10, 
-        student: 'Promedio General' 
-      },
-      { 
-        metric: 'Creatividad', 
-        value: Math.round((baseScore + (Math.random() * 0.5 - 0.25)) * 10) / 10, 
-        student: 'Promedio General' 
+      {
+        metric: 'Efectividad media',
+        value: effectiveness.average,
+        student: `${effectiveness.total} evaluaciones reales`,
       },
     ];
-    
-    // Agregar datos de contexto sobre evaluaciones
-    studentProgressMetrics.push({
-      metric: 'Evaluaciones',
-      value: Math.min(5, totalEvaluations / 10), // Escalar a 0-5
-      student: `${totalEvaluations} registros`
-    });
 
     // 5. Actividad reciente
     const recentActivity = await this.duaAccommodationRepository
@@ -461,7 +427,8 @@ export class DuaService {
       .andWhere('profile.isActive = :isActive', { isActive: true });
 
     const accommodationQueryBuilder = this.duaAccommodationRepository.createQueryBuilder('accommodation')
-      .where('accommodation.requestedById = :teacherId', { teacherId })
+      .innerJoin('accommodation.requestedBy', 'requestingTeacher')
+      .where('requestingTeacher.userId = :teacherId', { teacherId })
       .andWhere('accommodation.isActive = :isActive', { isActive: true });
 
     // Aplicar filtros de fecha
@@ -493,10 +460,11 @@ export class DuaService {
     // 3. Tendencia de acomodaciones del profesor (Line Chart)
     const accommodationsTrend = await this.duaAccommodationRepository
       .createQueryBuilder('accommodation')
+      .innerJoin('accommodation.requestedBy', 'trendRequestingTeacher')
       .select("DATE_TRUNC('month', accommodation.createdAt)", 'date')
       .addSelect('accommodation.type', 'type')
       .addSelect('COUNT(*)', 'count')
-      .where('accommodation.requestedById = :teacherId', { teacherId })
+      .where('trendRequestingTeacher.userId = :teacherId', { teacherId })
       .andWhere('accommodation.isActive = :isActive', { isActive: true })
       .andWhere(filters.startDate ? 'accommodation.createdAt >= :startDate' : '1=1', 
         filters.startDate ? { startDate: filters.startDate } : {})
@@ -507,64 +475,24 @@ export class DuaService {
       .orderBy("DATE_TRUNC('month', accommodation.createdAt)", 'ASC')
       .getRawMany();
 
-    // 4. Distribución de efectividad del profesor (Pie Chart) - Datos simulados temporalmente
-    const effectivenessDistribution = [
-      { rating: 'Alta', value: Math.floor(Math.random() * 12) + 3 },
-      { rating: 'Media', value: Math.floor(Math.random() * 15) + 5 },
-      { rating: 'Baja', value: Math.floor(Math.random() * 8) + 1 }
-    ];
-
-    // 5. Progreso de estudiantes del profesor basado en datos simulados temporalmente
-    const teacherProgressQuery = {
-      avgRating: (Math.random() * 2 + 3).toFixed(1), // Entre 3.0 y 5.0
-      total: Math.floor(Math.random() * 30) + 5 // Entre 5 y 35
-    };
-    
-    const teacherAvgRating = parseFloat(teacherProgressQuery.avgRating) || 3.8;
-    const teacherTotalEvaluations = parseInt(teacherProgressQuery.total.toString()) || 0;
-    
-    // Métricas del profesor con ligera variación basada en datos reales
-    const baseTeacherScore = teacherAvgRating;
+    const effectiveness = await this.getEffectivenessSummary(filters, teacherId);
+    const effectivenessDistribution = effectiveness.distribution;
     const studentProgressMetrics = [
-      { 
-        metric: 'Comprensión', 
-        value: Math.round((baseTeacherScore + (Math.random() * 0.4 - 0.2)) * 10) / 10, 
-        student: 'Mis Estudiantes' 
-      },
-      { 
-        metric: 'Participación', 
-        value: Math.round((baseTeacherScore + 0.1 + (Math.random() * 0.3 - 0.15)) * 10) / 10, 
-        student: 'Mis Estudiantes' 
-      },
-      { 
-        metric: 'Autonomía', 
-        value: Math.round((baseTeacherScore - 0.1 + (Math.random() * 0.4)) * 10) / 10, 
-        student: 'Mis Estudiantes' 
-      },
-      { 
-        metric: 'Colaboración', 
-        value: Math.round((baseTeacherScore + 0.2 + (Math.random() * 0.3 - 0.15)) * 10) / 10, 
-        student: 'Mis Estudiantes' 
-      },
-      { 
-        metric: 'Creatividad', 
-        value: Math.round((baseTeacherScore + (Math.random() * 0.4 - 0.2)) * 10) / 10, 
-        student: 'Mis Estudiantes' 
-      },
       {
-        metric: 'Experiencia',
-        value: Math.min(5, teacherTotalEvaluations / 8), // Escalar evaluaciones del profesor
-        student: `${teacherTotalEvaluations} evaluaciones`
-      }
+        metric: 'Efectividad media',
+        value: effectiveness.average,
+        student: `${effectiveness.total} evaluaciones reales`,
+      },
     ];
 
     // 6. Actividad reciente del profesor
     const recentActivity = await this.duaAccommodationRepository
       .createQueryBuilder('accommodation')
+      .innerJoin('accommodation.requestedBy', 'activityRequestingTeacher')
       .leftJoinAndSelect('accommodation.student', 'student')
       .leftJoinAndSelect('student.user', 'user')
       .leftJoinAndSelect('user.profile', 'userProfile')
-      .where('accommodation.requestedById = :teacherId', { teacherId })
+      .where('activityRequestingTeacher.userId = :teacherId', { teacherId })
       .andWhere('accommodation.isActive = :isActive', { isActive: true })
       .andWhere(filters.startDate ? 'accommodation.createdAt >= :startDate' : '1=1', 
         filters.startDate ? { startDate: filters.startDate } : {})
@@ -589,9 +517,22 @@ export class DuaService {
       ? Math.round(((totalActiveProfiles - teacherProfilesAtStart) / teacherProfilesAtStart) * 100)
       : totalActiveProfiles > 0 ? 100 : 0;
     
-    // Calcular cobertura del profesor - versión simplificada
-    // Usar total de estudiantes activos del sistema como aproximación
-    const teacherTotalStudents = Math.max(totalActiveProfiles * 3, 50); // Estimación razonable
+    const [profileStudents, accommodationStudents] = await Promise.all([
+      this.duaProfileRepository.createQueryBuilder('profile')
+        .select('profile.studentId', 'studentId')
+        .where('profile.evaluatedBy = :teacherId', { teacherId })
+        .andWhere('profile.isActive = :isActive', { isActive: true })
+        .getRawMany(),
+      this.duaAccommodationRepository.createQueryBuilder('accommodation')
+        .innerJoin('accommodation.requestedBy', 'coverageRequestingTeacher')
+        .select('accommodation.studentId', 'studentId')
+        .where('coverageRequestingTeacher.userId = :teacherId', { teacherId })
+        .andWhere('accommodation.isActive = :isActive', { isActive: true })
+        .getRawMany(),
+    ]);
+    const teacherTotalStudents = new Set(
+      [...profileStudents, ...accommodationStudents].map((row) => row.studentId).filter(Boolean),
+    ).size;
     const profileCoverage = teacherTotalStudents > 0 
       ? Math.round((totalActiveProfiles / teacherTotalStudents) * 100)
       : 0;
@@ -628,12 +569,10 @@ export class DuaService {
         type: item.type,
         count: parseInt(item.count),
       })),
-      effectivenessDistribution: effectivenessDistribution.length > 0 ? effectivenessDistribution.map(item => ({
+      effectivenessDistribution: effectivenessDistribution.map(item => ({
         rating: item.rating,
         value: parseInt(item.value.toString()),
-      })) : [
-        { rating: 'Media', value: 1 } // Dato por defecto si no hay evaluaciones
-      ],
+      })),
       studentProgressMetrics,
       accommodationStatusDistribution,
 
@@ -781,9 +720,9 @@ export class DuaService {
         });
       }
       if (filters.evaluatedBy) {
-        accommodationsQuery.andWhere('accommodation.requestedById = :evaluatedBy', { 
-          evaluatedBy: filters.evaluatedBy 
-        });
+        accommodationsQuery
+          .innerJoin('accommodation.requestedBy', 'exportRequestingTeacher')
+          .andWhere('exportRequestingTeacher.userId = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
       }
 
       const accommodations = await accommodationsQuery
@@ -878,9 +817,9 @@ export class DuaService {
     const accommodationQuery = this.duaAccommodationRepository.createQueryBuilder('accommodation');
 
     if (filters.evaluatedBy) {
-      accommodationQuery.andWhere('accommodation.requestedById = :requestedById', { 
-        requestedById: filters.evaluatedBy 
-      });
+      accommodationQuery
+        .innerJoin('accommodation.requestedBy', 'statsRequestingTeacher')
+        .andWhere('statsRequestingTeacher.userId = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
     }
 
     accommodationQuery.andWhere('accommodation.isActive = :isActive', { isActive: true });
@@ -891,11 +830,12 @@ export class DuaService {
     // Acomodaciones por estado
     const accommodationsByStatus = await this.duaAccommodationRepository
       .createQueryBuilder('accommodation')
+      .leftJoin('accommodation.requestedBy', 'statusRequestingTeacher')
       .select('accommodation.status', 'status')
       .addSelect('COUNT(*)', 'count')
       .where('accommodation.isActive = :isActive', { isActive: true })
-      .andWhere(filters.evaluatedBy ? 'accommodation.requestedById = :requestedById' : '1=1', {
-        requestedById: filters.evaluatedBy
+      .andWhere(filters.evaluatedBy ? 'statusRequestingTeacher.userId = :evaluatedBy' : '1=1', {
+        evaluatedBy: filters.evaluatedBy
       })
       .groupBy('accommodation.status')
       .getRawMany();
@@ -920,7 +860,9 @@ export class DuaService {
       queryBuilder.andWhere('accommodation.createdAt <= :endDate', { endDate: filters.endDate });
     }
     if (filters.evaluatedBy) {
-      queryBuilder.andWhere('accommodation.requestedById = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
+      queryBuilder
+        .innerJoin('accommodation.requestedBy', 'distributionRequestingTeacher')
+        .andWhere('distributionRequestingTeacher.userId = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
     }
     
     queryBuilder.andWhere('accommodation.isActive = :isActive', { isActive: true });
@@ -1002,7 +944,11 @@ export class DuaService {
    * Obtener configuración DUA del usuario
    */
   async getConfiguration(userId: string, userRole: string): Promise<any> {
-    // Configuración por defecto
+    if (!userId) {
+      throw new BadRequestException('No se ha podido identificar al usuario');
+    }
+
+    const normalizedRole = String(userRole || '').toLowerCase();
     const defaultConfig = {
       dashboard: {
         showStatistics: true,
@@ -1035,44 +981,96 @@ export class DuaService {
         showGuidance: true,
       },
       permissions: {
-        canExportData: userRole === 'ADMIN' || userRole === 'TEACHER',
-        canCreateProfiles: userRole === 'ADMIN' || userRole === 'TEACHER',
-        canEditProfiles: userRole === 'ADMIN' || userRole === 'TEACHER',
-        canDeleteProfiles: userRole === 'ADMIN',
-        canManageAccommodations: userRole === 'ADMIN' || userRole === 'TEACHER',
+        canExportData: normalizedRole === 'admin' || normalizedRole === 'teacher',
+        canCreateProfiles: normalizedRole === 'admin' || normalizedRole === 'teacher',
+        canEditProfiles: normalizedRole === 'admin' || normalizedRole === 'teacher',
+        canDeleteProfiles: normalizedRole === 'admin',
+        canManageAccommodations: normalizedRole === 'admin' || normalizedRole === 'teacher',
         canViewReports: true,
       }
     };
 
-    // En una implementación real, esto vendría de la base de datos
-    // Por ahora devolvemos la configuración por defecto
-    return defaultConfig;
+    const persisted = await this.duaUserConfigurationRepository.findOne({
+      where: { userId },
+    });
+    const preferences = persisted?.configuration || {};
+
+    return {
+      ...defaultConfig,
+      ...preferences,
+      dashboard: { ...defaultConfig.dashboard, ...(preferences as any).dashboard },
+      notifications: { ...defaultConfig.notifications, ...(preferences as any).notifications },
+      display: { ...defaultConfig.display, ...(preferences as any).display },
+      evaluation: { ...defaultConfig.evaluation, ...(preferences as any).evaluation },
+      permissions: defaultConfig.permissions,
+      ...(persisted ? { lastUpdated: persisted.updatedAt } : {}),
+    };
   }
 
   /**
    * Actualizar configuración DUA
    */
   async updateConfiguration(userId: string, userRole: string, configData: any): Promise<any> {
-    // Validar los datos de configuración
-    const allowedSections = ['dashboard', 'notifications', 'display', 'evaluation'];
-    const filteredConfig: any = {};
-
-    for (const section of allowedSections) {
-      if (configData[section]) {
-        filteredConfig[section] = configData[section];
-      }
+    if (!userId) {
+      throw new BadRequestException('No se ha podido identificar al usuario');
+    }
+    if (!configData || typeof configData !== 'object' || Array.isArray(configData)) {
+      throw new BadRequestException('La configuración DUA no es válida');
     }
 
-    // En una implementación real, esto se guardaría en la base de datos
-    // Por ahora simulamos la actualización
-    const updatedConfig = {
-      ...await this.getConfiguration(userId, userRole),
-      ...filteredConfig,
-      lastUpdated: new Date(),
-      updatedBy: userId,
+    const current = await this.getConfiguration(userId, userRole);
+    const allowedKeys: Record<string, string[]> = {
+      dashboard: ['showStatistics', 'showCharts', 'showRecentActivity', 'refreshInterval', 'autoExport', 'defaultExportFormat'],
+      notifications: ['enableEmailNotifications', 'newProfileNotifications', 'accommodationUpdates', 'weeklyReports', 'monthlyReports'],
+      display: ['theme', 'compactMode', 'showTooltips', 'animationsEnabled', 'dateFormat', 'language'],
+      evaluation: ['defaultAssessmentPeriod', 'requireNotes', 'autoSaveEnabled', 'reminderDays', 'showGuidance'],
     };
 
-    return updatedConfig;
+    const preferences: Record<string, Record<string, unknown>> = {};
+    for (const [section, keys] of Object.entries(allowedKeys)) {
+      const incoming = configData[section];
+      const incomingSection =
+        incoming && typeof incoming === 'object' && !Array.isArray(incoming)
+          ? incoming
+          : {};
+
+      const sanitized: Record<string, unknown> = {};
+      for (const key of keys) {
+        const value = incomingSection[key];
+        const expected = current[section][key];
+        if (typeof value === typeof expected) sanitized[key] = value;
+      }
+      preferences[section] = { ...current[section], ...sanitized };
+    }
+
+    const dashboard = preferences.dashboard;
+    if (dashboard?.refreshInterval !== undefined) {
+      dashboard.refreshInterval = Math.min(3600, Math.max(10, Number(dashboard.refreshInterval)));
+    }
+    if (dashboard && !['excel', 'pdf'].includes(String(dashboard.defaultExportFormat))) {
+      dashboard.defaultExportFormat = current.dashboard.defaultExportFormat;
+    }
+    const display = preferences.display;
+    if (display && !['light', 'dark'].includes(String(display.theme))) {
+      display.theme = current.display.theme;
+    }
+    const evaluation = preferences.evaluation;
+    if (evaluation?.defaultAssessmentPeriod !== undefined) {
+      evaluation.defaultAssessmentPeriod = Math.min(365, Math.max(1, Number(evaluation.defaultAssessmentPeriod)));
+    }
+    if (evaluation?.reminderDays !== undefined) {
+      evaluation.reminderDays = Math.min(90, Math.max(0, Number(evaluation.reminderDays)));
+    }
+
+    let entity = await this.duaUserConfigurationRepository.findOne({ where: { userId } });
+    if (!entity) {
+      entity = this.duaUserConfigurationRepository.create({ userId, configuration: preferences });
+    } else {
+      entity.configuration = preferences;
+    }
+    await this.duaUserConfigurationRepository.save(entity);
+
+    return this.getConfiguration(userId, userRole);
   }
 
   /**
@@ -1178,10 +1176,12 @@ export class DuaService {
   /**
    * Restablecer configuración a valores por defecto
    */
-  async resetConfiguration(userId: string): Promise<any> {
-    // En una implementación real, esto eliminaría la configuración personalizada de la BD
-    const userRole = 'TEACHER'; // Esto debería venir del contexto del usuario
-    return await this.getConfiguration(userId, userRole);
+  async resetConfiguration(userId: string, userRole: string): Promise<any> {
+    if (!userId) {
+      throw new BadRequestException('No se ha podido identificar al usuario');
+    }
+    await this.duaUserConfigurationRepository.delete({ userId });
+    return this.getConfiguration(userId, userRole);
   }
 
   /**
@@ -1431,6 +1431,60 @@ export class DuaService {
         ratingDistribution,
       },
       lastUpdated: new Date(),
+    };
+  }
+
+  private async getEffectivenessSummary(filters: any, teacherId?: string): Promise<{
+    distribution: Array<{ rating: string; value: number }>;
+    average: number;
+    total: number;
+  }> {
+    const query = this.accommodationEffectivenessRepository
+      .createQueryBuilder('effectiveness')
+      .leftJoin('effectiveness.accommodation', 'accommodation')
+      .select('effectiveness.effectivenessRating', 'rating')
+      .addSelect('COUNT(*)', 'count')
+      .where('accommodation.isActive = :isActive', { isActive: true });
+
+    if (filters.startDate) {
+      query.andWhere('effectiveness.evaluationDate >= :startDate', { startDate: filters.startDate });
+    }
+    if (filters.endDate) {
+      query.andWhere('effectiveness.evaluationDate <= :endDate', { endDate: filters.endDate });
+    }
+    if (teacherId) {
+      query
+        .innerJoin('accommodation.requestedBy', 'effectivenessRequestingTeacher')
+        .andWhere('effectivenessRequestingTeacher.userId = :teacherId', { teacherId });
+    } else if (filters.evaluatedBy) {
+      query.andWhere('effectiveness.evaluatedBy = :evaluatedBy', { evaluatedBy: filters.evaluatedBy });
+    }
+
+    const rows = await query
+      .groupBy('effectiveness.effectivenessRating')
+      .orderBy('effectiveness.effectivenessRating', 'ASC')
+      .getRawMany();
+
+    const distribution = { Alta: 0, Media: 0, Baja: 0 };
+    let total = 0;
+    let weightedTotal = 0;
+    for (const row of rows) {
+      const rating = Number(row.rating);
+      const count = Number(row.count);
+      if (!Number.isFinite(rating) || !Number.isFinite(count)) continue;
+      if (rating >= 4) distribution.Alta += count;
+      else if (rating === 3) distribution.Media += count;
+      else distribution.Baja += count;
+      total += count;
+      weightedTotal += rating * count;
+    }
+
+    return {
+      distribution: Object.entries(distribution)
+        .filter(([, value]) => value > 0)
+        .map(([rating, value]) => ({ rating, value })),
+      average: total > 0 ? Math.round((weightedTotal / total) * 100) / 100 : 0,
+      total,
     };
   }
 

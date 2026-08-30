@@ -7,6 +7,14 @@ export enum ImportFormat {
 }
 
 export class ImportRubricDto {
+  @ApiProperty({
+    description: 'Profesor propietario (para importaciones realizadas por administración)',
+    required: false,
+  })
+  @IsOptional()
+  @IsUUID()
+  teacherId?: string;
+
   @ApiProperty({ description: 'Nombre de la rúbrica', example: 'Rúbrica de redacción' })
   @IsString()
   name: string;

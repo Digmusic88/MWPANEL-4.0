@@ -41,8 +41,9 @@ import {
 import { useAuth } from '../../hooks/useAuth';
 import { apiClient } from '../../services/apiClient';
 import { DuaPageHeader } from '../../components/dua/DuaPageHeader';
+import { Page, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TabPane } = Tabs;
 
@@ -194,7 +195,7 @@ const DuaConfigPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: 16 }}>
+    <Page>
       <DuaPageHeader
         title="Configuración DUA"
         subtitle="Personaliza el sistema DUA según tus preferencias y necesidades"
@@ -234,11 +235,12 @@ const DuaConfigPage: React.FC = () => {
         )}
 
         {/* Plantillas predefinidas */}
-        <Card size="small" style={{ marginBottom: 24 }}>
-          <Title level={4}>
-            <ExperimentOutlined style={{ marginRight: 8 }} />
-            Plantillas Predefinidas
-          </Title>
+        <SectionCard
+          title="Plantillas Predefinidas"
+          icon={<ExperimentOutlined />}
+          size="small"
+          style={{ marginBottom: 24 }}
+        >
           <Row gutter={16}>
             {templates.map((template) => (
               <Col xs={24} sm={8} key={template.id}>
@@ -268,7 +270,7 @@ const DuaConfigPage: React.FC = () => {
               </Col>
             ))}
           </Row>
-        </Card>
+        </SectionCard>
 
         {/* Formulario de configuración */}
         <Form
@@ -660,8 +662,7 @@ const DuaConfigPage: React.FC = () => {
 
         {/* Información de permisos */}
         {config.permissions && (
-          <Card style={{ marginTop: 24 }}>
-            <Title level={4}>Permisos del Usuario</Title>
+          <SectionCard title="Permisos del Usuario" style={{ marginTop: 24 }}>
             <Row gutter={16}>
               <Col xs={12} sm={8} md={4}>
                 <Tooltip title="Exportar datos del sistema">
@@ -748,9 +749,9 @@ const DuaConfigPage: React.FC = () => {
                 </Tooltip>
               </Col>
             </Row>
-          </Card>
+          </SectionCard>
         )}
-    </div>
+    </Page>
   );
 };
 

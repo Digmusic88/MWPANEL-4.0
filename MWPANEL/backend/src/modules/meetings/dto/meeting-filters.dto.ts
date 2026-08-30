@@ -39,20 +39,15 @@ export class MeetingFiltersDto {
   @IsOptional()
   @IsBoolean()
   @Transform(({ value }) => {
-    console.log('🔧 [DTO Transform] Raw value received:', value, 'type:', typeof value);
     if (value === undefined || value === null) {
-      console.log('🔧 [DTO Transform] Returning undefined (null/undefined)');
       return undefined;
     }
     if (value === 'true' || value === true) {
-      console.log('🔧 [DTO Transform] Returning true');
       return true;
     }
     if (value === 'false' || value === false) {
-      console.log('🔧 [DTO Transform] Returning false');
       return false;
     }
-    console.log('🔧 [DTO Transform] No match, returning undefined');
     return undefined;
   })
   showPast?: boolean;

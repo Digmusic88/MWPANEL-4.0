@@ -155,8 +155,10 @@ export const CampaignModal: React.FC<CampaignModalProps> = ({
           title: campaign.title,
           description: campaign.description,
           type: campaign.type,
-          startDate: campaign.startDate ? dayjs(campaign.startDate) : undefined,
-          endDate: campaign.endDate ? dayjs(campaign.endDate) : undefined,
+          validityPeriod: campaign.startDate && campaign.endDate
+            ? [dayjs(campaign.startDate), dayjs(campaign.endDate)]
+            : undefined,
+          configuration: campaign.configuration,
         };
         
         form.setFieldsValue(initialData);
@@ -279,10 +281,12 @@ export const CampaignModal: React.FC<CampaignModalProps> = ({
       const submitData: CreateCampaignDto | UpdateCampaignDto = {
         ...formData,
         ...values,
-        startDate: values.startDate?.toISOString(),
-        endDate: values.endDate?.toISOString(),
-        resources: selectedResources,
-        targets: selectedTargets,
+        startDate: values.validityPeriod?.[0]?.toISOString(),
+        endDate: values.validityPeriod?.[1]?.toISOString(),
+        ...(!isEditMode && {
+          resources: selectedResources,
+          targets: selectedTargets,
+        }),
         configuration: {
           ...defaultConfiguration,
           ...values.configuration
@@ -389,7 +393,7 @@ export const CampaignModal: React.FC<CampaignModalProps> = ({
       </Col>
 
       <Col xs={24} sm={12}>
-        <Form.Item label="Período de validez">
+        <Form.Item name="validityPeriod" label="Período de validez">
           <RangePicker 
             style={{ width: '100%' }} 
             placeholder={['Fecha inicio', 'Fecha fin']}
@@ -400,7 +404,14 @@ export const CampaignModal: React.FC<CampaignModalProps> = ({
     </Row>
   );
 
-  const renderResourcesStep = () => (
+  const renderResourcesStep = () => isEditMode ? (
+    <Alert
+      type="info"
+      showIcon
+      message="Los recursos se conservan sin cambios"
+      description="Para proteger el progreso ya registrado, esta edición solo modifica los datos generales y la configuración. La sustitución de recursos se habilitará cuando pueda recalcular el progreso de forma transaccional."
+    />
+  ) : (
     <div>
       <div className="mb-4">
         <Title level={5}>Recursos disponibles</Title>
@@ -488,7 +499,14 @@ export const CampaignModal: React.FC<CampaignModalProps> = ({
     </div>
   );
 
-  const renderTargetsStep = () => (
+  const renderTargetsStep = () => isEditMode ? (
+    <Alert
+      type="info"
+      showIcon
+      message="Los destinatarios se conservan sin cambios"
+      description="La edición no altera la audiencia actual, evitando perder o duplicar registros de progreso de estudiantes."
+    />
+  ) : (
     <Tabs defaultActiveKey="classes" type="card">
       <TabPane tab="Clases" key="classes">
         <Row gutter={[16, 16]}>

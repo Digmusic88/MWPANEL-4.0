@@ -87,21 +87,7 @@ export class LessonsController {
     @Query() query: LessonWorkspaceQueryDto,
     @CurrentUser() user: User
   ) {
-    console.log('🔥🔥🔥 LESSONS CONTROLLER - getWorkspaces EJECUTÁNDOSE 🔥🔥🔥');
-    console.log('🎯 Controller getWorkspaces called with user.id:', user.id, 'query:', query);
-    console.log('🔍 Raw query object:', JSON.stringify(query));
-    console.log('🔍 query.isArchived value:', query.isArchived, 'type:', typeof query.isArchived);
-    const result = await this.lessonsService.getWorkspaces(query, user.id);
-    console.log('📤 Controller returning result:', result);
-    return result;
-  }
-
-  @Get('test-endpoint')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  @ApiOperation({ summary: 'Test endpoint para debug' })
-  async testEndpoint(@CurrentUser() user: User) {
-    console.log('🔥🔥🔥 TEST ENDPOINT EJECUTÁNDOSE 🔥🔥🔥');
-    return { message: 'Test endpoint funciona', userId: user.id, timestamp: new Date() };
+    return this.lessonsService.getWorkspaces(query, user.id);
   }
 
   @Get('workspaces/:id')
@@ -301,7 +287,6 @@ export class LessonsController {
         webViewLink = uploadResult.webViewLink;
         downloadLink = uploadResult.downloadLink;
       } catch (error) {
-        console.error('Error uploading to Google Drive:', error);
         // Continue without Google Drive if it fails
       }
     }
@@ -390,8 +375,6 @@ export class LessonsController {
     // Enhanced TSX security validation with auto-fixing
     const { validateTsxSecurity, sanitizeTsxContent } = await import('../../../common/validators/tsx-security.validator');
     
-    console.log(`🔧 Processing TSX artifact for user ${user.id}, code length: ${dto.sourceCode?.length || 0}`);
-    
     // Try auto-fixing first (conceptually similar to frontend)
     let processedCode = dto.sourceCode;
     let wasAutoFixed = false;
@@ -441,7 +424,6 @@ export class LessonsController {
       }
       
       if (wasAutoFixed) {
-        console.log(`🔧 Auto-fixes applied:`, appliedFixes);
       }
     }
     
@@ -462,11 +444,9 @@ export class LessonsController {
 
     // Log security warnings and auto-fixes
     if (securityValidation.warnings.length > 0) {
-      console.warn(`TSX Security Warnings for user ${user.id}:`, securityValidation.warnings);
     }
     
     if (wasAutoFixed) {
-      console.log(`✅ TSX Auto-fixes successful for user ${user.id}:`, appliedFixes);
     }
 
     // Sanitize code before storage (additional safety layer)
@@ -496,8 +476,6 @@ export class LessonsController {
         });
       }
     }
-
-    console.log(`✅ TSX artifact processed successfully for user ${user.id}, applied ${appliedFixes.length} fixes`);
     return await this.lessonsService.createResource(folderId, secureDto, user.id);
   }
 
@@ -549,16 +527,8 @@ export class LessonsController {
     @Param('id') id: string,
     @CurrentUser() user: User
   ) {
-    console.log(`🔍 [GET] Loading resource ${id} for user ${user.id}`);
     
     const result = await this.lessonsService.getResourceById(id, user.id);
-    
-    console.log(`🔍 [GET] Raw result before transformation:`, {
-      id: result.id,
-      type: result.type,
-      hasTsxCode: !!result.tsxCode,
-      tsxCodeLength: result.tsxCode?.length || 0
-    });
     
     // *** CRITICAL FIX: Apply same transformation as PUT endpoint ***
     // Map tsxCode back to sourceCode for frontend compatibility
@@ -570,13 +540,6 @@ export class LessonsController {
       dependencies: result.tsxDependencies,
       customStyles: result.tsxStyles
     };
-    
-    console.log(`🔍 [GET] Transformed result:`, {
-      id: transformedResult.id,
-      type: transformedResult.type,
-      hasSourceCode: !!transformedResult.sourceCode,
-      sourceCodeLength: transformedResult.sourceCode?.length || 0
-    });
     
     return transformedResult;
   }
@@ -590,35 +553,14 @@ export class LessonsController {
     @Body() dto: UpdateLessonResourceDto,
     @CurrentUser() user: User
   ) {
-    console.log('🚨🚨🚨🚨 [CRITICAL DEBUG] CONTROLLER ENTRY POINT 🚨🚨🚨🚨');
-    console.log('🚨 [CRITICAL DEBUG] Method called at:', new Date().toISOString());
-    console.log('🚨 [CRITICAL DEBUG] Resource ID:', id);
-    console.log('🚨 [CRITICAL DEBUG] User exists:', !!user);
-    console.log('🚨 [CRITICAL DEBUG] User ID:', user?.id || 'UNDEFINED');
-    console.log('🚨 [CRITICAL DEBUG] DTO exists:', !!dto);
-    console.log('🚨 [CRITICAL DEBUG] DTO keys:', dto ? Object.keys(dto) : 'NO_DTO');
-    console.log('🚨 [CRITICAL DEBUG] Has sourceCode:', !!dto?.sourceCode);
-    console.log('🚨 [CRITICAL DEBUG] SourceCode length:', dto?.sourceCode?.length || 0);
-    console.log('🚨 [CRITICAL DEBUG] Raw DTO:', JSON.stringify(dto, null, 2));
-    console.log('🚨🚨🚨🚨 [CRITICAL DEBUG] ABOUT TO ENTER TRY BLOCK 🚨🚨🚨🚨');
-    
     try {
-      console.log(`🔄 [PUT] Updating resource ${id} for user ${user.id}`);
-      console.log(`📝 [PUT] Update data:`, JSON.stringify(dto, null, 2));
-      
       // *** CRITICAL FIX: Process TSX artifacts on UPDATE too ***
       let processedDto = dto;
       
       // Check if this is a TSX artifact update by checking if sourceCode is present
       if (dto.sourceCode && dto.sourceCode.trim().length > 0) {
-        console.log(`🔧 [PUT] Processing TSX artifact update for resource ${id}, code length: ${dto.sourceCode.length}`);
-        console.log(`🔧 [PUT] TSX code preview: ${dto.sourceCode.substring(0, 200)}...`);
-        
         try {
-          // Apply the same TSX processing as POST endpoint
-          console.log(`📦 [PUT] Importing TSX security validator...`);
           const { validateTsxSecurity, sanitizeTsxContent } = await import('../../../common/validators/tsx-security.validator');
-          console.log(`📦 [PUT] TSX security validator imported successfully`);
         
         let processedCode = dto.sourceCode;
         let wasAutoFixed = false;
@@ -670,7 +612,6 @@ export class LessonsController {
           if (wasAutoFixed) {
             // Add the marker that security validator expects for sandbox-processed code
             processedCode = '// Auto-fixed for sandbox compatibility\n' + processedCode;
-            console.log(`🔧 [PUT] Auto-fixes applied:`, appliedFixes);
           }
         }
         
@@ -679,9 +620,7 @@ export class LessonsController {
         let sanitizedCode;
         
         try {
-          console.log(`🔒 [PUT] Running TSX security validation...`);
           securityValidation = validateTsxSecurity(processedCode);
-          console.log(`🔒 [PUT] Security validation result:`, securityValidation);
           
           if (!securityValidation.isValid) {
             throw new BadRequestException({
@@ -693,26 +632,13 @@ export class LessonsController {
               appliedFixes: appliedFixes
             });
           }
-          
-          // Sanitize code before storage
-          console.log(`🧹 [PUT] Running TSX code sanitization...`);
           sanitizedCode = sanitizeTsxContent(processedCode);
-          console.log(`🧹 [PUT] Code sanitization completed, final length: ${sanitizedCode.length}`);
           
         } catch (validationError) {
-          console.error(`❌ [PUT] CRITICAL ERROR in TSX validation/sanitization:`, validationError);
-          console.error(`❌ [PUT] Validation error stack:`, validationError.stack);
-          console.error(`❌ [PUT] Processed code that caused error:`, processedCode);
-          
-          // FALLBACK: Use processed code without additional validation/sanitization
-          console.log(`⚠️ [PUT] FALLBACK: Using processed code without security validation due to validator error`);
-          sanitizedCode = processedCode;
-          securityValidation = {
-            isValid: true,
-            riskLevel: 'unknown',
-            errors: [],
-            warnings: [`Validation skipped due to error: ${validationError.message}`]
-          };
+          if (validationError instanceof BadRequestException) {
+            throw validationError;
+          }
+          throw new BadRequestException('No se pudo validar el código TSX de forma segura');
         }
         
         // Update DTO with processed and sanitized code
@@ -725,34 +651,15 @@ export class LessonsController {
           appliedFixes: appliedFixes.length > 0 ? appliedFixes : undefined
         } as UpdateLessonResourceDto;
         
-        console.log(`✅ [PUT] TSX artifact processed for update, applied ${appliedFixes.length} fixes`);
-        
         } catch (tsxProcessingError) {
-          console.error(`❌ [PUT] CRITICAL ERROR in TSX processing:`, tsxProcessingError);
-          console.error(`❌ [PUT] TSX processing error stack:`, tsxProcessingError.stack);
-          console.error(`❌ [PUT] Original TSX code that caused error:`, dto.sourceCode);
-          
-          // FALLBACK: Use original code without TSX processing
-          console.log(`⚠️ [PUT] FALLBACK: Using original code due to TSX processing error`);
-          processedDto = {
-            ...dto,
-            sourceCode: dto.sourceCode, // Use original code as fallback
-            securityValidated: false,
-            wasAutoFixed: false,
-            processingError: `TSX processing failed: ${tsxProcessingError.message}`
-          } as UpdateLessonResourceDto;
+          if (tsxProcessingError instanceof BadRequestException) {
+            throw tsxProcessingError;
+          }
+          throw new BadRequestException('No se pudo procesar el código TSX de forma segura');
         }
       }
       
       const result = await this.lessonsService.updateResource(id, processedDto, user.id);
-      
-      console.log(`✅ [PUT] Resource ${id} updated successfully`);
-      console.log(`🔄 [PUT] Raw result before transformation:`, {
-        id: result.id,
-        type: result.type,
-        hasTsxCode: !!result.tsxCode,
-        tsxCodeLength: result.tsxCode?.length || 0
-      });
       
       // *** CRITICAL FIX: Transform entity back to API response format ***
       // Map tsxCode back to sourceCode for frontend compatibility
@@ -765,16 +672,8 @@ export class LessonsController {
         customStyles: result.tsxStyles
       };
       
-      console.log(`🔄 [PUT] Transformed result:`, {
-        id: transformedResult.id,
-        type: transformedResult.type,
-        hasSourceCode: !!transformedResult.sourceCode,
-        sourceCodeLength: transformedResult.sourceCode?.length || 0
-      });
-      
       return transformedResult;
     } catch (error) {
-      console.error(`❌ [PUT] Error updating resource ${id}:`, error);
       throw error;
     }
   }
@@ -859,34 +758,17 @@ export class LessonsController {
     },
     @CurrentUser() user: User
   ) {
-    console.log('🚨🚨🚨 [ENTRY POINT] TSX TEST REQUEST RECEIVED IN CONTROLLER 🚨🚨🚨');
-    console.log('🚨 [ENTRY POINT] This log confirms the request reached the controller');
-    console.log('🚨 [ENTRY POINT] User ID:', user?.id || 'NO USER');
-    console.log('🚨 [ENTRY POINT] Code Length:', body?.sourceCode?.length || 0);
-    console.log('🚨 [ENTRY POINT] Timestamp:', new Date().toISOString());
-    
     try {
-      console.log('🔥🔥🔥 [Controller] TSX TEST REQUEST RECEIVED 🔥🔥🔥');
-      console.log(`📝 [Controller] User: ${user.id}, Code Length: ${body.sourceCode?.length || 0}`);
-      console.log(`📝 [Controller] Has Props: ${!!body.props}, Has Config: ${!!body.config}`);
-      console.log('📝 [Controller] Source Code Preview:', body.sourceCode?.substring(0, 100) + '...');
-      
       const result = await this.tsxSecurityService.testTsxInSandbox(
         body.sourceCode, 
         body.props, 
-        body.config
+        undefined
       );
-      
-      console.log('✅ [Controller] TSX test completed, success:', result.success);
       if (!result.success) {
-        console.log('❌ [Controller] TSX test error:', result.error);
       }
       
       return result;
     } catch (error) {
-      console.log('💥💥💥 [Controller] CRITICAL ERROR IN TSX CONTROLLER 💥💥💥');
-      console.log('💥 [Controller] Error message:', error.message);
-      console.log('💥 [Controller] Error stack:', error.stack);
       throw error;
     }
   }
@@ -913,10 +795,6 @@ export class LessonsController {
     },
     @CurrentUser() user: User
   ) {
-    console.log('🚨🚨🚨 [TSX EXECUTE] ENDPOINT CALLED SUCCESSFULLY 🚨🚨🚨');
-    console.log('🚨 [TSX EXECUTE] User ID:', user?.id || 'NO USER');
-    console.log('🚨 [TSX EXECUTE] Code Length:', body?.sourceCode?.length || 0);
-    console.log('🚨 [TSX EXECUTE] Timestamp:', new Date().toISOString());
     
     // This is an alias for the tsx/test endpoint - just call the same service method
     return this.testTsxInSandbox(body, user);
@@ -930,7 +808,6 @@ export class LessonsController {
     @Body() body: { sourceCode: string },
     @CurrentUser() user: User
   ) {
-    console.log(`🔧 Auto-fix request from user ${user.id}, code length: ${body.sourceCode?.length || 0}`);
     
     if (!body.sourceCode) {
       throw new BadRequestException('Source code is required');
@@ -1046,16 +923,9 @@ declare global {
         finalLength: finalCode.length
       };
       
-      console.log(`✅ Auto-fix completed for user ${user.id}:`, {
-        appliedFixes: appliedFixes.length,
-        remainingIssues: remainingIssues.length,
-        isUsable: result.isUsable
-      });
-      
       return result;
       
     } catch (error) {
-      console.error(`❌ Auto-fix error for user ${user.id}:`, error);
       throw new BadRequestException({
         message: 'Error during auto-fix process',
         error: error.message,

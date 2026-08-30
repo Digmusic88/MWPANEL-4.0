@@ -8,10 +8,14 @@ export const databaseConfig = {
   host: process.env.DB_HOST || 'localhost',
   port: parseInt(process.env.DB_PORT || '5432'),
   username: process.env.DB_USER || 'mwpanel',
-  password: process.env.DB_PASSWORD || 'changeme-strong-password',
+  password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME || 'mwpanel',
-  entities: process.env.NODE_ENV === 'production' ? ['dist/**/*.entity.js'] : ['src/**/*.entity.ts'],
-  migrations: process.env.NODE_ENV === 'production' ? ['dist/database/migrations/*.js'] : ['src/database/migrations/*.ts'],
+  // Resolve relative to this file in both ts-node (src/database) and the Nest
+  // production build (dist/src/database). Hard-coded dist paths previously
+  // pointed at a directory that does not exist and silently discovered zero
+  // migrations.
+  entities: [__dirname + '/../**/*.entity{.ts,.js}'],
+  migrations: [__dirname + '/migrations/*{.ts,.js}'],
   synchronize: false,
   logging: process.env.NODE_ENV === 'development',
 };

@@ -69,10 +69,11 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Table, Input, Button, Space, Typography, Tag, message, Modal, ColorPicker } from 'antd';
+import { Table, Input, Button, Space, Typography, Tag, Tooltip, message, Modal, ColorPicker } from 'antd';
 import { PlusOutlined, DeleteOutlined, EditOutlined, BgColorsOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { RubricCriterion, RubricLevel, RubricCell, Rubric } from '../../hooks/useRubrics';
+import apiClient from '@services/apiClient';
 
 const { Text, Title } = Typography;
 const { TextArea } = Input;
@@ -92,6 +93,26 @@ interface EditingCell {
   content: string;
 }
 
+interface CriterionSaber {
+  id: string;
+  code: string;
+  title: string;
+  description?: string;
+  criterionCodes?: string[];
+}
+
+interface CriterionLomloe {
+  id: string;
+  code: string;
+  description: string;
+  saberCodes: string[];
+}
+
+interface CriterionKnowledgeDetail {
+  saberes: CriterionSaber[];
+  criteria: CriterionLomloe[];
+}
+
 const RubricGrid: React.FC<RubricGridProps> = ({
   rubric,
   onRubricChange,
@@ -104,6 +125,28 @@ const RubricGrid: React.FC<RubricGridProps> = ({
   const [tempContent, setTempContent] = useState('');
   const [colorModalVisible, setColorModalVisible] = useState(false);
   const [editingLevel, setEditingLevel] = useState<RubricLevel | null>(null);
+  const [criteriaSaberes, setCriteriaSaberes] = useState<Record<string, CriterionKnowledgeDetail>>({});
+
+  // Saberes + criterios LOMLOE ligados a cada criterio (endpoint Teacher/Admin
+  // only). Fail-soft: si falla, da 403 o no hay datos, simplemente no se
+  // muestran chips — nunca debe romper la vista de la rúbrica (incluye vistas
+  // de familia/alumno).
+  useEffect(() => {
+    if (!rubric?.criteria?.length) return;
+    let cancelled = false;
+    Promise.all(
+      rubric.criteria.map((c) =>
+        apiClient
+          .get(`/rubric-criterion-knowledge/${c.id}/detail`)
+          .then((r): [string, CriterionKnowledgeDetail] => [c.id, r.data || { saberes: [], criteria: [] }])
+          .catch((): [string, CriterionKnowledgeDetail] => [c.id, { saberes: [], criteria: [] }])
+      )
+    ).then((results) => {
+      if (cancelled) return;
+      setCriteriaSaberes(Object.fromEntries(results));
+    });
+    return () => { cancelled = true; };
+  }, [rubric.criteria]);
 
   // Ordenar criterios y niveles por order (memoizado para evitar re-renders innecesarios)
   const sortedCriteria = useMemo(() => 
@@ -389,7 +432,7 @@ const RubricGrid: React.FC<RubricGridProps> = ({
               <Tag color="blue">
                 Peso: {Math.round(criterion.weight * 100)}%
               </Tag>
-              
+
               {editable && (
                 <Space>
                   <Button
@@ -410,6 +453,47 @@ const RubricGrid: React.FC<RubricGridProps> = ({
                 </Space>
               )}
             </Space>
+
+            {criteriaSaberes[criterion.id]?.criteria?.length > 0 && (
+              <div>
+                <Text type="secondary" style={{ fontSize: 11 }}>Criterios:</Text>
+                <div>
+                  {criteriaSaberes[criterion.id].criteria.map((c) => (
+                    <Tooltip key={c.id} title={c.description}>
+                      <Tag color="blue" style={{ marginBottom: 4, marginTop: 2, cursor: 'default' }}>
+                        {c.code}
+                      </Tag>
+                    </Tooltip>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {criteriaSaberes[criterion.id]?.saberes?.length > 0 && (
+              <div>
+                <Text type="secondary" style={{ fontSize: 11 }}>Saberes:</Text>
+                <div>
+                  {criteriaSaberes[criterion.id].saberes.map((saber) => (
+                    <Tooltip
+                      key={saber.id}
+                      title={(
+                        <div>
+                          <b>{saber.title}</b>
+                          {saber.description ? <div style={{ marginTop: 4 }}>{saber.description}</div> : null}
+                          {saber.criterionCodes && saber.criterionCodes.length > 0 && (
+                            <div style={{ marginTop: 4 }}>Criterio: {saber.criterionCodes.join(', ')}</div>
+                          )}
+                        </div>
+                      )}
+                    >
+                      <Tag color="green" style={{ marginBottom: 4, marginTop: 2, cursor: 'default' }}>
+                        {saber.code}
+                      </Tag>
+                    </Tooltip>
+                  ))}
+                </div>
+              </div>
+            )}
           </Space>
         </div>
       )

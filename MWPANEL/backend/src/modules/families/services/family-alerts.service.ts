@@ -5,7 +5,7 @@
  * @crítico: SÍ - Sistema automático de alertas académicas
  */
 
-import { Injectable, Logger } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, LessThan, MoreThanOrEqual } from 'typeorm';
 import { FamilyAlert, AlertType, AlertPriority } from '../entities/family-alert.entity';
@@ -15,6 +15,7 @@ import { Task } from '../../tasks/entities/task.entity';
 import { TaskSubmission } from '../../tasks/entities/task-submission.entity';
 import { AttendanceRecord, AttendanceStatus } from '../../attendance/entities/attendance-record.entity';
 import { GradesService } from '../../grades/grades.service';
+import { FamilyEmailNotificationsService } from './family-email-notifications.service';
 
 export interface AlertSummaryDto {
   totalAlerts: number;
@@ -62,6 +63,8 @@ export class FamilyAlertsService {
     @InjectRepository(AttendanceRecord)
     private attendanceRepository: Repository<AttendanceRecord>,
     private gradesService: GradesService,
+    @Inject(forwardRef(() => FamilyEmailNotificationsService))
+    private emailNotificationsService: FamilyEmailNotificationsService,
   ) {}
 
   /**
@@ -77,15 +80,11 @@ export class FamilyAlertsService {
         relations: ['student', 'student.user', 'student.user.profile'],
       });
 
-      this.logger.error(`DEBUG: Found ${familyStudents.length} students for family ${familyId}`);
-
       // Limpiar alertas obsoletas
       await this.cleanupObsoleteAlerts(familyId);
 
       for (const familyStudent of familyStudents) {
         const student = familyStudent.student;
-        this.logger.error(`DEBUG: Processing student ${student.id} (${student.user?.profile?.firstName} ${student.user?.profile?.lastName})`);
-        
         // 1. Detectar tareas pendientes
         await this.checkPendingTasks(familyId, student);
         
@@ -296,17 +295,25 @@ export class FamilyAlertsService {
       where: {
         student: { id: student.id },
         isGraded: true,
-        finalGrade: 6, // Menos de 60% (en escala 0-10)
       },
       relations: ['task'],
-      take: 10, // Limitar a las 10 más recientes
+      take: 50,
       order: { gradedAt: 'DESC' }
     });
 
+    let alertsConsidered = 0;
     for (const taskSubmission of lowGradeTasks) {
-      const grade = (taskSubmission.finalGrade || 0) * 10; // Convertir a porcentaje
+      const originalGrade = Number(taskSubmission.finalGrade);
+      const maxPoints = taskSubmission.task?.rubricId
+        ? 100
+        : Number(taskSubmission.task?.maxPoints);
+      if (!Number.isFinite(originalGrade) || !Number.isFinite(maxPoints) || maxPoints <= 0) {
+        continue;
+      }
+      const grade = Math.round(Math.max(0, Math.min(100, (originalGrade / maxPoints) * 100)) * 100) / 100;
       
       if (grade < 60) {
+        alertsConsidered += 1;
         const existingAlert = await this.findExistingAlert(
           familyId,
           student.id,
@@ -330,6 +337,7 @@ export class FamilyAlertsService {
             }
           });
         }
+        if (alertsConsidered >= 10) break;
       }
     }
   }
@@ -385,7 +393,11 @@ export class FamilyAlertsService {
 
       if (todayAttendance) {
         const studentName = student.user?.profile?.firstName || 'Estudiante';
-        
+        // Fecha REAL de la ausencia/tardanza (no "hoy": la alerta persiste y se consulta días después).
+        const attendanceDateStr = (todayAttendance.date ? new Date(todayAttendance.date) : today).toLocaleDateString('es-ES');
+        // Las alertas del día caducan a los 3 días (dejan de ser "noticia del día" → se limpian solas).
+        const todayAlertExpiresAt = new Date(today.getTime() + 3 * 24 * 60 * 60 * 1000);
+
         // Crear alerta inmediata para ausencia
         if (todayAttendance.status === AttendanceStatus.ABSENT) {
           const existingAlert = await this.findExistingAlert(
@@ -401,8 +413,9 @@ export class FamilyAlertsService {
               studentId: student.id,
               alertType: AlertType.STUDENT_ABSENT,
               priority: AlertPriority.HIGH,
-              title: `${studentName} faltó hoy`,
-              description: `${studentName} ha sido marcado como ausente en la fecha ${new Date().toLocaleDateString('es-ES')}.${todayAttendance.justification ? ` Motivo: ${todayAttendance.justification}` : ''}`,
+              title: `${studentName} faltó el ${attendanceDateStr}`,
+              description: `${studentName} ha sido marcado como ausente el ${attendanceDateStr}.${todayAttendance.justification ? ` Motivo: ${todayAttendance.justification}` : ''}`,
+              expiresAt: todayAlertExpiresAt,
               metadata: {
                 attendanceDate: today.toISOString().split('T')[0],
                 status: todayAttendance.status,
@@ -429,8 +442,9 @@ export class FamilyAlertsService {
               studentId: student.id,
               alertType: AlertType.STUDENT_LATE,
               priority: AlertPriority.MEDIUM,
-              title: `${studentName} llegó tarde hoy`,
-              description: `${studentName} ha llegado tarde en la fecha ${new Date().toLocaleDateString('es-ES')}.${arrivalTime !== 'No especificada' ? ` Hora de llegada: ${arrivalTime}` : ''}${todayAttendance.justification ? ` Motivo: ${todayAttendance.justification}` : ''}`,
+              title: `${studentName} llegó tarde el ${attendanceDateStr}`,
+              description: `${studentName} ha llegado tarde el ${attendanceDateStr}.${arrivalTime !== 'No especificada' ? ` Hora de llegada: ${arrivalTime}` : ''}${todayAttendance.justification ? ` Motivo: ${todayAttendance.justification}` : ''}`,
+              expiresAt: todayAlertExpiresAt,
               metadata: {
                 attendanceDate: today.toISOString().split('T')[0],
                 status: todayAttendance.status,
@@ -686,7 +700,9 @@ export class FamilyAlertsService {
       return existingAlert;
     } catch (error) {
       this.logger.error(`Error checking existing alert:`, error);
-      return null; // If error, assume no existing alert to be safe
+      // A database failure must stop alert generation. Treating it as "not found"
+      // would create duplicate alerts once the write path becomes available again.
+      throw error;
     }
   }
 
@@ -698,6 +714,7 @@ export class FamilyAlertsService {
     title: string;
     description: string;
     metadata?: any;
+    expiresAt?: Date;
   }): Promise<FamilyAlert> {
     const alert = this.alertsRepository.create({
       familyId: alertData.familyId,
@@ -707,6 +724,7 @@ export class FamilyAlertsService {
       title: alertData.title,
       description: alertData.description,
       metadata: alertData.metadata,
+      expiresAt: alertData.expiresAt,
       isViewed: false,
       isActive: true,
     });
@@ -729,17 +747,8 @@ export class FamilyAlertsService {
    * Envía notificación por email cuando se crea una nueva alerta
    */
   private async sendEmailNotificationForNewAlert(alertId: string): Promise<void> {
-    // Importar dinámicamente para evitar dependencias circulares
-    const { FamilyEmailNotificationsService } = await import('./family-email-notifications.service');
-    
-    // TODO: Inyectar el servicio correctamente en el constructor
-    // Por ahora, crear una instancia temporal
-    // En implementación final, debe inyectarse en el constructor
-    
     this.logger.debug(`Enviando notificación email para nueva alerta ${alertId}`);
-    
-    // La implementación completa se hará cuando se integre FamilyEmailNotificationsService
-    // await this.emailNotificationsService.sendImmediateAlert(alertId);
+    await this.emailNotificationsService.sendImmediateAlert(alertId);
   }
 
   private async cleanupObsoleteAlerts(familyId: string): Promise<void> {

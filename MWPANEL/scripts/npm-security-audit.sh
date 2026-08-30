@@ -8,8 +8,9 @@
 #
 
 LOG_FILE="/var/log/mw-panel-npm-audit.log"
-ALERT_EMAIL="diegomusica88@gmail.com"
-RESEND_API_KEY="..."
+ALERT_EMAIL="${SECURITY_ALERT_EMAIL:-$(sed -n 's/^SECURITY_ALERT_EMAIL=//p' /opt/mw-panel/.env | head -n 1)}"
+ALERT_EMAIL="${ALERT_EMAIL:-${ADMIN_EMAIL:-$(sed -n 's/^ADMIN_EMAIL=//p' /opt/mw-panel/.env | head -n 1)}}"
+RESEND_API_KEY="${RESEND_API_KEY:-$(sed -n 's/^RESEND_API_KEY=//p' /opt/mw-panel/.env | head -n 1)}"
 
 log_message() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" >> "$LOG_FILE"
@@ -18,6 +19,11 @@ log_message() {
 send_alert() {
     local subject="$1"
     local message="$2"
+
+    if [ -z "$RESEND_API_KEY" ] || [ -z "$ALERT_EMAIL" ]; then
+        log_message "ERROR: faltan RESEND_API_KEY o SECURITY_ALERT_EMAIL/ADMIN_EMAIL; no se puede enviar la alerta"
+        return 1
+    fi
 
     curl -s -X POST "https://api.resend.com/emails" \
         -H "Authorization: Bearer $RESEND_API_KEY" \

@@ -9,7 +9,6 @@ import {
   UpdateDateColumn,
   OneToMany,
   ManyToMany,
-  JoinTable,
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
 import { EducationalLevel } from './educational-level.entity';
@@ -42,11 +41,6 @@ export class Student {
   course: Course;
 
   @ManyToMany(() => ClassGroup, (classGroup) => classGroup.students)
-  @JoinTable({
-    name: 'class_students',
-    joinColumn: { name: 'studentId', referencedColumnName: 'id' },
-    inverseJoinColumn: { name: 'classId', referencedColumnName: 'id' },
-  })
   classGroups: ClassGroup[];
 
   @OneToMany(() => Evaluation, (evaluation) => evaluation.student)

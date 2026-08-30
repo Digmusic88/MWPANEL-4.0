@@ -124,7 +124,7 @@ export const teacherMeetingsService = {
     return response.data;
   },
 
-  // Exportación a calendario (futuro)
+  // Exportación a calendario iCalendar
   async exportSlotToCalendar(slotId: string): Promise<{ icalContent: string }> {
     const response = await apiClient.get(`/teacher/meetings/slots/${slotId}/calendar-export`);
     return response.data;

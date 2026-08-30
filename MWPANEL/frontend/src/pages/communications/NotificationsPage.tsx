@@ -28,8 +28,9 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import apiClient from '../../services/apiClient';
+import { Page, PageHeader } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 interface Notification {
   id: string;
@@ -144,7 +145,7 @@ const NotificationsPage: React.FC = () => {
       case 'evaluation': return <BookOutlined style={{ color: '#1890ff' }} />;
       case 'message': return <MessageOutlined style={{ color: '#52c41a' }} />;
       case 'announcement': return <BellOutlined style={{ color: '#faad14' }} />;
-      case 'academic': return <CalendarOutlined style={{ color: '#722ed1' }} />;
+      case 'academic': return <CalendarOutlined style={{ color: '#6D9F83' }} />;
       case 'attendance': return <UserOutlined style={{ color: '#f5222d' }} />;
       case 'reminder': return <BellOutlined style={{ color: '#fa8c16' }} />;
       case 'system': return <SettingOutlined style={{ color: '#13c2c2' }} />;
@@ -201,15 +202,31 @@ const NotificationsPage: React.FC = () => {
     // Navegar a la URL de acción si existe
     if (notification.actionUrl) {
       // Aquí podrías usar react-router para navegar
-      console.log('Navigate to:', notification.actionUrl);
     }
   };
 
   return (
-    <div style={{ padding: '24px' }}>
-      <Title level={2}>
-        <BellOutlined /> Centro de Notificaciones
-      </Title>
+    <Page>
+      <PageHeader
+        title="Centro de Notificaciones"
+        subtitle="Consulta y gestiona tus notificaciones del sistema"
+        actions={
+          <Space>
+            <Button icon={<ReloadOutlined />} onClick={fetchNotifications}>
+              Actualizar
+            </Button>
+            {stats.unread > 0 && (
+              <Button
+                type="primary"
+                icon={<CheckOutlined />}
+                onClick={handleMarkAllAsRead}
+              >
+                Marcar todas como leídas
+              </Button>
+            )}
+          </Space>
+        }
+      />
 
       {/* Estadísticas */}
       <Row gutter={16} style={{ marginBottom: 24 }}>
@@ -286,22 +303,6 @@ const NotificationsPage: React.FC = () => {
               <Select.Option value="read">Leídas</Select.Option>
               <Select.Option value="dismissed">Descartadas</Select.Option>
             </Select>
-          </Col>
-          <Col flex="auto">
-            <Space style={{ float: 'right' }}>
-              <Button icon={<ReloadOutlined />} onClick={fetchNotifications}>
-                Actualizar
-              </Button>
-              {stats.unread > 0 && (
-                <Button
-                  type="primary"
-                  icon={<CheckOutlined />}
-                  onClick={handleMarkAllAsRead}
-                >
-                  Marcar todas como leídas
-                </Button>
-              )}
-            </Space>
           </Col>
         </Row>
       </Card>
@@ -442,7 +443,7 @@ const NotificationsPage: React.FC = () => {
           />
         )}
       </Card>
-    </div>
+    </Page>
   );
 };
 

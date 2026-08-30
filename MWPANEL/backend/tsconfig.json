@@ -11,6 +11,7 @@
     "outDir": "./dist",
     "baseUrl": "./",
     "incremental": true,
+    "isolatedModules": true,
     "skipLibCheck": true,
     "strictNullChecks": false,
     "noImplicitAny": false,
@@ -24,5 +25,7 @@
       "@config/*": ["src/config/*"],
       "@database/*": ["src/database/*"]
     }
-  }
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist", "dist-backup", "coverage", "test", "temp_migrations"]
 }

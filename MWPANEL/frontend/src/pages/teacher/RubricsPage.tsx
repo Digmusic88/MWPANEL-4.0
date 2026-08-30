@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   Card,
   Button,
-  Table,
   Space,
   Typography,
   Tag,
@@ -13,7 +12,6 @@ import {
   Select,
   Row,
   Col,
-  Statistic,
   Empty,
   Tooltip,
   Drawer,
@@ -40,19 +38,21 @@ import {
   ClockCircleOutlined,
   TeamOutlined,
   ReloadOutlined,
+  FilePdfOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Rubric, useRubrics } from '../../hooks/useRubrics';
 import RubricEditor from '../../components/rubrics/RubricEditor';
 import RubricImporter from '../../components/rubrics/RubricImporter';
+import RubricPdfImportModal from '../../components/rubrics/RubricPdfImportModal';
 import RubricGrid from '../../components/rubrics/RubricGrid';
 import RubricSharingModal from '../../components/rubrics/RubricSharingModal';
 import RubricWeightEditor from '../../components/rubrics/RubricWeightEditor';
 import { useResponsive } from '../../hooks/useResponsive';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, StatCard, DataTable, FilterBar, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
-const { Search } = Input;
+const { Text } = Typography;
 const { Option } = Select;
 const { Panel } = Collapse;
 
@@ -74,13 +74,14 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [templateFilter, setTemplateFilter] = useState<string>('all');
-  const [subjectAssignments, setSubjectAssignments] = useState<Array<{ id: string; subject: { name: string; code: string } }>>([]);
+  const [subjectAssignments, setSubjectAssignments] = useState<Array<{ id: string; subject: { id: string; name: string; code: string } }>>([]);
   const [viewMode, setViewMode] = useState<'list' | 'cards'>('list');
   const [showFilters, setShowFilters] = useState(false);
   
   // Modals
   const [editorVisible, setEditorVisible] = useState(false);
   const [importerVisible, setImporterVisible] = useState(false);
+  const [pdfModalVisible, setPdfModalVisible] = useState(false);
   const [viewerVisible, setViewerVisible] = useState(false);
   const [sharingVisible, setSharingVisible] = useState(false);
   const [weightEditorVisible, setWeightEditorVisible] = useState(false);
@@ -91,6 +92,8 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
   const [sharingRubric, setSharingRubric] = useState<Rubric | null>(null);
   const [weightEditingRubric, setWeightEditingRubric] = useState<Rubric | null>(null);
   const [currentTeacherId, setCurrentTeacherId] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [ownerTeachers, setOwnerTeachers] = useState<Array<{ id: string; name: string }>>([]);
 
   // Cargar rúbricas al montar el componente
   useEffect(() => {
@@ -105,6 +108,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
       // Get current user info first to find teacher ID
       const userResponse = await apiClient.get('/auth/me');
       const currentUser = userResponse.data;
+      setIsAdmin(currentUser.role === 'admin');
       
       // If not a teacher or admin, show error
       if (currentUser.role !== 'teacher' && currentUser.role !== 'admin') {
@@ -115,6 +119,12 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
       // Find teacher by user ID (same approach as TeacherDashboard)
       const teachersResponse = await apiClient.get('/teachers');
       const teachers = teachersResponse.data;
+      setOwnerTeachers((Array.isArray(teachers) ? teachers : []).map((teacher: any) => ({
+        id: teacher.id,
+        name: `${teacher.user?.profile?.firstName || ''} ${teacher.user?.profile?.lastName || ''}`.trim()
+          || teacher.employeeNumber
+          || 'Profesor sin nombre',
+      })));
       
       const currentTeacher = teachers.find((teacher: any) => teacher.user?.id === currentUser?.id);
       
@@ -378,7 +388,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
               <Tag color="blue" style={{ fontSize: '10px', margin: 0, padding: '0 4px' }}>
                 {rubric.criteriaCount}C
               </Tag>
-              <Tag color="purple" style={{ fontSize: '10px', margin: 0, padding: '0 4px' }}>
+              <Tag color="green" style={{ fontSize: '10px', margin: 0, padding: '0 4px' }}>
                 {rubric.levelsCount}N
               </Tag>
               <Tag color="orange" style={{ fontSize: '10px', margin: 0, padding: '0 4px' }}>
@@ -441,7 +451,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
               <Tag color="cyan">Compartida</Tag>
             )}
             {rubric.teacherId === currentTeacherId && rubric.sharedWith && rubric.sharedWith.length > 0 && (
-              <Tag color="purple">
+              <Tag color="green">
                 Compartido ({rubric.sharedWith.length})
               </Tag>
             )}
@@ -482,7 +492,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
       render: (_, rubric: Rubric) => (
         <Space>
           <Tag color="blue">{rubric.criteriaCount}C</Tag>
-          <Tag color="purple">{rubric.levelsCount}N</Tag>
+          <Tag color="green">{rubric.levelsCount}N</Tag>
           <Tag color="orange">{rubric.maxScore}pts</Tag>
         </Space>
       )
@@ -614,7 +624,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
           {/* Tags de estructura */}
           <div className="flex flex-wrap gap-1 mt-1">
             <Tag color="blue" className="text-xs m-0">{rubric.criteriaCount} criterios</Tag>
-            <Tag color="purple" className="text-xs m-0">{rubric.levelsCount} niveles</Tag>
+            <Tag color="green" className="text-xs m-0">{rubric.levelsCount} niveles</Tag>
             <Tag color="orange" className="text-xs m-0">{rubric.maxScore} pts</Tag>
           </div>
 
@@ -677,7 +687,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
           <span className="text-xs bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded">
             {rubric.criteriaCount}C
           </span>
-          <span className="text-xs bg-purple-50 text-purple-600 px-1.5 py-0.5 rounded">
+          <span className="text-xs bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded">
             {rubric.levelsCount}N
           </span>
           <span className="text-xs bg-orange-50 text-orange-600 px-1.5 py-0.5 rounded">
@@ -728,7 +738,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
         {/* Header móvil */}
         <div style={{ background: '#fff', borderRadius: '8px', padding: '12px', marginBottom: '8px' }}>
           <div style={{ display: 'flex', alignItems: 'center', marginBottom: '12px' }}>
-            <FileTextOutlined style={{ fontSize: '18px', color: '#667eea', marginRight: '8px' }} />
+            <FileTextOutlined style={{ fontSize: '18px', color: '#6D9F83', marginRight: '8px' }} />
             <span style={{ fontSize: '16px', fontWeight: 600 }}>Rúbricas</span>
             <span style={{ marginLeft: 'auto', fontSize: '12px', color: '#888' }}>{stats.total} total</span>
           </div>
@@ -751,6 +761,14 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
               style={{ flex: 1 }}
             >
               Importar
+            </Button>
+            <Button
+              size="small"
+              icon={<FilePdfOutlined />}
+              onClick={() => setPdfModalVisible(true)}
+              style={{ flex: 1 }}
+            >
+              PDF
             </Button>
           </div>
         </div>
@@ -913,12 +931,26 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
           onSuccess={handleOperationSuccess}
           editingRubric={editingRubric}
           subjectAssignments={subjectAssignments}
+          isAdmin={isAdmin}
+          ownerTeachers={ownerTeachers}
         />
 
         <RubricImporter
           visible={importerVisible}
           onClose={() => setImporterVisible(false)}
           onSuccess={handleOperationSuccess}
+          isAdmin={isAdmin}
+          ownerTeachers={ownerTeachers}
+          initialSubjectAssignments={subjectAssignments}
+        />
+
+        <RubricPdfImportModal
+          visible={pdfModalVisible}
+          onClose={() => setPdfModalVisible(false)}
+          onSuccess={handleOperationSuccess}
+          subjectAssignments={subjectAssignments}
+          isAdmin={isAdmin}
+          ownerTeachers={ownerTeachers}
         />
 
         <Drawer
@@ -973,35 +1005,19 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
 
   // Vista desktop/tablet
   return (
-    <div className="p-6" style={{ maxWidth: '100%', overflow: 'hidden' }}>
-      {/* Header */}
-      <div className="mb-4">
-        {/* Título y acciones principales */}
-        <div className="flex justify-between items-center mb-4">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center shadow-md"
-              style={{ background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)' }}
-            >
-              <FileTextOutlined className="text-white text-lg" />
-            </div>
-            <div>
-              <Title level={3} style={{ margin: 0 }}>
-                Gestión de Rúbricas
-              </Title>
-              <Text type="secondary" className="text-sm">
-                Crea y gestiona tus rúbricas de evaluación
-              </Text>
-            </div>
-          </div>
-
+    <Page>
+      <PageHeader
+        title="Gestión de Rúbricas"
+        subtitle="Crea y gestiona tus rúbricas de evaluación"
+        icon={<FileTextOutlined />}
+        actions={
           <div className="flex gap-2">
             <Button
               type="primary"
               icon={<PlusOutlined />}
               onClick={handleNewRubric}
               style={{
-                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                background: '#6D9F83',
                 border: 'none'
               }}
             >
@@ -1013,125 +1029,93 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
             >
               Importar desde ChatGPT
             </Button>
-          </div>
-        </div>
-
-        {/* Estadísticas - Grid responsivo */}
-        <div className="grid grid-cols-4 gap-3 mb-4">
-          <Card
-            size="small"
-            className="border-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%)' }}
-          >
-            <Statistic
-              title={<span className="text-gray-600 text-xs">Total</span>}
-              value={stats.total}
-              prefix={<FileTextOutlined className="text-gray-500" />}
-              valueStyle={{ fontSize: '24px' }}
-            />
-          </Card>
-          <Card
-            size="small"
-            className="border-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #d4fc79 0%, #96e6a1 100%)' }}
-          >
-            <Statistic
-              title={<span className="text-green-700 text-xs">Activas</span>}
-              value={stats.active}
-              prefix={<CheckCircleOutlined className="text-green-600" />}
-              valueStyle={{ color: '#389e0d', fontSize: '24px' }}
-            />
-          </Card>
-          <Card
-            size="small"
-            className="border-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%)' }}
-          >
-            <Statistic
-              title={<span className="text-orange-700 text-xs">Borradores</span>}
-              value={stats.drafts}
-              prefix={<ClockCircleOutlined className="text-orange-500" />}
-              valueStyle={{ color: '#d46b08', fontSize: '24px' }}
-            />
-          </Card>
-          <Card
-            size="small"
-            className="border-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #a1c4fd 0%, #c2e9fb 100%)' }}
-          >
-            <Statistic
-              title={<span className="text-blue-700 text-xs">Plantillas</span>}
-              value={stats.templates}
-              prefix={<TeamOutlined className="text-blue-500" />}
-              valueStyle={{ color: '#1890ff', fontSize: '24px' }}
-            />
-          </Card>
-        </div>
-
-        {/* Filtros desktop */}
-        <Card size="small" className="mb-4 shadow-sm">
-          <div className="flex items-center gap-4">
-            <Search
-              placeholder="Buscar rúbricas..."
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              allowClear
-              style={{ width: 280 }}
-            />
-            <Select
-              placeholder="Estado"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              style={{ width: 180 }}
+            <Button
+              icon={<FilePdfOutlined />}
+              onClick={() => setPdfModalVisible(true)}
             >
-              <Option value="all">Todos los estados</Option>
-              <Option value="draft">
-                <Space><ClockCircleOutlined className="text-orange-500" /> Borrador</Space>
-              </Option>
-              <Option value="active">
-                <Space><CheckCircleOutlined className="text-green-500" /> Activo</Space>
-              </Option>
-              <Option value="archived">
-                <Space><FileTextOutlined className="text-gray-500" /> Archivado</Space>
-              </Option>
-            </Select>
-            <Select
-              placeholder="Tipo"
-              value={templateFilter}
-              onChange={setTemplateFilter}
-              style={{ width: 160 }}
-            >
-              <Option value="all">Todos los tipos</Option>
-              <Option value="template">Solo plantillas</Option>
-              <Option value="rubric">Solo rúbricas</Option>
-            </Select>
-
-            <div className="flex-1" />
-
-            {activeFiltersCount > 0 && (
-              <Button
-                size="small"
-                onClick={clearFilters}
-                icon={<ReloadOutlined />}
-              >
-                Limpiar
-              </Button>
-            )}
-
-            <Segmented
-              value={viewMode}
-              onChange={(value) => setViewMode(value as 'list' | 'cards')}
-              options={[
-                { value: 'list', icon: <UnorderedListOutlined /> },
-                { value: 'cards', icon: <AppstoreOutlined /> }
-              ]}
-            />
+              Crear desde PDF
+            </Button>
           </div>
-        </Card>
+        }
+      />
+
+      {/* Estadísticas - Grid responsivo */}
+      <div className="grid grid-cols-4 gap-3">
+        <StatCard
+          title="Total"
+          value={stats.total}
+          icon={<FileTextOutlined />}
+          tone="blue"
+        />
+        <StatCard
+          title="Activas"
+          value={stats.active}
+          icon={<CheckCircleOutlined />}
+          tone="green"
+        />
+        <StatCard
+          title="Borradores"
+          value={stats.drafts}
+          icon={<ClockCircleOutlined />}
+          tone="amber"
+        />
+        <StatCard
+          title="Plantillas"
+          value={stats.templates}
+          icon={<TeamOutlined />}
+          tone="blue"
+        />
       </div>
 
+      {/* Filtros desktop */}
+      <FilterBar
+        search={{
+          value: searchText,
+          onChange: setSearchText,
+          placeholder: 'Buscar rúbricas...',
+        }}
+        onClear={activeFiltersCount > 0 ? clearFilters : undefined}
+      >
+        <Select
+          placeholder="Estado"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          style={{ width: 180 }}
+        >
+          <Option value="all">Todos los estados</Option>
+          <Option value="draft">
+            <Space><ClockCircleOutlined className="text-orange-500" /> Borrador</Space>
+          </Option>
+          <Option value="active">
+            <Space><CheckCircleOutlined className="text-green-500" /> Activo</Space>
+          </Option>
+          <Option value="archived">
+            <Space><FileTextOutlined className="text-gray-500" /> Archivado</Space>
+          </Option>
+        </Select>
+        <Select
+          placeholder="Tipo"
+          value={templateFilter}
+          onChange={setTemplateFilter}
+          style={{ width: 160 }}
+        >
+          <Option value="all">Todos los tipos</Option>
+          <Option value="template">Solo plantillas</Option>
+          <Option value="rubric">Solo rúbricas</Option>
+        </Select>
+
+        <Segmented
+          value={viewMode}
+          onChange={(value) => setViewMode(value as 'list' | 'cards')}
+          options={[
+            { value: 'list', icon: <UnorderedListOutlined /> },
+            { value: 'cards', icon: <AppstoreOutlined /> }
+          ]}
+        />
+      </FilterBar>
+
       {/* Contenido - Lista o Cards */}
-      <Card className="shadow-sm">
+      <SectionCard>
         {error ? (
           <div className="text-center py-10">
             <Text type="danger" className="block mb-4">Error al cargar las rúbricas: {error}</Text>
@@ -1167,7 +1151,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
           </div>
         ) : (
           /* Vista de tabla/lista */
-          <Table
+          <DataTable
             columns={desktopColumns}
             dataSource={filteredRubrics}
             rowKey="id"
@@ -1181,7 +1165,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
             size="middle"
           />
         )}
-      </Card>
+      </SectionCard>
 
       {/* Modals */}
       <RubricEditor
@@ -1190,12 +1174,26 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
         onSuccess={handleOperationSuccess}
         editingRubric={editingRubric}
         subjectAssignments={subjectAssignments}
+        isAdmin={isAdmin}
+        ownerTeachers={ownerTeachers}
       />
 
       <RubricImporter
         visible={importerVisible}
         onClose={() => setImporterVisible(false)}
         onSuccess={handleOperationSuccess}
+        isAdmin={isAdmin}
+        ownerTeachers={ownerTeachers}
+        initialSubjectAssignments={subjectAssignments}
+      />
+
+      <RubricPdfImportModal
+        visible={pdfModalVisible}
+        onClose={() => setPdfModalVisible(false)}
+        onSuccess={handleOperationSuccess}
+        subjectAssignments={subjectAssignments}
+        isAdmin={isAdmin}
+        ownerTeachers={ownerTeachers}
       />
 
       {/* Modal de visualización - Drawer en móvil */}
@@ -1247,13 +1245,13 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
         <Modal
           title={
             <div className="flex items-center gap-2">
-              <FileTextOutlined className="text-purple-500" />
+              <FileTextOutlined className="text-emerald-600" />
               <span>{viewingRubric?.name}</span>
             </div>
           }
           open={viewerVisible}
           onCancel={() => setViewerVisible(false)}
-          width={isTablet ? '95%' : 1200}
+          width={isTablet ? '95%' : Math.min(window.innerWidth - 32, 1600)}
           centered
           footer={[
             <Button key="close" onClick={() => setViewerVisible(false)}>
@@ -1297,7 +1295,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
         rubric={weightEditingRubric}
         onSuccess={handleCloseWeightEditor}
       />
-    </div>
+    </Page>
   );
 };
 

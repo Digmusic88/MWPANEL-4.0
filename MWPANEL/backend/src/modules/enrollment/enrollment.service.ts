@@ -60,10 +60,7 @@ export class EnrollmentService {
           createEnrollmentDto.family.secondaryContact?.email
         );
         
-        if (family) {
-          console.log(`🔗 Familia existente encontrada para ${createEnrollmentDto.family.primaryContact.email}, añadiendo nuevo hijo`);
-        } else {
-          console.log(`👨‍👩‍👧‍👦 Creando nueva familia para ${createEnrollmentDto.family.primaryContact.email}`);
+        if (!family) {
           // Create new family
           family = await this.createNewFamily(createEnrollmentDto.family, queryRunner);
         }
@@ -195,22 +192,13 @@ export class EnrollmentService {
   }
 
   private async createNewFamily(familyData: any, queryRunner: any): Promise<Family> {
-    console.log('🔧 Creating new family with data:', {
-      hasPrimary: !!familyData.primaryContact,
-      hasSecondary: !!familyData.secondaryContact,
-      secondaryEmail: familyData.secondaryContact?.email
-    });
-    
     // Create primary contact
     const primaryUser = await this.createFamilyContact(familyData.primaryContact, queryRunner);
     
     // Create secondary contact only if provided and has email
     let secondaryUser = null;
     if (familyData.secondaryContact && familyData.secondaryContact.email && familyData.secondaryContact.email.trim() !== '') {
-      console.log('🔧 Creating secondary contact with email:', familyData.secondaryContact.email);
       secondaryUser = await this.createFamilyContact(familyData.secondaryContact, queryRunner);
-    } else if (familyData.secondaryContact && (!familyData.secondaryContact.email || familyData.secondaryContact.email.trim() === '')) {
-      console.log('🔧 Skipping secondary contact creation - no email provided');
     }
     
     // Create family
@@ -223,22 +211,13 @@ export class EnrollmentService {
   }
 
   private async createFamilyContact(contactData: any, queryRunner: any): Promise<User> {
-    console.log('🔧 Creating family contact with data:', {
-      email: contactData.email,
-      firstName: contactData.firstName,
-      lastName: contactData.lastName,
-      hasPassword: !!contactData.password
-    });
-    
     // Validate that email is provided (this method should only be called for contacts with email)
     if (!contactData.email || contactData.email.trim() === '') {
-      console.error('🔧 ERROR: Missing email for family contact:', contactData);
       throw new BadRequestException('El email del contacto familiar es requerido y no puede estar vacío');
     }
 
     // Validate that password is provided when creating a new account
     if (!contactData.password || contactData.password.trim() === '') {
-      console.error('🔧 ERROR: Missing password for family contact:', contactData.email);
       throw new BadRequestException('La contraseña del contacto familiar es requerida para crear la cuenta');
     }
 
@@ -250,7 +229,6 @@ export class EnrollmentService {
     
     if (existingUser) {
       // User already exists - this is expected when adding siblings to existing families
-      console.log(`🔗 Usuario familiar ya existe: ${contactData.email}, reutilizando para nuevo hermano`);
       return existingUser;
     }
 
@@ -293,8 +271,6 @@ export class EnrollmentService {
     queryRunner: any,
     secondaryEmail?: string
   ): Promise<Family | null> {
-    console.log(`🔍 Buscando familia existente con emails: primary=${primaryEmail}, secondary=${secondaryEmail}`);
-    
     // Build email search criteria
     const emailsToSearch: string[] = [primaryEmail];
     if (secondaryEmail) {
@@ -310,13 +286,7 @@ export class EnrollmentService {
       .orWhere('secondaryContact.email IN (:...emails)', { emails: emailsToSearch })
       .getOne();
     
-    if (family) {
-      console.log(`✅ Familia encontrada: ID=${family.id}, primary=${family.primaryContact.email}, secondary=${family.secondaryContact?.email}`);
-      return family;
-    } else {
-      console.log(`❌ No se encontró familia existente para emails: ${emailsToSearch.join(', ')}`);
-      return null;
-    }
+    return family ?? null;
   }
 
   private async linkStudentToFamily(student: Student, family: Family, relationship: string, queryRunner: any): Promise<void> {
@@ -338,8 +308,6 @@ export class EnrollmentService {
     const normalizedRelationship = relationship.toLowerCase().trim();
     const mappedRelationship = relationshipMap[normalizedRelationship] || relationship;
     
-    console.log(`🔗 Linking student to family with relationship: "${relationship}" → "${mappedRelationship}"`);
-
     const familyStudent = queryRunner.manager.create(FamilyStudent, {
       family,
       student,

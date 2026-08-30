@@ -5,11 +5,16 @@ import {
   Body,
   Patch,
   Param,
+  Query,
   Delete,
   UseGuards,
   ValidationPipe,
   ForbiddenException,
+  Res,
+  Headers,
+  BadRequestException,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { EvaluationsService } from './evaluations.service';
 import { UpdateEvaluationDto } from './dto/update-evaluation.dto';
@@ -21,6 +26,9 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { TeacherAccessService } from '../../common/teacher-access/teacher-access.service';
 import { FamilyAccessService } from '../../common/family-access/family-access.service';
 import { UserRole } from '../users/entities/user.entity';
+import { EvaluationPeriodState } from './entities/evaluation-period.entity';
+import { EvaluationGovernanceService } from './services/evaluation-governance.service';
+import { EvaluationQualityService } from './services/evaluation-quality.service';
 
 @ApiTags('Evaluaciones')
 @Controller('evaluations')
@@ -29,6 +37,8 @@ export class EvaluationsController {
     private readonly evaluationsService: EvaluationsService,
     private readonly teacherAccess: TeacherAccessService,
     private readonly familyAccess: FamilyAccessService,
+    private readonly governance: EvaluationGovernanceService,
+    private readonly quality: EvaluationQualityService,
   ) {}
 
   /**
@@ -63,6 +73,12 @@ export class EvaluationsController {
   getStats() {
     return this.evaluationsService.getEvaluationStats();
   }
+
+  @Get('quality/:periodId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Comprobar cobertura y calidad antes del cierre de evaluación' })
+  getQualityReport(@Param('periodId') periodId: string) { return this.quality.report(periodId); }
 
   @Get('student/:studentId')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -142,15 +158,6 @@ export class EvaluationsController {
     return this.evaluationsService.createEvaluationPeriods();
   }
 
-  @Post('setup/test-data')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Crear datos de prueba para evaluaciones (solo admin)' })
-  @ApiResponse({ status: 201, description: 'Datos de prueba creados exitosamente' })
-  async createTestData() {
-    return this.evaluationsService.createTestData();
-  }
-
   // ==================== CRUD PERÍODOS DE EVALUACIÓN ====================
 
   @Post('periods')
@@ -161,6 +168,44 @@ export class EvaluationsController {
   createPeriod(@Body() createPeriodDto: any) {
     return this.evaluationsService.createPeriod(createPeriodDto);
   }
+
+  @Post('periods/:id/transition')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Cambiar el estado formal de un período de evaluación' })
+  async transitionPeriod(
+    @Param('id') id: string,
+    @Body() body: { state: EvaluationPeriodState; reason: string },
+    @CurrentUser() user: any,
+  ) {
+    if (body.state === EvaluationPeriodState.CLOSED) {
+      const report = await this.quality.report(id);
+      if (!report.readyToClose) throw new BadRequestException({ message: 'La evaluación tiene incidencias críticas pendientes', issues: report.issues });
+    }
+    return this.governance.transition(id, body.state, user.id, body.reason);
+  }
+
+  @Post('periods/:id/reopen')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Reabrir de forma motivada un período cerrado' })
+  reopenPeriod(@Param('id') id: string, @Body('reason') reason: string, @CurrentUser() user: any) {
+    return this.governance.reopen(id, user.id, reason);
+  }
+
+  @Get('audit-log')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Consultar el registro académico inmutable' })
+  getAuditLog(@Query('entityType') entityType?: string, @Query('entityId') entityId?: string) {
+    return this.governance.listAudit(entityType, entityId);
+  }
+
+  @Get('audit-log/verify')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Verificar la cadena criptográfica del registro académico' })
+  verifyAuditLog() { return this.governance.verifyAuditIntegrity(); }
 
   @Get('periods/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -176,8 +221,8 @@ export class EvaluationsController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Actualizar período de evaluación' })
   @ApiResponse({ status: 200, description: 'Período actualizado exitosamente' })
-  updatePeriod(@Param('id') id: string, @Body() updatePeriodDto: any) {
-    return this.evaluationsService.updatePeriod(id, updatePeriodDto);
+  updatePeriod(@Param('id') id: string, @Body() updatePeriodDto: any, @CurrentUser() user: any) {
+    return this.evaluationsService.updatePeriod(id, updatePeriodDto, user);
   }
 
   @Delete('periods/:id')
@@ -185,8 +230,42 @@ export class EvaluationsController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Eliminar período de evaluación' })
   @ApiResponse({ status: 200, description: 'Período eliminado exitosamente' })
-  deletePeriod(@Param('id') id: string) {
-    return this.evaluationsService.deletePeriod(id);
+  deletePeriod(@Param('id') id: string, @Body('reason') reason: string, @CurrentUser() user: any) {
+    return this.evaluationsService.deletePeriod(id, user, reason);
+  }
+
+  // ⚠️ IMPORTANTE: 'export' debe declararse ANTES de ':id' para que la ruta
+  // literal no sea capturada por el parámetro genérico ':id'.
+  @Get('export')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Exportar evaluaciones a Excel (solo administración)' })
+  @ApiResponse({ status: 200, description: 'Archivo Excel generado exitosamente' })
+  async exportEvaluations(
+    @Query('status') status: string,
+    @Query('teacherId') teacherId: string,
+    @Query('subjectId') subjectId: string,
+    @Query('classGroupId') classGroupId: string,
+    @Query('search') search: string,
+    @Res() res: Response,
+  ) {
+    const buffer = await this.evaluationsService.exportEvaluationsToExcel({
+      status,
+      teacherId,
+      subjectId,
+      classGroupId,
+      search,
+    });
+
+    const fileName = `evaluaciones_${new Date().toISOString().split('T')[0]}.xlsx`;
+
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${fileName}"`,
+      'Content-Length': buffer.length.toString(),
+    });
+
+    res.send(buffer);
   }
 
   @Get(':id')
@@ -207,7 +286,7 @@ export class EvaluationsController {
   @ApiResponse({ status: 201, description: 'Evaluación creada exitosamente' })
   async create(@Body(new ValidationPipe({ whitelist: true })) createEvaluationDto: CreateEvaluationDto, @CurrentUser() user: any) {
     await this.assertTeacherStudentAccess(user, createEvaluationDto.studentId);
-    return this.evaluationsService.create(createEvaluationDto);
+    return this.evaluationsService.create(createEvaluationDto, user);
   }
 
   @Patch(':id')
@@ -215,10 +294,10 @@ export class EvaluationsController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Actualizar una evaluación' })
   @ApiResponse({ status: 200, description: 'Evaluación actualizada exitosamente' })
-  async update(@Param('id') id: string, @Body(new ValidationPipe({ whitelist: true })) updateEvaluationDto: UpdateEvaluationDto, @CurrentUser() user: any) {
+  async update(@Param('id') id: string, @Body(new ValidationPipe({ whitelist: true })) updateEvaluationDto: UpdateEvaluationDto, @CurrentUser() user: any, @Headers('x-change-reason') changeReason?: string) {
     const evaluation = await this.evaluationsService.findOne(id);
     await this.assertTeacherStudentAccess(user, evaluation.student?.id);
-    return this.evaluationsService.update(id, updateEvaluationDto);
+    return this.evaluationsService.update(id, updateEvaluationDto, { ...user, changeReason });
   }
 
   @Delete(':id')
@@ -226,7 +305,7 @@ export class EvaluationsController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Eliminar una evaluación' })
   @ApiResponse({ status: 200, description: 'Evaluación eliminada exitosamente' })
-  remove(@Param('id') id: string, @CurrentUser() user: any) {
-    return this.evaluationsService.remove(id, user);
+  remove(@Param('id') id: string, @CurrentUser() user: any, @Headers('x-change-reason') changeReason?: string) {
+    return this.evaluationsService.remove(id, { ...user, changeReason });
   }
 }

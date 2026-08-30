@@ -13,7 +13,6 @@ export class EducationalLevelsService {
   ) {}
 
   async findAll(): Promise<EducationalLevel[]> {
-    console.log('🔍 EducationalLevelsService.findAll() called');
     
     // Try using QueryBuilder for more explicit relation loading
     const result = await this.educationalLevelsRepository
@@ -25,13 +24,9 @@ export class EducationalLevelsService {
       .addOrderBy('course.order', 'ASC')
       .getMany();
     
-    console.log('📚 Educational levels found:', result.length);
     result.forEach(level => {
-      console.log(`  - ${level.name}: ${level.cycles?.length || 0} cycles`);
       level.cycles?.forEach(cycle => {
-        console.log(`    - ${cycle.name}: ${cycle.courses?.length || 0} courses`);
         cycle.courses?.forEach(course => {
-          console.log(`      - ${course.name}`);
         });
       });
     });

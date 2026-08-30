@@ -40,22 +40,6 @@ export class BlogController {
     return this.blogService.create(createBlogPostDto, user);
   }
 
-  @Get('test-stats')
-  @ApiOperation({ summary: 'Test endpoint for blog stats and media diagnostics' })
-  @Public()
-  async testStats(): Promise<any> {
-    try {
-      const result = await this.blogService.debugMediaDirectly();
-      return result;
-    } catch (error) {
-      return {
-        error: error.message,
-        message: "Debug failed",
-        timestamp: new Date().toISOString()
-      };
-    }
-  }
-
   @Get('stats')
   @ApiOperation({ summary: 'Get blog statistics' })
   @ApiResponse({ status: HttpStatus.OK, description: 'Blog statistics retrieved successfully' })
@@ -73,6 +57,7 @@ export class BlogController {
   }
 
   @Get('featured')
+  @Public()
   @ApiOperation({ summary: 'Get featured blog posts' })
   @ApiResponse({ status: HttpStatus.OK, description: 'Featured posts retrieved successfully' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of posts to return' })
@@ -134,6 +119,7 @@ export class BlogController {
   }
 
   @Get()
+  @Public()
   @ApiOperation({ summary: 'Get all blog posts with filtering and pagination' })
   @ApiResponse({ status: HttpStatus.OK, description: 'Blog posts retrieved successfully' })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number' })
@@ -147,29 +133,31 @@ export class BlogController {
   @ApiQuery({ name: 'featured', required: false, type: Boolean, description: 'Filter featured posts' })
   async findAll(
     @Query() query: BlogQueryDto,
-    @CurrentUser() user: User,
+    @CurrentUser() user?: User,
   ) {
     return this.blogService.findAll(query, user);
   }
 
   @Get('category/:categoryId')
+  @Public()
   @ApiOperation({ summary: 'Get blog posts by category' })
   @ApiResponse({ status: HttpStatus.OK, description: 'Posts by category retrieved successfully' })
   async getByCategory(
     @Param('categoryId', ParseUUIDPipe) categoryId: string,
     @Query() query: BlogQueryDto,
-    @CurrentUser() user: User,
+    @CurrentUser() user?: User,
   ) {
     return this.blogService.getByCategory(categoryId, query, user);
   }
 
   @Get('tag/:tag')
+  @Public()
   @ApiOperation({ summary: 'Get blog posts by tag' })
   @ApiResponse({ status: HttpStatus.OK, description: 'Posts by tag retrieved successfully' })
   async getByTag(
     @Param('tag') tag: string,
     @Query() query: BlogQueryDto,
-    @CurrentUser() user: User,
+    @CurrentUser() user?: User,
   ) {
     return this.blogService.getByTag(tag, query, user);
   }
@@ -257,13 +245,6 @@ export class BlogController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<{ views: number }> {
     return this.blogService.incrementViewCount(id);
-  }
-
-  @Get('debug-media/:postId')
-  @ApiOperation({ summary: 'Debug media loading for a specific post' })
-  @Public()
-  async debugMedia(@Param('postId') postId: string): Promise<any> {
-    return this.blogService.debugMediaLoading(postId);
   }
 
   @Get(':id')

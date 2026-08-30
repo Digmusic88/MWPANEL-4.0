@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Request, Res, Query, HttpCode, HttpStatus, Logger, ForbiddenException } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Request, Res, Query, HttpStatus, Logger, ForbiddenException } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Response } from 'express';
 import { StudentsService } from './students.service';
@@ -10,49 +10,20 @@ import { CredentialsPDFService } from '../users/services/credentials-pdf.service
 import { RecentActivityService } from './services/recent-activity.service';
 import { RecentActivityItemDto } from './dto/recent-activity.dto';
 import { SecretariaFichaService } from './secretaria-ficha/secretaria-ficha.service';
-
-// Interfaces for student notifications
-export interface StudentNotification {
-  id: string;
-  type: string;
-  priority: 'low' | 'medium' | 'high' | 'critical';
-  title: string;
-  description: string;
-  isViewed: boolean;
-  createdAt: string;
-  student?: {
-    id: string;
-    firstName: string;
-    lastName: string;
-  };
-  subject?: {
-    name: string;
-    code: string;
-  };
-  metadata?: any;
-}
-
-export interface StudentNotificationSummary {
-  totalNotifications: number;
-  unviewedNotifications: number;
-  criticalNotifications: number;
-  notificationsByType: Record<string, number>;
-  notifications: StudentNotification[];
-}
+import { StudentDashboardService } from './services/student-dashboard.service';
 
 @ApiTags('Estudiantes')
 @Controller('students')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class StudentsController {
   private readonly logger = new Logger(StudentsController.name);
-  // Simple in-memory storage for demo viewed states
-  private viewedNotifications = new Set<string>();
 
   constructor(
     private readonly studentsService: StudentsService,
     private readonly credentialsPDFService: CredentialsPDFService,
     private readonly recentActivityService: RecentActivityService,
     private readonly secretariaFichaService: SecretariaFichaService,
+    private readonly studentDashboardService: StudentDashboardService,
   ) {}
 
   @Get(':id/secretaria-ficha')
@@ -115,35 +86,12 @@ export class StudentsController {
     return this.studentsService.changePassword(req.user.id, changePasswordDto);
   }
 
-  // Test endpoint to verify controller is working
-  @Post('test-endpoint')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  @ApiOperation({ summary: 'Endpoint de prueba' })
-  testEndpoint(@Body() testDto: any) {
-    console.log('🚨🚨🚨 [TEST ENDPOINT] WORKING! Data:', testDto);
-    return { success: true, message: 'Controller is working!', data: testDto };
-  }
-
   @Patch(':id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Actualizar estudiante' })
   @ApiResponse({ status: 200, description: 'Estudiante actualizado exitosamente' })
   update(@Param('id') id: string, @Body() updateStudentDto: any, @Request() req: any) {
-    console.log('🚨🚨🚨 [CONTROLLER] ===== PATCH REQUEST RECEIVED =====');
-    console.log('🚨 [CONTROLLER] Update student called with ID:', id);
-    console.log('🚨 [CONTROLLER] User:', req.user?.email || 'NO_USER');
-    console.log('🚨 [CONTROLLER] Request body:', JSON.stringify(updateStudentDto, null, 2));
-    console.log('🚨 [CONTROLLER] Headers:', JSON.stringify(req.headers, null, 2));
-    console.log('🚨🚨🚨 [CONTROLLER] ========================================');
-    
-    try {
-      const result = this.studentsService.update(id, updateStudentDto);
-      console.log('🚨 [CONTROLLER] Service call successful');
-      return result;
-    } catch (error) {
-      console.log('🚨 [CONTROLLER] Service call failed:', error);
-      throw error;
-    }
+    return this.studentsService.update(id, updateStudentDto);
   }
 
   @Delete(':id/photo')
@@ -273,120 +221,17 @@ export class StudentsController {
     return this.recentActivityService.getRecentActivity(limitNumber);
   }
 
-  // ===== STUDENT NOTIFICATIONS ENDPOINTS ===== (MUST BE BEFORE :id ROUTE)
-  
-  @Get('notifications')
-  @Roles(UserRole.STUDENT, UserRole.ADMIN)
-  @ApiOperation({ 
-    summary: 'Obtener notificaciones del estudiante',
-    description: 'Devuelve todas las notificaciones pendientes para el estudiante'
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Notificaciones obtenidas exitosamente',
-  })
-  async getStudentNotifications(
-    @Request() req,
-    @Query('includeViewed') includeViewed: string = 'false',
-    @Query('limit') limit: string = '20',
-  ): Promise<StudentNotificationSummary> {
-    try {
-      this.logger.log(`📨 Getting notifications for student (user: ${req.user.sub})`);
-      this.logger.log(`📊 Current viewed set size: ${this.viewedNotifications.size}`);
-      this.logger.log(`📝 Current viewed notifications: ${Array.from(this.viewedNotifications).join(', ')}`);
-
-      // No demo notifications - return empty array for production use
-      const demoNotifications: StudentNotification[] = [];
-
-      // Calculate summary
-      const unviewedNotifications = demoNotifications.filter(n => !n.isViewed).length;
-      const criticalNotifications = demoNotifications.filter(n => n.priority === 'critical').length;
-      
-      const notificationsByType = demoNotifications.reduce((acc, notification) => {
-        acc[notification.type] = (acc[notification.type] || 0) + 1;
-        return acc;
-      }, {} as Record<string, number>);
-
-      const result: StudentNotificationSummary = {
-        totalNotifications: demoNotifications.length,
-        unviewedNotifications,
-        criticalNotifications,
-        notificationsByType,
-        notifications: demoNotifications,
-      };
-
-      this.logger.log(`📤 Returning ${result.totalNotifications} demo notifications for student`);
-      this.logger.log(`📊 Summary: total=${result.totalNotifications}, unviewed=${result.unviewedNotifications}, critical=${result.criticalNotifications}`);
-      this.logger.log(`📋 Notifications viewed status: ${demoNotifications.map(n => `${n.id}:${n.isViewed}`).join(', ')}`);
-      return result;
-
-    } catch (error) {
-      this.logger.error('Error getting student notifications:', error);
-      throw error;
-    }
-  }
-
-  @Post('notifications/:id/view')
-  @Roles(UserRole.STUDENT, UserRole.ADMIN)
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ 
-    summary: 'Marcar notificación como vista',
-    description: 'Marca una notificación específica como vista'
-  })
-  async markStudentNotificationAsViewed(
-    @Request() req,
-    @Param('id') notificationId: string,
-  ): Promise<{ success: boolean; message: string }> {
-    try {
-      this.logger.log(`🔔 STUDENT NOTIFICATION: Received mark as viewed request`);
-      this.logger.log(`📋 Details: notificationId=${notificationId}, userId=${req.user.sub}`);
-      this.logger.log(`📊 Current viewed set size before: ${this.viewedNotifications.size}`);
-      this.logger.log(`📝 Current viewed notifications: ${Array.from(this.viewedNotifications).join(', ')}`);
-      
-      // Add notification to viewed set
-      this.viewedNotifications.add(notificationId);
-      
-      this.logger.log(`✅ Successfully added ${notificationId} to viewed set`);
-      this.logger.log(`📊 Current viewed set size after: ${this.viewedNotifications.size}`);
-      this.logger.log(`📝 Updated viewed notifications: ${Array.from(this.viewedNotifications).join(', ')}`);
-      
-      return {
-        success: true,
-        message: 'Notificación marcada como vista',
-      };
-    } catch (error) {
-      this.logger.error('❌ Error marking notification as viewed:', error);
-      throw error;
-    }
-  }
-
-  @Post('notifications/view-all')
-  @Roles(UserRole.STUDENT, UserRole.ADMIN)
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ 
-    summary: 'Marcar todas las notificaciones como vistas',
-    description: 'Marca todas las notificaciones del estudiante como vistas'
-  })
-  async markAllStudentNotificationsAsViewed(
-    @Request() req,
-  ): Promise<{ success: boolean; message: string; updated: number }> {
-    try {
-      // No demo notifications to mark as viewed - just return success
-      this.logger.log(`Marking all notifications as viewed for user ${req.user.sub} - no notifications to mark`);
-      
-      return {
-        success: true,
-        message: 'Todas las notificaciones marcadas como vistas',
-        updated: 0,
-      };
-    } catch (error) {
-      this.logger.error('Error marking all notifications as viewed:', error);
-      throw error;
-    }
+  @Get('dashboard/overview')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Resumen unificado del dashboard del alumno' })
+  @ApiResponse({ status: 200, description: 'KPIs, asignaturas y avisos del alumno actual' })
+  getDashboardOverview(@Request() req: any) {
+    const userId = req.user?.sub || req.user?.userId || req.user?.id;
+    return this.studentDashboardService.getOverview(userId);
   }
 
   // ===== PARAMETERIZED ROUTES (MUST BE LAST) =====
-  
+
   @Get(':id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Obtener estudiante por ID' })

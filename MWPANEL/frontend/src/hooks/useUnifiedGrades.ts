@@ -119,7 +119,7 @@ export const useUnifiedGrades = (): UseUnifiedGradesState & UseUnifiedGradesActi
 
       const result = await unifiedGradingService.convertGrade(request);
       
-      message.success(`Calificación convertida: ${result.original_value} → ${result.hundred_scale_value}`);
+      message.success(`Calificación convertida: ${result.originalValue} → ${result.convertedValue}`);
       return result;
     } catch (error: any) {
       handleError(error, 'convertGrade');
@@ -153,7 +153,7 @@ export const useUnifiedGrades = (): UseUnifiedGradesState & UseUnifiedGradesActi
 
       const result = await unifiedGradingService.batchConvertGrades(requests);
       
-      message.success(`Conversión masiva completada: ${result.successful}/${result.total} exitosas`);
+      message.success(`Conversión masiva completada: ${result.successful}/${result.totalProcessed} exitosas`);
       return result;
     } catch (error: any) {
       handleError(error, 'batchConvertGrades');

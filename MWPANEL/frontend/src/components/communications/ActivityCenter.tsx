@@ -1,386 +1,265 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import DOMPurify from 'dompurify';
 import {
-  Dropdown,
-  Drawer,
-  Button,
-  Badge,
-  Tabs,
-  List,
-  Typography,
-  Empty,
-  Spin,
-  message,
-  Tag,
-  Divider,
   Avatar,
+  Badge,
+  Button,
+  Divider,
+  Drawer,
+  Dropdown,
+  Empty,
+  List,
+  Popconfirm,
+  Spin,
+  Tag,
+  Typography,
+  message,
 } from 'antd';
-import { useResponsive } from '../../hooks/useResponsive';
 import {
   BellOutlined,
-  MessageOutlined,
-  UserOutlined,
-  EyeOutlined,
-  SendOutlined,
-  MailOutlined,
-  ClockCircleOutlined,
-  TeamOutlined,
   CheckOutlined,
-  ExclamationCircleOutlined,
-  FileTextOutlined,
-  BookOutlined,
-  CalendarOutlined,
+  ClockCircleOutlined,
+  DeleteOutlined,
+  MailOutlined,
+  SendOutlined,
+  TeamOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
-import apiClient from '../../services/apiClient';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/es';
+import apiClient from '../../services/apiClient';
+import { useResponsive } from '../../hooks/useResponsive';
 import { useAuthStore } from '../../store/authStore';
-import { UserRole } from '../../types/user';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import { useUnreadGroupMessages } from '../../hooks/useUnreadGroupMessages';
 import { useUnreadNotifications } from '../../hooks/useUnreadNotifications';
+import { UserRole } from '../../types/user';
 
 dayjs.extend(relativeTime);
 dayjs.locale('es');
 
 const { Text } = Typography;
 
-// ─── Types ───────────────────────────────────────────────────────────────────
-
 interface DirectMessage {
   id: string;
   subject: string;
   content: string;
-  type: 'individual' | 'group';
   priority: 'low' | 'medium' | 'high' | 'urgent';
   isRead: boolean;
-  readAt?: string;
   createdAt: string;
-  sender: { id: string; profile: { firstName: string; lastName: string } };
+  sender: { id: string; profile?: { firstName?: string; lastName?: string } };
 }
 
-interface FamilyAlert {
+interface PersistentNotification {
   id: string;
-  alertType: string;
-  priority: 'low' | 'medium' | 'high' | 'critical';
+  type: string;
   title: string;
-  description: string;
-  isViewed: boolean;
+  content: string;
+  status: 'unread' | 'read' | 'dismissed';
   createdAt: string;
-  student?: { id: string; firstName: string; lastName: string };
-  metadata?: any;
+  actionUrl?: string | null;
 }
 
-interface AlertSummary {
-  totalAlerts: number;
-  unviewedAlerts: number;
-  criticalAlerts: number;
-  alertsByType: Record<string, number>;
-  alerts: FamilyAlert[];
-}
+type ActivityItem =
+  | { kind: 'message'; id: string; createdAt: string; unread: boolean; data: DirectMessage }
+  | { kind: 'notification'; id: string; createdAt: string; unread: boolean; data: PersistentNotification }
+  | { kind: 'group'; id: string; createdAt: string; unread: boolean; title: string; unreadCount: number };
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+const priorityColor = (priority: string) => ({
+  urgent: '#c45d45', high: '#c77c3d', medium: '#b58a3a', low: '#579172',
+}[priority] ?? '#6d9f83');
 
-const priorityColor = (p: string) =>
-  ({ urgent: '#ff4d4f', high: '#fa8c16', medium: '#faad14', low: '#52c41a', critical: '#ff4d4f' }[p] ?? '#d9d9d9');
+const priorityLabel = (priority: string) => ({
+  urgent: 'Urgente', high: 'Alta', medium: 'Media', low: 'Normal',
+}[priority] ?? priority);
 
-const priorityLabel = (p: string) =>
-  ({ urgent: 'Urgente', high: 'Alto', medium: 'Medio', low: 'Bajo', critical: 'Crítico' }[p] ?? p);
-
-const notifIcon = (type: string) => {
-  const icons: Record<string, React.ReactNode> = {
-    attendance: <CalendarOutlined style={{ color: '#fa8c16' }} />,
-    grade: <FileTextOutlined style={{ color: '#52c41a' }} />,
-    task: <BookOutlined style={{ color: '#1890ff' }} />,
-    behavior: <ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />,
-  };
-  return icons[type] ?? <BellOutlined style={{ color: '#722ed1' }} />;
-};
-
-// ─── Messages Panel ───────────────────────────────────────────────────────────
-
-const MessagesPanel: React.FC<{
-  onClose: () => void;
-  roleBasePath: string;
-}> = ({ onClose, roleBasePath }) => {
-  const [msgs, setMsgs] = useState<DirectMessage[]>([]);
-  const [unread, setUnread] = useState(0);
+const UnifiedActivityPanel: React.FC<{ onClose: () => void; roleBasePath: string }> = ({ onClose, roleBasePath }) => {
+  const { user } = useAuthStore();
+  const [messages, setMessages] = useState<DirectMessage[]>([]);
+  const [notifications, setNotifications] = useState<PersistentNotification[]>([]);
   const [loading, setLoading] = useState(false);
-  const { unreadCount: groupUnread, unreadGroups, refreshUnreadCount } = useUnreadGroupMessages(60000);
+  const { unreadGroups, markGroupAsRead, refreshUnreadCount } = useUnreadGroupMessages(60000);
 
-  const fetch = useCallback(async () => {
-    try {
-      setLoading(true);
-      const [msgsRes, countRes] = await Promise.all([
-        apiClient.get('/communications/messages?limit=10'),
-        apiClient.get('/communications/messages/unread-count'),
-      ]);
-      setMsgs(msgsRes.data || []);
-      setUnread(countRes.data?.count || 0);
-    } catch (e: any) {
-      if (e.response?.status !== 401) message.error('Error al cargar los mensajes');
-    } finally {
-      setLoading(false);
+  const fetchActivity = useCallback(async () => {
+    setLoading(true);
+    const [messagesResult, notificationsResult] = await Promise.allSettled([
+      apiClient.get('/communications/messages?limit=20&inboxOnly=true'),
+      apiClient.get('/communications/notifications?limit=20'),
+    ]);
+
+    if (messagesResult.status === 'fulfilled') {
+      const payload = messagesResult.value.data;
+      const incoming = Array.isArray(payload) ? payload : (payload?.data ?? []);
+      // Defensa adicional: una respuesta antigua nunca debe mostrar envíos propios.
+      setMessages(incoming.filter((item: DirectMessage) => item.sender?.id !== user?.id));
+    } else if ((messagesResult.reason as any)?.response?.status !== 401) {
+      message.error('No se pudieron cargar los mensajes');
     }
-  }, []);
 
-  useEffect(() => { fetch(); }, [fetch]);
+    if (notificationsResult.status === 'fulfilled') {
+      const payload = notificationsResult.value.data;
+      setNotifications(Array.isArray(payload) ? payload : (payload?.data ?? []));
+    }
+    setLoading(false);
+  }, [user?.id]);
 
-  const markAsRead = async (id: string) => {
-    setMsgs(prev => prev.map(m => m.id === id ? { ...m, isRead: true } : m));
-    setUnread(prev => Math.max(0, prev - 1));
+  useEffect(() => { fetchActivity(); }, [fetchActivity]);
+
+  const items = useMemo<ActivityItem[]>(() => {
+    const merged: ActivityItem[] = [
+      ...messages.map((data) => ({
+        kind: 'message' as const, id: data.id, createdAt: data.createdAt, unread: !data.isRead, data,
+      })),
+      ...notifications.map((data) => ({
+        kind: 'notification' as const, id: data.id, createdAt: data.createdAt,
+        unread: data.status === 'unread', data,
+      })),
+      ...unreadGroups.map((group, index) => ({
+        kind: 'group' as const, id: group.groupId,
+        createdAt: new Date(Date.now() - index).toISOString(), unread: true,
+        title: group.groupTitle, unreadCount: group.unreadCount,
+      })),
+    ];
+    return merged.sort((a, b) => dayjs(b.createdAt).valueOf() - dayjs(a.createdAt).valueOf());
+  }, [messages, notifications, unreadGroups]);
+
+  const unreadTotal = items.reduce((total, item) =>
+    total + (item.kind === 'group' ? item.unreadCount : Number(item.unread)), 0);
+
+  const markMessageRead = async (id: string) => {
+    setMessages((current) => current.map((item) => item.id === id ? { ...item, isRead: true } : item));
     await apiClient.patch(`/communications/messages/${id}`, { status: 'read' });
-    fetch();
   };
 
-  const markAllAsRead = async () => {
-    setMsgs(prev => prev.map(m => ({ ...m, isRead: true })));
-    setUnread(0);
-    await apiClient.post('/communications/messages/mark-all-read');
-    message.success('Todos los mensajes marcados como leídos');
-    fetch();
+  const markNotificationRead = async (id: string) => {
+    setNotifications((current) => current.map((item) => item.id === id ? { ...item, status: 'read' } : item));
+    await apiClient.patch(`/communications/notifications/${id}`, { status: 'read' });
   };
 
-  const total = unread + groupUnread;
+  const deleteItem = async (item: ActivityItem) => {
+    if (item.kind === 'message') {
+      setMessages((current) => current.filter((entry) => entry.id !== item.id));
+      await apiClient.delete(`/communications/messages/${item.id}`);
+    } else if (item.kind === 'notification') {
+      setNotifications((current) => current.filter((entry) => entry.id !== item.id));
+      await apiClient.delete(`/communications/notifications/${item.id}`);
+    }
+    message.success('Elemento eliminado');
+    fetchActivity();
+  };
+
+  const markAllRead = async () => {
+    await Promise.all([
+      apiClient.post('/communications/messages/mark-all-read'),
+      apiClient.post('/communications/notifications/mark-all-read'),
+      ...unreadGroups.map((group) => markGroupAsRead(group.groupId)),
+    ]);
+    message.success('Toda la actividad se ha marcado como leída');
+    refreshUnreadCount();
+    fetchActivity();
+  };
+
+  const openItem = async (item: ActivityItem) => {
+    if (item.kind === 'message') {
+      if (item.unread) await markMessageRead(item.id);
+      window.location.href = `${roleBasePath}/messages?messageId=${item.id}`;
+    } else if (item.kind === 'notification') {
+      if (item.unread) await markNotificationRead(item.id);
+      window.location.href = item.data.actionUrl || `${roleBasePath}/notifications`;
+    } else {
+      await markGroupAsRead(item.id);
+      window.location.href = `${roleBasePath}/group-chats?groupId=${item.id}`;
+    }
+    onClose();
+  };
 
   return (
     <div>
-      {/* Header */}
-      <div style={{ padding: '8px 16px 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          {msgs.length} mensajes · {unread} sin leer
-          {groupUnread > 0 && <Tag color="purple" style={{ marginLeft: 8, fontSize: 11 }}><TeamOutlined /> {groupUnread} grupos</Tag>}
-        </Text>
-        {total > 0 && (
-          <Button type="link" size="small" icon={<EyeOutlined />} onClick={markAllAsRead}
-            style={{ fontSize: 12, padding: 0 }}>
+      <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text type="secondary" style={{ fontSize: 12 }}>{items.length} elementos · {unreadTotal} pendientes</Text>
+        {unreadTotal > 0 && (
+          <Button type="link" size="small" icon={<CheckOutlined />} onClick={markAllRead} style={{ padding: 0, fontSize: 12 }}>
             Marcar todo leído
           </Button>
         )}
       </div>
 
-      {/* Unread groups */}
-      {unreadGroups.length > 0 && (
-        <div style={{ padding: '6px 16px', backgroundColor: '#faf0ff', borderBottom: '1px solid #f0f0f0' }}>
-          {unreadGroups.slice(0, 3).map(g => (
-            <div key={g.groupId}
-              onClick={() => { window.location.href = `${roleBasePath}/group-chats?groupId=${g.groupId}`; onClose(); }}
-              style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px', marginBottom: 3,
-                backgroundColor: 'white', borderRadius: 4, cursor: 'pointer', border: '1px solid #f0f0f0' }}>
-              <Text style={{ fontSize: 12 }}>{g.groupTitle}</Text>
-              <Badge count={g.unreadCount} size="small" style={{ backgroundColor: '#722ed1' }} />
-            </div>
-          ))}
-          {unreadGroups.length > 3 && <Text type="secondary" style={{ fontSize: 11 }}>+{unreadGroups.length - 3} más</Text>}
-        </div>
-      )}
-
-      {/* List */}
-      <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+      <div style={{ maxHeight: 430, overflowY: 'auto' }}>
         {loading ? (
-          <div style={{ padding: 24, textAlign: 'center' }}><Spin size="small" /></div>
-        ) : msgs.length === 0 ? (
-          <div style={{ padding: 24 }}><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No hay mensajes" /></div>
+          <div style={{ padding: 32, textAlign: 'center' }}><Spin size="small" /></div>
+        ) : items.length === 0 ? (
+          <div style={{ padding: 28 }}><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No hay actividad reciente" /></div>
         ) : (
-          <List size="small" dataSource={msgs} renderItem={m => (
-            <List.Item
-              style={{ padding: '8px 16px', cursor: 'pointer',
-                backgroundColor: m.isRead ? 'white' : '#f0f9ff',
-                borderLeft: `3px solid ${m.isRead ? '#f0f0f0' : priorityColor(m.priority)}`,
-                borderBottom: '1px solid #f5f5f5' }}
-              onClick={async () => {
-                if (!m.isRead) await markAsRead(m.id);
-                window.location.href = `${roleBasePath}/messages?messageId=${m.id}`;
-                onClose();
-              }}
-            >
-              <div style={{ width: '100%' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 3 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}>
-                    <MailOutlined style={{ color: '#1890ff', fontSize: 13 }} />
-                    <Text strong style={{ fontSize: 13 }}>{m.subject}</Text>
-                    {!m.isRead && <div style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#1890ff', flexShrink: 0 }} />}
-                  </div>
-                  <Tag color={priorityColor(m.priority)} style={{ fontSize: 10, margin: 0, padding: '0 4px', lineHeight: '16px' }}>
-                    {priorityLabel(m.priority)}
-                  </Tag>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Avatar size={14} icon={<UserOutlined />} />
-                  <Text type="secondary" style={{ fontSize: 11 }}>
-                    {m.sender.profile.firstName} {m.sender.profile.lastName}
-                  </Text>
-                  <ClockCircleOutlined style={{ fontSize: 10, color: '#999' }} />
-                  <Text type="secondary" style={{ fontSize: 10 }}>{dayjs(m.createdAt).fromNow()}</Text>
-                </div>
-                <div style={{ fontSize: 11, color: '#999', marginTop: 3, overflow: 'hidden',
-                  display: '-webkit-box', WebkitLineClamp: 1, WebkitBoxOrient: 'vertical' }}
-                  dangerouslySetInnerHTML={{ __html: m.content?.replace(/<[^>]*>/g, '').substring(0, 100) ?? '' }}
-                />
-              </div>
-            </List.Item>
-          )} />
-        )}
-      </div>
+          <List size="small" dataSource={items} renderItem={(item) => {
+            const isMessage = item.kind === 'message';
+            const isGroup = item.kind === 'group';
+            const title = isMessage ? item.data.subject : isGroup ? item.title : item.data.title;
+            const description = isMessage
+              ? DOMPurify.sanitize(item.data.content?.replace(/<[^>]*>/g, '').substring(0, 120) ?? '')
+              : isGroup ? `${item.unreadCount} mensajes nuevos` : item.data.content;
+            const sender = isMessage
+              ? `${item.data.sender?.profile?.firstName ?? ''} ${item.data.sender?.profile?.lastName ?? ''}`.trim()
+              : '';
 
-      {/* Footer */}
-      {msgs.length > 0 && (
-        <>
-          <Divider style={{ margin: 0 }} />
-          <div style={{ padding: '10px 16px', textAlign: 'center' }}>
-            <Button type="link" size="small" icon={<SendOutlined />}
-              onClick={() => { window.location.href = `${roleBasePath}/messages`; onClose(); }}
-              style={{ fontSize: 13, fontWeight: 500 }}>
-              Ver todos los mensajes
-            </Button>
-          </div>
-        </>
-      )}
-    </div>
-  );
-};
-
-// ─── Notifications Panel ─────────────────────────────────────────────────────
-
-const NotificationsPanel: React.FC<{
-  onClose: () => void;
-  roleBasePath: string;
-}> = ({ onClose, roleBasePath }) => {
-  const [summary, setSummary] = useState<AlertSummary | null>(null);
-  const [loading, setLoading] = useState(false);
-  const { user } = useAuthStore();
-
-  const getEndpoint = useCallback(() => {
-    switch (user?.role) {
-      case UserRole.TEACHER: return '/teacher-notifications';
-      case UserRole.STUDENT: return '/students/notifications';
-      default: return '/families/alerts';
-    }
-  }, [user?.role]);
-
-  const fetch = useCallback(async () => {
-    try {
-      setLoading(true);
-      const res = await apiClient.get(getEndpoint());
-      if (user?.role === UserRole.TEACHER || user?.role === UserRole.STUDENT) {
-        const n = res.data;
-        setSummary({
-          totalAlerts: n.totalNotifications,
-          unviewedAlerts: n.unviewedNotifications,
-          criticalAlerts: n.criticalNotifications,
-          alertsByType: n.notificationsByType,
-          alerts: n.notifications.map((x: any) => ({
-            id: x.id, alertType: x.type, priority: x.priority,
-            title: x.title, description: x.description,
-            isViewed: x.isViewed, createdAt: x.createdAt,
-            student: x.student, metadata: x.metadata,
-          })),
-        });
-      } else {
-        setSummary(res.data);
-      }
-    } catch {
-      setSummary({ totalAlerts: 0, unviewedAlerts: 0, criticalAlerts: 0, alertsByType: {}, alerts: [] });
-    } finally {
-      setLoading(false);
-    }
-  }, [getEndpoint, user?.role]);
-
-  useEffect(() => { fetch(); }, [fetch]);
-
-  const markAsViewed = async (id: string) => {
-    const ep = user?.role === UserRole.TEACHER ? `/teacher-notifications/${id}/view`
-      : user?.role === UserRole.STUDENT ? `/student-notifications/${id}/view`
-      : `/families/alerts/${id}/view`;
-    await apiClient.post(ep);
-    fetch();
-  };
-
-  const markAllViewed = async () => {
-    const ep = user?.role === UserRole.TEACHER ? '/teacher-notifications/view-all'
-      : user?.role === UserRole.STUDENT ? '/student-notifications/view-all'
-      : '/families/alerts/view-all';
-    await apiClient.post(ep);
-    message.success('Todas las notificaciones marcadas como vistas');
-    fetch();
-  };
-
-  const alerts = summary?.alerts ?? [];
-
-  return (
-    <div>
-      {/* Header */}
-      <div style={{ padding: '8px 16px 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          {summary?.unviewedAlerts ?? 0} sin ver · {summary?.criticalAlerts ?? 0} críticas
-        </Text>
-        {(summary?.unviewedAlerts ?? 0) > 0 && (
-          <Button type="link" size="small" icon={<CheckOutlined />} onClick={markAllViewed}
-            style={{ fontSize: 12, padding: 0 }}>
-            Marcar todo visto
-          </Button>
-        )}
-      </div>
-
-      {/* List */}
-      <div style={{ maxHeight: 400, overflowY: 'auto' }}>
-        {loading ? (
-          <div style={{ padding: 24, textAlign: 'center' }}><Spin size="small" /></div>
-        ) : alerts.length === 0 ? (
-          <div style={{ padding: 24 }}><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No hay notificaciones" /></div>
-        ) : (
-          <List size="small" dataSource={alerts} renderItem={a => (
-            <List.Item
-              style={{ padding: '8px 16px', cursor: 'pointer',
-                backgroundColor: a.isViewed ? 'white' : '#fffbe6',
-                borderLeft: `3px solid ${a.isViewed ? '#f0f0f0' : priorityColor(a.priority)}`,
-                borderBottom: '1px solid #f5f5f5' }}
-              actions={[
-                !a.isViewed && (
-                  <Button key="view" type="link" size="small" icon={<EyeOutlined />}
-                    onClick={e => { e.stopPropagation(); markAsViewed(a.id); }}
-                    style={{ fontSize: 11, padding: 0 }}>
-                    Visto
-                  </Button>
-                ),
-              ].filter(Boolean) as React.ReactNode[]}
-              onClick={() => { markAsViewed(a.id); onClose(); }}
-            >
-              <div style={{ width: '100%' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
-                  {notifIcon(a.alertType)}
-                  <Text strong style={{ fontSize: 13 }}>{a.title}</Text>
-                  {!a.isViewed && <div style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#fa8c16', flexShrink: 0 }} />}
-                  <Tag color={priorityColor(a.priority)} style={{ fontSize: 10, margin: 0, padding: '0 4px', lineHeight: '16px', marginLeft: 'auto' }}>
-                    {priorityLabel(a.priority)}
-                  </Tag>
-                </div>
-                <Text type="secondary" style={{ fontSize: 11 }}>{a.description}</Text>
-                <div style={{ marginTop: 3, display: 'flex', gap: 8, alignItems: 'center' }}>
-                  {a.student && (
-                    <Text type="secondary" style={{ fontSize: 10 }}>
-                      <UserOutlined /> {a.student.firstName} {a.student.lastName}
-                    </Text>
+            return (
+              <List.Item
+                onClick={() => openItem(item)}
+                style={{
+                  padding: '10px 16px', cursor: 'pointer', alignItems: 'flex-start',
+                  background: item.unread ? '#f4f8f5' : '#fff',
+                  borderLeft: `3px solid ${item.unread ? '#579172' : '#edf0ed'}`,
+                  borderBottom: '1px solid #f0f2f0',
+                }}
+                actions={item.kind !== 'group' ? [
+                  <Popconfirm
+                    key="delete"
+                    title="¿Eliminar este elemento?"
+                    okText="Eliminar"
+                    cancelText="Cancelar"
+                    onConfirm={(event) => { event?.stopPropagation(); deleteItem(item); }}
+                    onCancel={(event) => event?.stopPropagation()}
+                  >
+                    <Button
+                      type="text" size="small" danger aria-label="Eliminar"
+                      icon={<DeleteOutlined />}
+                      onClick={(event) => event.stopPropagation()}
+                    />
+                  </Popconfirm>,
+                ] : undefined}
+              >
+                <List.Item.Meta
+                  avatar={<Avatar size={30} style={{ background: isGroup ? '#8067a8' : isMessage ? '#579172' : '#c77c3d' }}
+                    icon={isGroup ? <TeamOutlined /> : isMessage ? <MailOutlined /> : <BellOutlined />} />}
+                  title={(
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <Text strong={item.unread} ellipsis style={{ maxWidth: 245, fontSize: 13 }}>{title}</Text>
+                      {item.unread && <Badge status="processing" color="#579172" />}
+                      {isMessage && <Tag color={priorityColor(item.data.priority)} style={{ margin: 0, fontSize: 10 }}>{priorityLabel(item.data.priority)}</Tag>}
+                    </div>
                   )}
-                  <Text type="secondary" style={{ fontSize: 10 }}>
-                    <ClockCircleOutlined /> {dayjs(a.createdAt).fromNow()}
-                  </Text>
-                </div>
-              </div>
-            </List.Item>
-          )} />
+                  description={(
+                    <div>
+                      <Text type="secondary" style={{ fontSize: 11 }} ellipsis>{description}</Text>
+                      <div style={{ display: 'flex', gap: 9, marginTop: 3 }}>
+                        {sender && <Text type="secondary" style={{ fontSize: 10 }}><UserOutlined /> {sender}</Text>}
+                        <Text type="secondary" style={{ fontSize: 10 }}><ClockCircleOutlined /> {isGroup ? 'Pendiente' : dayjs(item.createdAt).fromNow()}</Text>
+                      </div>
+                    </div>
+                  )}
+                />
+              </List.Item>
+            );
+          }} />
         )}
       </div>
 
-      {/* Footer */}
-      {alerts.length > 0 && (
+      {items.length > 0 && (
         <>
           <Divider style={{ margin: 0 }} />
-          <div style={{ padding: '10px 16px', textAlign: 'center' }}>
-            <Button type="link" size="small" icon={<BellOutlined />}
-              onClick={() => { window.location.href = `${roleBasePath}/notifications`; onClose(); }}
-              style={{ fontSize: 13, fontWeight: 500 }}>
-              Ver todas las notificaciones
+          <div style={{ padding: '9px 16px', textAlign: 'center' }}>
+            <Button type="link" size="small" icon={<SendOutlined />} onClick={() => { window.location.href = `${roleBasePath}/messages`; onClose(); }}>
+              Abrir comunicaciones
             </Button>
           </div>
         </>
@@ -388,8 +267,6 @@ const NotificationsPanel: React.FC<{
     </div>
   );
 };
-
-// ─── ActivityCenter ───────────────────────────────────────────────────────────
 
 interface ActivityCenterProps {
   size?: 'small' | 'default' | 'large';
@@ -398,121 +275,43 @@ interface ActivityCenterProps {
 
 const ActivityCenter: React.FC<ActivityCenterProps> = ({ size = 'default', className = '' }) => {
   const [open, setOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState('messages');
   const { user } = useAuthStore();
   const { isMobile } = useResponsive();
+  const { unreadCount: directUnread } = useUnreadMessages();
+  const { unreadCount: groupUnread } = useUnreadGroupMessages(60000);
+  const { unreadCount: notificationUnread } = useUnreadNotifications(user);
 
-  const { unreadCount: msgDirect } = useUnreadMessages();
-  const { unreadCount: msgGroup } = useUnreadGroupMessages(60000);
-  const { unreadCount: notifCount } = useUnreadNotifications(user);
-
-  const safeMsgDirect = typeof msgDirect === 'number' ? msgDirect : 0;
-  const safeMsgGroup = typeof msgGroup === 'number' ? msgGroup : 0;
-  const safeNotif = typeof notifCount === 'number' ? notifCount : 0;
-
-  const totalMessages = safeMsgDirect + safeMsgGroup;
-  const totalBadge = totalMessages + safeNotif;
-
+  const totalBadge = [directUnread, groupUnread, notificationUnread]
+    .reduce((total, value) => total + (typeof value === 'number' ? value : 0), 0);
   const roleBasePath = user?.role === UserRole.ADMIN ? '/admin'
     : user?.role === UserRole.TEACHER ? '/teacher'
     : user?.role === UserRole.STUDENT ? '/student'
-    : user?.role === UserRole.FAMILY ? '/family'
-    : '/';
-
-  const showNotifications = user?.role !== UserRole.ADMIN;
-
-  const tabItems = [
-    {
-      key: 'messages',
-      label: (
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <MessageOutlined />
-          Mensajes
-          {totalMessages > 0 && (
-            <Badge count={totalMessages} size="small" style={{ marginLeft: 2 }} />
-          )}
-        </span>
-      ),
-      children: <MessagesPanel onClose={() => setOpen(false)} roleBasePath={roleBasePath} />,
-    },
-    ...(showNotifications ? [{
-      key: 'notifications',
-      label: (
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <BellOutlined />
-          Notificaciones
-          {safeNotif > 0 && (
-            <Badge count={safeNotif} size="small" style={{ marginLeft: 2 }} />
-          )}
-        </span>
-      ),
-      children: <NotificationsPanel onClose={() => setOpen(false)} roleBasePath={roleBasePath} />,
-    }] : []),
-  ];
+    : user?.role === UserRole.FAMILY ? '/family' : '';
 
   const panelContent = (
     <>
-      {!isMobile && (
-        <div style={{ padding: '12px 16px 0', borderBottom: '1px solid #f0f0f0' }}>
-          <Text strong style={{ fontSize: 15 }}>Centro de actividad</Text>
-        </div>
-      )}
-      <Tabs
-        activeKey={activeTab}
-        onChange={setActiveTab}
-        items={tabItems}
-        size="small"
-        style={{ marginTop: 0 }}
-        tabBarStyle={{ paddingLeft: 12, paddingRight: 12, marginBottom: 0 }}
-        destroyInactiveTabPane={false}
-      />
+      <div style={{ padding: '13px 16px 9px', borderBottom: '1px solid #edf0ed' }}>
+        <Text strong style={{ fontSize: 15 }}>Actividad</Text>
+        <div><Text type="secondary" style={{ fontSize: 11 }}>Mensajes y notificaciones en un único lugar</Text></div>
+      </div>
+      <UnifiedActivityPanel onClose={() => setOpen(false)} roleBasePath={roleBasePath} />
     </>
   );
 
-  const triggerButton = (
+  const trigger = (
     <Button
-      type="text"
-      shape="circle"
-      size={size}
-      onClick={() => setOpen(true)}
-      style={{
-        position: 'relative',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        height: size === 'small' ? 32 : 40,
-        width: size === 'small' ? 32 : 40,
-        color: '#595959',
-        transition: 'all 0.2s ease',
-      }}
-      onMouseEnter={e => { e.currentTarget.style.backgroundColor = '#f5f5f5'; e.currentTarget.style.color = '#1890ff'; }}
-      onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = '#595959'; }}
+      type="text" shape="circle" size={size} onClick={() => setOpen(true)}
+      aria-label="Abrir actividad"
+      style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        width: size === 'small' ? 32 : 40, height: size === 'small' ? 32 : 40, color: '#4f675b' }}
     >
       <BellOutlined style={{ fontSize: size === 'small' ? 16 : 18 }} />
       {totalBadge > 0 && (
-        <div style={{
-          position: 'absolute',
-          top: 4,
-          right: 4,
-          background: safeNotif > 0
-            ? 'linear-gradient(135deg, #fa8c16 0%, #ff4d4f 100%)'
-            : 'linear-gradient(135deg, #1890ff 0%, #096dd9 100%)',
-          color: 'white',
-          borderRadius: '50%',
-          minWidth: size === 'small' ? 16 : 18,
-          height: size === 'small' ? 16 : 18,
-          fontSize: 10,
-          fontWeight: 600,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '0 2px',
-          border: '2px solid white',
-          boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-          zIndex: 10,
-        }}>
+        <span style={{ position: 'absolute', top: 2, right: 1, minWidth: 18, height: 18, padding: '0 3px',
+          borderRadius: 9, border: '2px solid #fff', background: '#c45d45', color: '#fff', fontSize: 9,
+          fontWeight: 700, lineHeight: '14px', textAlign: 'center' }}>
           {totalBadge > 99 ? '99+' : totalBadge}
-        </div>
+        </span>
       )}
     </Button>
   );
@@ -521,42 +320,21 @@ const ActivityCenter: React.FC<ActivityCenterProps> = ({ size = 'default', class
     <div className={className} style={{ position: 'relative', display: 'inline-block' }}>
       {isMobile ? (
         <>
-          {triggerButton}
-          <Drawer
-            title="Centro de actividad"
-            placement="bottom"
-            height="75vh"
-            open={open}
-            onClose={() => setOpen(false)}
-            styles={{
-              body: { padding: 0, overflow: 'hidden' },
-              header: { borderBottom: '1px solid #f0f0f0', padding: '12px 16px' },
-            }}
-            closeIcon={true}
-          >
+          {trigger}
+          <Drawer title="Actividad" placement="bottom" height="78vh" open={open} onClose={() => setOpen(false)}
+            styles={{ body: { padding: 0, overflow: 'hidden' } }}>
             {panelContent}
           </Drawer>
         </>
       ) : (
-        <Dropdown
-          trigger={['click']}
-          placement="bottomRight"
-          open={open}
-          onOpenChange={setOpen}
+        <Dropdown trigger={['click']} placement="bottomRight" open={open} onOpenChange={setOpen}
           dropdownRender={() => (
-            <div style={{
-              width: 460,
-              backgroundColor: 'white',
-              borderRadius: 8,
-              boxShadow: '0 6px 20px rgba(0,0,0,0.15)',
-              overflow: 'hidden',
-            }}>
+            <div style={{ width: 470, maxWidth: 'calc(100vw - 24px)', background: '#fff', borderRadius: 12,
+              boxShadow: '0 18px 48px rgba(28,45,36,.18)', overflow: 'hidden', border: '1px solid #e6ebe7' }}>
               {panelContent}
             </div>
-          )}
-          arrow={false}
-        >
-          {triggerButton}
+          )}>
+          {trigger}
         </Dropdown>
       )}
     </div>

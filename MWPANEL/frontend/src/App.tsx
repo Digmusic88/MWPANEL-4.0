@@ -1,31 +1,22 @@
 import { useEffect } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
 import { useAuthStore } from '@store/authStore'
 import { AcademicYearProvider } from '@/contexts/AcademicYearContext'
 import GlobalErrorBoundary from '@components/common/GlobalErrorBoundary'
 import LoginPage from '@pages/auth/LoginPage'
-import AdminEmergencyLogin from '@pages/AdminEmergencyLogin'
 import DashboardLayout from '@components/layout/DashboardLayout'
 import AdminDashboard from '@pages/admin/AdminDashboard'
 import TeacherDashboard from '@pages/teacher/TeacherDashboard'
 import StudentDashboard from '@pages/student/StudentDashboard'
 import FamilyDashboard from '@pages/family/FamilyDashboard'
-import EmergencyFamilyLogin from '@pages/family/EmergencyFamilyLogin'
-import FamilyEmergencyLogin from '@pages/auth/FamilyEmergencyLogin'
 import LoadingPage from '@components/common/LoadingPage'
 import RedirectingMessage from '@components/common/RedirectingMessage'
-import PageTransition from '@components/animations/PageTransition'
 import { UserRole } from '@/types/user'
 // Blog pages - public access
 import BlogListPage from '@pages/blog/BlogListPage'
 import BlogDetailPage from '@pages/blog/BlogDetailPage'
 import MediaGalleryPage from '@pages/blog/MediaGalleryPage'
 import InstagramBlogPage from '@pages/blog/InstagramBlogPage'
-// Admin pages for blog
-import BlogPermissionsAdmin from '@pages/admin/BlogPermissionsAdmin'
-// DiagnosticOverlay removed to prevent {type, count} errors
-
 const AppContent = () => {
   const { user, isLoading, isAuthenticated, checkAuth } = useAuthStore()
 
@@ -51,7 +42,7 @@ const AppContent = () => {
       case UserRole.STUDENT:
         return '/student'
       case UserRole.FAMILY:
-        return '/family'  // DEBUG: Restored normal family route for testing
+        return '/family'
       default:
         return '/login'
     }
@@ -60,8 +51,7 @@ const AppContent = () => {
 
   return (
     <>
-      <PageTransition>
-        <Routes>
+      <Routes>
           {/* Public routes */}
           <Route 
             path="/login" 
@@ -72,16 +62,6 @@ const AppContent = () => {
             } 
           />
 
-          {/* Admin emergency login */}
-          <Route 
-            path="/admin-emergency" 
-            element={
-              isAuthenticated && user?.role === UserRole.ADMIN ? 
-                <Navigate to="/admin/settings" replace /> : 
-                <AdminEmergencyLogin />
-            } 
-          />
-
           {/* Blog routes - public access */}
           <Route path="/blog" element={<InstagramBlogPage />} />
           <Route path="/blog/classic" element={<BlogListPage />} />
@@ -89,11 +69,6 @@ const AppContent = () => {
           <Route path="/blog/category/:categorySlug" element={<BlogListPage />} />
           <Route path="/blog/galeria" element={<MediaGalleryPage />} />
           <Route path="/galeria-multimedia" element={<MediaGalleryPage />} />
-
-          {/* Blog Admin routes */}
-          {isAuthenticated && user?.role === UserRole.ADMIN && (
-            <Route path="/admin/blog-permissions" element={<BlogPermissionsAdmin />} />
-          )}
 
           {/* Admin routes */}
           {isAuthenticated && user?.role === UserRole.ADMIN && (
@@ -139,12 +114,6 @@ const AppContent = () => {
             } />
           )}
           
-          {/* Family emergency access route */}
-          <Route path="/emergency-family" element={<EmergencyFamilyLogin />} />
-          
-          {/* Family emergency login - bypasses normal authentication */}
-          <Route path="/family-emergency-login" element={<FamilyEmergencyLogin />} />
-
           {/* Root redirect */}
           <Route path="/" element={
             isAuthenticated && user?.role ? 
@@ -183,8 +152,7 @@ const AppContent = () => {
               <Navigate to="/login" replace />
             )
           } />
-        </Routes>
-      </PageTransition>
+      </Routes>
     </>
   )
 }
@@ -192,9 +160,7 @@ const AppContent = () => {
 function App() {
   return (
     <GlobalErrorBoundary>
-      <AntdApp>
-        <AppContent />
-      </AntdApp>
+      <AppContent />
     </GlobalErrorBoundary>
   )
 }

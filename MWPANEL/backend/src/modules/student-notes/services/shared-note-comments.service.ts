@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { SharedNoteComment } from '../entities/shared-note-comment.entity';
 import { SharedNote } from '../entities/shared-note.entity';
 import { User } from '../../users/entities/user.entity';
@@ -29,6 +29,7 @@ export class SharedNoteCommentsService {
     
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    private readonly dataSource: DataSource,
   ) {}
 
   /**
@@ -155,6 +156,64 @@ export class SharedNoteCommentsService {
     // Soft delete
     comment.isActive = false;
     await this.commentsRepository.save(comment);
+  }
+
+  /** Permite moderar solo comentarios asociados a apuntes de hijos de la familia. */
+  async deleteCommentAsFamily(commentId: string, familyUserId: string): Promise<void> {
+    const access = await this.dataSource.query(`
+      SELECT c.id
+      FROM shared_note_comments c
+      INNER JOIN shared_notes sn ON sn.id = c."sharedNoteId"
+      INNER JOIN student_notes n ON n.id = sn."noteId"
+      INNER JOIN students s ON s."userId" = n."authorId"
+      INNER JOIN family_students fs ON fs."studentId" = s.id
+      INNER JOIN families f ON f.id = fs."familyId"
+      WHERE c.id = $1
+        AND c."isActive" = true
+        AND (f."primaryContactId" = $2 OR f."secondaryContactId" = $2)
+      LIMIT 1
+    `, [commentId, familyUserId]);
+
+    if (!access.length) {
+      throw new NotFoundException('Comentario no encontrado o sin acceso familiar');
+    }
+
+    await this.commentsRepository.update({ id: commentId }, { isActive: false });
+  }
+
+  /** Obtiene comentarios reales de un apunte cuando pertenece a un hijo de la familia. */
+  async getCommentsForFamilyNote(noteId: string, familyUserId: string): Promise<CommentResponseDto[]> {
+    const rows = await this.dataSource.query(`
+      SELECT c.id,
+             c.content,
+             c."userId" AS "authorId",
+             c."createdAt",
+             COALESCE(NULLIF(TRIM(CONCAT(p."firstName", ' ', p."lastName")), ''), 'Usuario') AS "authorName"
+      FROM student_notes n
+      INNER JOIN students s ON s."userId" = n."authorId"
+      INNER JOIN family_students fs ON fs."studentId" = s.id
+      INNER JOIN families f ON f.id = fs."familyId"
+      LEFT JOIN shared_notes sn ON sn."noteId" = n.id AND sn."isActive" = true
+      LEFT JOIN shared_note_comments c ON c."sharedNoteId" = sn.id AND c."isActive" = true
+      LEFT JOIN user_profiles p ON p."userId" = c."userId"
+      WHERE n.id = $1
+        AND (f."primaryContactId" = $2 OR f."secondaryContactId" = $2)
+      ORDER BY c."createdAt" ASC
+    `, [noteId, familyUserId]);
+
+    if (!rows.length) {
+      throw new NotFoundException('Apunte no encontrado o sin acceso familiar');
+    }
+
+    return rows
+      .filter(row => row.id)
+      .map(row => ({
+        id: row.id,
+        content: row.content,
+        authorName: row.authorName,
+        authorId: row.authorId,
+        createdAt: new Date(row.createdAt).toISOString(),
+      }));
   }
 
   /**

@@ -4,10 +4,13 @@
  */
 
 import axios, { AxiosResponse } from 'axios';
-
-const API_BASE_URL = process.env.NODE_ENV === 'production' 
-  ? 'https://plataforma.mundoworld.school/api'
-  : 'http://localhost:3000/api';
+import { API_BASE_URL } from '../config/api';
+import type {
+  AttachmentComment,
+  CreateCommentDto,
+  FolderStructureDto,
+  UpdateCommentDto,
+} from '../types/attachments';
 
 interface ApiResponse<T> {
   data: T;
@@ -37,6 +40,19 @@ interface Task {
       name: string;
     };
   };
+}
+
+export interface TaskAttachmentStats {
+  totalFiles: number;
+  totalSize: number;
+  filesByType: Record<string, number>;
+  recentActivity: Array<{
+    id: string;
+    action: string;
+    user: string;
+    createdAt: string;
+    details?: Record<string, unknown>;
+  }>;
 }
 
 interface TaskAttachment {
@@ -123,29 +139,16 @@ class TaskAttachmentsApiService {
     const token = authData?.accessToken;
     const isAuth = authData?.isAuthenticated;
     
-    // Log for debugging
-    console.log('🔑 Auth Check:', {
-      hasAuthData: !!authData,
-      hasToken: !!token,
-      tokenPreview: token ? `${token.substring(0, 20)}...` : null,
-      isAuthenticated: isAuth,
-    });
-    
     return !!(token && isAuth);
   }
 
-  /**
-   * Get current token info for debugging
-   */
-  getTokenInfo(): { hasToken: boolean; tokenPreview?: string; isAuthenticated?: boolean; user?: any } {
+  getAuthState(): { hasToken: boolean; isAuthenticated?: boolean } {
     const authData = this.getAuthData();
     const token = authData?.accessToken;
     
     return {
       hasToken: !!token,
-      tokenPreview: token ? `${token.substring(0, 20)}...` : undefined,
       isAuthenticated: authData?.isAuthenticated,
-      user: authData?.user ? { id: authData.user.id, email: authData.user.email, role: authData.user.role } : null,
     };
   }
 
@@ -187,23 +190,15 @@ class TaskAttachmentsApiService {
         { headers: this.getAuthHeaders() }
       );
       
-      console.log('🔍 Raw API Response:', response.data);
-      
       // Transform the response to match our frontend interface
       // The API returns { tasks: [...], total: number }
       const tasks = response.data.tasks || response.data.data || response.data;
       
-      console.log('🔍 Tasks extracted:', tasks?.length || 0);
-      
       if (!Array.isArray(tasks)) {
-        console.warn('⚠️ Tasks is not an array:', tasks);
-        return [];
+        throw new Error('La respuesta de tareas no contiene una lista válida');
       }
       
-      const transformedTasks = tasks.map(this.transformTaskData);
-      console.log('🔍 Transformed tasks:', transformedTasks.length);
-      
-      return transformedTasks;
+      return tasks.map(this.transformTaskData);
     } catch (error) {
       console.error('Error fetching my tasks:', error);
       throw new Error('No se pudieron cargar las tareas');
@@ -215,14 +210,10 @@ class TaskAttachmentsApiService {
    */
   async getTaskById(taskId: string): Promise<Task> {
     try {
-      console.log('🔍 getTaskById: Requesting taskId:', taskId);
-      
       const response: AxiosResponse<any> = await axios.get(
         `${API_BASE_URL}/tasks/${taskId}`,
         { headers: this.getAuthHeaders() }
       );
-      
-      console.log('✅ getTaskById: Response received:', response.data);
       
       return this.transformTaskData(response.data);
     } catch (error) {
@@ -235,8 +226,6 @@ class TaskAttachmentsApiService {
    * Transform backend task data to frontend format
    */
   private transformTaskData(backendTask: any): Task {
-    console.log('🔄 Transforming task:', { id: backendTask.id, title: backendTask.title });
-    
     // Calculate submitted count from submissions array
     const submittedCount = backendTask.submissions ? 
       backendTask.submissions.filter((sub: any) => sub.status === 'submitted' || sub.status === 'graded').length : 0;
@@ -244,7 +233,7 @@ class TaskAttachmentsApiService {
     // Calculate total students from submissions array (all submissions for the task)
     const totalStudents = backendTask.submissions ? backendTask.submissions.length : 0;
     
-    const transformed = {
+    return {
       id: backendTask.id,
       title: backendTask.title,
       description: backendTask.description || backendTask.instructions || '',
@@ -266,30 +255,74 @@ class TaskAttachmentsApiService {
       maxFileSizeMB: backendTask.maxFileSize ? backendTask.maxFileSize / (1024 * 1024) : 10,
       subjectAssignment: backendTask.subjectAssignment,
     };
-    
-    console.log('✅ Transformed task result:', transformed);
-    return transformed;
   }
 
   // ==================== TASK ATTACHMENTS ====================
+
+  async getTaskStats(taskId: string): Promise<TaskAttachmentStats> {
+    const response: AxiosResponse<TaskAttachmentStats> = await axios.get(
+      `${API_BASE_URL}/attachments/tasks/${taskId}/stats`,
+      { headers: this.getAuthHeaders() },
+    );
+    return response.data;
+  }
+
+  async getComments(attachmentId: string): Promise<AttachmentComment[]> {
+    const response: AxiosResponse<AttachmentComment[]> = await axios.get(
+      `${API_BASE_URL}/attachments/${attachmentId}/comments`,
+      { headers: this.getAuthHeaders() },
+    );
+    return response.data;
+  }
+
+  async addComment(attachmentId: string, data: CreateCommentDto): Promise<AttachmentComment> {
+    const response: AxiosResponse<AttachmentComment> = await axios.post(
+      `${API_BASE_URL}/attachments/${attachmentId}/comments`,
+      data,
+      { headers: this.getAuthHeaders() },
+    );
+    return response.data;
+  }
+
+  async updateComment(commentId: string, data: UpdateCommentDto): Promise<AttachmentComment> {
+    const response: AxiosResponse<AttachmentComment> = await axios.patch(
+      `${API_BASE_URL}/attachments/comments/${commentId}`,
+      data,
+      { headers: this.getAuthHeaders() },
+    );
+    return response.data;
+  }
+
+  async deleteComment(commentId: string): Promise<void> {
+    await axios.delete(
+      `${API_BASE_URL}/attachments/comments/${commentId}`,
+      { headers: this.getAuthHeaders() },
+    );
+  }
+
+  async getFolderStructure(taskId: string, path?: string): Promise<FolderStructureDto> {
+    const response: AxiosResponse<FolderStructureDto> = await axios.get(
+      `${API_BASE_URL}/attachments/folders/${taskId}`,
+      {
+        headers: this.getAuthHeaders(),
+        params: path ? { path } : undefined,
+      },
+    );
+    return response.data;
+  }
 
   /**
    * Obtener todos los archivos adjuntos de una tarea (material del profesor + entregas de estudiantes)
    */
   async getTaskAttachments(taskId: string): Promise<TaskAttachment[]> {
     try {
-      console.log('🔍 getTaskAttachments: Requesting taskId:', taskId);
-      
-      // Get the task with all its data including submissions
-      const task = await this.getTaskById(taskId);
-      console.log('✅ getTaskAttachments: Task data received:', task);
-      
-      let allAttachments: TaskAttachment[] = [];
+      const allAttachments: TaskAttachment[] = [];
+      const sourceErrors: unknown[] = [];
       
       // 1. Get task attachments (material del profesor)
       try {
         const taskAttachmentsResponse: AxiosResponse<BackendTaskAttachment[]> = await axios.get(
-          `${API_BASE_URL}/tasks/${taskId}/attachments`,
+          `${API_BASE_URL}/tasks/task/${taskId}/attachments`,
           { headers: this.getAuthHeaders() }
         );
         
@@ -297,9 +330,8 @@ class TaskAttachmentsApiService {
         const transformedTaskAttachments = taskAttachments.map(this.transformAttachment);
         allAttachments.push(...transformedTaskAttachments);
         
-        console.log('✅ Task attachments:', transformedTaskAttachments.length);
       } catch (error) {
-        console.warn('⚠️ Could not fetch task attachments:', error.response?.status);
+        sourceErrors.push(error);
       }
       
       // 2. Get submission attachments (entregas de estudiantes)
@@ -311,35 +343,11 @@ class TaskAttachmentsApiService {
         );
         
         const taskData = taskResponse.data;
-        console.log('🔍 FULL TASK DATA:', {
-          taskId: taskData.id,
-          title: taskData.title,
-          submissionsCount: taskData.submissions?.length || 0,
-          fullTaskData: taskData
-        });
-        
         if (taskData.submissions && Array.isArray(taskData.submissions)) {
-          console.log('✅ Found submissions:', taskData.submissions.length);
-          
-          // Debug each submission in detail
-          taskData.submissions.forEach((submission, index) => {
-            console.log(`🔍 SUBMISSION ${index + 1}:`, {
-              id: submission.id,
-              studentId: submission.studentId,
-              student: submission.student,
-              studentUser: submission.student?.user,
-              studentProfile: submission.student?.user?.profile,
-              attachmentsCount: submission.attachments?.length || 0
-            });
-          });
-          
           for (const submission of taskData.submissions) {
             if (submission.attachments && Array.isArray(submission.attachments)) {
-              // ENHANCED DEBUG: Check all possible student data sources
               let studentName = '';
               let studentData = null;
-              
-              console.log('🔍 STUDENT NAME EXTRACTION - Raw submission.student:', submission.student);
               
               // Try different ways to get student name
               if (submission.student) {
@@ -348,34 +356,22 @@ class TaskAttachmentsApiService {
                 // Method 1: Direct firstName/lastName
                 if (submission.student.firstName || submission.student.lastName) {
                   studentName = `${submission.student.firstName || ''} ${submission.student.lastName || ''}`.trim();
-                  console.log('✅ Method 1 - Direct fields:', { firstName: submission.student.firstName, lastName: submission.student.lastName, result: studentName });
                 }
                 
                 // Method 2: User profile
                 if (!studentName && submission.student.user?.profile) {
                   const profile = submission.student.user.profile;
                   studentName = `${profile.firstName || ''} ${profile.lastName || ''}`.trim();
-                  console.log('✅ Method 2 - User profile:', { firstName: profile.firstName, lastName: profile.lastName, result: studentName });
                 }
                 
                 // Method 3: User direct fields
                 if (!studentName && submission.student.user) {
                   const user = submission.student.user;
                   studentName = `${user.firstName || ''} ${user.lastName || ''}`.trim();
-                  console.log('✅ Method 3 - User direct:', { firstName: user.firstName, lastName: user.lastName, result: studentName });
                 }
               }
               
-              console.log('📋 FINAL STUDENT NAME RESULT:', {
-                submissionId: submission.id,
-                finalStudentName: studentName || 'Estudiante (fallback)',
-                attachmentCount: submission.attachments.length,
-                studentDataKeys: studentData ? Object.keys(studentData) : 'none'
-              });
-              
               const submissionAttachments = submission.attachments.map(att => {
-                console.log('🔍 RAW ATTACHMENT DATA:', att);
-                
                 // Extract filename following educational resources pattern
                 // Use originalName as primary source (like educational resources use driveFileName)
                 const displayFileName = att.originalName || att.filename || `archivo_${att.id}`;
@@ -387,14 +383,6 @@ class TaskAttachmentsApiService {
                 } else if (typeof att.size === 'number') {
                   fileSize = att.size;
                 }
-                
-                console.log('📊 PROCESSED FILE DATA:', {
-                  originalName: att.originalName,
-                  filename: att.filename,
-                  displayFileName,
-                  rawSize: att.size,
-                  processedSize: fileSize
-                });
                 
                 return {
                 id: att.id,
@@ -417,26 +405,21 @@ class TaskAttachmentsApiService {
               });
               
               allAttachments.push(...submissionAttachments);
-              console.log('✅ Added submission attachments:', submissionAttachments.length);
             }
           }
         }
       } catch (error) {
-        console.warn('⚠️ Could not fetch submission attachments:', error.response?.status);
+        sourceErrors.push(error);
+      }
+
+      if (sourceErrors.length === 2) {
+        throw sourceErrors[0];
       }
       
-      console.log('✅ getTaskAttachments: Total attachments:', allAttachments.length);
       return allAttachments;
       
     } catch (error) {
       console.error('❌ Error fetching task attachments:', error);
-      console.error('❌ Error details:', {
-        status: error.response?.status,
-        statusText: error.response?.statusText,
-        data: error.response?.data,
-        taskId
-      });
-      
       // Don't return empty array on auth errors, let component handle it
       if (error.response?.status === 401) {
         throw new Error('No autorizado. Por favor, inicia sesión nuevamente.');
@@ -450,16 +433,6 @@ class TaskAttachmentsApiService {
    * Transform backend attachment format to frontend format
    */
   private transformAttachment(backendAttachment: BackendTaskAttachment): TaskAttachment {
-    console.log('🔄 TRANSFORMING ATTACHMENT:', {
-      id: backendAttachment.id,
-      originalName: backendAttachment.originalName,
-      filename: backendAttachment.filename,
-      size: backendAttachment.size,
-      mimeType: backendAttachment.mimeType,
-      backendType: backendAttachment.type,
-      fullBackendData: backendAttachment
-    });
-    
     // Use originalName as display name following educational resources pattern
     const displayFileName = backendAttachment.originalName || backendAttachment.filename || `archivo_${backendAttachment.id}`;
     
@@ -471,7 +444,7 @@ class TaskAttachmentsApiService {
       fileSize = backendAttachment.size;
     }
     
-    const transformed = {
+    return {
       id: backendAttachment.id,
       taskId: backendAttachment.taskId,
       originalFileName: displayFileName, // Use as display name
@@ -488,16 +461,6 @@ class TaskAttachmentsApiService {
         type: backendAttachment.type, // Include the attachment type from backend
       },
     };
-    
-    console.log('✅ TRANSFORMED TO:', {
-      id: transformed.id,
-      originalFileName: transformed.originalFileName,
-      fileSize: transformed.fileSize,
-      metadataType: transformed.metadata.type,
-      isStudentSubmission: transformed.isStudentSubmission
-    });
-    
-    return transformed;
   }
 
   /**
@@ -513,16 +476,12 @@ class TaskAttachmentsApiService {
       // Add the attachment type
       formData.append('type', type);
 
-      console.log(`📤 Uploading ${files.length} files as type: ${type}`);
-      console.log(`📤 FormData contents:`, Array.from(formData.entries()));
-
       const response = await axios.post(
-        `${API_BASE_URL}/tasks/${taskId}/attachments`,
+        `${API_BASE_URL}/tasks/task/${taskId}/attachments`,
         formData,
         { headers: this.getAuthHeadersForUpload() }
       );
 
-      console.log(`📤 Backend response:`, response.data);
       return response.data;
     } catch (error) {
       console.error('Error uploading task attachments:', error);
@@ -547,7 +506,6 @@ class TaskAttachmentsApiService {
         );
       } catch (taskError) {
         // If task attachment fails, try submission attachment
-        console.log('Trying submission attachment download...');
         response = await axios.get(
           `${API_BASE_URL}/tasks/submissions/attachments/${attachmentId}/download`,
           {
@@ -605,7 +563,6 @@ class TaskAttachmentsApiService {
         );
       } catch (taskError) {
         // If task attachment deletion fails, try submission attachment
-        console.log('Trying submission attachment deletion...');
         await axios.delete(
           `${API_BASE_URL}/tasks/submissions/attachments/${attachmentId}`,
           { headers: this.getAuthHeaders() }
@@ -624,8 +581,6 @@ class TaskAttachmentsApiService {
     try {
       const JSZip = (await import('jszip')).default;
       const zip = new JSZip();
-      
-      console.log('Downloading multiple attachments:', attachmentIds);
       
       for (const attachmentId of attachmentIds) {
         try {
@@ -673,7 +628,6 @@ class TaskAttachmentsApiService {
 
           // Add file to ZIP
           zip.file(filename, response.data);
-          console.log(`Added ${filename} to ZIP`);
         } catch (error) {
           console.error(`Error downloading attachment ${attachmentId}:`, error);
           // Continue with other files even if one fails
@@ -691,27 +645,9 @@ class TaskAttachmentsApiService {
       link.remove();
       window.URL.revokeObjectURL(url);
       
-      console.log('ZIP download completed');
     } catch (error) {
       console.error('Error creating ZIP download:', error);
       throw new Error('Error al descargar archivos como ZIP');
-    }
-  }
-
-  /**
-   * Crear carpeta para organizar archivos adjuntos
-   */
-  async createFolder(taskId: string, folderName: string): Promise<{ message: string; folderId: string }> {
-    try {
-      const response = await axios.post(
-        `${API_BASE_URL}/tasks/${taskId}/folders`,
-        { name: folderName },
-        { headers: this.getAuthHeaders() }
-      );
-      return response.data;
-    } catch (error) {
-      console.error('Error creating folder:', error);
-      throw new Error('Error al crear carpeta');
     }
   }
 
@@ -721,15 +657,16 @@ class TaskAttachmentsApiService {
    * Obtener entregas de estudiantes para una tarea
    */
   async getTaskSubmissions(taskId: string): Promise<TaskSubmission[]> {
-    try {
-      // This endpoint needs to be implemented in backend or we can get it via task details
-      const task = await this.getTaskById(taskId);
-      // For now, return empty array. Backend should provide submissions endpoint
-      return [];
-    } catch (error) {
-      console.error('Error fetching task submissions:', error);
-      return [];
+    const response: AxiosResponse<{ submissions?: TaskSubmission[] }> = await axios.get(
+      `${API_BASE_URL}/tasks/${taskId}`,
+      { headers: this.getAuthHeaders() }
+    );
+
+    if (!Array.isArray(response.data?.submissions)) {
+      throw new Error('La respuesta de la tarea no contiene una lista válida de entregas');
     }
+
+    return response.data.submissions;
   }
 
   /**

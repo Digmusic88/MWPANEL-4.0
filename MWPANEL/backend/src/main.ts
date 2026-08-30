@@ -21,13 +21,13 @@ async function bootstrap() {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
         scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
-        imgSrc: ["'self'", "data:", "https:"],
+        imgSrc: ["'self'", "data:", "https:", "blob:"],
         connectSrc: ["'self'"],
-        fontSrc: ["'self'"],
+        fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
         objectSrc: ["'none'"],
-        mediaSrc: ["'self'"],
+        mediaSrc: ["'self'", "blob:"],
         frameSrc: ["'none'"],
       },
     },
@@ -55,7 +55,7 @@ async function bootstrap() {
     origin: allowedOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'Accept', 'Origin', 'X-Requested-With'],
   });
 
   // Static file serving for profile photos
@@ -70,77 +70,7 @@ async function bootstrap() {
   // Global prefix
   app.setGlobalPrefix('api');
 
-  // Basic request logging - before all other middleware
-  app.use((req, res, next) => {
-    next();
-  });
-
-
-
-  // Request logging middleware
-  app.use((req, res, next) => {
-    // Log ALL requests to grade-with-rubric endpoint
-    if (req.url.includes('grade-with-rubric')) {
-      console.log('⭐⭐⭐ ===================================================');
-      console.log('⭐⭐⭐ REQUEST TO GRADE-WITH-RUBRIC ENDPOINT RECEIVED');
-      console.log('⭐⭐⭐ ===================================================');
-      console.log('⭐ [MIDDLEWARE] Method:', req.method);
-      console.log('⭐ [MIDDLEWARE] Full URL:', req.url);
-      console.log('⭐ [MIDDLEWARE] Headers:', JSON.stringify(req.headers, null, 2));
-      console.log('⭐ [MIDDLEWARE] Body:', JSON.stringify(req.body, null, 2));
-    }
-    if (req.method === 'POST' && req.url.includes('/subjects')) {
-      console.log('🚀 [REQUEST] POST /subjects incoming');
-      console.log('🚀 [REQUEST] Headers:', JSON.stringify(req.headers, null, 2));
-      console.log('🚀 [REQUEST] Body:', JSON.stringify(req.body, null, 2));
-    }
-    if (req.method === 'POST' && req.url.includes('/classrooms')) {
-      console.log('🏫 [REQUEST] POST /classrooms incoming');
-      console.log('🏫 [REQUEST] Headers:', JSON.stringify(req.headers, null, 2));
-      console.log('🏫 [REQUEST] Body:', JSON.stringify(req.body, null, 2));
-    }
-    if (req.method === 'POST' && req.url.includes('/evaluations')) {
-      console.log('📝 [REQUEST] POST /evaluations incoming');
-      console.log('📝 [REQUEST] Headers:', JSON.stringify(req.headers, null, 2));
-      console.log('📝 [REQUEST] Body:', JSON.stringify(req.body, null, 2));
-      console.log('📝 [REQUEST] Raw Body:', req.body);
-    }
-    if (req.method === 'POST' && req.url.includes('/import-with-competencies')) {
-      console.log('🎯 [RUBRIC DEBUG] POST /import-with-competencies incoming');
-      console.log('🎯 [RUBRIC DEBUG] Headers:', JSON.stringify(req.headers, null, 2));
-      console.log('🎯 [RUBRIC DEBUG] Body:', JSON.stringify(req.body, null, 2));
-      console.log('🎯 [RUBRIC DEBUG] competencyMappings type:', typeof req.body?.competencyMappings);
-      console.log('🎯 [RUBRIC DEBUG] competencyMappings value:', req.body?.competencyMappings);
-    }
-    if (req.method === 'PATCH') {
-      console.log('🔧 [REQUEST] PATCH incoming');
-      console.log('🔧 [REQUEST] URL:', req.url);
-      console.log('🔧 [REQUEST] Headers:', JSON.stringify(req.headers, null, 2));
-      console.log('🔧 [REQUEST] Body:', JSON.stringify(req.body, null, 2));
-      console.log('🔧 [REQUEST] Raw Body:', req.body);
-    }
-    if (req.method === 'PUT' && req.url.includes('configurations')) {
-      console.log('⚙️ [REQUEST] PUT CONFIGURATIONS incoming');
-      console.log('⚙️ [REQUEST] Full URL:', req.url);
-      console.log('⚙️ [REQUEST] Headers:', JSON.stringify(req.headers, null, 2));
-      console.log('⚙️ [REQUEST] Body type:', typeof req.body);
-      console.log('⚙️ [REQUEST] Body:', JSON.stringify(req.body, null, 2));
-      console.log('⚙️ [REQUEST] Raw Body:', req.body);
-    }
-    if (req.method === 'POST' && req.url.includes('/slots/bulk')) {
-      console.log('🗓️ [REQUEST] POST BULK SLOTS incoming');
-      console.log('🗓️ [REQUEST] Full URL:', req.url);
-      console.log('🗓️ [REQUEST] Headers:', JSON.stringify(req.headers, null, 2));
-      console.log('🗓️ [REQUEST] Body type:', typeof req.body);
-      console.log('🗓️ [REQUEST] Body:', JSON.stringify(req.body, null, 2));
-      console.log('🗓️ [REQUEST] Raw Body:', req.body);
-      console.log('🗓️ [REQUEST] Body.slots type:', typeof req.body?.slots);
-      console.log('🗓️ [REQUEST] Body.slots isArray:', Array.isArray(req.body?.slots));
-    }
-    next();
-  });
-
-  // Validation with detailed error logging
+  // Validation errors expose field names and constraints, never submitted values.
   const logger = new Logger('ValidationPipe');
   app.useGlobalPipes(
     new ValidationPipe({
@@ -152,22 +82,11 @@ async function bootstrap() {
         enableImplicitConversion: false,  // Disabled to allow manual @Transform decorators to work correctly
       },
       exceptionFactory: (errors) => {
-        console.log('🚨🚨🚨 VALIDATION PIPE TRIGGERED!');
-        console.log('🚨 VALIDATION ERRORS COUNT:', errors.length);
-        logger.error('Validation failed with errors:');
-        errors.forEach((error, index) => {
-          console.log(`🚨 Error ${index + 1}: Property: ${error.property}, Value: ${JSON.stringify(error.value)}, Constraints: ${JSON.stringify(error.constraints)}`);
-          logger.error(`Error ${index + 1}:`);
-          logger.error(`  Property: ${error.property}`);
-          logger.error(`  Value: ${JSON.stringify(error.value)}`);
-          logger.error(`  Constraints: ${JSON.stringify(error.constraints)}`);
-        });
-        console.log('🚨 VALIDATION PIPE RETURNING BadRequestException');
+        logger.warn(`Validation failed for ${errors.length} field(s)`);
         return new BadRequestException({
           message: 'Validation failed',
           errors: errors.map(err => ({
             property: err.property,
-            value: err.value,
             constraints: err.constraints
           }))
         });
@@ -182,6 +101,10 @@ async function bootstrap() {
       .setDescription('School Management System API Documentation')
       .setVersion('2.0.0')
       .addBearerAuth()
+      .addApiKey(
+        { type: 'apiKey', in: 'header', name: 'X-API-Key' },
+        'integrationApiKey',
+      )
       .build();
     const document = SwaggerModule.createDocument(app, config);
     SwaggerModule.setup('api/docs', app, document);

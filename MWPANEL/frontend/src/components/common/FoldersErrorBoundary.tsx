@@ -55,12 +55,10 @@ export class FoldersErrorBoundary extends React.Component<
   }
 
   handleRetry = () => {
-    console.log('🔄 FOLDERS ERROR BOUNDARY: User requested retry');
     this.setState({ hasError: false, error: undefined, errorInfo: undefined });
   };
 
   handleReload = () => {
-    console.log('🔄 FOLDERS ERROR BOUNDARY: Full page reload requested');
     window.location.reload();
   };
 

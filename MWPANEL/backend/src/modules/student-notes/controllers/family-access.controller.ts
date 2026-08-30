@@ -45,12 +45,12 @@ export class FamilyAccessController {
     @Body() createDto: CreateFamilyAccessControlDto,
     @CurrentUser() user: User,
   ): Promise<any> {
-    return { 
-      success: false, 
-      message: 'FamilyAccessService temporarily disabled for testing',
-      userRole: user.role,
-      userEmail: user.email 
-    };
+    await this.familyAccessService.assertUserCanAccessStudentFamilyPair(
+      user,
+      createDto.studentId,
+      createDto.familyId,
+    );
+    return this.familyAccessService.createOrUpdateAccessControl(createDto);
   }
 
   @Put('controls/:id')
@@ -187,9 +187,7 @@ export class FamilyAccessController {
   @ApiOperation({ summary: 'Get access controls for current family user' })
   @ApiResponse({ status: 200, description: 'Access controls retrieved successfully', type: [FamilyAccessControl] })
   async getMyAccessControls(@CurrentUser() user: User): Promise<FamilyAccessControl[]> {
-    // This would require additional logic to find the family ID for the current user
-    // and then fetch all access controls for that family
-    const familyId = 'placeholder'; // Would be resolved from user's family membership
+    const familyId = await this.familyAccessService.resolveFamilyIdForUser(user.id);
     return await this.familyAccessService.getFamilyAccessControls(familyId);
   }
 
@@ -205,8 +203,7 @@ export class FamilyAccessController {
     @CurrentUser() user: User,
     @Query('studentId') studentId?: string,
   ) {
-    // This would require additional logic to find the family ID for the current user
-    const familyId = 'placeholder'; // Would be resolved from user's family membership
+    const familyId = await this.familyAccessService.resolveFamilyIdForUser(user.id);
     return await this.familyAccessService.getFamilyAccessStats(familyId, studentId);
   }
 
@@ -276,9 +273,10 @@ export class FamilyAccessController {
       throw new Error('Invalid template');
     }
 
-    // We need to determine the family ID for the current user
-    // This is a placeholder implementation
-    const familyId = 'placeholder'; // Would be resolved from user context
+    const familyId = user.role === UserRole.FAMILY
+      ? await this.familyAccessService.resolveFamilyIdForUser(user.id)
+      : await this.familyAccessService.resolveFamilyIdForStudent(studentId);
+    await this.familyAccessService.assertUserCanAccessStudentFamilyPair(user, studentId, familyId);
 
     const createDto: CreateFamilyAccessControlDto = {
       studentId,
@@ -289,40 +287,4 @@ export class FamilyAccessController {
     return await this.familyAccessService.createOrUpdateAccessControl(createDto);
   }
 
-  @Get('test')
-  @Roles(UserRole.ADMIN, UserRole.FAMILY)
-  @ApiOperation({ summary: 'Test endpoint for family access controller' })
-  @ApiResponse({ status: 200, description: 'Controller is working' })
-  async testController(@CurrentUser() user: User) {
-    return {
-      success: true,
-      message: 'FamilyAccessController is loaded and working',
-      user: user.email,
-      timestamp: new Date().toISOString()
-    };
-  }
-
-  @Post('init-system')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Initialize family access control system (Admin only)' })
-  @ApiResponse({ status: 200, description: 'System initialized successfully' })
-  async initializeSystem(@CurrentUser() user: User) {
-    // Note: This would require DataSource injection to run raw SQL
-    // For now, return a status indicating the system needs to be initialized
-    return {
-      success: true,
-      message: 'Sistema de controles parentales implementado y tablas creadas',
-      availableEndpoints: [
-        'GET /api/student-notes/family-access/test',
-        'POST /api/student-notes/family-access/controls',
-        'GET /api/student-notes/family-access/controls/family/:familyId',
-        'GET /api/student-notes/family-access/controls/student/:studentId',
-        'GET /api/student-notes/family-access/stats/family/:familyId',
-        'POST /api/student-notes/family-access/validate/:noteId',
-        'POST /api/student-notes/family-access/quick-setup/:studentId',
-      ],
-      note: 'Las tablas family_access_controls y family_access_logs ya fueron creadas',
-      timestamp: new Date().toISOString()
-    };
-  }
 }

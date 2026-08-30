@@ -4,16 +4,19 @@
  */
 
 const { DataSource } = require('typeorm');
-const path = require('path');
+
+if (!process.env.DB_PASSWORD) {
+  throw new Error('DB_PASSWORD is required to configure centralized grades');
+}
 
 // Configuración de la base de datos
 const dataSource = new DataSource({
   type: 'postgres',
-  host: process.env.DATABASE_HOST || 'localhost',
-  port: parseInt(process.env.DATABASE_PORT) || 5432,
-  username: process.env.DATABASE_USERNAME || 'mwpanel',
-  password: process.env.DATABASE_PASSWORD || 'mwpanel123',
-  database: process.env.DATABASE_NAME || 'mwpanel',
+  host: process.env.DB_HOST || 'localhost',
+  port: parseInt(process.env.DB_PORT, 10) || 5432,
+  username: process.env.DB_USER || 'mwpanel',
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME || 'mwpanel',
   synchronize: false,
   logging: false,
 });
@@ -213,8 +216,8 @@ async function setupCentralizedGrades() {
     console.log('   Ejecuta este comando desde otra terminal:');
     console.log('\n   curl -X POST https://plataforma.mundoworld.school/api/centralized-grades/calculate/bulk \\');
     console.log('        -H "Content-Type: application/json" \\');
-    console.log('        -H "Authorization: Bearer YOUR_JWT_TOKEN" \\');
-    console.log('        -d \'{"subjectAssignmentId": "dde4771b-9d1b-4161-a79d-577f915928e4", "includeAI": false}\'');
+    console.log('        -H "Authorization: Bearer YOUR_JWT_TOKEN" \\'); // gitleaks:allow -- documented placeholder
+    console.log('        -d \'{"subjectAssignmentId": "<subject-assignment-uuid>", "includeAI": false}\'');
     console.log('\n   (Repite para cada subject_assignment_id encontrado)');
     
     // También podemos crear un endpoint específico para inicialización

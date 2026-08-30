@@ -6,14 +6,14 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { Card, Row, Col, Typography, Tag, Button, Space, Avatar, Spin, Empty, Input, Select, DatePicker } from 'antd';
+import { Card, Row, Col, Typography, Tag, Button, Space, Avatar, Spin, Empty, Select, DatePicker } from 'antd';
 import { UserOutlined, CalendarOutlined, EyeOutlined, EditOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../../services/apiClient';
 import BlogPostViewModal from '../../components/blog/BlogPostViewModal';
+import { Page, PageHeader, FilterBar } from '@/components/ui';
 
-const { Title, Text, Paragraph } = Typography;
-const { Search } = Input;
+const { Paragraph } = Typography;
 const { Option } = Select;
 
 interface BlogPost {
@@ -128,51 +128,41 @@ const BlogViewPage: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '24px' }}>
-        <Title level={2}>Ver Blog</Title>
-        <Text type="secondary">
-          Visualiza todas las entradas del blog publicadas y sus detalles
-        </Text>
-      </div>
+    <Page>
+      <PageHeader
+        title="Ver Blog"
+        subtitle="Visualiza todas las entradas del blog publicadas y sus detalles"
+      />
 
       {/* Filtros */}
-      <Card style={{ marginBottom: '24px' }}>
-        <Row gutter={16} align="middle">
-          <Col xs={24} sm={8} md={6}>
-            <Search
-              placeholder="Buscar por título..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              allowClear
-            />
-          </Col>
-          <Col xs={24} sm={8} md={4}>
-            <Select
-              style={{ width: '100%' }}
-              value={statusFilter}
-              onChange={setStatusFilter}
-              placeholder="Estado"
-            >
-              <Option value="all">Todos</Option>
-              <Option value="published">Publicados</Option>
-              <Option value="draft">Borradores</Option>
-            </Select>
-          </Col>
-          <Col xs={24} sm={8} md={4}>
-            <Select
-              style={{ width: '100%' }}
-              value={featuredFilter}
-              onChange={setFeaturedFilter}
-              placeholder="Destacados"
-            >
-              <Option value="all">Todos</Option>
-              <Option value="true">Destacados</Option>
-              <Option value="false">No destacados</Option>
-            </Select>
-          </Col>
-        </Row>
-      </Card>
+      <FilterBar
+        search={{
+          value: searchTerm,
+          onChange: setSearchTerm,
+          placeholder: 'Buscar por título...',
+        }}
+      >
+        <Select
+          style={{ width: 160 }}
+          value={statusFilter}
+          onChange={setStatusFilter}
+          placeholder="Estado"
+        >
+          <Option value="all">Todos</Option>
+          <Option value="published">Publicados</Option>
+          <Option value="draft">Borradores</Option>
+        </Select>
+        <Select
+          style={{ width: 160 }}
+          value={featuredFilter}
+          onChange={setFeaturedFilter}
+          placeholder="Destacados"
+        >
+          <Option value="all">Todos</Option>
+          <Option value="true">Destacados</Option>
+          <Option value="false">No destacados</Option>
+        </Select>
+      </FilterBar>
 
       {/* Lista de posts */}
       {posts.length === 0 ? (
@@ -297,7 +287,7 @@ const BlogViewPage: React.FC = () => {
           setSelectedPost(null);
         }}
       />
-    </div>
+    </Page>
   );
 };
 

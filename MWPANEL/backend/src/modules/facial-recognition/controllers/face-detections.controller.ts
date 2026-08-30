@@ -51,10 +51,8 @@ export class FaceDetectionsController {
   @ApiResponse({ status: 200, description: 'Lista de estudiantes encontrados' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   async searchStudents(@Query('search') search: string) {
-    console.log('🔍 [FaceDetections] Endpoint search-students llamado con:', search);
     
     if (!search || search.length < 2) {
-      console.log('🔍 [FaceDetections] Búsqueda muy corta, retornando array vacío');
       return {
         success: true,
         data: [],
@@ -63,10 +61,7 @@ export class FaceDetectionsController {
     }
 
     try {
-      // Usar el servicio real de estudiantes para búsqueda completa
-      console.log('🔍 [FaceDetections] Llamando a studentsService.searchByName con:', search);
       const students = await this.studentsService.searchByName(search);
-      console.log('🔍 [FaceDetections] StudentsService retornó:', students.length, 'estudiantes');
       
       // Formatear datos para el frontend (incluir TODOS los estudiantes, con y sin foto)
       const formattedStudents = students.map(student => {
@@ -89,20 +84,12 @@ export class FaceDetectionsController {
         };
       });
       
-      console.log('🔍 [FaceDetections] Estudiantes encontrados:', formattedStudents.length);
-      console.log('🔍 [FaceDetections] Ejemplos de estudiantes:', formattedStudents.slice(0, 3).map(s => ({
-        name: s.name,
-        enrollmentNumber: s.enrollmentNumber,
-        hasPhoto: !!s.photoUrl
-      })));
-      
       return {
         success: true,
         data: formattedStudents,
         message: `${formattedStudents.length} estudiantes encontrados`,
       };
     } catch (error) {
-      console.error('🔍 [FaceDetections] Error en searchStudents:', error);
       return {
         success: false,
         data: [],
@@ -123,11 +110,7 @@ export class FaceDetectionsController {
   ) {
     let faceDetections;
 
-    console.error('🔍 [Controller] FaceDetections findAll called');
-    console.error('🔍 [Controller] Query params:', { groupPhotoId, studentId, unassigned });
-
     if (groupPhotoId) {
-      console.error('🔍 [Controller] Calling findByGroupPhoto with:', groupPhotoId);
       faceDetections = await this.faceDetectionsService.findByGroupPhoto(groupPhotoId);
     } else if (studentId) {
       faceDetections = await this.faceDetectionsService.findByStudent(studentId);
@@ -186,10 +169,8 @@ export class FaceDetectionsController {
           assignFaceDto.studentId,
           faceDetection.thumbnailUrl,
         );
-        console.log(`✅ Updated student ${assignFaceDto.studentId} photo from facial recognition thumbnail`);
       }
     } catch (error) {
-      console.warn(`⚠️ Could not update student photo: ${error.message}`);
       // Don't fail the face assignment if photo update fails
     }
 

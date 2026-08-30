@@ -17,6 +17,7 @@ import {
   ExpandOutlined,
   CloseOutlined,
 } from '@ant-design/icons';
+import { apiUrl } from '../../config/api';
 
 const { Text, Title } = Typography;
 
@@ -106,18 +107,12 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
 
   // Función para usar endpoint proxy del backend
   const useProxyUrl = (mediaItem: MediaItem): string => {
-    const baseUrl = process.env.NODE_ENV === 'production' 
-      ? 'https://plataforma.mundoworld.school' 
-      : 'http://localhost:3000';
-    
-    const proxyUrl = `${baseUrl}/api/blog-media/proxy/${mediaItem.id}`;
-    console.log(`🔗 Using proxy URL:`, { mediaId: mediaItem.id, proxyUrl });
+    const proxyUrl = apiUrl(`/blog-media/proxy/${mediaItem.id}`);
     return proxyUrl;
   };
 
   // Función mejorada con múltiples estrategias para URLs de Google Drive
   const fixGoogleDriveUrl = (url: string, type: string): string => {
-    console.log(`🔧 fixGoogleDriveUrl - Input:`, { url, type });
     
     // Extraer fileId de diferentes formatos de URL
     let fileId = null;
@@ -132,11 +127,9 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
     }
     
     if (!fileId) {
-      console.log(`⚠️ No se pudo extraer fileId de:`, url);
       return url;
     }
     
-    console.log(`✅ FileId extraído:`, fileId);
     
     let newUrls: string[] = [];
     
@@ -168,8 +161,6 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
     const fallbackIndex = urlFallbacks[fileId] || 0;
     const selectedUrl = newUrls[Math.min(fallbackIndex, newUrls.length - 1)];
     
-    console.log(`🔗 URLs disponibles (${newUrls.length}):`, newUrls);
-    console.log(`🔗 URL seleccionada (fallback ${fallbackIndex}):`, { original: url, new: selectedUrl });
     
     return selectedUrl;
   };
@@ -180,11 +171,9 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
     const MAX_FALLBACK_ATTEMPTS = 4; // Máximo 4 intentos para evitar loop infinito
     
     if (currentAttempts >= MAX_FALLBACK_ATTEMPTS) {
-      console.log(`🚫 Max fallback attempts reached for ${fileId} (${currentAttempts}/${MAX_FALLBACK_ATTEMPTS})`);
       return; // No más intentos
     }
     
-    console.log(`❌ Error cargando media ${fileId}, probando fallback ${currentAttempts + 1}/${MAX_FALLBACK_ATTEMPTS}...`);
     setUrlFallbacks(prev => ({
       ...prev,
       [fileId]: currentAttempts + 1
@@ -202,16 +191,8 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
     return null;
   };
 
-  console.log('🔧 BlogMediaViewer - Props recibidas:', { mediaCount: media?.length, showTitle, compact, maxWidth });
-  console.log('🔧 BlogMediaViewer - Media data:', media);
-  
   if (!media || media.length === 0) {
-    console.log('⚠️ BlogMediaViewer - No hay media para mostrar');
-    return (
-      <div style={{ padding: '10px', border: '1px solid orange', color: 'orange' }}>
-        🔧 DEBUG: BlogMediaViewer - No hay media
-      </div>
-    );
+    return null;
   }
 
   // Separar por tipo de media
@@ -260,7 +241,6 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
                 const audioElement = e.target as HTMLAudioElement;
                 if (audioElement.preload === 'none') {
                   audioElement.preload = 'metadata';
-                  console.log(`📥 Preloading audio on hover: ${audio.originalName}`);
                 }
               }}
               onError={(e) => {
@@ -269,10 +249,8 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
                 if (fileId) handleMediaError(fileId, audio.type);
               }}
               onLoadStart={() => {
-                console.log(`🎵 Audio load started: ${audio.originalName}`);
               }}
               onCanPlay={() => {
-                console.log(`✅ Audio can play: ${audio.originalName}`);
               }}
             >
               {/* Use proxy URL primarily for better reliability */}
@@ -321,7 +299,6 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
           muted={false} // Don't auto-mute to avoid autoplay issues
           loading="lazy" // Lazy load videos not immediately visible
           onLoadStart={() => {
-            console.log(`🎬 Video load started: ${video.originalName}`);
             // Start preloading metadata only when user interacts
             const videoElement = document.querySelector(`video[key="${video.id}"]`) as HTMLVideoElement;
             if (videoElement) {
@@ -333,11 +310,9 @@ const BlogMediaViewer: React.FC<BlogMediaViewerProps> = ({
             const videoElement = e.target as HTMLVideoElement;
             if (videoElement.preload === 'none') {
               videoElement.preload = 'metadata';
-              console.log(`📥 Preloading video on hover: ${video.originalName}`);
             }
           }}
           onCanPlay={() => {
-            console.log(`✅ Video can play: ${video.originalName}`);
           }}
           onError={(e) => {
             console.error(`❌ Video error for: ${video.originalName}`, e, video);

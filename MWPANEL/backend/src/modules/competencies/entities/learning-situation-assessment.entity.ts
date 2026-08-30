@@ -35,6 +35,30 @@ export class LearningSituationAssessment {
   @Column('uuid')
   studentId: string;
 
+  @Column('uuid')
+  evaluatorId: string;
+
+  @Column({ type: 'decimal', precision: 4, scale: 2 })
+  overallScore: number;
+
+  @Column({ type: 'text' })
+  generalObservations: string;
+
+  @Column('text', { array: true, nullable: true })
+  strengths: string[];
+
+  @Column('text', { array: true, nullable: true })
+  areasForImprovement: string[];
+
+  @Column({ type: 'text', nullable: true })
+  nextSteps: string;
+
+  @Column('text', { array: true, nullable: true })
+  deliveredProducts: string[];
+
+  @Column({ type: 'jsonb', nullable: true })
+  successCriteriaScores: Record<string, number>;
+
   @ManyToOne(() => SpecificCompetency)
   @JoinColumn({ name: 'specificCompetencyId' })
   specificCompetency: SpecificCompetency;

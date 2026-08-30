@@ -145,7 +145,7 @@ const CreateGroupChatModal: React.FC<CreateGroupChatModalProps> = ({
   const getRoleIcon = (role: string) => {
     switch (role) {
       case 'admin':
-        return <CrownOutlined className="text-purple-500" />;
+        return <CrownOutlined className="text-emerald-600" />;
       case 'teacher':
         return <BookOutlined className="text-blue-500" />;
       case 'family':
@@ -222,7 +222,7 @@ const CreateGroupChatModal: React.FC<CreateGroupChatModalProps> = ({
     <Modal
       title={
         <Space>
-          <TeamOutlined className="text-purple-600" />
+          <TeamOutlined className="text-emerald-700" />
           <span>Crear nuevo grupo de chat</span>
         </Space>
       }

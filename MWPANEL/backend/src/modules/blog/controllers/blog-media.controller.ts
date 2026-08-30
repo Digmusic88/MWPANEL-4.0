@@ -100,99 +100,6 @@ export class BlogMediaController {
     return this.mediaService.getBlogMediaByMonth(academicYear, month);
   }
 
-  @Get('proxy-drive/:fileId')
-  @Public()
-  @ApiOperation({ summary: 'Stream Google Drive file through proxy using file ID directly' })
-  @ApiResponse({
-    status: 200,
-    description: 'Media file streamed successfully',
-    content: {
-      'application/octet-stream': {
-        schema: { type: 'string', format: 'binary' }
-      }
-    }
-  })
-  async proxyDriveFile(
-    @Param('fileId') fileId: string,
-    @Res({ passthrough: true }) response: Response,
-  ): Promise<StreamableFile> {
-    try {
-      console.log(`🔗 Proxying Google Drive file directly: ${fileId}`);
-
-      // Try multiple Google Drive URL strategies
-      const urls = [
-        `https://drive.google.com/uc?id=${fileId}&confirm=t`,
-        `https://docs.google.com/uc?export=download&id=${fileId}`,
-        `https://drive.usercontent.google.com/download?id=${fileId}&export=download`,
-        `https://drive.google.com/uc?export=download&id=${fileId}&confirm=t`,
-      ];
-
-      let streamResponse = null;
-      let workingUrl = null;
-
-      // Try each URL strategy until one works
-      for (const url of urls) {
-        try {
-          console.log(`🔄 Trying URL: ${url}`);
-          streamResponse = await axios.get(url, {
-            responseType: 'stream',
-            timeout: 15000,
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              'Accept': '*/*',
-              'Accept-Encoding': 'gzip, deflate, br',
-              'Connection': 'keep-alive'
-            },
-            maxRedirects: 5,
-            validateStatus: (status) => status < 400,
-            maxContentLength: 500 * 1024 * 1024,
-            maxBodyLength: 500 * 1024 * 1024,
-          });
-
-          if (streamResponse.status === 200) {
-            workingUrl = url;
-            console.log(`✅ URL works: ${url}`);
-            break;
-          }
-        } catch (urlError: any) {
-          console.log(`❌ URL failed: ${url} - ${urlError.message}`);
-          continue;
-        }
-      }
-
-      if (!streamResponse || !workingUrl) {
-        console.log(`❌ All URL strategies failed for file ID: ${fileId}`);
-        throw new BadRequestException('Could not access Google Drive file');
-      }
-
-      // Set headers for caching and CORS
-      const headers = {
-        'Content-Type': streamResponse.headers['content-type'] || 'application/octet-stream',
-        'Cache-Control': 'public, max-age=86400, s-maxage=86400, immutable',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Origin, X-Requested-With, Content-Type, Accept, Range',
-        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-        'Accept-Ranges': 'bytes',
-        'Connection': 'keep-alive',
-      };
-
-      if (streamResponse.headers['content-length']) {
-        headers['Content-Length'] = streamResponse.headers['content-length'];
-      }
-
-      headers['ETag'] = `"${fileId}-${Date.now()}"`;
-
-      response.set(headers);
-
-      console.log(`📦 Streaming Google Drive file: ${fileId}`);
-      return new StreamableFile(streamResponse.data);
-
-    } catch (error: any) {
-      console.error('❌ Error in proxyDriveFile:', error);
-      throw new BadRequestException(`Proxy error: ${error.message}`);
-    }
-  }
-
   @Get('proxy/:id')
   @Public()
   @ApiOperation({ summary: 'Stream media file through proxy to bypass CORS issues' })
@@ -210,15 +117,12 @@ export class BlogMediaController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
     try {
-      console.log(`🔗 Proxying media request for ID: ${mediaId}`);
       
       // Get media record from database
-      const media = await this.mediaService.findOne(mediaId);
+      const media = await this.mediaService.findOnePublished(mediaId);
       if (!media) {
         throw new BadRequestException('Media not found');
       }
-
-      console.log(`🔗 Found media: ${media.originalName}, URL: ${media.url}`);
       
       // Extract Google Drive file ID from URL - handle multiple URL formats
       let fileId: string | null = null;
@@ -226,7 +130,6 @@ export class BlogMediaController {
       // First check if there's a googleDriveId in metadata
       if (media.metadata?.googleDriveId) {
         fileId = media.metadata.googleDriveId;
-        console.log(`✅ Found file ID in metadata: ${fileId}`);
       }
       // URL format: https://drive.google.com/uc?export=view&id=XXX
       else if (media.url.includes('drive.google.com/uc')) {
@@ -242,12 +145,8 @@ export class BlogMediaController {
       }
 
       if (!fileId) {
-        console.log(`⚠️ Could not extract file ID from URL: ${media.url}`);
-        console.log(`⚠️ Media metadata: ${JSON.stringify(media.metadata)}`);
         throw new BadRequestException('Invalid Google Drive URL');
       }
-
-      console.log(`✅ Extracted file ID: ${fileId}`);
       
       // Try multiple Google Drive URL strategies
       const urls = [
@@ -263,7 +162,6 @@ export class BlogMediaController {
       // Try each URL strategy until one works
       for (const url of urls) {
         try {
-          console.log(`🔄 Trying URL: ${url}`);
           streamResponse = await axios.get(url, {
             responseType: 'stream',
             timeout: 15000, // Increased timeout to 15 seconds for large video files
@@ -283,17 +181,14 @@ export class BlogMediaController {
           
           if (streamResponse.status === 200) {
             workingUrl = url;
-            console.log(`✅ URL works: ${url}`);
             break;
           }
         } catch (urlError: any) {
-          console.log(`❌ URL failed: ${url} - ${urlError.message}`);
           continue;
         }
       }
 
       if (!streamResponse || !workingUrl) {
-        console.log(`❌ All URL strategies failed for file ID: ${fileId}`);
         throw new BadRequestException('Could not access Google Drive file');
       }
 
@@ -330,22 +225,11 @@ export class BlogMediaController {
       }
 
       response.set(headers);
-      
-      console.log(`📦 Streaming file: ${media.originalName} (${media.mimeType})`);
       return new StreamableFile(streamResponse.data);
       
     } catch (error: any) {
-      console.error('❌ Error in proxyMedia:', error);
       throw new BadRequestException(`Proxy error: ${error.message}`);
     }
-  }
-
-  @Get(':id')
-  @ApiOperation({ summary: 'Get media by ID' })
-  @ApiResponse({ status: HttpStatus.OK, description: 'Media retrieved successfully', type: BlogMedia })
-  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY)
-  async findOne(@Param('id', ParseUUIDPipe) id: string): Promise<BlogMedia> {
-    return this.mediaService.findOne(id);
   }
 
   @Get('family')
@@ -354,6 +238,19 @@ export class BlogMediaController {
   @Roles(UserRole.FAMILY)
   async findAllForFamily(@CurrentUser() user: User): Promise<BlogMedia[]> {
     return this.mediaService.findMediaForFamily(user);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get media by ID' })
+  @ApiResponse({ status: HttpStatus.OK, description: 'Media retrieved successfully', type: BlogMedia })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY)
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: User,
+  ): Promise<BlogMedia> {
+    return user.role === UserRole.FAMILY
+      ? this.mediaService.findOneForFamily(id, user)
+      : this.mediaService.findOne(id);
   }
 
   @Get()
@@ -458,17 +355,6 @@ export class BlogMediaController {
     fileId?: string;
     completed: boolean;
   }> {
-    // Debug logging completo para diagnosticar el problema
-    console.log('🔍 [BlogMediaController] uploadChunk called with:');
-    console.log('- chunk:', chunk ? `File(${chunk.originalname}, ${chunk.size} bytes, ${chunk.mimetype})` : 'null');
-    console.log('- uploadUrl present:', !!uploadUrl);
-    console.log('- chunkIndex:', chunkIndex);
-    console.log('- totalChunks:', totalChunks);
-    console.log('- startByte:', startByte);
-    console.log('- endByte:', endByte);
-    console.log('- totalFileSize:', totalFileSize);
-    console.log('- calculated chunk size (endByte - startByte):', parseInt(endByte) - parseInt(startByte));
-    console.log('- actual buffer size:', chunk?.buffer?.length);
     
     if (!chunk || !chunk.buffer) {
       throw new BadRequestException(`No chunk uploaded. Received chunk: ${chunk ? 'exists but no buffer' : 'null'}`);
@@ -507,20 +393,6 @@ export class BlogMediaController {
     @Body('caption') caption?: string,
     @Body('alt') alt?: string,
   ): Promise<BlogMedia> {
-    // Debug logging para identificar el problema
-    console.log('🔍 [BlogMediaController] completeUpload called with:');
-    console.log('- fileId:', fileId);
-    console.log('- fileName:', fileName);
-    console.log('- originalFileName:', originalFileName);
-    console.log('- fileSize:', fileSize);
-    console.log('- mimeType:', mimeType);
-    console.log('- mediaType:', mediaType);
-    console.log('- folderId:', folderId);
-    console.log('- folderPath:', folderPath);
-    console.log('- metadata:', metadata);
-    console.log('- caption:', caption);
-    console.log('- alt:', alt);
-    console.log('- user:', user?.id);
     // Combinar metadata con caption y alt
     const combinedMetadata = {
       ...metadata,
@@ -582,7 +454,6 @@ export class BlogMediaController {
       });
       response.status(HttpStatus.OK).send(buf.buffer);
     } catch (err: any) {
-      console.error(`[video-thumbnail/${mediaId}] failed:`, err?.message || err);
       response.status(HttpStatus.NOT_FOUND).send();
     }
   }

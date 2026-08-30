@@ -102,11 +102,7 @@ export class GroupPhotosController {
         processFacesDto.faces,
         id,
       );
-
-      // Crear las detecciones en la base de datos
-      console.log(`🔍 DEBUG: About to save ${result.faces.length} face detections`);
       result.faces.forEach((face, index) => {
-        console.log(`🔍 Face ${index}: thumbnailUrl = "${face.thumbnailUrl}"`);
       });
       
       const faceDetections = await Promise.all(
@@ -148,18 +144,13 @@ export class GroupPhotosController {
   @ApiResponse({ status: 200, description: 'Lista de fotos grupales' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   async findAll(@Query('classGroupId') classGroupId?: string) {
-    console.log('🔍 [GroupPhotosController] findAll called with classGroupId:', classGroupId);
     let photos;
     
     if (classGroupId) {
-      console.log('🔍 [GroupPhotosController] Calling findByClassGroup');
       photos = await this.groupPhotosService.findByClassGroup(classGroupId);
     } else {
-      console.log('🔍 [GroupPhotosController] Calling findAll');
       photos = await this.groupPhotosService.findAll();
     }
-
-    console.log('🔍 [GroupPhotosController] Photos returned:', photos?.length || 0);
     return {
       success: true,
       data: photos,

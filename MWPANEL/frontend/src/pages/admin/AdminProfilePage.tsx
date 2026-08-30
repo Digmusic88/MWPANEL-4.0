@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Card,
   Descriptions,
@@ -21,8 +22,10 @@ import {
   Input,
   DatePicker,
   message,
+  Tooltip,
 } from 'antd';
 import SafeBadge from '@components/common/SafeBadge';
+import { PageHeader, SectionCard, StatCard } from '@/components/ui';
 import {
   UserOutlined,
   MailOutlined,
@@ -51,7 +54,7 @@ const { Title, Text } = Typography;
 
 interface AdminProfile {
   id: string;
-  employeeNumber: string;
+  employeeNumber?: string;
   department?: string;
   user: {
     id: string;
@@ -89,8 +92,8 @@ interface SystemStats {
 interface ModuleStatus {
   name: string;
   enabled: boolean;
-  lastUpdated: string;
-  version?: string;
+  checkedAt: string;
+  recordCount: number | null;
   status: 'healthy' | 'warning' | 'error';
 }
 
@@ -113,6 +116,7 @@ interface RecentActivity {
 }
 
 const AdminProfilePage: React.FC = () => {
+  const navigate = useNavigate();
   const [profile, setProfile] = useState<AdminProfile | null>(null);
   const [systemStats, setSystemStats] = useState<SystemStats | null>(null);
   const [moduleStatus, setModuleStatus] = useState<ModuleStatus[]>([]);
@@ -147,7 +151,8 @@ const AdminProfilePage: React.FC = () => {
         const userData = authRes.data;
         setProfile({
           id: userData.id,
-          employeeNumber: 'ADM001', // This could be a separate field
+          // No hay campo de número de empleado para administradores en el backend;
+          // se deja sin definir en vez de mostrar un valor inventado.
           department: 'Administración',
           user: {
             id: userData.id,
@@ -167,75 +172,12 @@ const AdminProfilePage: React.FC = () => {
         });
       }
 
-      setSystemStats(statsRes.data || {
-        totalUsers: 156,
-        totalTeachers: 25,
-        totalStudents: 120,
-        totalFamilies: 85,
-        totalSubjects: 15,
-        totalClassGroups: 8,
-        totalMessages: 342,
-        totalActivities: 187,
-        systemUptime: '45 días, 12 horas',
-        lastBackup: '2024-06-25T02:00:00Z',
-        activeUsers24h: 89,
-        storageUsed: 2.3,
-        storageTotal: 10.0,
-      });
-
-      setModuleStatus(modulesRes.data.length > 0 ? modulesRes.data : [
-        { name: 'Sistema de Usuarios', enabled: true, lastUpdated: '2024-06-25', status: 'healthy' },
-        { name: 'Sistema de Comunicaciones', enabled: true, lastUpdated: '2024-06-24', status: 'healthy' },
-        { name: 'Sistema de Evaluaciones', enabled: true, lastUpdated: '2024-06-23', status: 'healthy' },
-        { name: 'Sistema de Rúbricas', enabled: true, lastUpdated: '2024-06-25', status: 'healthy' },
-        { name: 'Sistema de Tareas', enabled: true, lastUpdated: '2024-06-22', status: 'warning' },
-        { name: 'Sistema de Calendario', enabled: true, lastUpdated: '2024-06-21', status: 'healthy' },
-      ]);
-
-      setSystemAlerts(alertsRes.data.length > 0 ? alertsRes.data : [
-        {
-          id: '1',
-          type: 'warning',
-          title: 'Espacio de almacenamiento',
-          description: 'El uso de almacenamiento ha alcanzado el 80%',
-          timestamp: '2024-06-25T10:30:00Z',
-          resolved: false,
-        },
-        {
-          id: '2',
-          type: 'info',
-          title: 'Backup completado',
-          description: 'Backup automático completado exitosamente',
-          timestamp: '2024-06-25T02:00:00Z',
-          resolved: true,
-        },
-      ]);
-
-      setRecentActivity(activityRes.data.length > 0 ? activityRes.data : [
-        {
-          id: '1',
-          action: 'Inicio de sesión',
-          user: 'María García (Profesora)',
-          timestamp: '2024-06-25T11:45:00Z',
-          type: 'login',
-        },
-        {
-          id: '2',
-          action: 'Usuario creado',
-          user: 'Admin Sistema',
-          timestamp: '2024-06-25T09:15:00Z',
-          details: 'Nuevo estudiante: Juan Pérez',
-          type: 'user_creation',
-        },
-        {
-          id: '3',
-          action: 'Configuración modificada',
-          user: 'Admin Sistema',
-          timestamp: '2024-06-25T08:30:00Z',
-          details: 'Módulo de rúbricas activado',
-          type: 'system_change',
-        },
-      ]);
+      // Datos reales del backend; si la petición falla o no hay datos, se muestra
+      // un estado vacío honesto en lugar de sustituir por cifras inventadas.
+      setSystemStats(statsRes.data || null);
+      setModuleStatus(Array.isArray(modulesRes.data) ? modulesRes.data : []);
+      setSystemAlerts(Array.isArray(alertsRes.data) ? alertsRes.data : []);
+      setRecentActivity(Array.isArray(activityRes.data) ? activityRes.data : []);
 
     } catch (error: any) {
       console.error('Error fetching admin data:', error);
@@ -350,7 +292,7 @@ const AdminProfilePage: React.FC = () => {
       case 'user_creation': return <TeamOutlined style={{ color: '#52c41a' }} />;
       case 'system_change': return <SettingOutlined style={{ color: '#faad14' }} />;
       case 'error': return <WarningOutlined style={{ color: '#ff4d4f' }} />;
-      default: return <ClockCircleOutlined style={{ color: '#722ed1' }} />;
+      default: return <ClockCircleOutlined style={{ color: '#6D9F83' }} />;
     }
   };
 
@@ -386,6 +328,7 @@ const AdminProfilePage: React.FC = () => {
   return (
     <div className="admin-profile-page">
       <div style={{ maxWidth: 1400, margin: '0 auto' }}>
+        <PageHeader title="Mi Perfil" subtitle="Administrador del sistema" />
         <Row gutter={[16, 16]}>
           {/* Profile Header */}
           <Col span={24}>
@@ -394,19 +337,21 @@ const AdminProfilePage: React.FC = () => {
                 <Avatar
                   size={100}
                   icon={<UserOutlined />}
-                  style={{ backgroundColor: '#722ed1' }}
+                  style={{ backgroundColor: '#6D9F83' }}
                 />
                 <div>
-                  <Title level={2} style={{ margin: 0 }}>
+                  <Title level={3} style={{ margin: 0 }}>
                     {profile?.user?.profile?.firstName || 'Admin'} {profile?.user?.profile?.lastName || 'User'}
                   </Title>
                   <Text type="secondary" style={{ fontSize: '16px' }}>
                     Administrador del Sistema {profile.department && `- ${profile.department}`}
                   </Text>
                   <br />
-                  <Tag color="purple" style={{ marginTop: 8 }}>
-                    <IdcardOutlined /> {profile.employeeNumber}
-                  </Tag>
+                  {profile.employeeNumber && (
+                    <Tag color="green" style={{ marginTop: 8 }}>
+                      <IdcardOutlined /> {profile.employeeNumber}
+                    </Tag>
+                  )}
                   <Tag color={profile.user.isActive ? 'green' : 'red'}>
                     {profile.user.isActive ? 'Activo' : 'Inactivo'}
                   </Tag>
@@ -426,83 +371,83 @@ const AdminProfilePage: React.FC = () => {
           {/* System Statistics */}
           {systemStats && (
             <Col span={24}>
-              <Card title="Estadísticas del Sistema">
+              <SectionCard title="Estadísticas del Sistema" icon={<BarChartOutlined />}>
                 <Row gutter={16}>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
+                      tone="blue"
                       title="Total Usuarios"
                       value={systemStats.totalUsers}
-                      prefix={<TeamOutlined />}
-                      valueStyle={{ color: '#1890ff' }}
+                      icon={<TeamOutlined />}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
+                      tone="green"
                       title="Profesores"
                       value={systemStats.totalTeachers}
-                      prefix={<UserOutlined />}
-                      valueStyle={{ color: '#52c41a' }}
+                      icon={<UserOutlined />}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
+                      tone="amber"
                       title="Estudiantes"
                       value={systemStats.totalStudents}
-                      prefix={<BookOutlined />}
-                      valueStyle={{ color: '#faad14' }}
+                      icon={<BookOutlined />}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
+                      tone="green"
                       title="Familias"
                       value={systemStats.totalFamilies}
-                      prefix={<HomeOutlined />}
-                      valueStyle={{ color: '#722ed1' }}
+                      icon={<HomeOutlined />}
                     />
                   </Col>
                 </Row>
                 <Divider />
                 <Row gutter={16}>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
+                      tone="teal"
                       title="Mensajes"
                       value={systemStats.totalMessages}
-                      prefix={<MessageOutlined />}
-                      valueStyle={{ color: '#13c2c2' }}
+                      icon={<MessageOutlined />}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
+                      tone="red"
                       title="Actividades"
                       value={systemStats.totalActivities}
-                      prefix={<CalendarOutlined />}
-                      valueStyle={{ color: '#eb2f96' }}
+                      icon={<CalendarOutlined />}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
+                      tone="red"
                       title="Usuarios Activos (24h)"
                       value={systemStats.activeUsers24h}
-                      prefix={<ClockCircleOutlined />}
-                      valueStyle={{ color: '#f5222d' }}
+                      icon={<ClockCircleOutlined />}
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
                     <Card size="small" style={{ textAlign: 'center' }}>
                       <Text strong>Almacenamiento</Text>
-                      <Progress 
-                        type="dashboard" 
+                      <Progress
+                        type="dashboard"
                         percent={Math.round((systemStats.storageUsed / systemStats.storageTotal) * 100)}
                         format={() => `${systemStats.storageUsed}GB / ${systemStats.storageTotal}GB`}
                         strokeColor={
-                          (systemStats.storageUsed / systemStats.storageTotal) > 0.8 ? '#ff4d4f' : 
+                          (systemStats.storageUsed / systemStats.storageTotal) > 0.8 ? '#ff4d4f' :
                           (systemStats.storageUsed / systemStats.storageTotal) > 0.6 ? '#faad14' : '#52c41a'
                         }
                       />
                     </Card>
                   </Col>
                 </Row>
-              </Card>
+              </SectionCard>
             </Col>
           )}
 
@@ -526,7 +471,7 @@ const AdminProfilePage: React.FC = () => {
                   {profile?.user?.profile?.firstName || 'Admin'} {profile?.user?.profile?.lastName || 'User'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Número de Empleado">
-                  {profile.employeeNumber}
+                  {profile.employeeNumber || 'No asignado'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Departamento">
                   {profile.department || 'Administración General'}
@@ -623,9 +568,11 @@ const AdminProfilePage: React.FC = () => {
                       }
                       description={
                         <Space direction="vertical" size={0}>
-                          {module.version && <Text type="secondary">Versión: {module.version}</Text>}
+                          {module.recordCount !== null && (
+                            <Text type="secondary">Registros accesibles: {module.recordCount}</Text>
+                          )}
                           <Text type="secondary" style={{ fontSize: '11px' }}>
-                            Actualizado: {dayjs(module.lastUpdated).format('DD/MM/YYYY')}
+                            Comprobado: {dayjs(module.checkedAt).format('DD/MM/YYYY HH:mm')}
                           </Text>
                         </Space>
                       }
@@ -669,24 +616,38 @@ const AdminProfilePage: React.FC = () => {
           <Col span={24}>
             <Card title="Acciones Rápidas">
               <Space wrap>
-                <Button type="primary" icon={<TeamOutlined />}>
-                  Gestionar Usuarios
-                </Button>
-                <Button icon={<DatabaseOutlined />}>
+                <Tooltip title="Próximamente: gestiona alumnos, profesores y familias desde sus páginas específicas">
+                  <Button type="primary" icon={<TeamOutlined />} disabled>
+                    Gestionar Usuarios
+                  </Button>
+                </Tooltip>
+                <Button
+                  icon={<DatabaseOutlined />}
+                  onClick={() => navigate('/admin/backup-management')}
+                >
                   Backup del Sistema
                 </Button>
-                <Button icon={<BarChartOutlined />}>
-                  Informes Detallados
-                </Button>
-                <Button icon={<SettingOutlined />}>
+                <Tooltip title="Próximamente">
+                  <Button icon={<BarChartOutlined />} disabled>
+                    Informes Detallados
+                  </Button>
+                </Tooltip>
+                <Button
+                  icon={<SettingOutlined />}
+                  onClick={() => navigate('/admin/settings')}
+                >
                   Configuración Global
                 </Button>
-                <Button icon={<CloudServerOutlined />}>
-                  Estado del Servidor
-                </Button>
-                <Button icon={<SafetyCertificateOutlined />}>
-                  Logs de Seguridad
-                </Button>
+                <Tooltip title="No disponible: el panel de monitorización aún no está operativo">
+                  <Button icon={<CloudServerOutlined />} disabled>
+                    Estado del Servidor
+                  </Button>
+                </Tooltip>
+                <Tooltip title="Próximamente">
+                  <Button icon={<SafetyCertificateOutlined />} disabled>
+                    Logs de Seguridad
+                  </Button>
+                </Tooltip>
               </Space>
             </Card>
           </Col>

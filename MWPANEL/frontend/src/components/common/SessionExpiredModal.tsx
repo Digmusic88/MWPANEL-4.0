@@ -33,7 +33,7 @@ const modalContent: Record<SessionEndReason, {
   icon: 'lock' | 'logout' | 'clock';
   color: string;
   colorDark: string;
-  bgGradient: string;
+  bgColor: string;
 }> = {
   expired: {
     title: 'Sesión Finalizada',
@@ -42,7 +42,7 @@ const modalContent: Record<SessionEndReason, {
     icon: 'lock',
     color: platformColors.primary,
     colorDark: platformColors.primaryDark,
-    bgGradient: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
+    bgColor: '#EEF4F0',
   },
   manual: {
     title: 'Sesión Cerrada',
@@ -51,7 +51,7 @@ const modalContent: Record<SessionEndReason, {
     icon: 'logout',
     color: platformColors.success,
     colorDark: platformColors.successDark,
-    bgGradient: 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)',
+    bgColor: '#ECF7F0',
   },
   inactivity: {
     title: 'Sesión Expirada',
@@ -60,7 +60,7 @@ const modalContent: Record<SessionEndReason, {
     icon: 'clock',
     color: platformColors.warning,
     colorDark: platformColors.warningDark,
-    bgGradient: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+    bgColor: '#FFF8E8',
   },
 };
 
@@ -229,7 +229,7 @@ const SessionExpiredModal: React.FC<SessionExpiredModalProps> = ({
           justify-content: center;
           width: 72px;
           height: 72px;
-          background: ${content.bgGradient};
+          background: ${content.bgColor};
           border-radius: 50%;
           margin-bottom: 20px;
         }
@@ -545,7 +545,6 @@ export function showSessionExpiredModal(
   const root = getRoot();
 
   const handleClose = () => {
-    console.log('🔐 handleClose llamado, reason:', reason);
 
     // Primero hacer fade-out del modal
     root.render(
@@ -566,7 +565,6 @@ export function showSessionExpiredModal(
     setTimeout(() => {
       // Redirigir a login (esto hace un refresh completo de la página)
       if (typeof window !== 'undefined' && window.location) {
-        console.log('🔐 Redirigiendo a:', redirectUrl);
         window.location.href = redirectUrl;
       }
     }, 300);
@@ -579,7 +577,6 @@ export function showSessionExpiredModal(
 
   if (isAlreadyOnLogin && reason === 'expired') {
     // Ya estamos en login y es expiración automática, no mostrar modal
-    console.log('🔐 Ya en página de login con sesión expirada, saltando modal');
     return;
   }
 

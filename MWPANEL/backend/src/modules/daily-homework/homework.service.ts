@@ -11,6 +11,7 @@ import { EmailService } from '../communications/services/email.service';
 import { EmailPriority } from '../communications/entities/email-notification.entity';
 import { Notification, NotificationType, NotificationStatus } from '../communications/entities/notification.entity';
 import { FamilyAlert, AlertType, AlertPriority } from '../families/entities/family-alert.entity';
+import { PUBLIC_PLATFORM_URL } from '../../common/utils/platform-url';
 
 @Injectable()
 export class HomeworkService {
@@ -624,7 +625,7 @@ export class HomeworkService {
         </div>
 
         <div style="text-align: center;">
-            <a href="https://plataforma.mundoworld.school/family" class="btn">🏠 Acceder al Portal Familiar</a>
+            <a href="${PUBLIC_PLATFORM_URL}/family" class="btn">🏠 Acceder al Portal Familiar</a>
         </div>
 
         <div class="footer">
@@ -633,7 +634,7 @@ export class HomeworkService {
                 Este es un mensaje automático. Por favor, no responda a este correo.<br>
                 Fecha de envío: ${currentDate}
             </p>
-            <img src="https://plataforma.mundoworld.school/logo-MWSchool.png" alt="Logo Mundo World School">
+            <img src="${PUBLIC_PLATFORM_URL}/logo-MWSchool.png" alt="Logo Mundo World School">
         </div>
 
     </div>

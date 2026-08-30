@@ -66,6 +66,14 @@ export class CreateRubricCellDto {
 }
 
 export class CreateRubricDto {
+  @ApiProperty({
+    description: 'Profesor propietario (obligatorio para administración si no se indica una asignación)',
+    required: false,
+  })
+  @IsOptional()
+  @IsUUID()
+  teacherId?: string;
+
   @ApiProperty({ description: 'Nombre de la rúbrica', example: 'Evaluación de redacción' })
   @IsString()
   name: string;

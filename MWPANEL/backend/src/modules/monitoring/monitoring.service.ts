@@ -1,786 +1,307 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import {
-  Counter,
-  Gauge,
-  Histogram,
-  register,
-  collectDefaultMetrics,
-} from 'prom-client';
-import { InjectDataSource } from '@nestjs/typeorm';
+import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { CacheService } from '../cache/cache.service';
+import * as os from 'os';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+
+interface RequestSample {
+  method: string;
+  route: string;
+  timestamp: number;
+  durationMs: number;
+  statusCode: number;
+}
 
 @Injectable()
-export class MonitoringService implements OnModuleInit {
-  // HTTP Metrics
-  private httpRequestDuration: Histogram<string>;
-  private httpRequestsTotal: Counter<string>;
-  private httpRequestsErrors: Counter<string>;
-
-  // Database Metrics
-  private dbQueryDuration: Histogram<string>;
-  private dbConnectionsActive: Gauge<string>;
-  private dbQueryErrors: Counter<string>;
-
-  // Cache Metrics
-  private cacheHits: Counter<string>;
-  private cacheMisses: Counter<string>;
-  private cacheEvictions: Counter<string>;
-
-  // Business Metrics
-  private activeUsersGauge: Gauge<string>;
-  private studentsEnrolledGauge: Gauge<string>;
-  private activitiesCreatedCounter: Counter<string>;
-  private evaluationsCompletedCounter: Counter<string>;
-  private messagesExchangedCounter: Counter<string>;
-
-  // System Metrics
-  private memoryUsageGauge: Gauge<string>;
-  private cpuUsageGauge: Gauge<string>;
-  
-  // Flag to prevent double initialization
-  private static defaultMetricsInitialized = false;
+export class MonitoringService {
+  private readonly startedAt = Date.now();
+  private readonly requestSamples: RequestSample[] = [];
+  private readonly prometheusRequestCounts = new Map<string, number>();
+  private readonly prometheusDurationBuckets = new Map<number, number>();
+  private prometheusDurationCount = 0;
+  private prometheusDurationSum = 0;
+  private readonly alertHistory: Array<Record<string, unknown>> = [];
+  private readonly activeAlertIds = new Set<string>();
 
   constructor(
-    private configService: ConfigService,
-    @InjectDataSource() private dataSource: DataSource,
-  ) {
-    this.initializeMetrics();
-  }
-
-  async onModuleInit() {
-    // TEMPORARY: Disable all metrics initialization to avoid conflicts
-    console.log('⚠️ MonitoringService: Metrics initialization disabled temporarily');
-    
-    // Don't initialize default metrics to avoid conflicts
-    // if (!MonitoringService.defaultMetricsInitialized) {
-    //   try {
-    //     collectDefaultMetrics({ register });
-    //     MonitoringService.defaultMetricsInitialized = true;
-    //     console.log('✅ Default Prometheus metrics initialized');
-    //   } catch (error) {
-    //     console.warn('⚠️ Default metrics registration failed:', error.message);
-    //   }
-    // } else {
-    //   console.log('ℹ️ Default metrics already initialized, skipping...');
-    // }
-
-    // Don't start collecting custom metrics temporarily
-    // this.startMetricsCollection();
-  }
-
-  private initializeMetrics() {
-    // HTTP Metrics
-    this.httpRequestDuration = new Histogram({
-      name: 'http_request_duration_seconds',
-      help: 'Duration of HTTP requests in seconds',
-      labelNames: ['method', 'route', 'status_code'],
-      buckets: [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 2, 5],
-    });
-
-    this.httpRequestsTotal = new Counter({
-      name: 'http_requests_total',
-      help: 'Total number of HTTP requests',
-      labelNames: ['method', 'route', 'status_code'],
-    });
-
-    this.httpRequestsErrors = new Counter({
-      name: 'http_requests_errors_total',
-      help: 'Total number of HTTP request errors',
-      labelNames: ['method', 'route', 'error_type'],
-    });
-
-    // Database Metrics
-    this.dbQueryDuration = new Histogram({
-      name: 'db_query_duration_seconds',
-      help: 'Duration of database queries in seconds',
-      labelNames: ['query_type', 'table'],
-      buckets: [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 2],
-    });
-
-    this.dbConnectionsActive = new Gauge({
-      name: 'db_connections_active',
-      help: 'Number of active database connections',
-      labelNames: ['state'],
-    });
-
-    this.dbQueryErrors = new Counter({
-      name: 'db_query_errors_total',
-      help: 'Total number of database query errors',
-      labelNames: ['query_type', 'error_type'],
-    });
-
-    // Cache Metrics
-    this.cacheHits = new Counter({
-      name: 'cache_hits_total',
-      help: 'Total number of cache hits',
-      labelNames: ['cache_type', 'key_pattern'],
-    });
-
-    this.cacheMisses = new Counter({
-      name: 'cache_misses_total',
-      help: 'Total number of cache misses',
-      labelNames: ['cache_type', 'key_pattern'],
-    });
-
-    this.cacheEvictions = new Counter({
-      name: 'cache_evictions_total',
-      help: 'Total number of cache evictions',
-      labelNames: ['cache_type', 'reason'],
-    });
-
-    // Business Metrics
-    this.activeUsersGauge = new Gauge({
-      name: 'active_users_total',
-      help: 'Total number of active users',
-      labelNames: ['role'],
-    });
-
-    this.studentsEnrolledGauge = new Gauge({
-      name: 'students_enrolled_total',
-      help: 'Total number of enrolled students',
-      labelNames: ['educational_level', 'course'],
-    });
-
-    this.activitiesCreatedCounter = new Counter({
-      name: 'activities_created_total',
-      help: 'Total number of activities created',
-      labelNames: ['type', 'subject'],
-    });
-
-    this.evaluationsCompletedCounter = new Counter({
-      name: 'evaluations_completed_total',
-      help: 'Total number of evaluations completed',
-      labelNames: ['evaluation_type', 'competency'],
-    });
-
-    this.messagesExchangedCounter = new Counter({
-      name: 'messages_exchanged_total',
-      help: 'Total number of messages exchanged',
-      labelNames: ['sender_role', 'receiver_role'],
-    });
-
-    // System Metrics
-    this.memoryUsageGauge = new Gauge({
-      name: 'nodejs_memory_usage_bytes',
-      help: 'Node.js memory usage',
-      labelNames: ['type'],
-    });
-
-    this.cpuUsageGauge = new Gauge({
-      name: 'nodejs_cpu_usage_percentage',
-      help: 'Node.js CPU usage percentage',
-    });
-  }
-
-  private startMetricsCollection() {
-    // Update system metrics every 10 seconds
-    setInterval(() => {
-      this.updateSystemMetrics();
-    }, 10000);
-
-    // Update business metrics every minute
-    setInterval(() => {
-      this.updateBusinessMetrics();
-    }, 60000);
-
-    // Update database metrics every 30 seconds
-    setInterval(() => {
-      this.updateDatabaseMetrics();
-    }, 30000);
-  }
-
-  private updateSystemMetrics() {
-    const memoryUsage = process.memoryUsage();
-    this.memoryUsageGauge.set({ type: 'heapTotal' }, memoryUsage.heapTotal);
-    this.memoryUsageGauge.set({ type: 'heapUsed' }, memoryUsage.heapUsed);
-    this.memoryUsageGauge.set({ type: 'external' }, memoryUsage.external);
-    this.memoryUsageGauge.set({ type: 'rss' }, memoryUsage.rss);
-
-    const cpuUsage = process.cpuUsage();
-    const totalUsage = (cpuUsage.user + cpuUsage.system) / 1000000; // Convert to seconds
-    this.cpuUsageGauge.set(totalUsage);
-  }
-
-  private async updateBusinessMetrics() {
-    try {
-      // Update active users by role
-      const usersByRole = await this.dataSource.query(`
-        SELECT role, COUNT(*) as count
-        FROM users
-        WHERE is_active = true
-        GROUP BY role
-      `);
-
-      usersByRole.forEach((row: any) => {
-        this.activeUsersGauge.set({ role: row.role }, parseInt(row.count));
-      });
-
-      // Update enrolled students by educational level
-      const studentsByLevel = await this.dataSource.query(`
-        SELECT e.name as educational_level, COUNT(DISTINCT s.id) as count
-        FROM students s
-        JOIN educational_levels e ON s.educational_level_id = e.id
-        WHERE s.is_active = true
-        GROUP BY e.name
-      `);
-
-      studentsByLevel.forEach((row: any) => {
-        this.studentsEnrolledGauge.set(
-          { educational_level: row.educational_level, course: 'all' },
-          parseInt(row.count),
-        );
-      });
-    } catch (error) {
-      console.error('Error updating business metrics:', error);
-    }
-  }
-
-  private async updateDatabaseMetrics() {
-    try {
-      // Get connection pool stats
-      const queryRunner = this.dataSource.createQueryRunner();
-      const isConnected = queryRunner.isTransactionActive;
-      await queryRunner.release();
-
-      // TypeORM doesn't expose pool stats directly, using defaults
-      this.dbConnectionsActive.set(
-        { state: 'active' },
-        10, // Default pool size
-      );
-      this.dbConnectionsActive.set(
-        { state: 'idle' },
-        5, // Estimated idle connections
-      );
-    } catch (error) {
-      console.error('Error updating database metrics:', error);
-    }
-  }
-
-  // Public methods for recording metrics
-
-  recordHttpRequest(
-    method: string,
-    route: string,
-    statusCode: number,
-    duration: number,
-  ) {
-    const labels = { method, route, status_code: statusCode.toString() };
-    this.httpRequestDuration.observe(labels, duration);
-    this.httpRequestsTotal.inc(labels);
-
-    if (statusCode >= 400) {
-      this.httpRequestsErrors.inc({
-        method,
-        route,
-        error_type: statusCode >= 500 ? 'server_error' : 'client_error',
-      });
-    }
-  }
-
-  recordDatabaseQuery(queryType: string, table: string, duration: number) {
-    this.dbQueryDuration.observe({ query_type: queryType, table }, duration);
-  }
-
-  recordDatabaseError(queryType: string, errorType: string) {
-    this.dbQueryErrors.inc({ query_type: queryType, error_type: errorType });
-  }
-
-  recordCacheHit(cacheType: string, keyPattern: string) {
-    this.cacheHits.inc({ cache_type: cacheType, key_pattern: keyPattern });
-  }
-
-  recordCacheMiss(cacheType: string, keyPattern: string) {
-    this.cacheMisses.inc({ cache_type: cacheType, key_pattern: keyPattern });
-  }
-
-  recordCacheEviction(cacheType: string, reason: string) {
-    this.cacheEvictions.inc({ cache_type: cacheType, reason });
-  }
-
-  recordActivityCreated(type: string, subject: string) {
-    this.activitiesCreatedCounter.inc({ type, subject });
-  }
-
-  recordEvaluationCompleted(evaluationType: string, competency: string) {
-    this.evaluationsCompletedCounter.inc({
-      evaluation_type: evaluationType,
-      competency,
-    });
-  }
-
-  recordMessageExchanged(senderRole: string, receiverRole: string) {
-    this.messagesExchangedCounter.inc({
-      sender_role: senderRole,
-      receiver_role: receiverRole,
-    });
-  }
-
-  // Custom metrics for specific modules
-
-  async getModuleMetrics(moduleName: string): Promise<any> {
-    const metrics: any = {};
-
-    switch (moduleName) {
-      case 'auth':
-        metrics.loginAttempts = await this.getLoginAttempts();
-        metrics.activeSessions = await this.getActiveSessions();
-        break;
-      case 'students':
-        metrics.enrollmentRate = await this.getEnrollmentRate();
-        metrics.attendanceRate = await this.getAttendanceRate();
-        break;
-      case 'activities':
-        metrics.completionRate = await this.getActivityCompletionRate();
-        metrics.averageScore = await this.getAverageActivityScore();
-        break;
-        metrics.dailyActiveUsers = await this.getTypeQuestDAU();
-        metrics.averageWPM = await this.getAverageWPM();
-        break;
-    }
-
-    return metrics;
-  }
-
-  // Nuevos métodos para el dashboard integrado
-
-  async getSystemMetrics(timeRange: string): Promise<any> {
-    const metrics = {
-      cpu: await this.getCPUUsage(),
-      memory: await this.getMemoryUsage(),
-      disk: await this.getDiskUsage(),
-      dbConnections: await this.getDatabaseConnections(),
-      cacheHitRate: await this.getCacheHitRate(),
-      activeUsers: await this.getActiveUsersCount(),
-      activitiesToday: await this.getActivitiesToday(),
-      messagesSent: await this.getMessagesSentToday(),
-    };
-
-    return metrics;
-  }
-
-  async getPerformanceMetrics(timeRange: string): Promise<any> {
-    const now = new Date();
-    const timeRangeMs = this.parseTimeRange(timeRange);
-    const startTime = new Date(now.getTime() - timeRangeMs);
-
-    const timeline = await this.getPerformanceTimeline(startTime, now);
-    const slowestEndpoints = await this.getSlowestEndpoints(startTime, now);
-
-    return {
-      timeline,
-      slowestEndpoints,
-    };
-  }
-
-  async getActiveAlerts(): Promise<any[]> {
-    // Simular alertas activas por ahora
-    return [
-      {
-        id: '1',
-        severity: 'warning',
-        title: 'Alto uso de CPU',
-        description: 'El uso de CPU ha superado el 80% durante los últimos 5 minutos',
-        timestamp: new Date().toISOString(),
-        status: 'active',
-        actions: ['Reiniciar servicio', 'Escalar recursos'],
-      },
-      {
-        id: '2',
-        severity: 'info',
-        title: 'Backup completado',
-        description: 'El backup diario se ha completado exitosamente',
-        timestamp: new Date(Date.now() - 3600000).toISOString(),
-        status: 'resolved',
-      },
-    ];
-  }
-
-  async getAlertRules(): Promise<any[]> {
-    // Reglas de alertas predefinidas
-    return [
-      {
-        id: '1',
-        name: 'Alto uso de CPU',
-        description: 'Alerta cuando el CPU supera el umbral',
-        metric: 'cpu_usage',
-        condition: '>',
-        threshold: 80,
-        duration: '5m',
-        severity: 'warning',
-        enabled: true,
-        actions: ['email', 'webhook'],
-        lastTriggered: new Date(Date.now() - 86400000).toISOString(),
-      },
-      {
-        id: '2',
-        name: 'Tasa de error alta',
-        description: 'Alerta cuando la tasa de error supera el 5%',
-        metric: 'error_rate',
-        condition: '>',
-        threshold: 5,
-        duration: '5m',
-        severity: 'critical',
-        enabled: true,
-        actions: ['email', 'restart'],
-      },
-    ];
-  }
-
-  async getAlertHistory(filters: any): Promise<any[]> {
-    // Historial de alertas
-    return [];
-  }
-
-  async createAlertRule(data: any): Promise<any> {
-    // Crear nueva regla de alerta
-    return { ...data, id: Date.now().toString() };
-  }
-
-  async updateAlertRule(id: string, data: any): Promise<any> {
-    // Actualizar regla existente
-    return { id, ...data };
-  }
-
-  async deleteAlertRule(id: string): Promise<void> {
-    // Eliminar regla
-  }
-
-  async toggleAlertRule(id: string, enabled: boolean): Promise<any> {
-    // Activar/desactivar regla
-    return { id, enabled };
-  }
-
-  async resolveAlert(alertId: string): Promise<void> {
-    // Resolver alerta
-  }
-
-  async executeAlertAction(alertId: string, action: string): Promise<void> {
-    // Ejecutar acción de alerta
-  }
-
-  async getAlertChannels(): Promise<any[]> {
-    return [
-      {
-        id: '1',
-        name: 'Email principal',
-        type: 'email',
-        enabled: true,
-        config: { to: 'admin@mwpanel.com' },
-      },
-      {
-        id: '2',
-        name: 'Webhook Slack',
-        type: 'webhook',
-        enabled: false,
-        config: { url: 'https://hooks.slack.com/...' },
-      },
-    ];
-  }
-
-  async getSystemLogs(filters: any): Promise<any[]> {
-    // Simular logs del sistema
-    const levels = ['error', 'warn', 'info', 'debug'];
-    const services = ['backend', 'frontend', 'postgres', 'redis'];
-    const logs = [];
-
-    for (let i = 0; i < 50; i++) {
-      logs.push({
-        id: i.toString(),
-        timestamp: new Date(Date.now() - Math.random() * 3600000).toISOString(),
-        level: levels[Math.floor(Math.random() * levels.length)],
-        service: services[Math.floor(Math.random() * services.length)],
-        message: `Log message ${i} - ${Math.random().toString(36).substring(7)}`,
-        metadata: {
-          userId: Math.random() > 0.5 ? `user-${Math.floor(Math.random() * 100)}` : undefined,
-          requestId: `req-${Math.random().toString(36).substring(7)}`,
-          ip: `192.168.1.${Math.floor(Math.random() * 255)}`,
-        },
-      });
-    }
-
-    return logs;
-  }
-
-  async getAvailableServices(): Promise<string[]> {
-    return ['backend', 'frontend', 'postgres', 'redis', 'nginx'];
-  }
-
-  async clearCache(): Promise<void> {
-    // Limpiar caché Redis
-    // Aquí implementarías la limpieza real del caché
-  }
-
-  async restartService(service: string): Promise<void> {
-    // Reiniciar servicio
-    // Aquí implementarías el reinicio real del servicio
-  }
-
-  async runDiagnostics(): Promise<any> {
-    return {
-      database: { status: 'healthy', latency: 2.5 },
-      redis: { status: 'healthy', latency: 0.8 },
-      disk: { status: 'healthy', usage: 45 },
-      memory: { status: 'warning', usage: 78 },
-    };
-  }
-
-  async getAvailableMetrics(): Promise<any[]> {
-    const metrics = register.getMetricsAsArray();
-    return metrics.map((metric) => ({
-      id: metric.name,
-      name: metric.name,
-      help: metric.help,
-      type: metric.type,
-      unit: metric.name.includes('bytes') ? 'bytes' : 
-            metric.name.includes('seconds') ? 'seconds' : 
-            metric.name.includes('percentage') ? '%' : '',
-    }));
-  }
-
-  async getMetricsData(category: string, timeRange: string): Promise<any> {
-    // Generar datos de métricas para los gráficos
-    const data: any = {};
-    const points = 20;
+    private readonly dataSource: DataSource,
+    private readonly cacheService: CacheService,
+  ) {}
+
+  recordHttpRequest(_method: string, _route: string, statusCode: number, durationSeconds: number): void {
     const now = Date.now();
-    const interval = this.parseTimeRange(timeRange) / points;
-
-    // Generar datos de ejemplo para cada métrica
-    data['response-time'] = [];
-    data['request-rate'] = [];
-    data['error-rate'] = [];
-    data['cpu-usage'] = [];
-    data['memory-usage'] = [];
-    data['db-connections'] = [];
-    data['active-users'] = [];
-    data['activities-created'] = [];
-    data['cache-performance'] = [];
-
-    for (let i = 0; i < points; i++) {
-      const timestamp = new Date(now - (points - i) * interval).toISOString();
-      
-      data['response-time'].push({
-        timestamp,
-        value: 50 + Math.random() * 100,
-      });
-      
-      data['request-rate'].push({
-        timestamp,
-        value: 100 + Math.random() * 50,
-      });
-      
-      data['error-rate'].push({
-        timestamp,
-        value: Math.random() * 5,
-      });
+    this.requestSamples.push({
+      method: _method,
+      route: _route,
+      timestamp: now,
+      durationMs: durationSeconds * 1000,
+      statusCode,
+    });
+    const metricKey = `${_method}\u0000${_route}\u0000${statusCode}`;
+    this.prometheusRequestCounts.set(metricKey, (this.prometheusRequestCounts.get(metricKey) ?? 0) + 1);
+    this.prometheusDurationCount += 1;
+    this.prometheusDurationSum += durationSeconds;
+    for (const bucket of [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 2, 5]) {
+      if (durationSeconds <= bucket) {
+        this.prometheusDurationBuckets.set(bucket, (this.prometheusDurationBuckets.get(bucket) ?? 0) + 1);
+      }
     }
-
-    return data;
+    const cutoff = now - 60 * 60 * 1000;
+    while (this.requestSamples[0]?.timestamp < cutoff) this.requestSamples.shift();
   }
 
-  async executeCustomQuery(query: string): Promise<any> {
-    // Ejecutar consulta Prometheus personalizada
-    // Por ahora retornamos datos de ejemplo
+  getPrometheusMetrics(): string {
+    const buckets = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 2, 5];
+    const lines = [
+      '# HELP http_requests_total Total HTTP requests observed by this process.',
+      '# TYPE http_requests_total counter',
+    ];
+    for (const [key, count] of this.prometheusRequestCounts) {
+      const [method, route, statusCode] = key.split('\u0000');
+      lines.push(`http_requests_total{method="${this.escapeMetricLabel(method)}",route="${this.escapeMetricLabel(route)}",status_code="${statusCode}"} ${count}`);
+    }
+
+    lines.push(
+      '# HELP http_request_duration_seconds HTTP request duration in seconds.',
+      '# TYPE http_request_duration_seconds histogram',
+    );
+    for (const bucket of buckets) {
+      const count = this.prometheusDurationBuckets.get(bucket) ?? 0;
+      lines.push(`http_request_duration_seconds_bucket{le="${bucket}"} ${count}`);
+    }
+    lines.push(`http_request_duration_seconds_bucket{le="+Inf"} ${this.prometheusDurationCount}`);
+    lines.push(`http_request_duration_seconds_sum ${this.prometheusDurationSum}`);
+    lines.push(`http_request_duration_seconds_count ${this.prometheusDurationCount}`);
+    lines.push('');
+    return lines.join('\n');
+  }
+
+  private escapeMetricLabel(value: string): string {
+    return value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/"/g, '\\"');
+  }
+
+  async getSystemMetrics() {
+    const [disk, network] = await Promise.all([this.getDiskMetrics(), this.getNetworkMetrics()]);
+    const totalMemory = os.totalmem();
+    const availableMemory = os.freemem();
+    const usedMemory = totalMemory - availableMemory;
+
     return {
-      resultType: 'matrix',
-      result: [{
-        metric: { __name__: query },
-        values: [[Date.now() / 1000, Math.random() * 100]],
-      }],
+      cpu: {
+        usage: this.getCpuUsage(),
+        cores: os.cpus().length,
+        loadAverage: os.loadavg(),
+      },
+      memory: {
+        used: usedMemory,
+        total: totalMemory,
+        usage: this.percentage(usedMemory, totalMemory),
+        available: availableMemory,
+      },
+      disk,
+      network,
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
     };
   }
 
-  // Métodos auxiliares
+  async getPerformanceMetrics() {
+    const now = Date.now();
+    const minuteSamples = this.requestSamples.filter((sample) => sample.timestamp >= now - 60_000);
+    const durations = minuteSamples.map((sample) => sample.durationMs);
+    const errors = minuteSamples.filter((sample) => sample.statusCode >= 500).length;
+    const [dbConnections, cacheStats] = await Promise.all([
+      this.getDatabaseConnectionCount(),
+      this.cacheService.getStats(),
+    ]);
 
-  private async getCPUUsage(): Promise<number> {
-    const usage = process.cpuUsage();
-    return Math.round((usage.user + usage.system) / 1000000);
-  }
-
-  private async getMemoryUsage(): Promise<number> {
-    const used = process.memoryUsage();
-    return Math.round((used.heapUsed / used.heapTotal) * 100);
-  }
-
-  private async getDiskUsage(): Promise<number> {
-    // Implementar lectura real del disco
-    return 45;
-  }
-
-  private async getDatabaseConnections(): Promise<number> {
-    try {
-      const result = await this.dataSource.query(`
-        SELECT count(*) as count 
-        FROM pg_stat_activity 
-        WHERE datname = current_database()
-      `);
-      return parseInt(result[0]?.count || 0);
-    } catch {
-      return 0;
-    }
-  }
-
-  private async getCacheHitRate(): Promise<number> {
-    // Calcular hit rate real
-    return 85;
-  }
-
-  private async getActiveUsersCount(): Promise<number> {
-    try {
-      const result = await this.dataSource.query(`
-        SELECT COUNT(DISTINCT user_id) as count
-        FROM refresh_tokens
-        WHERE expires_at > NOW()
-      `);
-      return parseInt(result[0]?.count || 0);
-    } catch {
-      return 0;
-    }
-  }
-
-  private async getActivitiesToday(): Promise<number> {
-    try {
-      const result = await this.dataSource.query(`
-        SELECT COUNT(*) as count
-        FROM activities
-        WHERE created_at > CURRENT_DATE
-      `);
-      return parseInt(result[0]?.count || 0);
-    } catch {
-      return 0;
-    }
-  }
-
-  private async getMessagesSentToday(): Promise<number> {
-    try {
-      const result = await this.dataSource.query(`
-        SELECT COUNT(*) as count
-        FROM messages
-        WHERE created_at > CURRENT_DATE
-      `);
-      return parseInt(result[0]?.count || 0);
-    } catch {
-      return 0;
-    }
-  }
-
-  private parseTimeRange(timeRange: string): number {
-    const units: any = {
-      m: 60 * 1000,
-      h: 60 * 60 * 1000,
-      d: 24 * 60 * 60 * 1000,
+    return {
+      responseTime: durations.length ? this.round(durations.reduce((sum, value) => sum + value, 0) / durations.length) : 0,
+      throughput: this.round(minuteSamples.length / 60),
+      errorRate: this.percentage(errors, minuteSamples.length),
+      activeConnections: minuteSamples.length,
+      cacheHitRate: cacheStats.hitRate,
+      databaseConnections: dbConnections,
+      timestamp: new Date().toISOString(),
+      sampleWindowSeconds: 60,
+      sampleCount: minuteSamples.length,
     };
-
-    const match = timeRange.match(/(\d+)(\w)/);
-    if (match) {
-      const value = parseInt(match[1]);
-      const unit = match[2];
-      return value * (units[unit] || units.h);
-    }
-
-    return 60 * 60 * 1000; // Default 1 hour
   }
 
-  private async getPerformanceTimeline(startTime: Date, endTime: Date): Promise<any[]> {
-    // Generar timeline de rendimiento
-    const timeline = [];
-    const points = 20;
-    const interval = (endTime.getTime() - startTime.getTime()) / points;
+  async getHealth() {
+    const checkedAt = new Date().toISOString();
+    const [database, cache, storage] = await Promise.all([
+      this.checkDatabase(),
+      this.cacheService.healthCheck(),
+      this.checkStorage(),
+    ]);
+    const services = [
+      { name: 'API Backend', status: 'healthy', uptime: process.uptime(), lastCheck: checkedAt, responseTime: 0 },
+      { name: 'PostgreSQL', ...database, uptime: process.uptime(), lastCheck: checkedAt },
+      { name: 'Redis Cache', ...cache, responseTime: cache.latency, uptime: process.uptime(), lastCheck: checkedAt },
+      { name: 'Almacenamiento', ...storage, uptime: process.uptime(), lastCheck: checkedAt },
+    ];
 
-    for (let i = 0; i < points; i++) {
-      timeline.push({
-        time: new Date(startTime.getTime() + i * interval).toISOString(),
-        responseTime: 50 + Math.random() * 100,
-        requestRate: 100 + Math.random() * 50,
-        errorRate: Math.random() * 5,
-      });
-    }
-
-    return timeline;
+    return {
+      status: services.every((service) => service.status === 'healthy') ? 'healthy' : 'degraded',
+      uptime: process.uptime(),
+      startedAt: new Date(this.startedAt).toISOString(),
+      timestamp: checkedAt,
+      services,
+    };
   }
 
-  private async getSlowestEndpoints(startTime: Date, endTime: Date): Promise<any[]> {
-    // Obtener endpoints más lentos
+  async getActiveAlerts() {
+    const metrics = await this.getSystemMetrics();
+    const alerts: Array<Record<string, unknown>> = [];
+    this.addThresholdAlert(alerts, 'cpu', 'Uso elevado de CPU', metrics.cpu.usage, 85, 'high');
+    this.addThresholdAlert(alerts, 'memory', 'Uso elevado de memoria', metrics.memory.usage, 85, 'high');
+    this.addThresholdAlert(alerts, 'disk', 'Espacio de disco reducido', metrics.disk.usage, 90, 'critical');
+    this.recordAlertTransitions(alerts);
+    return alerts;
+  }
+
+  getAlertRules() {
     return [
-      { route: '/api/reports/generate', avgTime: 2500, p95: 3200 },
-      { route: '/api/evaluations/bulk', avgTime: 1800, p95: 2400 },
-      { route: '/api/activities/search', avgTime: 800, p95: 1200 },
+      this.rule('cpu', 'Uso elevado de CPU', 'cpu.usage', 85, 'high', 'system'),
+      this.rule('memory', 'Uso elevado de memoria', 'memory.usage', 85, 'high', 'system'),
+      this.rule('disk', 'Espacio de disco reducido', 'disk.usage', 90, 'critical', 'storage'),
     ];
   }
 
-  private async getLoginAttempts(): Promise<number> {
-    const result = await this.dataSource.query(`
-      SELECT COUNT(*) as count
-      FROM user_login_attempts
-      WHERE created_at > NOW() - INTERVAL '24 hours'
-    `);
-    return parseInt(result[0]?.count || 0);
+  getAlertHistory(): Array<Record<string, unknown>> {
+    return [...this.alertHistory];
   }
 
-  private async getActiveSessions(): Promise<number> {
-    const result = await this.dataSource.query(`
-      SELECT COUNT(DISTINCT user_id) as count
-      FROM refresh_tokens
-      WHERE expires_at > NOW()
-    `);
-    return parseInt(result[0]?.count || 0);
+  async clearCache(): Promise<{ success: true; clearedAt: string }> {
+    const cleared = await this.cacheService.flush();
+    if (!cleared) throw new Error('No se pudo limpiar Redis');
+    return { success: true, clearedAt: new Date().toISOString() };
   }
 
-  private async getEnrollmentRate(): Promise<number> {
-    const result = await this.dataSource.query(`
-      SELECT 
-        COUNT(CASE WHEN enrollment_date > NOW() - INTERVAL '30 days' THEN 1 END)::float / 
-        NULLIF(COUNT(*)::float, 0) * 100 as rate
-      FROM students
-      WHERE is_active = true
-    `);
-    return parseFloat(result[0]?.rate || 0);
+  private getCpuUsage(): number {
+    const cpus = os.cpus();
+    const totals = cpus.reduce((acc, cpu) => {
+      const total = Object.values(cpu.times).reduce((sum, value) => sum + value, 0);
+      return { idle: acc.idle + cpu.times.idle, total: acc.total + total };
+    }, { idle: 0, total: 0 });
+    return this.round(100 - this.percentage(totals.idle, totals.total));
   }
 
-  private async getAttendanceRate(): Promise<number> {
-    const result = await this.dataSource.query(`
-      SELECT 
-        COUNT(CASE WHEN status = 'present' THEN 1 END)::float / 
-        NULLIF(COUNT(*)::float, 0) * 100 as rate
-      FROM attendance_records
-      WHERE date >= CURRENT_DATE - INTERVAL '7 days'
-    `);
-    return parseFloat(result[0]?.rate || 0);
+  private async getDiskMetrics() {
+    const stats = await fs.statfs('/');
+    const total = stats.blocks * stats.bsize;
+    const available = stats.bavail * stats.bsize;
+    const used = total - available;
+    return { used, total, usage: this.percentage(used, total), available };
   }
 
-  private async getActivityCompletionRate(): Promise<number> {
-    const result = await this.dataSource.query(`
-      SELECT 
-        COUNT(DISTINCT activity_id)::float / 
-        NULLIF((SELECT COUNT(*) FROM activities WHERE is_active = true)::float, 0) * 100 as rate
-      FROM activity_assessments
-      WHERE created_at > NOW() - INTERVAL '30 days'
-    `);
-    return parseFloat(result[0]?.rate || 0);
+  private async getNetworkMetrics() {
+    try {
+      const content = await fs.readFile('/proc/net/dev', 'utf8');
+      let bytesIn = 0;
+      let bytesOut = 0;
+      let packetsIn = 0;
+      let packetsOut = 0;
+      for (const line of content.split('\n').slice(2)) {
+        const [rawInterface, rawValues] = line.split(':');
+        if (!rawValues || rawInterface.trim() === 'lo') continue;
+        const values = rawValues.trim().split(/\s+/).map(Number);
+        bytesIn += values[0] || 0;
+        packetsIn += values[1] || 0;
+        bytesOut += values[8] || 0;
+        packetsOut += values[9] || 0;
+      }
+      return { bytesIn, bytesOut, packetsIn, packetsOut };
+    } catch {
+      return { bytesIn: 0, bytesOut: 0, packetsIn: 0, packetsOut: 0 };
+    }
   }
 
-  private async getAverageActivityScore(): Promise<number> {
-    const result = await this.dataSource.query(`
-      SELECT AVG(score) as avg_score
-      FROM activity_assessments
-      WHERE created_at > NOW() - INTERVAL '30 days'
-    `);
-    return parseFloat(result[0]?.avg_score || 0);
+  private async getDatabaseConnectionCount(): Promise<number> {
+    const rows = await this.dataSource.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database()");
+    return Number(rows[0]?.count ?? 0);
   }
 
-  private async getTypeQuestDAU(): Promise<number> {
-    const result = await this.dataSource.query(`
-      SELECT COUNT(DISTINCT user_id) as count
-      WHERE created_at > NOW() - INTERVAL '24 hours'
-    `);
-    return parseInt(result[0]?.count || 0);
+  private async checkDatabase() {
+    const start = Date.now();
+    try {
+      await this.dataSource.query('SELECT 1');
+      return { status: 'healthy' as const, responseTime: Date.now() - start };
+    } catch (error) {
+      return { status: 'unhealthy' as const, responseTime: Date.now() - start, error: error instanceof Error ? error.message : 'Error de conexión' };
+    }
   }
 
-  private async getAverageWPM(): Promise<number> {
-    const result = await this.dataSource.query(`
-      SELECT AVG(wpm) as avg_wpm
-      WHERE created_at > NOW() - INTERVAL '7 days'
-    `);
-    return parseFloat(result[0]?.avg_wpm || 0);
+  private async checkStorage() {
+    const start = Date.now();
+    const uploadPath = process.env.UPLOAD_DIR || path.resolve(process.cwd(), 'uploads');
+    try {
+      await fs.access(uploadPath, 6);
+      return { status: 'healthy' as const, responseTime: Date.now() - start };
+    } catch (error) {
+      return { status: 'unhealthy' as const, responseTime: Date.now() - start, error: error instanceof Error ? error.message : 'Ruta no accesible' };
+    }
+  }
+
+  private addThresholdAlert(alerts: Array<Record<string, unknown>>, id: string, name: string, value: number, threshold: number, severity: 'high' | 'critical') {
+    if (value < threshold) return;
+    alerts.push({
+      id,
+      name,
+      severity,
+      status: 'active',
+      message: `${name}: ${value}% (umbral ${threshold}%)`,
+      timestamp: new Date().toISOString(),
+      category: id === 'disk' ? 'storage' : 'system',
+      value,
+      threshold,
+    });
+  }
+
+  private recordAlertTransitions(currentAlerts: Array<Record<string, unknown>>): void {
+    const checkedAt = new Date().toISOString();
+    const currentIds = new Set(currentAlerts.map((alert) => String(alert.id)));
+
+    for (const alert of currentAlerts) {
+      const alertId = String(alert.id);
+      if (this.activeAlertIds.has(alertId)) continue;
+      this.alertHistory.unshift({
+        ...alert,
+        id: `${alertId}-activated-${Date.now()}`,
+        sourceAlertId: alertId,
+        timestamp: checkedAt,
+      });
+    }
+
+    for (const previousId of this.activeAlertIds) {
+      if (currentIds.has(previousId)) continue;
+      const previous = this.alertHistory.find((entry) => entry.sourceAlertId === previousId);
+      this.alertHistory.unshift({
+        ...(previous || { name: previousId, severity: 'high', category: 'system' }),
+        id: `${previousId}-resolved-${Date.now()}`,
+        sourceAlertId: previousId,
+        status: 'resolved',
+        message: `${String(previous?.name || previousId)}: condición normalizada`,
+        timestamp: checkedAt,
+      });
+    }
+
+    this.activeAlertIds.clear();
+    currentIds.forEach((id) => this.activeAlertIds.add(id));
+    if (this.alertHistory.length > 200) this.alertHistory.length = 200;
+  }
+
+  private rule(id: string, name: string, metric: string, threshold: number, severity: 'high' | 'critical', category: string) {
+    return { id, name, description: `${name} por encima del ${threshold}%`, metric, condition: '>', threshold, severity, enabled: true, category };
+  }
+
+  private percentage(value: number, total: number): number {
+    return total > 0 ? this.round((value / total) * 100) : 0;
+  }
+
+  private round(value: number): number {
+    return Math.round(value * 100) / 100;
   }
 }

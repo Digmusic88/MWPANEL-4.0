@@ -29,7 +29,7 @@ export class TestYourselfSection {
   @Column({ type: 'text', nullable: true })
   description: string;
 
-  @Column({ type: 'varchar', length: 7, default: '#1890ff' })
+  @Column({ type: 'varchar', length: 7, default: '#6D9F83' })
   color: string;
 
   @Column({ type: 'varchar', length: 50, default: 'FolderOutlined' })

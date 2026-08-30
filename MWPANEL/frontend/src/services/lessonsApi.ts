@@ -28,9 +28,7 @@ const api = apiClient;
 
 export const lessonsWorkspaceApi = {
   async getAll(query?: LessonWorkspaceQuery): Promise<LessonWorkspace[]> {
-    console.log('🎯 API Request - GET /lessons/workspaces with params:', query);
     const { data } = await api.get('/lessons/workspaces', { params: query });
-    console.log('🎯 API Response - workspaces received:', data);
     return data;
   },
 
@@ -155,20 +153,7 @@ export const lessonsResourceApi = {
   },
 
   async update(id: string, resource: UpdateLessonResourceRequest): Promise<LessonResource> {
-    console.log('🔧🔧🔧 [lessonsApi.update] API CALL DEBUG SESSION START 🔧🔧🔧');
-    console.log('🔧 [lessonsApi.update] Resource ID:', id);
-    console.log('🔧 [lessonsApi.update] Update data:', resource);
-    console.log('🔧 [lessonsApi.update] Update data keys:', Object.keys(resource));
-    console.log('🔧 [lessonsApi.update] sourceCode field:', resource.sourceCode);
-    console.log('🔧 [lessonsApi.update] sourceCode length:', resource.sourceCode?.length);
-    console.log('🔧 [lessonsApi.update] Full request payload:', JSON.stringify(resource, null, 2));
-    
     const { data } = await api.put(`/lessons/resources/${id}`, resource);
-    
-    console.log('🔧 [lessonsApi.update] Response received:', data);
-    console.log('🔧 [lessonsApi.update] Response sourceCode:', data.sourceCode);
-    console.log('🔧🔧🔧 [lessonsApi.update] API CALL DEBUG SESSION END 🔧🔧🔧');
-    
     return data;
   },
 
@@ -205,69 +190,11 @@ export const tsxSecurityApi = {
     props?: Record<string, any>, 
     config?: SandboxConfig
   ): Promise<TsxSandboxResult> {
-    // ====== DEBUGGING: CAPTURAR CÓDIGO TSX ANTES DE PROCESAMIENTO ======
-    console.log('🔧🔧🔧 [Frontend] TSX EXECUTION DEBUG SESSION START 🔧🔧🔧');
-    console.log('🔧 [Frontend] Original TSX code length:', sourceCode.length);
-    console.log('🔧 [Frontend] Original TSX code FULL CONTENT:');
-    console.log('🔧 ==================== START ORIGINAL CODE ====================');
-    console.log(sourceCode);
-    console.log('🔧 ==================== END ORIGINAL CODE ====================');
-    
-    // Buscar patrones problemáticos específicos en el código original
-    const problematicPatterns = [
-      { pattern: /\bobject\b/gi, name: 'object keyword' },
-      { pattern: /\bObject\b/g, name: 'Object keyword' },
-      { pattern: /declare\s+global/gi, name: 'declare global' },
-      { pattern: /interface\s+(Object|Array|Function|String|Number|Boolean)/gi, name: 'global type interface' },
-      { pattern: /export\s+default/gi, name: 'export default' },
-      { pattern: /const\s+Object/gi, name: 'const Object' },
-      { pattern: /let\s+Object/gi, name: 'let Object' },
-      { pattern: /var\s+Object/gi, name: 'var Object' },
-      { pattern: /return\s+\(/gi, name: 'return statement' }
-    ];
-
-    console.log('🔍 [Frontend] Analyzing original code for problematic patterns:');
-    for (const { pattern, name } of problematicPatterns) {
-      const matches = sourceCode.match(pattern);
-      if (matches) {
-        console.log(`🚨 [Frontend] Found ${name}: ${matches.length} occurrence(s) - ${JSON.stringify(matches)}`);
-      } else {
-        console.log(`✅ [Frontend] No ${name} found`);
-      }
-    }
-    
-    // Apply auto-fixer before executing in sandbox to prevent "exports is not defined" errors
-    let processedCode = sourceCode;
-    
-    try {
-      // Dynamically import the auto-fixer
-      const { autoFixTsxCode } = await import('../utils/tsxAutoFixer');
-      
-      console.log('🔧 [Frontend] Applying auto-fixer to TSX code before sandbox execution...');
-      const autoFixResult = autoFixTsxCode(sourceCode);
-      
-      if (autoFixResult.wasFixed && autoFixResult.fixedCode) {
-        processedCode = autoFixResult.fixedCode;
-        console.log('✅ [Frontend] Auto-fixer applied:', autoFixResult.fixesApplied);
-        console.log('🔧 [Frontend] Auto-fixed code length:', processedCode.length);
-        console.log('🔧 [Frontend] Auto-fixed TSX code FULL CONTENT:');
-        console.log('🔧 ==================== START AUTO-FIXED CODE ====================');
-        console.log(processedCode);
-        console.log('🔧 ==================== END AUTO-FIXED CODE ====================');
-      } else {
-        console.log('ℹ️ [Frontend] No auto-fixes needed');
-      }
-    } catch (error) {
-      console.warn('⚠️ [Frontend] Auto-fixer failed, using original code:', error);
-    }
-    
-    console.log('🚀 [Frontend] Sending processed code to backend...');
     const { data } = await api.post('/lessons/tsx/test', { 
-      sourceCode: processedCode, 
+      sourceCode,
       props, 
       config 
     });
-    console.log('📥 [Frontend] Backend response received:', data);
     return data;
   },
 

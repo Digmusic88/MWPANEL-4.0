@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Typography,
   Button,
   Space,
   Tabs,
@@ -9,9 +8,9 @@ import {
   message,
   Row,
   Col,
-  Statistic,
-  Card,
   Modal,
+  Form,
+  Select,
   List,
   Avatar,
   Spin,
@@ -26,6 +25,7 @@ import {
   VideoCameraOutlined,
   PictureOutlined,
   CloudUploadOutlined,
+  CopyOutlined,
 } from '@ant-design/icons';
 import { motion } from 'framer-motion';
 import ResourceGrid from '@components/recursos/ResourceGrid';
@@ -36,16 +36,18 @@ import ResourceUploader from '@components/recursos/ResourceUploader';
 import ResourceFolderView from '@components/recursos/ResourceFolderView';
 import educationalResourcesService, {
   EducationalResource,
+  ResourceFolder,
   ResourceFilters as Filters,
 } from '../../services/educationalResourcesService';
 import { useAuth } from '../../hooks/useAuth';
 import AcademicYearSelector from '../../components/common/AcademicYearSelector';
+import { Page, PageHeader, StatCard } from '@/components/ui';
 
-const { Title } = Typography;
 const { TabPane } = Tabs;
 
 const EducationalResourcesPage: React.FC = () => {
   const { user } = useAuth();
+  const isTeacherOrAdmin = user?.role === 'teacher' || user?.role === 'admin';
   const queryClient = useQueryClient();
   const [filters, setFilters] = useState<Filters>({
     page: 1,
@@ -69,6 +71,24 @@ const EducationalResourcesPage: React.FC = () => {
   const [viewersLoading, setViewersLoading] = useState(false);
   const [viewersResourceTitle, setViewersResourceTitle] = useState('');
   const [selectedYearId, setSelectedYearId] = useState<string | undefined>(undefined);
+  const [cloneModalOpen, setCloneModalOpen] = useState(false);
+  const [cloneSourceFolder, setCloneSourceFolder] = useState<ResourceFolder | null>(null);
+  const [cloneForm] = Form.useForm();
+  const cloneScope = Form.useWatch('scope', cloneForm);
+  const cloneSubjectId = Form.useWatch('subjectId', cloneForm);
+
+  const { data: resourceMetadata } = useQuery({
+    queryKey: ['resource-metadata-clone'],
+    queryFn: () => educationalResourcesService.getResourceMetadata(),
+    enabled: isTeacherOrAdmin || cloneModalOpen,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: cloneFolders = [], isLoading: cloneFoldersLoading } = useQuery({
+    queryKey: ['resource-folders-clone', cloneSubjectId],
+    queryFn: () => educationalResourcesService.getFolders(cloneSubjectId),
+    enabled: cloneModalOpen && cloneScope === 'folder' && !!cloneSubjectId,
+  });
 
   // Fetch resources
   const { data, isLoading, error } = useQuery({
@@ -104,6 +124,20 @@ const EducationalResourcesPage: React.FC = () => {
       return result;
     },
   });
+
+  const visibleCloneSubjects = useMemo(() => {
+    const subjects = new Map<string, { value: string; label: string }>();
+    for (const resource of data?.resources || []) {
+      const subjectId = resource.subject?.id || resource.subjectId;
+      if (!subjectId) continue;
+      const metadataSubject = resourceMetadata?.subjects?.find((subject: any) => subject.id === subjectId);
+      subjects.set(subjectId, {
+        value: subjectId,
+        label: metadataSubject?.displayName || `${resource.subject?.name || 'Asignatura'} · ${resource.gradeLevel}`,
+      });
+    }
+    return Array.from(subjects.values());
+  }, [data?.resources, resourceMetadata?.subjects]);
 
   // Toggle favorite mutation
   const toggleFavoriteMutation = useMutation({
@@ -211,7 +245,29 @@ const EducationalResourcesPage: React.FC = () => {
     message.success('Recurso subido exitosamente');
   };
 
-  const isTeacherOrAdmin = user?.role === 'teacher' || user?.role === 'admin';
+  const openFolderClone = (folder: ResourceFolder) => {
+    setCloneSourceFolder(folder);
+    cloneForm.setFieldsValue({ scope: 'folder', subjectId: folder.subjectId, folderId: folder.id });
+    setCloneModalOpen(true);
+  };
+
+  const cloneMutation = useMutation({
+    mutationFn: (values: any) => educationalResourcesService.cloneToAcademicYear({
+      targetAcademicYearId: values.targetAcademicYearId,
+      targetGradeLevel: values.targetGradeLevel,
+      ...(values.scope === 'resources' ? { resourceIds: values.resourceIds } : {}),
+      ...(values.scope === 'folder' ? { folderId: values.folderId } : {}),
+      ...(values.scope === 'subject' ? { subjectId: values.subjectId } : {}),
+    }),
+    onSuccess: (result) => {
+      message.success(`${result.cloned} recurso(s) repetidos en el curso de destino`);
+      setCloneModalOpen(false);
+      setCloneSourceFolder(null);
+      cloneForm.resetFields();
+      queryClient.invalidateQueries({ queryKey: ['resources'] });
+    },
+    onError: (error: any) => message.error(error?.response?.data?.message || 'No se pudieron repetir los recursos'),
+  });
 
   // Calculate statistics
   const stats = {
@@ -222,17 +278,16 @@ const EducationalResourcesPage: React.FC = () => {
   };
 
   return (
+    <Page>
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
     >
       <div className="mb-6">
-        <Row justify="space-between" align="middle">
-          <Col>
-            <Title level={2}>Recursos Educativos</Title>
-          </Col>
-          <Col>
+        <PageHeader
+          title="Recursos Educativos"
+          actions={
             <Space>
               <AcademicYearSelector value={selectedYearId} onChange={setSelectedYearId} />
               <Button.Group>
@@ -255,6 +310,19 @@ const EducationalResourcesPage: React.FC = () => {
               </Button.Group>
               {isTeacherOrAdmin && (
                 <Button
+                  icon={<CopyOutlined />}
+                  onClick={() => {
+                    setCloneSourceFolder(null);
+                    cloneForm.resetFields();
+                    cloneForm.setFieldValue('scope', 'subject');
+                    setCloneModalOpen(true);
+                  }}
+                >
+                  Repetir recursos
+                </Button>
+              )}
+              {isTeacherOrAdmin && (
+                <Button
                   type="primary"
                   icon={<PlusOutlined />}
                   onClick={() => setShowUploader(true)}
@@ -263,49 +331,42 @@ const EducationalResourcesPage: React.FC = () => {
                 </Button>
               )}
             </Space>
-          </Col>
-        </Row>
+          }
+        />
 
         {/* Statistics Cards */}
         <Row gutter={16} className="mt-4 mb-6">
           <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Total Recursos"
-                value={stats.total}
-                prefix={<CloudUploadOutlined />}
-              />
-            </Card>
+            <StatCard
+              title="Total Recursos"
+              value={stats.total}
+              icon={<CloudUploadOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="PDFs"
-                value={stats.pdf}
-                prefix={<FileTextOutlined />}
-                valueStyle={{ color: '#ff4d4f' }}
-              />
-            </Card>
+            <StatCard
+              title="PDFs"
+              value={stats.pdf}
+              icon={<FileTextOutlined />}
+              tone="red"
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Videos"
-                value={stats.video}
-                prefix={<VideoCameraOutlined />}
-                valueStyle={{ color: '#722ed1' }}
-              />
-            </Card>
+            <StatCard
+              title="Videos"
+              value={stats.video}
+              icon={<VideoCameraOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Imágenes"
-                value={stats.image}
-                prefix={<PictureOutlined />}
-                valueStyle={{ color: '#13c2c2' }}
-              />
-            </Card>
+            <StatCard
+              title="Imágenes"
+              value={stats.image}
+              icon={<PictureOutlined />}
+              tone="teal"
+            />
           </Col>
         </Row>
       </div>
@@ -338,6 +399,101 @@ const EducationalResourcesPage: React.FC = () => {
           <TabPane tab="Recursos Asignados" key="assigned" />
         )}
       </Tabs>
+
+      <Modal
+        title="Repetir recursos en otro curso académico"
+        open={cloneModalOpen}
+        onCancel={() => {
+          setCloneModalOpen(false);
+          setCloneSourceFolder(null);
+          cloneForm.resetFields();
+        }}
+        onOk={() => cloneForm.submit()}
+        okText="Clonar recursos"
+        confirmLoading={cloneMutation.isPending}
+        destroyOnClose
+      >
+        <Form
+          form={cloneForm}
+          layout="vertical"
+          initialValues={{ scope: 'subject' }}
+          onFinish={(values) => cloneMutation.mutate(values)}
+        >
+          {cloneSourceFolder && (
+            <div style={{ marginBottom: 16, padding: 12, borderRadius: 8, background: '#f6ffed', border: '1px solid #b7eb8f' }}>
+              <strong>Carpeta seleccionada:</strong> {cloneSourceFolder.name}
+            </div>
+          )}
+
+          {!cloneSourceFolder && <Form.Item name="scope" label="Qué quieres repetir" rules={[{ required: true }]}>
+            <Select options={[
+              { value: 'subject', label: 'Toda la asignatura' },
+              { value: 'folder', label: 'Una carpeta o tema completo' },
+              { value: 'resources', label: 'Recursos concretos' },
+            ]} />
+          </Form.Item>}
+
+          {!cloneSourceFolder && cloneScope !== 'resources' && (
+            <Form.Item name="subjectId" label="Asignatura" rules={[{ required: true, message: 'Selecciona una asignatura' }]}>
+              <Select
+                showSearch
+                optionFilterProp="label"
+                placeholder="Busca una asignatura"
+                onChange={() => cloneForm.setFieldValue('folderId', undefined)}
+                options={visibleCloneSubjects}
+              />
+            </Form.Item>
+          )}
+
+          {!cloneSourceFolder && cloneScope === 'folder' && (
+            <Form.Item name="folderId" label="Carpeta o tema" rules={[{ required: true, message: 'Selecciona una carpeta' }]}>
+              <Select
+                showSearch
+                optionFilterProp="label"
+                loading={cloneFoldersLoading}
+                placeholder="Busca una carpeta"
+                options={cloneFolders.map((folder: any) => ({ value: folder.id, label: folder.name }))}
+              />
+            </Form.Item>
+          )}
+
+          {cloneScope === 'resources' && (
+            <Form.Item name="resourceIds" label="Recursos" rules={[{ required: true, message: 'Selecciona al menos un recurso' }]}>
+              <Select
+                mode="multiple"
+                showSearch
+                optionFilterProp="label"
+                maxTagCount="responsive"
+                placeholder="Busca y selecciona recursos"
+                options={(data?.resources || []).map(resource => ({ value: resource.id, label: resource.title }))}
+              />
+            </Form.Item>
+          )}
+
+          <Form.Item name="targetAcademicYearId" label="Curso académico de destino" rules={[{ required: true, message: 'Selecciona el curso de destino' }]}>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              placeholder="Selecciona el curso siguiente"
+              options={(resourceMetadata?.academicYears || [])
+                .filter((year: any) => year.id !== selectedYearId)
+                .map((year: any) => ({ value: year.id, label: year.name }))}
+            />
+          </Form.Item>
+
+          <Form.Item name="targetGradeLevel" label="Cambiar curso/nivel (opcional)">
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Mantener el curso actual"
+              options={(resourceMetadata?.levels || []).flatMap((level: any) =>
+                (level.grades || []).map((grade: string) => ({ value: grade, label: `${grade} · ${level.name}` })),
+              )}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={6}>
@@ -406,6 +562,7 @@ const EducationalResourcesPage: React.FC = () => {
               } : undefined}
               canDelete={activeTab === 'my' && isTeacherOrAdmin}
               canManageFolders={isTeacherOrAdmin}
+              onCloneFolder={isTeacherOrAdmin ? openFolderClone : undefined}
               showAssignmentInfo={activeTab === 'assigned'}
               showAuthorInfo={true}
               pagination={
@@ -496,6 +653,7 @@ const EducationalResourcesPage: React.FC = () => {
         )}
       </Modal>
     </motion.div>
+    </Page>
   );
 };
 

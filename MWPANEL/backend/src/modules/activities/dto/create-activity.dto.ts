@@ -100,4 +100,9 @@ export class CreateActivityDto {
   @IsNumber()
   @Min(0)
   weight?: number;
+
+  @ApiPropertyOptional({ description: 'ID de la categoría del cuaderno (agrupación de pestaña/columna) a la que pertenece este ítem' })
+  @IsOptional()
+  @IsUUID()
+  categoryId?: string;
 }

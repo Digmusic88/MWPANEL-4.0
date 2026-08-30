@@ -65,14 +65,14 @@ const ICON_OPTIONS = [
 ];
 
 const COLOR_OPTIONS = [
-  { value: '#1890ff', label: 'Azul' },
-  { value: '#52c41a', label: 'Verde' },
-  { value: '#faad14', label: 'Amarillo' },
-  { value: '#f5222d', label: 'Rojo' },
-  { value: '#722ed1', label: 'Morado' },
-  { value: '#fa541c', label: 'Naranja' },
-  { value: '#13c2c2', label: 'Cian' },
-  { value: '#eb2f96', label: 'Rosa' },
+  { value: '#579172', label: 'Verde salvia' },
+  { value: '#7eaa8e', label: 'Verde pastel' },
+  { value: '#3f6e58', label: 'Verde bosque' },
+  { value: '#5f8f87', label: 'Verde azulado' },
+  { value: '#78906c', label: 'Oliva suave' },
+  { value: '#b48a55', label: 'Ámbar' },
+  { value: '#b9685f', label: 'Coral' },
+  { value: '#718096', label: 'Pizarra' },
 ];
 
 export default function CustomTabsManager({ onTabsChanged }: CustomTabsManagerProps) {
@@ -82,31 +82,11 @@ export default function CustomTabsManager({ onTabsChanged }: CustomTabsManagerPr
   const queryClient = useQueryClient();
 
   // Query para obtener pestañas personalizadas
-  const { data: customTabs = [], isLoading } = useQuery({
+  const { data: customTabs = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['custom-tabs'],
     queryFn: async () => {
-      try {
-        console.log('🎯 FRONTEND: Fetching custom tabs');
-        const response = await api.get('/tasks/custom-tabs');
-        console.log('🎯 FRONTEND: Custom tabs response:', response.data);
-        return response.data as CustomTab[];
-      } catch (error) {
-        console.error('🔴 FRONTEND: Error fetching custom tabs:', error);
-        // Por ahora retornamos datos mock mientras el backend se compila
-        return [
-          {
-            id: 'default-1',
-            name: 'Sin Asignatura',
-            description: 'Tareas sin asignatura específica',
-            color: '#faad14',
-            icon: 'FolderOutlined',
-            orderIndex: 0,
-            isDefault: true,
-            isActive: true,
-            tasksCount: 0,
-          }
-        ] as CustomTab[];
-      }
+      const response = await api.get('/tasks/custom-tabs');
+      return response.data as CustomTab[];
     },
     enabled: true,
   });
@@ -114,21 +94,8 @@ export default function CustomTabsManager({ onTabsChanged }: CustomTabsManagerPr
   // Mutation para crear pestaña
   const createTabMutation = useMutation({
     mutationFn: async (data: any) => {
-      try {
-        const response = await api.post('/tasks/custom-tabs', data);
-        return response.data;
-      } catch (error) {
-        // Mock para desarrollo
-        const newTab = {
-          id: `tab-${Date.now()}`,
-          ...data,
-          orderIndex: customTabs.length,
-          isDefault: false,
-          isActive: true,
-          tasksCount: 0,
-        };
-        return newTab;
-      }
+      const response = await api.post('/tasks/custom-tabs', data);
+      return response.data;
     },
     onSuccess: () => {
       message.success('Pestaña creada exitosamente');
@@ -145,13 +112,8 @@ export default function CustomTabsManager({ onTabsChanged }: CustomTabsManagerPr
   // Mutation para actualizar pestaña
   const updateTabMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: any }) => {
-      try {
-        const response = await api.put(`/tasks/custom-tabs/${id}`, data);
-        return response.data;
-      } catch (error) {
-        // Mock para desarrollo
-        return { id, ...data };
-      }
+      const response = await api.put(`/tasks/custom-tabs/${id}`, data);
+      return response.data;
     },
     onSuccess: () => {
       message.success('Pestaña actualizada exitosamente');
@@ -169,12 +131,7 @@ export default function CustomTabsManager({ onTabsChanged }: CustomTabsManagerPr
   // Mutation para eliminar pestaña
   const deleteTabMutation = useMutation({
     mutationFn: async (tabId: string) => {
-      try {
-        await api.delete(`/tasks/custom-tabs/${tabId}`);
-      } catch (error) {
-        // Mock para desarrollo
-        console.log('Mock delete tab:', tabId);
-      }
+      await api.delete(`/tasks/custom-tabs/${tabId}`);
     },
     onSuccess: () => {
       message.success('Pestaña eliminada exitosamente');
@@ -210,7 +167,7 @@ export default function CustomTabsManager({ onTabsChanged }: CustomTabsManagerPr
     setEditingTab(null);
     form.resetFields();
     form.setFieldsValue({
-      color: '#1890ff',
+      color: '#579172',
       icon: 'FolderOutlined',
     });
     setIsModalVisible(true);
@@ -350,6 +307,17 @@ export default function CustomTabsManager({ onTabsChanged }: CustomTabsManagerPr
         showIcon
         style={{ marginBottom: '16px' }}
       />
+
+      {isError && (
+        <Alert
+          message="No se pudieron cargar las pestañas"
+          description="No se han mostrado datos de sustitución. Revisa la conexión y vuelve a intentarlo."
+          type="error"
+          showIcon
+          action={<Button size="small" onClick={() => refetch()}>Reintentar</Button>}
+          style={{ marginBottom: 16 }}
+        />
+      )}
 
       <Table
         dataSource={customTabs}

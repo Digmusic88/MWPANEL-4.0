@@ -22,7 +22,7 @@ export interface CentralizedGrade {
     name: string;
     code: string;
   };
-  finalGrade: number;
+  finalGrade: number | null;
   achievementLevel: string;
   isPassing: boolean;
   trend: 'accelerating' | 'steady' | 'concerning';
@@ -31,7 +31,8 @@ export interface CentralizedGrade {
   metrics: GradeMetrics;
   aiInsights?: AIInsights;
   teacherComments?: string;
-  lastUpdate: string;
+  lastUpdate: string | null;
+  hasData: boolean;
   status: 'draft' | 'provisional' | 'final' | 'archived';
 }
 
@@ -80,16 +81,14 @@ export interface GradeConfiguration {
 }
 
 export interface TeacherSummary {
-  teacherId: string;
   teacher: {
     id: string;
-    fullName: string;
+    name?: string;
   };
+  period: string;
   totalStudents: number;
   totalSubjects: number;
-  averageGrade: number;
-  pendingGrades: number;
-  needsAttentionCount: number;
+  overallAverage: number | null;
   subjectSummaries: ClassSummary[];
   isEmpty?: boolean;
   message?: string;
@@ -164,28 +163,18 @@ class CentralizedGradesService {
       
       // Defensive programming - ensure required fields exist
       return {
-        teacher: data?.teacher ?? { id: teacherId, name: 'Profesor desconocido' },
-        period: data?.period ?? 'all',
+        teacher: data?.teacher ?? { id: teacherId },
+        period: data?.period ?? 'continuous',
         totalSubjects: data?.totalSubjects ?? 0,
         totalStudents: data?.totalStudents ?? 0,
-        overallAverage: data?.overallAverage ?? 0,
+        overallAverage: data?.overallAverage ?? null,
         subjectSummaries: data?.subjectSummaries ?? [],
         isEmpty: data?.isEmpty ?? true,
         message: data?.message ?? 'No hay datos disponibles'
       };
     } catch (error) {
       console.error('Error al obtener resumen del profesor:', error);
-      // Return safe fallback data instead of throwing
-      return {
-        teacher: { id: teacherId, name: 'Profesor desconocido' },
-        period: 'all',
-        totalSubjects: 0,
-        totalStudents: 0,
-        overallAverage: 0,
-        subjectSummaries: [],
-        isEmpty: true,
-        message: 'Error al cargar datos del profesor'
-      };
+      throw error;
     }
   }
 
@@ -193,8 +182,6 @@ class CentralizedGradesService {
    * Obtiene calificaciones de una clase específica
    */
   async getClassGrades(subjectAssignmentId: string, period?: string): Promise<CentralizedGrade[]> {
-    console.log('🚀 FRONTEND SERVICE: getClassGrades called', { subjectAssignmentId, period });
-    
     // VALIDATION: Check input parameters
     if (!subjectAssignmentId || typeof subjectAssignmentId !== 'string') {
       console.error('❌ INVALID subjectAssignmentId in service:', subjectAssignmentId);
@@ -203,12 +190,8 @@ class CentralizedGradesService {
     
     const params = period ? { period } : {};
     const url = `${this.baseUrl}/class/${subjectAssignmentId}`;
-    console.log('🚀 FRONTEND SERVICE: Making request to', url);
-    
     try {
       const response = await apiClient.get(url, { params });
-      
-      console.log('🚀 FRONTEND SERVICE: Received response', response.data);
       
       // VALIDATION: Check if response is valid
       if (!response || !response.data) {
@@ -227,25 +210,21 @@ class CentralizedGradesService {
       // Backend returns { grades: [...], statistics: {...} }
       // We need to extract and transform the grades array
       if (!data.grades || !Array.isArray(data.grades)) {
-        console.warn('⚠️ Invalid response structure from backend:', data);
-        // If there's no grades array but response is successful, return empty array
-        return [];
+        throw new Error('La respuesta de calificaciones no contiene una lista válida');
       }
-      
-      console.log('📊 PROCESSING', data.grades.length, 'grades from backend');
       
       // Transform backend structure to frontend CentralizedGrade interface
       const transformedGrades = data.grades.map((grade: any, index: number) => {
         try {
           // VALIDATION: Check if grade object is valid
           if (!grade || typeof grade !== 'object') {
-            console.warn(`⚠️ Invalid grade object at index ${index}:`, grade);
+            console.warn(`Registro de calificación inválido en la posición ${index}`);
             return null;
           }
           
           // VALIDATION: Check if student data is valid
           if (!grade.student || typeof grade.student !== 'object' || !grade.student.id) {
-            console.warn(`⚠️ Invalid student data at index ${index}:`, grade.student);
+            console.warn(`Alumno inválido en la calificación de la posición ${index}`);
             return null;
           }
           
@@ -262,28 +241,28 @@ class CentralizedGradesService {
               name: '', // Will be filled from context
               code: '', // Will be filled from context
             },
-            finalGrade: (grade.finalGrade !== null && typeof grade.finalGrade === 'number') ? grade.finalGrade : 0,
+            finalGrade: typeof grade.finalGrade === 'number' && Number.isFinite(grade.finalGrade)
+              ? grade.finalGrade
+              : null,
             achievementLevel: grade.achievementLevel || 'Sin datos',
             isPassing: grade.isPassing || false,
             needsAttention: grade.needsAttention || false,
             trend: grade.trend || 'steady',
-            lastUpdate: grade.lastUpdate || new Date().toISOString(),
-            hasData: grade.hasData || false,
+            lastUpdate: typeof grade.lastUpdate === 'string' ? grade.lastUpdate : null,
+            hasData: grade.hasData === true,
             breakdown: Array.isArray(grade.breakdown) ? grade.breakdown : [],
             metrics: grade.metrics || { totalItems: 0, completedItems: 0, pendingItems: 0, averageScore: 0, dataQuality: 0 },
             status: grade.status || 'draft'
             // Removed spread operator to prevent overriding cleaned finalGrade
           };
         } catch (transformError) {
-          console.error(`❌ Error transforming grade at index ${index}:`, transformError, grade);
+          console.error(`Error transformando la calificación de la posición ${index}:`, transformError);
           return null;
         }
       });
       
       // Filter out null entries from transformation errors
       const validGrades = transformedGrades.filter(grade => grade !== null);
-      
-      console.log('✅ SUCCESSFULLY TRANSFORMED', validGrades.length, 'valid grades out of', data.grades.length);
       
       return validGrades;
       
@@ -347,10 +326,6 @@ class CentralizedGradesService {
    * Calcula calificación centralizada individual
    */
   async calculateGrade(request: CalculationRequest): Promise<CentralizedGrade> {
-    console.log('🚀 CALCULATE GRADE - Request payload:', JSON.stringify(request, null, 2));
-    console.log('🚀 CALCULATE GRADE - StudentId:', request.studentId);
-    console.log('🚀 CALCULATE GRADE - SubjectAssignmentId:', request.subjectAssignmentId);
-    
     const response = await apiClient.post(`${this.baseUrl}/calculate`, request);
     return response.data;
   }

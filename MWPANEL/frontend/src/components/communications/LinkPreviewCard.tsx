@@ -3,6 +3,7 @@ import { Skeleton } from 'antd';
 import { PlayCircleFilled, LinkOutlined } from '@ant-design/icons';
 import apiClient from '../../services/apiClient';
 import { extractYouTubeId } from './YouTubePlayerModal';
+import './link-preview-card.css';
 
 interface LinkPreviewData {
   title: string | null;
@@ -21,8 +22,13 @@ interface LinkPreviewCardProps {
 // Module-level cache so previews persist across re-renders
 const previewCache = new Map<string, LinkPreviewData>();
 
-const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }) => {
-  const [data, setData] = useState<LinkPreviewData | null>(previewCache.get(url) || null);
+const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
+  url,
+  onYouTubeClick,
+}) => {
+  const [data, setData] = useState<LinkPreviewData | null>(
+    previewCache.get(url) || null
+  );
   const [loading, setLoading] = useState(!previewCache.has(url));
   const [failed, setFailed] = useState(false);
 
@@ -31,16 +37,19 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
   useEffect(() => {
     if (previewCache.has(url)) {
       setData(previewCache.get(url)!);
+      setFailed(false);
       setLoading(false);
       return;
     }
 
     let cancelled = false;
+    setData(null);
+    setFailed(false);
     setLoading(true);
 
     apiClient
       .get('/communications/link-preview', { params: { url } })
-      .then((res) => {
+      .then(res => {
         if (!cancelled) {
           const preview = res.data as LinkPreviewData;
           previewCache.set(url, preview);
@@ -73,8 +82,8 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
     return (
       <a
         href={url}
-        target="_blank"
-        rel="noopener noreferrer"
+        target='_blank'
+        rel='noopener noreferrer'
         style={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -92,6 +101,8 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
   if (loading) {
     return (
       <div
+        role='status'
+        aria-label={`Cargando vista previa de ${url}`}
         style={{
           marginTop: 8,
           padding: '10px 12px',
@@ -114,8 +125,11 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
     : data.image;
 
   return (
-    <div
+    <button
+      type='button'
+      className='link-preview-card'
       onClick={handleClick}
+      aria-label={`${youtubeId ? 'Reproducir' : 'Abrir'} ${data.title || data.siteName || url}`}
       style={{
         marginTop: 8,
         display: 'flex',
@@ -126,9 +140,16 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
         background: '#fafafa',
         maxWidth: 380,
         transition: 'box-shadow 0.2s',
+        width: '100%',
+        padding: 0,
+        color: 'inherit',
+        font: 'inherit',
+        textAlign: 'left',
       }}
-      onMouseEnter={(e) => (e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.1)')}
-      onMouseLeave={(e) => (e.currentTarget.style.boxShadow = 'none')}
+      onMouseEnter={e =>
+        (e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.1)')
+      }
+      onMouseLeave={e => (e.currentTarget.style.boxShadow = 'none')}
     >
       {/* Thumbnail */}
       {hasImage && thumbnailUrl && (
@@ -143,14 +164,16 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
         >
           <img
             src={thumbnailUrl}
-            alt=""
+            alt=''
+            loading='lazy'
+            referrerPolicy='no-referrer'
             style={{
               width: '100%',
               height: '100%',
               objectFit: 'cover',
               display: 'block',
             }}
-            onError={(e) => {
+            onError={e => {
               (e.target as HTMLImageElement).style.display = 'none';
             }}
           />
@@ -215,7 +238,7 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
         <div
           style={{
             fontSize: 11,
-            color: '#999',
+            color: '#6b7280',
             display: 'flex',
             alignItems: 'center',
             gap: 4,
@@ -225,9 +248,11 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
           {data.favicon && (
             <img
               src={data.favicon}
-              alt=""
+              alt=''
+              loading='lazy'
+              referrerPolicy='no-referrer'
               style={{ width: 14, height: 14 }}
-              onError={(e) => {
+              onError={e => {
                 (e.target as HTMLImageElement).style.display = 'none';
               }}
             />
@@ -235,7 +260,7 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, onYouTubeClick }
           {data.siteName || new URL(url).hostname}
         </div>
       </div>
-    </div>
+    </button>
   );
 };
 

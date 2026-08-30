@@ -28,7 +28,6 @@ import { Family, FamilyStudent } from '../users/entities/family.entity';
 import { User } from '../users/entities/user.entity';
 import { GoogleDriveService } from '../educational-resources/services/google-drive.service';
 import { EmailService } from '../communications/services/email.service';
-import { NotificationService } from '../communications/services/notification.service';
 import { Rubric } from '../activities/entities/rubric.entity';
 import { RubricCriterion } from '../activities/entities/rubric-criterion.entity';
 import { RubricLevel } from '../activities/entities/rubric-level.entity';
@@ -102,12 +101,10 @@ import { join } from 'path';
     AcademicYearsModule,
   ],
   controllers: [TestYourselfSectionsController, CustomTabsController, TasksController],
-  providers: [TasksService, TestYourselfSectionsService, CustomTabsService, GoogleDriveService, EmailService, NotificationService],
+  providers: [TasksService, TestYourselfSectionsService, CustomTabsService, GoogleDriveService, EmailService],
   exports: [TasksService],
 })
 export class TasksModule {
   constructor() {
-    console.log('🔍 TASKS MODULE LOADED - Controller and routes should be available');
-    console.log('🔍 TasksController should handle POST /api/tasks/:id/attachments');
   }
 }

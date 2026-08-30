@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { MulterModule } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
+import { randomUUID } from 'crypto';
 
 import { GroupPhoto, FaceDetection } from './entities';
 import { GroupPhotosController } from './controllers/group-photos.controller';
@@ -22,7 +23,7 @@ import { UsersModule } from '../users/users.module';
       storage: diskStorage({
         destination: './uploads/group-photos',
         filename: (req, file, callback) => {
-          const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+          const uniqueSuffix = randomUUID();
           const ext = extname(file.originalname);
           const filename = `group-photo-${uniqueSuffix}${ext}`;
           callback(null, filename);

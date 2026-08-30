@@ -148,20 +148,22 @@ export const useAuthStore = create<AuthStore>()(
 
       checkAuth: async () => {
         try {
-          const { accessToken, refreshToken, user } = get()
+          const { accessToken, refreshToken } = get()
 
-          if (!accessToken || !refreshToken || !user) {
-            set({ isLoading: false, isAuthenticated: false })
+          if (!accessToken || !refreshToken) {
+            set({ user: null, isLoading: false, isAuthenticated: false })
             return
           }
 
+          set({ isLoading: true })
+          const currentUser = await authService.getCurrentUser()
           set({
-            user,
+            user: currentUser,
             isAuthenticated: true,
             isLoading: false,
           })
         } catch {
-          set({ isLoading: false, isAuthenticated: false })
+          set({ user: null, isLoading: false, isAuthenticated: false })
         }
       },
 
@@ -264,4 +266,3 @@ export const useAuthStore = create<AuthStore>()(
     }
   )
 )
-

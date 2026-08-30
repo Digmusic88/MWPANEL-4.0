@@ -156,7 +156,6 @@ const FolderTreeInner: React.FC<FolderTreeProps> = ({
       const systemFolders = folders
         .filter(f => f && f.id && f.isSystemFolder)
         .map(f => f.id);
-      console.log('🌳 FOLDER TREE: Setting expanded keys for', systemFolders.length, 'system folders');
       setExpandedKeys(systemFolders);
     }
   }, [folders]);
@@ -211,7 +210,6 @@ const FolderTreeInner: React.FC<FolderTreeProps> = ({
         }}
         onClick={(e) => {
           e.stopPropagation();
-          console.log('🌳 FOLDER TREE CLICK:', folder);
           
           // Add validation before selection
           if (!folder || !folder.id) {

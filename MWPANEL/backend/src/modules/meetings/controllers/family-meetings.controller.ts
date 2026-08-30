@@ -72,28 +72,16 @@ export class FamilyMeetingsController {
     @CurrentUser('id') familyId: string,
     @Query() filters: MeetingFiltersDto,
   ): Promise<{ bookings: MeetingBookingResponseDto[] }> {
-    console.log('🎯 Controller getMyBookings called with familyId:', familyId);
     
     try {
       const bookings = await this.meetingsService.getFamilyBookings(familyId, filters);
-      console.log('🎯 Controller received bookings:', bookings.length);
       
       // Debug each booking before transformation
       bookings.forEach((booking, index) => {
-        console.log(`🎯 Booking ${index} before transform:`, {
-          id: booking.id,
-          familyId: booking.familyId,
-          hasFamily: !!booking.family,
-          familyObjId: booking.family?.id || 'UNDEFINED',
-          hasPrimaryContact: !!booking.family?.primaryContact,
-          studentId: booking.studentId,
-          hasStudent: !!booking.student
-        });
       });
       
       return {
         bookings: bookings.map(booking => {
-          console.log('🎯 Transforming booking:', booking.id);
           return this.transformBookingResponse(booking);
         }),
       };
@@ -147,11 +135,9 @@ export class FamilyMeetingsController {
       }>;
     }>;
   }> {
-    console.log('🎯 Controller getMyStudents called with familyId:', familyId);
     
     try {
       const students = await this.meetingsService.getFamilyStudents(familyId);
-      console.log('🎯 Service returned students:', students.length);
       
       return {
         students: students.map(student => ({
@@ -238,10 +224,6 @@ export class FamilyMeetingsController {
   }
 
   private transformBookingResponse(booking: any): MeetingBookingResponseDto {
-    console.log('🎯 Transform: Starting transformation for booking', booking.id);
-    console.log('🎯 Transform: booking.slot exists?', !!booking.slot);
-    console.log('🎯 Transform: booking.slot.teacher exists?', !!booking.slot?.teacher);
-    console.log('🎯 Transform: booking.slot.teacher.user exists?', !!booking.slot?.teacher?.user);
     
     return {
       id: booking.id,

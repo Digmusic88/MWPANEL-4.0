@@ -7,12 +7,9 @@ import {
   Space,
   Row,
   Col,
-  Statistic,
   Tag,
   Spin,
   List,
-  Progress,
-  Divider,
   Button,
   Modal,
   Form,
@@ -27,10 +24,7 @@ import {
   PhoneOutlined,
   BookOutlined,
   TeamOutlined,
-  TrophyOutlined,
-  ClockCircleOutlined,
   CalendarOutlined,
-  BarChartOutlined,
   HomeOutlined,
   IdcardOutlined,
   EditOutlined,
@@ -38,6 +32,7 @@ import {
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 import SafeBadge from '@components/common/SafeBadge';
+import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
 
 const { Title, Text } = Typography;
 
@@ -76,12 +71,8 @@ interface TeacherProfile {
 interface TeacherStats {
   totalStudents: number;
   totalSubjects: number;
-  totalClassGroups: number;
-  averageClassGrade: number;
-  completedActivities: number;
-  pendingActivities: number;
-  attendanceRate: number;
-  totalActivitiesCreated: number;
+  totalClasses: number;
+  weeklyHours: number;
 }
 
 interface Schedule {
@@ -101,6 +92,17 @@ interface Schedule {
   };
 }
 
+interface ScheduleSessionResponse {
+  id: string;
+  dayOfWeek: number | string;
+  timeSlot?: { startTime?: string; endTime?: string };
+  subjectAssignment?: {
+    subject?: { name: string; code: string };
+    classGroup?: { name: string };
+  };
+  classroom?: { name: string };
+}
+
 const TeacherProfilePage: React.FC = () => {
   const [profile, setProfile] = useState<TeacherProfile | null>(null);
   const [stats, setStats] = useState<TeacherStats | null>(null);
@@ -112,13 +114,16 @@ const TeacherProfilePage: React.FC = () => {
 
   useEffect(() => {
     fetchProfile();
-    // Las estadísticas y horarios ahora vienen incluidos en fetchProfile
-    // Solo llamar a los otros métodos si fetchProfile no los incluye
   }, []);
 
   const fetchProfile = async () => {
     try {
-      const response = await apiClient.get('/teachers/me');
+      const [response, scheduleResponse] = await Promise.all([
+        apiClient.get('/teachers/me'),
+        apiClient
+          .get<ScheduleSessionResponse[]>('/schedules/teacher/current')
+          .catch(() => ({ data: [] as ScheduleSessionResponse[] })),
+      ]);
       setProfile(response.data);
       
       // Si el endpoint incluye estadísticas, usarlas
@@ -129,69 +134,35 @@ const TeacherProfilePage: React.FC = () => {
         setStats({
           totalStudents: 0,
           totalSubjects: 0,
-          totalClassGroups: 0,
-          averageClassGrade: 0,
-          completedActivities: 0,
-          pendingActivities: 0,
-          attendanceRate: 0,
-          totalActivitiesCreated: 0,
+          totalClasses: 0,
+          weeklyHours: 0,
         });
       }
       
-      if (response.data.schedules) {
-        setSchedules(response.data.schedules);
-      } else {
-        // Fallback con array vacío si no vienen horarios
-        setSchedules([]);
-      }
+      setSchedules((scheduleResponse.data || []).flatMap((session) => {
+        const subject = session.subjectAssignment?.subject;
+        const classGroup = session.subjectAssignment?.classGroup;
+        const startTime = session.timeSlot?.startTime;
+        const endTime = session.timeSlot?.endTime;
+        if (!subject || !classGroup || !startTime || !endTime) return [];
+        return [{
+          id: session.id,
+          dayOfWeek: String(session.dayOfWeek),
+          startTime,
+          endTime,
+          subject,
+          classGroup,
+          classroom: session.classroom,
+        }];
+      }));
       
       setLoading(false);
     } catch (error: any) {
       console.error('Error fetching teacher profile:', error);
-      // If teachers/me fails, try getting data from auth/me as fallback
-      try {
-        const authResponse = await apiClient.get('/auth/me');
-        if (authResponse.data && authResponse.data.role === 'teacher') {
-          const userData = authResponse.data;
-          setProfile({
-            id: userData.id,
-            employeeNumber: 'PROF001',
-            department: 'Departamento',
-            user: {
-              id: userData.id,
-              email: userData.email,
-              isActive: userData.isActive,
-              createdAt: userData.createdAt,
-              profile: {
-                firstName: userData.profile.firstName,
-                lastName: userData.profile.lastName,
-                dateOfBirth: userData.profile.dateOfBirth,
-                documentNumber: userData.profile.documentNumber,
-                phone: userData.profile.phone,
-                address: userData.profile.address,
-              }
-            },
-            subjectAssignments: []
-          });
-        }
-      } catch (authError) {
-        console.error('Error fetching auth profile:', authError);
-      }
-      
-      // Asegurar que se cargan datos básicos y se termina el loading
+      setProfile(null);
+      setSchedules([]);
       setLoading(false);
     }
-  };
-
-  const fetchStats = async () => {
-    // Ya no hacer llamada separada - los datos vienen de fetchProfile
-    console.log('fetchStats: datos ya incluidos en fetchProfile');
-  };
-
-  const fetchSchedules = async () => {
-    // Ya no hacer llamada separada - los datos vienen de fetchProfile
-    console.log('fetchSchedules: datos ya incluidos en fetchProfile');
-    setLoading(false);
   };
 
   const getDayName = (dayNumber: string) => {
@@ -336,12 +307,13 @@ const TeacherProfilePage: React.FC = () => {
   }
 
   return (
-    <div className="teacher-profile-page">
-      <div style={{ maxWidth: 1200, margin: '0 auto' }}>
+    <Page maxWidth={1200}>
+      <PageHeader title="Mi Perfil" subtitle="Información personal y profesional" />
+      <div className="teacher-profile-page">
         <Row gutter={[16, 16]}>
           {/* Profile Header */}
           <Col span={24}>
-            <Card>
+            <SectionCard>
               <Space size="large">
                 <ProfilePhotoUploader
                   currentPhotoUrl={profile.user.profile.avatarUrl}
@@ -379,96 +351,64 @@ const TeacherProfilePage: React.FC = () => {
                   <Tag color="orange">
                     {getUniqueSubjects().length} Asignatura{getUniqueSubjects().length !== 1 ? 's' : ''}
                   </Tag>
-                  <Tag color="purple">
+                  <Tag color="green">
                     {getUniqueClassGroups().length} Grupo{getUniqueClassGroups().length !== 1 ? 's' : ''}
                   </Tag>
                 </div>
               </Space>
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Teaching Statistics */}
           {stats && (
             <Col span={24}>
-              <Card title="Estadísticas de Enseñanza">
+              <SectionCard title="Estadísticas de Enseñanza">
                 <Row gutter={16}>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
+                    <StatCard
                       title="Total Estudiantes"
                       value={stats.totalStudents}
-                      prefix={<TeamOutlined />}
-                      valueStyle={{ color: '#1890ff' }}
+                      icon={<TeamOutlined />}
+                      tone="blue"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
-                      title="Promedio de Clase"
-                      value={stats.averageClassGrade}
-                      precision={1}
-                      prefix={<TrophyOutlined />}
-                      valueStyle={{ color: '#52c41a' }}
-                      suffix="/10"
+                    <StatCard
+                      title="Asignaturas"
+                      value={stats.totalSubjects}
+                      icon={<BookOutlined />}
+                      tone="green"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
-                      title="Asistencia Media"
-                      value={stats.attendanceRate}
-                      suffix="%"
-                      prefix={<ClockCircleOutlined />}
-                      valueStyle={{ color: '#722ed1' }}
+                    <StatCard
+                      title="Grupos Tutorizados"
+                      value={stats.totalClasses}
+                      icon={<TeamOutlined />}
+                      tone="green"
                     />
                   </Col>
                   <Col xs={24} sm={12} md={6}>
-                    <Statistic
-                      title="Actividades Creadas"
-                      value={stats.totalActivitiesCreated}
-                      prefix={<BarChartOutlined />}
-                      valueStyle={{ color: '#faad14' }}
+                    <StatCard
+                      title="Horas Semanales"
+                      value={stats.weeklyHours}
+                      icon={<CalendarOutlined />}
+                      tone="amber"
                     />
                   </Col>
                 </Row>
-                <Divider />
-                <Row gutter={16}>
-                  <Col xs={24} sm={8}>
-                    <Card size="small" style={{ textAlign: 'center' }}>
-                      <Text strong>Actividades Completadas</Text>
-                      <Progress 
-                        type="dashboard" 
-                        percent={Math.round((stats.completedActivities / (stats.completedActivities + stats.pendingActivities)) * 100)}
-                        format={() => `${stats.completedActivities}/${stats.completedActivities + stats.pendingActivities}`}
-                      />
-                    </Card>
-                  </Col>
-                  <Col xs={24} sm={8}>
-                    <Card size="small" style={{ textAlign: 'center' }}>
-                      <Text strong>Asignaturas</Text>
-                      <div style={{ fontSize: '24px', color: '#1890ff', marginTop: '10px' }}>
-                        {stats.totalSubjects}
-                      </div>
-                    </Card>
-                  </Col>
-                  <Col xs={24} sm={8}>
-                    <Card size="small" style={{ textAlign: 'center' }}>
-                      <Text strong>Grupos de Clase</Text>
-                      <div style={{ fontSize: '24px', color: '#52c41a', marginTop: '10px' }}>
-                        {stats.totalClassGroups}
-                      </div>
-                    </Card>
-                  </Col>
-                </Row>
-              </Card>
+              </SectionCard>
             </Col>
           )}
 
           {/* Personal Information */}
           <Col xs={24} lg={12}>
-            <Card 
+            <SectionCard
               title="Información Personal"
               extra={
-                <Button 
-                  type="text" 
-                  icon={<EditOutlined />} 
+                <Button
+                  type="text"
+                  icon={<EditOutlined />}
                   onClick={handleEditProfile}
                   size="small"
                 >
@@ -490,30 +430,30 @@ const TeacherProfilePage: React.FC = () => {
                   {profile.user.profile.documentNumber || 'No especificado'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Fecha de Nacimiento">
-                  {profile.user.profile.dateOfBirth 
+                  {profile.user.profile.dateOfBirth
                     ? dayjs(profile.user.profile.dateOfBirth).format('DD/MM/YYYY')
                     : 'No especificada'
                   }
                 </Descriptions.Item>
               </Descriptions>
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Contact Information */}
           <Col xs={24} lg={12}>
-            <Card title="Información de Contacto">
+            <SectionCard title="Información de Contacto">
               <Descriptions column={1} size="small">
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><MailOutlined /> Email</>}
                 >
                   {profile.user.email}
                 </Descriptions.Item>
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><PhoneOutlined /> Teléfono</>}
                 >
                   {profile.user.profile.phone || 'No especificado'}
                 </Descriptions.Item>
-                <Descriptions.Item 
+                <Descriptions.Item
                   label={<><HomeOutlined /> Dirección</>}
                 >
                   {profile.user.profile.address || 'No especificada'}
@@ -522,12 +462,12 @@ const TeacherProfilePage: React.FC = () => {
                   {dayjs(profile.user.createdAt).format('DD/MM/YYYY')}
                 </Descriptions.Item>
               </Descriptions>
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Subject Assignments */}
           <Col xs={24} lg={12}>
-            <Card title="Asignaturas Asignadas" extra={<SafeBadge count={getUniqueSubjects().length} />}>
+            <SectionCard title="Asignaturas Asignadas" extra={<SafeBadge count={getUniqueSubjects().length} />}>
               <List
                 size="small"
                 dataSource={getUniqueSubjects()}
@@ -542,12 +482,12 @@ const TeacherProfilePage: React.FC = () => {
                 )}
                 locale={{ emptyText: 'No hay asignaturas asignadas' }}
               />
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Class Groups */}
           <Col xs={24} lg={12}>
-            <Card title="Grupos de Clase" extra={<SafeBadge count={getUniqueClassGroups().length} />}>
+            <SectionCard title="Grupos de Clase" extra={<SafeBadge count={getUniqueClassGroups().length} />}>
               <List
                 size="small"
                 dataSource={getUniqueClassGroups()}
@@ -562,12 +502,12 @@ const TeacherProfilePage: React.FC = () => {
                 )}
                 locale={{ emptyText: 'No hay grupos asignados' }}
               />
-            </Card>
+            </SectionCard>
           </Col>
 
           {/* Weekly Schedule */}
           <Col span={24}>
-            <Card title="Horario Semanal" extra={<SafeBadge count={schedules.length} />}>
+            <SectionCard title="Horario Semanal" extra={<SafeBadge count={schedules.length} />}>
               <List
                 size="small"
                 dataSource={schedules}
@@ -588,7 +528,7 @@ const TeacherProfilePage: React.FC = () => {
                 )}
                 locale={{ emptyText: 'No hay horarios programados' }}
               />
-            </Card>
+            </SectionCard>
           </Col>
         </Row>
       </div>
@@ -702,7 +642,7 @@ const TeacherProfilePage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

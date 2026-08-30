@@ -14,8 +14,9 @@ import {
 } from '@ant-design/icons'
 import dayjs, { Dayjs } from 'dayjs'
 import apiClient from '@services/apiClient'
+import { Page, PageHeader, FilterBar, SectionCard } from '@/components/ui'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 const { Option } = Select
 const { RangePicker } = DatePicker
 
@@ -158,16 +159,13 @@ export default function FamilyHomeworkPage() {
   // ---- RENDER: lista de asignaturas ----
   if (!activeSubject) {
     return (
-      <div style={{ padding: '20px', maxWidth: 900, margin: '0 auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <Title level={3} style={{ margin: 0 }}>
-              <BookOutlined style={{ marginRight: 8, color: '#1890ff' }} />Actividades Diarias
-            </Title>
-            <Text type="secondary">Seguimiento de actividades por asignatura</Text>
-          </div>
-          {childSelector}
-        </div>
+      <Page maxWidth={900}>
+        <PageHeader
+          title="Actividades Diarias"
+          subtitle="Seguimiento de actividades por asignatura"
+          icon={<BookOutlined />}
+          actions={childSelector}
+        />
 
         {loadingChildren || loadingSubjects ? (
           <div style={{ textAlign: 'center', padding: 60 }}><Spin size="large" /></div>
@@ -196,15 +194,15 @@ export default function FamilyHomeworkPage() {
             ))}
           </Row>
         )}
-      </div>
+      </Page>
     )
   }
 
   // ---- RENDER: grid de actividades ----
   return (
-    <div style={{ padding: '16px 20px', maxWidth: '100%' }}>
+    <Page maxWidth="100%">
       {/* HEADER */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <Button icon={<ArrowLeftOutlined />} onClick={goBack}>Asignaturas</Button>
         <Tag color={activeSubject.color} style={{ fontSize: 15, padding: '4px 14px', fontWeight: 700 }}>
           {activeSubject.name}
@@ -213,40 +211,34 @@ export default function FamilyHomeworkPage() {
       </div>
 
       {/* FILTROS */}
-      <Card bodyStyle={{ padding: '10px 16px' }} style={{ marginBottom: 12, borderRadius: 8 }}>
-        <Row gutter={[12, 8]} align="middle">
-          <Col xs={24} sm={14} md={10}>
-            <Space direction="vertical" style={{ width: '100%' }} size={2}>
-              <Text style={{ fontSize: 12, color: '#8c8c8c' }}>Rango de fechas</Text>
-              <RangePicker
-                style={{ width: '100%' }}
-                value={dateRange}
-                onChange={(dates) => {
-                  if (dates && dates[0] && dates[1] && selectedChild) {
-                    const r: [Dayjs, Dayjs] = [dates[0], dates[1]]
-                    setDateRange(r)
-                    loadGrid(activeSubject, r, selectedChild)
-                  }
-                }}
-                format="DD/MM/YYYY"
-                allowClear={false}
-                presets={[
-                  { label: 'Esta semana', value: [dayjs().startOf('isoWeek'), dayjs().endOf('isoWeek')] },
-                  { label: 'Semana pasada', value: [dayjs().subtract(1,'week').startOf('isoWeek'), dayjs().subtract(1,'week').endOf('isoWeek')] },
-                  { label: 'Este mes', value: [dayjs().startOf('month'), dayjs().endOf('month')] },
-                ]}
-              />
-            </Space>
-          </Col>
-          <Col>
-            <Button icon={<ReloadOutlined />} style={{ marginTop: 18 }} loading={loadingGrid}
-              onClick={() => selectedChild && loadGrid(activeSubject, dateRange, selectedChild)} />
-          </Col>
-        </Row>
-      </Card>
+      <FilterBar>
+        <Space direction="vertical" size={2}>
+          <Text style={{ fontSize: 12, color: '#8c8c8c' }}>Rango de fechas</Text>
+          <RangePicker
+            style={{ width: 260 }}
+            value={dateRange}
+            onChange={(dates) => {
+              if (dates && dates[0] && dates[1] && selectedChild) {
+                const r: [Dayjs, Dayjs] = [dates[0], dates[1]]
+                setDateRange(r)
+                loadGrid(activeSubject, r, selectedChild)
+              }
+            }}
+            format="DD/MM/YYYY"
+            allowClear={false}
+            presets={[
+              { label: 'Esta semana', value: [dayjs().startOf('isoWeek'), dayjs().endOf('isoWeek')] },
+              { label: 'Semana pasada', value: [dayjs().subtract(1,'week').startOf('isoWeek'), dayjs().subtract(1,'week').endOf('isoWeek')] },
+              { label: 'Este mes', value: [dayjs().startOf('month'), dayjs().endOf('month')] },
+            ]}
+          />
+        </Space>
+        <Button icon={<ReloadOutlined />} loading={loadingGrid}
+          onClick={() => selectedChild && loadGrid(activeSubject, dateRange, selectedChild)} />
+      </FilterBar>
 
       {/* LEYENDA */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {Object.entries(STATUS_CFG).map(([k, c]) => (
           <Tag key={k} icon={c.icon} color={c.tag as any} style={{ fontSize: 12 }}>{c.label}</Tag>
         ))}
@@ -254,7 +246,7 @@ export default function FamilyHomeworkPage() {
       </div>
 
       {/* GRID */}
-      <Card bodyStyle={{ padding: 0 }} style={{ borderRadius: 8, overflow: 'hidden' }}>
+      <SectionCard bodyStyle={{ padding: 0 }} style={{ borderRadius: 8, overflow: 'hidden' }}>
         {loadingGrid ? (
           <div style={{ textAlign: 'center', padding: 60 }}><Spin size="large" /></div>
         ) : totalCols === 0 ? (
@@ -330,7 +322,7 @@ export default function FamilyHomeworkPage() {
             </table>
           </div>
         )}
-      </Card>
-    </div>
+      </SectionCard>
+    </Page>
   )
 }

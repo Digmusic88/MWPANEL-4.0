@@ -56,7 +56,7 @@ const useCourses = () => {
     } catch (error: any) {
       const errorMessage = error.response?.data?.message || 'Error al cargar cursos del nivel';
       message.error(errorMessage);
-      return [];
+      throw error;
     } finally {
       setLoading(false);
     }

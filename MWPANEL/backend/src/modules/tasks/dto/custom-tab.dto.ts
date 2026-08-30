@@ -24,8 +24,8 @@ export class CreateCustomTabDto {
 
   @ApiPropertyOptional({
     description: 'Color de la pestaña en formato hexadecimal',
-    example: '#1890ff',
-    default: '#1890ff'
+    example: '#6D9F83',
+    default: '#6D9F83'
   })
   @IsOptional()
   @IsHexColor()

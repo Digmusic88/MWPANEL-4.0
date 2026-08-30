@@ -30,47 +30,20 @@ const MindMapViewer: React.FC<MindMapViewerProps> = ({
 
   // Inicializar visualizador de Mind Elixir con retraso para asegurar DOM
   useEffect(() => {
-    console.log('🧠 MindMapViewer useEffect triggered:', {
-      hasContainer: !!containerRef.current,
-      mindMapData: mindMapData,
-      hasNodeData: !!mindMapData?.nodeData
-    });
-    
     if (!mindMapData?.nodeData) {
-      console.log('🚨 No hay nodeData, saliendo...');
       setIsLoading(false);
       return;
     }
-    
+
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
     // Función de inicialización con reintentos
     const initViewer = (attempt = 1, maxAttempts = 10) => {
-      console.log(`🧠 Intento de inicialización #${attempt}/${maxAttempts}`, {
-        hasContainer: !!containerRef.current,
-        containerWidth: containerRef.current?.offsetWidth,
-        containerHeight: containerRef.current?.offsetHeight
-      });
-      
+      if (cancelled) return;
       if (containerRef.current && mindMapData?.nodeData) {
-        console.log('🧠 MindMapViewer: Iniciando carga de datos');
-        window.console.error('🚨🚨🚨 INDESTRUCTIBLE: Después de iniciar carga de datos');
-        
+        setIsLoading(true);
         try {
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: Llamando setIsLoading(true)...');
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: setIsLoading type:', typeof setIsLoading);
-          setIsLoading(true);
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: setIsLoading(true) completado exitosamente');
-        } catch (setLoadingError) {
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: ERROR EN setIsLoading:', {
-            error: setLoadingError,
-            message: setLoadingError.message,
-            setIsLoadingType: typeof setIsLoading,
-            setIsLoadingValue: setIsLoading
-          });
-          throw setLoadingError;
-        }
-        
-        try {
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: Entrando en try block');
           const options = {
             el: containerRef.current,
             direction: MindElixir.LEFT,
@@ -86,50 +59,15 @@ const MindMapViewer: React.FC<MindMapViewerProps> = ({
             mainNodeHorizontalGap: 25,
           };
           
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: Opciones creadas:', options);
-
           // Limpiar instancia anterior si existe
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: Verificando instancia anterior...');
           if (mindRef.current) {
             try {
               mindRef.current.destroy?.();
-            } catch (e) {
-              console.log('Error destroying previous instance:', e);
-            }
+            } catch { /* La instancia anterior puede estar ya destruida. */ }
           }
 
-          try {
-            window.console.error('🚨🚨🚨 INDESTRUCTIBLE: Creando MindElixir...');
-            mindRef.current = new MindElixir(options);
-            window.console.error('🚨🚨🚨 INDESTRUCTIBLE: MindElixir creado exitosamente');
-            
-            // CONVERSIÓN DE FORMATO CRÍTICA: Convertir nodeData al formato esperado por MindElixir
-            const convertedData = convertToMindElixirFormat(mindMapData.nodeData);
-            console.log('🔄 CONVERSIÓN DE FORMATO:', {
-              original: mindMapData.nodeData,
-              converted: convertedData
-            });
-            
-            window.console.error('🚨🚨🚨 INDESTRUCTIBLE: Iniciando init() con datos convertidos...');
-            mindRef.current.init(convertedData);
-            window.console.error('🚨🚨🚨 INDESTRUCTIBLE: init() completado exitosamente');
-            
-          } catch (error) {
-            window.console.error('🚨🚨🚨 INDESTRUCTIBLE: ERROR CRÍTICO EN MINELIXIR:', {
-              error: error,
-              message: error.message,
-              stack: error.stack,
-              hasContainer: !!containerRef.current,
-              containerDimensions: containerRef.current ? {
-                width: containerRef.current.offsetWidth,
-                height: containerRef.current.offsetHeight
-              } : null,
-              options: options,
-              mindMapData: mindMapData.nodeData,
-              MindElixirType: typeof MindElixir
-            });
-            throw error;
-          }
+          mindRef.current = new MindElixir(options);
+          mindRef.current.init(convertToMindElixirFormat(mindMapData.nodeData));
 
           // Aplicar tema si está especificado
           if (mindMapData.theme && mindMapData.theme !== 'default') {
@@ -139,165 +77,31 @@ const MindMapViewer: React.FC<MindMapViewerProps> = ({
           // Configurar para solo lectura si es necesario
           if (readonly) {
             // Deshabilitar edición
-            mindRef.current.bus.addListener('beforeOperation', (operation: any) => {
-              return false; // Cancelar operaciones
-            });
+            mindRef.current.bus.addListener('beforeOperation', () => false);
           }
-
-          // DEBUGGING ULTRA DETALLADO - Verificar todo el rendering
-          setTimeout(() => {
-            console.log('🔍🔍🔍 DEBUGGING ULTRA DETALLADO - REVISIÓN COMPLETA:');
-            
-            // 1. Verificar container
-            const containerElement = containerRef.current;
-            console.log('📦 CONTAINER:', {
-              exists: !!containerElement,
-              className: containerElement?.className,
-              id: containerElement?.id,
-              offsetWidth: containerElement?.offsetWidth,
-              offsetHeight: containerElement?.offsetHeight,
-              clientWidth: containerElement?.clientWidth,
-              clientHeight: containerElement?.clientHeight,
-              scrollWidth: containerElement?.scrollWidth,
-              scrollHeight: containerElement?.scrollHeight,
-              computedStyle: containerElement ? window.getComputedStyle(containerElement) : null
-            });
-            
-            // 2. Verificar elementos MindElixir
-            const svg = containerElement?.querySelector('svg');
-            const canvas = containerElement?.querySelector('canvas');
-            const mindElixirElements = containerElement?.querySelectorAll('[class*="mind-elixir"]');
-            const allChildren = containerElement?.children;
-            
-            console.log('🎨 ELEMENTOS MIND ELIXIR:', {
-              hasSVG: !!svg,
-              svgDimensions: svg ? `${svg.clientWidth}x${svg.clientHeight}` : 'No SVG',
-              svgViewBox: svg?.getAttribute('viewBox'),
-              svgStyle: svg ? window.getComputedStyle(svg).display : 'No SVG',
-              
-              hasCanvas: !!canvas,
-              canvasDimensions: canvas ? `${canvas.width}x${canvas.height}` : 'No Canvas',
-              
-              mindElixirElementsCount: mindElixirElements?.length || 0,
-              mindElixirClasses: Array.from(mindElixirElements || []).map(el => el.className),
-              
-              totalChildren: allChildren?.length || 0,
-              childrenList: Array.from(allChildren || []).map(child => ({
-                tagName: child.tagName,
-                className: child.className,
-                id: child.id
-              }))
-            });
-            
-            // 3. Verificar nodos específicos
-            const nodes = containerElement?.querySelectorAll('me-tpc, .mind-elixir-node');
-            const links = containerElement?.querySelectorAll('.mind-elixir-link, line, path');
-            
-            console.log('🧠 NODOS Y ENLACES:', {
-              nodeCount: nodes?.length || 0,
-              nodeDetails: Array.from(nodes || []).map(node => ({
-                tagName: node.tagName,
-                className: node.className,
-                textContent: node.textContent?.slice(0, 50),
-                visible: window.getComputedStyle(node).display !== 'none'
-              })),
-              
-              linkCount: links?.length || 0,
-              linkDetails: Array.from(links || []).map(link => ({
-                tagName: link.tagName,
-                className: link.className,
-                visible: window.getComputedStyle(link).display !== 'none'
-              }))
-            });
-            
-            // 4. Verificar CSS de MindElixir
-            const mindElixirCSS = Array.from(document.styleSheets).find(sheet => 
-              sheet.href?.includes('mind-elixir') || 
-              Array.from(sheet.cssRules || []).some(rule => rule.cssText.includes('mind-elixir'))
-            );
-            
-            console.log('🎨 CSS MIND ELIXIR:', {
-              mindElixirCSSLoaded: !!mindElixirCSS,
-              totalStyleSheets: document.styleSheets.length,
-              mindElixirStyles: mindElixirCSS ? 'CSS encontrado' : 'CSS NO encontrado'
-            });
-            
-            // 5. Verificar el estado del objeto MindElixir
-            console.log('⚙️ INSTANCIA MIND ELIXIR:', {
-              instanceExists: !!mindRef.current,
-              instanceType: typeof mindRef.current,
-              instanceKeys: mindRef.current ? Object.keys(mindRef.current) : 'No instance',
-              hasInitMethod: mindRef.current && typeof mindRef.current.init === 'function',
-              hasDestroyMethod: mindRef.current && typeof mindRef.current.destroy === 'function',
-            });
-            
-            // 6. FINAL: HTML completo del container
-            console.log('📄 HTML COMPLETO DEL CONTAINER:');
-            console.log(containerElement?.innerHTML || 'Container vacío');
-            
-            // DIAGNÓSTICO CRÍTICO
-            if (!svg && !canvas && nodes?.length === 0) {
-              console.error('🚨🚨🚨 CRÍTICO: MindElixir no renderizó NADA en el DOM!');
-              console.log('🔄 Intentando re-inicialización forzada con delay...');
-              try {
-                setTimeout(() => {
-                  console.log('🔄 Ejecutando re-init con nodeData:', mindMapData.nodeData);
-                  const reConvertedData = convertToMindElixirFormat(mindMapData.nodeData);
-                  console.log('🔄 RE-INIT con datos convertidos:', reConvertedData);
-                  mindRef.current.init(reConvertedData);
-                  
-                  // Verificar de nuevo después de re-init
-                  setTimeout(() => {
-                    console.log('🔍 POST RE-INIT:', {
-                      svg: !!containerRef.current?.querySelector('svg'),
-                      nodes: containerRef.current?.querySelectorAll('me-tpc')?.length,
-                      html: containerRef.current?.innerHTML?.slice(0, 100)
-                    });
-                  }, 500);
-                }, 100);
-              } catch (e) {
-                console.error('❌ Re-inicialización falló:', e);
-              }
-            } else {
-              console.log('✅ MindElixir renderizó elementos, pero pueden estar ocultos o mal posicionados');
-            }
-          }, 1500);
-
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: MARCANDO COMO COMPLETADO...');
-          setIsLoading(false);
-          console.log('🧠 Mind Map Viewer inicializado correctamente');
-          console.log('🎯 LOADING STATE CAMBIADO A FALSE - El overlay debería desaparecer ahora');
-          window.console.error('🚨🚨🚨 INDESTRUCTIBLE: VIEWER INICIALIZADO EXITOSAMENTE');
+          if (!cancelled) setIsLoading(false);
         } catch (error) {
           console.error('❌ Error inicializando Mind Map Viewer:', error);
           message.error('Error al cargar el mind map');
-          setIsLoading(false);
+          if (!cancelled) setIsLoading(false);
         }
       } else if (attempt < maxAttempts) {
-        // Reintentar después de un breve retraso
-        console.log(`⏳ Container no listo, reintentando en ${50 * attempt}ms...`);
-        setTimeout(() => initViewer(attempt + 1, maxAttempts), 50 * attempt);
+        retryTimer = setTimeout(() => initViewer(attempt + 1, maxAttempts), 50 * attempt);
       } else {
-        console.log('🚨 MindMapViewer: Max intentos alcanzados, no se pudo inicializar:', {
-          hasContainer: !!containerRef.current,
-          hasMindMapData: !!mindMapData,
-          hasNodeData: !!mindMapData?.nodeData,
-          mindMapDataKeys: mindMapData ? Object.keys(mindMapData) : 'No mindMapData'
-        });
         setIsLoading(false);
+        message.error('No se pudo inicializar el visor del mapa mental');
       }
     };
 
-    // Iniciar con un pequeño retraso inicial
-    setTimeout(() => initViewer(), 100);
+    retryTimer = setTimeout(() => initViewer(), 100);
 
     return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
       if (mindRef.current) {
         try {
           mindRef.current.destroy?.();
-        } catch (e) {
-          console.log('Error destroying mind map viewer:', e);
-        }
+        } catch { /* La librería puede haber destruido ya la instancia. */ }
         mindRef.current = null;
       }
     };
@@ -402,12 +206,7 @@ const MindMapViewer: React.FC<MindMapViewerProps> = ({
                 {onEdit && !readonly && (
                   <Button
                     icon={<EditOutlined />}
-                    onClick={(e) => {
-                      window.console.error('🚨🚨🚨 BOTÓN EDITAR MINDMAPVIEWER CLICKEADO - INDESTRUCTIBLE');
-                      window.console.log('💥 Event:', e);
-                      window.console.log('💡 onEdit function:', typeof onEdit);
-                      if (onEdit) onEdit();
-                    }}
+                    onClick={onEdit}
                     size="small"
                     type="primary"
                   >
@@ -468,9 +267,6 @@ const MindMapViewer: React.FC<MindMapViewerProps> = ({
             </Space>
           </div>
         )}
-        
-        {/* Debug: Estado del loading */}
-        {console.log('🔍 RENDER STATE:', { isLoading, hasContainer: !!containerRef.current, hasOverlay: isLoading })}
         
         {isFullscreen && (
           <Button

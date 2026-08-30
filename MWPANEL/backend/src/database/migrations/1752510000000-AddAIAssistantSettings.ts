@@ -108,16 +108,12 @@ export class AddAIAssistantSettings1752510000000 implements MigrationInterface {
         description: 'Modelo específico de Claude a utilizar',
         type: 'string',
         category: 'ai_assistant',
-        value: 'claude-3-haiku-20240307',
-        defaultValue: 'claude-3-haiku-20240307',
+        value: '',
+        defaultValue: '',
         isEditable: true,
         requiresRestart: false,
         validationRules: JSON.stringify({
-          options: [
-            'claude-3-haiku-20240307',
-            'claude-3-sonnet-20240229',
-            'claude-3-opus-20240229'
-          ]
+          required: true
         }),
         sortOrder: 7
       },
@@ -127,16 +123,12 @@ export class AddAIAssistantSettings1752510000000 implements MigrationInterface {
         description: 'Modelo específico de GPT a utilizar',
         type: 'string',
         category: 'ai_assistant',
-        value: 'gpt-3.5-turbo',
-        defaultValue: 'gpt-3.5-turbo',
+        value: '',
+        defaultValue: '',
         isEditable: true,
         requiresRestart: false,
         validationRules: JSON.stringify({
-          options: [
-            'gpt-3.5-turbo',
-            'gpt-4',
-            'gpt-4-turbo-preview'
-          ]
+          required: true
         }),
         sortOrder: 8
       }

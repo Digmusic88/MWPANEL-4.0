@@ -46,6 +46,7 @@ import {
 import dayjs from 'dayjs';
 
 import { useAuth } from '../../hooks/useAuth';
+import apiClient from '../../services/apiClient';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -119,43 +120,21 @@ export const SimpleAssignmentModal: React.FC<SimpleAssignmentModalProps> = ({
     try {
       setLoadingData(true);
       
-      // Cargar clases del profesor - usando endpoint correcto
-      const token = localStorage.getItem('mw-panel-auth');
-      let accessToken = '';
-      if (token) {
-        try {
-          const { state } = JSON.parse(token);
-          accessToken = state.accessToken;
-        } catch (e) {
-          console.error('Error parsing auth token:', e);
-        }
-      }
-      
-      const classesResponse = await fetch('/api/class-groups', {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`
-        }
-      });
-      
-      if (classesResponse.ok) {
-        const classesData = await classesResponse.json();
-        setClasses(classesData);
+      if (user?.role?.toLowerCase() === 'teacher') {
+        const teacherId = user.teacherId || (await apiClient.get('/teachers/me')).data?.id;
+        const [classesResponse, studentsResponse] = await Promise.all([
+          apiClient.get(`/recursos/teacher/${teacherId}/class-groups`),
+          apiClient.get(`/recursos/teacher/${teacherId}/students`),
+        ]);
+        setClasses(classesResponse.data?.data || []);
+        setStudents(studentsResponse.data?.data || []);
       } else {
-        console.error('Error loading classes:', classesResponse.status);
-      }
-      
-      // Cargar estudiantes siempre para tener los datos listos
-      const studentsResponse = await fetch('/api/students', {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`
-        }
-      });
-      
-      if (studentsResponse.ok) {
-        const studentsData = await studentsResponse.json();
-        setStudents(studentsData);
-      } else {
-        console.error('Error loading students:', studentsResponse.status);
+        const [classesResponse, studentsResponse] = await Promise.all([
+          apiClient.get('/class-groups'),
+          apiClient.get('/students'),
+        ]);
+        setClasses(Array.isArray(classesResponse.data) ? classesResponse.data : []);
+        setStudents(Array.isArray(studentsResponse.data) ? studentsResponse.data : []);
       }
     } catch (error) {
       console.error('Error loading assignment data:', error);

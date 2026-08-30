@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Card,
-  Table,
   Tag,
   Button,
   Select,
@@ -23,6 +22,7 @@ import {
   ScopeOption,
 } from '../../services/criterionKnowledgeService';
 import { GradingPageHelp } from '../../components/grading/GradingPageHelp';
+import { Page, PageHeader, DataTable } from '@/components/ui';
 import type { ColumnsType } from 'antd/es/table';
 
 interface Props {
@@ -260,7 +260,12 @@ const CriterionKnowledgeMap: React.FC<Props> = ({ initialSubjectName, initialSco
   ];
 
   return (
-    <div style={{ padding: '16px 0' }}>
+    <Page>
+      <PageHeader
+        title="Conexión criterios ↔ saberes básicos"
+        subtitle="Cura la relación entre los criterios de evaluación y los saberes básicos del currículo, confirmando sugerencias de IA o añadiéndolas manualmente."
+      />
+
       <GradingPageHelp
         title="Conexión criterios ↔ saberes básicos"
         whatIs="Esta página permite curar la relación entre los criterios de evaluación y los saberes básicos del currículo. Cada criterio puede estar vinculado a uno o varios saberes (confirmados manualmente o sugeridos por IA)."
@@ -329,7 +334,7 @@ const CriterionKnowledgeMap: React.FC<Props> = ({ initialSubjectName, initialSco
           </Button>
         </Space>
 
-        <Table<CriterionMapRow>
+        <DataTable<CriterionMapRow>
           rowKey={(r) => r.criterion.id}
           loading={loading}
           dataSource={rows}
@@ -339,7 +344,7 @@ const CriterionKnowledgeMap: React.FC<Props> = ({ initialSubjectName, initialSco
           locale={{ emptyText: 'Selecciona asignatura y ámbito para cargar los criterios.' }}
         />
       </Card>
-    </div>
+    </Page>
   );
 };
 

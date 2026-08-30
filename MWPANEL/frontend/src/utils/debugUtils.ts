@@ -5,7 +5,7 @@
 
 // Development-only error boundary for debugging object rendering
 export const debugObjectRendering = (value: any, context: string = 'unknown') => {
-  if (process.env.NODE_ENV === 'development') {
+  if (import.meta.env.DEV) {
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
       const keys = Object.keys(value);
       if (keys.includes('type') && keys.includes('count')) {

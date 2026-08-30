@@ -42,6 +42,38 @@ export class AcademicYearsController {
     return this.academicYearRepository.findOne({ where: { isCurrent: true } });
   }
 
+  @Get(':id/secretaria-status')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Comprobar el enlace del año académico con Secretaría (solo lectura)' })
+  async secretariaStatus(@Param('id') id: string) {
+    const year = await this.findOne(id);
+    try {
+      const rows = await this.academicYearRepository.manager.query(
+        `SELECT id, label, start_date, end_date, is_active, is_enrollment_open,
+                mwpanel_academic_year_id
+         FROM secretaria.academic_years
+         WHERE mwpanel_academic_year_id = $1 OR label = $2
+         ORDER BY CASE WHEN mwpanel_academic_year_id = $1 THEN 0 ELSE 1 END
+         LIMIT 1`,
+        [year.id, year.name],
+      );
+      const secretariaYear = rows[0] || null;
+      return {
+        available: true,
+        linked: secretariaYear?.mwpanel_academic_year_id === year.id,
+        matchedByName: !!secretariaYear && secretariaYear.mwpanel_academic_year_id !== year.id,
+        secretariaYear,
+      };
+    } catch {
+      return {
+        available: false,
+        linked: false,
+        matchedByName: false,
+        secretariaYear: null,
+      };
+    }
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Obtener año académico por ID' })
   @ApiResponse({ status: 200, description: 'Año académico obtenido exitosamente' })
@@ -159,6 +191,16 @@ export class AcademicYearsController {
   @Roles(UserRole.ADMIN)
   async activate(@Param('id') id: string): Promise<AcademicYear> {
     await this.findOne(id); // 404/BadRequest si no existe
+    const current = await this.academicYearRepository.findOne({ where: { isCurrent: true } });
+    if (current && current.id !== id) {
+      const readiness = await this.rolloverService.getReadiness(id);
+      if (!readiness.ready) {
+        throw new ConflictException(
+          `El año destino no está preparado: ${readiness.classGroups} grupos, ` +
+          `${readiness.subjectAssignments} asignaciones y ${readiness.evaluationPeriods} periodos`,
+        );
+      }
+    }
     const result = await this.academicYearRepository.manager.transaction(async (mgr) => {
       await mgr.update(AcademicYear, {}, { isCurrent: false });
       await mgr.update(AcademicYear, { id }, { isCurrent: true, isArchived: false, archivedAt: null });
@@ -214,6 +256,13 @@ export class AcademicYearsController {
       throw new BadRequestException('Falta sourceYearId');
     }
     return this.rolloverService.cloneStructure(sourceYearId, id);
+  }
+
+  @Get(':id/readiness')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Comprobar si un año tiene estructura suficiente para activarse' })
+  async getReadiness(@Param('id') id: string) {
+    return this.rolloverService.getReadiness(id);
   }
 
   @Delete(':id')

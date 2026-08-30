@@ -49,6 +49,7 @@ import { ActivityAssessment } from './activity-assessment.entity';
 import { Rubric } from './rubric.entity';
 import { AcademicYear } from '../../students/entities/academic-year.entity';
 import { EvaluationCriterion } from '../../competencies/entities/evaluation-criterion.entity';
+import { GradebookCategory } from '../../gradebook-structure/entities/gradebook-category.entity';
 
 // CRÍTICO: ActivityValuationType - Define métodos de evaluación diaria
 // USADO POR: ActivityService, ActivityController, frontend EvaluationForms
@@ -161,6 +162,13 @@ export class Activity {
   @Column({ name: 'rubric_id', nullable: true })
   rubricId?: string;
 
+  @ApiProperty({ description: 'ID de la columna/categoría del cuaderno (opcional)', required: false })
+  @Column({ name: 'category_id', nullable: true })
+  categoryId?: string;
+
+  @Column({ type: 'int', default: 0, name: 'sort_order' })
+  sortOrder: number;
+
   // Relaciones
   @ManyToOne(() => ClassGroup, (classGroup) => classGroup.id)
   @JoinColumn({ name: 'class_group_id' })
@@ -173,6 +181,10 @@ export class Activity {
   @ManyToOne(() => SubjectAssignment, (subjectAssignment) => subjectAssignment.id)
   @JoinColumn({ name: 'subject_assignment_id' })
   subjectAssignment: SubjectAssignment;
+
+  @ManyToOne(() => GradebookCategory, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'category_id' })
+  category?: GradebookCategory;
 
   @OneToMany(() => ActivityAssessment, (assessment) => assessment.activity)
   assessments: ActivityAssessment[];

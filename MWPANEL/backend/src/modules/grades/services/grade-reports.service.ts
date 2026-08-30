@@ -8,7 +8,7 @@
 
 import { Injectable, Logger } from '@nestjs/common';
 import * as PDFDocument from 'pdfkit';
-import * as XLSX from 'xlsx';
+import * as ExcelJS from 'exceljs';
 import * as fs from 'fs';
 import * as path from 'path';
 import { CentralizedGrade } from '../entities/centralized-grade.entity';
@@ -89,7 +89,7 @@ export class GradeReportsService {
    */
   async generateExcelReport(reportData: ReportData): Promise<Buffer> {
     try {
-      const workbook = XLSX.utils.book_new();
+      const workbook = new ExcelJS.Workbook();
 
       // Hoja 1: Resumen del estudiante
       const summaryData = [
@@ -110,8 +110,8 @@ export class GradeReportsService {
         ['Calificaciones Excelentes:', reportData.summary.excellentGrades],
       ];
 
-      const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);
-      XLSX.utils.book_append_sheet(workbook, summarySheet, 'Resumen');
+      const summarySheet = workbook.addWorksheet('Resumen');
+      summarySheet.addRows(summaryData);
 
       // Hoja 2: Calificaciones detalladas
       const gradesHeaders = [
@@ -132,38 +132,29 @@ export class GradeReportsService {
           grade.achievementLevel,
           grade.isPassing ? 'Sí' : 'No',
           grade.trend === 'improving' ? 'Mejorando' : 
-          grade.trend === 'declining' ? 'Bajando' : 'Estable',
+          grade.trend === 'declining' ? 'Bajando' :
+          grade.trend === 'stable' ? 'Estable' : 'Datos insuficientes',
           grade.teacherComments || '',
           grade.lastUpdate.toLocaleDateString(),
         ]),
       ];
 
-      const gradesSheet = XLSX.utils.aoa_to_sheet(gradesData);
-      
-      // Aplicar formato a las columnas
-      const range = XLSX.utils.decode_range(gradesSheet['!ref'] || 'A1');
-      gradesSheet['!cols'] = [
-        { width: 20 }, // Asignatura
-        { width: 15 }, // Calificación
-        { width: 15 }, // Nivel de Logro
-        { width: 10 }, // ¿Aprueba?
-        { width: 12 }, // Tendencia
-        { width: 30 }, // Comentarios
-        { width: 15 }, // Última Actualización
-      ];
-
-      XLSX.utils.book_append_sheet(workbook, gradesSheet, 'Calificaciones');
+      const gradesSheet = workbook.addWorksheet('Calificaciones');
+      gradesSheet.addRows(gradesData);
+      [20, 15, 15, 10, 12, 30, 15].forEach((width, index) => {
+        gradesSheet.getColumn(index + 1).width = width;
+      });
 
       // Hoja 3: Desglose por componentes (si está disponible)
       if (reportData.grades.some(g => g.breakdown)) {
         const breakdownData = this.createBreakdownSheet(reportData);
-        const breakdownSheet = XLSX.utils.aoa_to_sheet(breakdownData);
-        XLSX.utils.book_append_sheet(workbook, breakdownSheet, 'Desglose');
+        const breakdownSheet = workbook.addWorksheet('Desglose');
+        breakdownSheet.addRows(breakdownData);
       }
 
       // Convertir a buffer
-      const excelBuffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-      return excelBuffer;
+      const excelBuffer = await workbook.xlsx.writeBuffer();
+      return Buffer.from(excelBuffer);
 
     } catch (error) {
       this.logger.error(`Error generando reporte Excel: ${error.message}`);

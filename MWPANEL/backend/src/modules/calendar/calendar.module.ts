@@ -8,6 +8,7 @@ import {
   CalendarEventSubject,
   CalendarEventStudent,
   CalendarEventReminder,
+  CalendarEventTemplate,
 } from './entities';
 import { User } from '../users/entities/user.entity';
 import { Teacher } from '../teachers/entities/teacher.entity';
@@ -23,6 +24,7 @@ import { SubjectAssignment } from '../students/entities/subject-assignment.entit
       CalendarEventSubject,
       CalendarEventStudent,
       CalendarEventReminder,
+      CalendarEventTemplate,
       User,
       Teacher,
       Student,

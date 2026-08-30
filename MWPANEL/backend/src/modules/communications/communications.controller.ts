@@ -20,6 +20,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery, ApiConsume
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
+import { randomUUID } from 'crypto';
 import { CommunicationsService } from './communications.service';
 import { CreateMessageDto } from './dto/create-message.dto';
 import { CreateNotificationDto } from './dto/create-notification.dto';
@@ -37,7 +38,7 @@ const multerConfig = {
   storage: diskStorage({
     destination: '/app/uploads/message-attachments',
     filename: (req, file, callback) => {
-      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+      const uniqueSuffix = randomUUID();
       const ext = extname(file.originalname);
       const filename = `${file.fieldname}-${uniqueSuffix}${ext}`;
       callback(null, filename);
@@ -109,6 +110,15 @@ export class CommunicationsController {
       const userId = req.user?.sub || req.user?.userId || req.user?.id;
       if (!classGroupId || !(await this.teacherAccess.canTeacherAccessClassGroup(userId, classGroupId))) {
         throw new ForbiddenException('No tienes acceso a este grupo');
+      }
+    }
+  }
+
+  private async assertTeacherStudentAccess(req: any, studentId: string): Promise<void> {
+    if (req.user?.role === UserRole.TEACHER) {
+      const userId = req.user?.sub || req.user?.userId || req.user?.id;
+      if (!studentId || !(await this.teacherAccess.canTeacherAccessStudent(userId, studentId))) {
+        throw new ForbiddenException('No tienes acceso a este alumno');
       }
     }
   }
@@ -253,18 +263,16 @@ export class CommunicationsController {
   @ApiQuery({ name: 'isRead', required: false, description: 'Filtrar por estado de lectura' })
   @ApiQuery({ name: 'search', required: false, description: 'Buscar en asunto o contenido (ILIKE)' })
   @ApiQuery({ name: 'partnerId', required: false, description: 'Restringe a mensajes del hilo 1:1 con este usuario (sender/recipient en ambas direcciones)' })
+  @ApiQuery({ name: 'inboxOnly', required: false, type: Boolean, description: 'Devuelve únicamente mensajes recibidos; excluye siempre los enviados por el usuario actual' })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Página 1-based. Si está presente, activa respuesta paginada {data,total,page,limit,hasMore}. Sin page, devuelve array plano.' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Tamaño de página (1-100). Defecto 25 cuando page está presente. Sin page, trunca el array plano.' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY, UserRole.STUDENT)
   async findAllMessages(@Request() req: any, @Query() filters: any) {
-    console.log('Controller: findAllMessages called');
-    console.log('Controller: User:', req.user);
     
     // Debug info
     try {
       const userId = req.user?.sub || req.user?.userId || req.user?.id;
       const result: any = await this.communicationsService.findAllMessages(userId, filters);
-      console.log('Controller: Messages returned:', Array.isArray(result) ? result.length : result?.total);
       return result;
     } catch (error) {
       console.error('Controller: Error in findAllMessages:', error);
@@ -411,12 +419,6 @@ export class CommunicationsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY, UserRole.STUDENT)
   async deleteMessage(@Param('id') id: string, @Request() req: any) {
-    console.log('=== DELETE CONTROLLER DEBUG ===');
-    console.log('Request user:', req.user);
-    console.log('User sub:', req.user?.sub);
-    console.log('User ID:', req.user?.userId);
-    console.log('Message ID to delete:', id);
-    console.log('=== END DELETE CONTROLLER DEBUG ===');
     
     const userId = req.user?.sub || req.user?.userId || req.user?.id;
     return this.communicationsService.deleteMessage(id, userId);
@@ -519,16 +521,10 @@ export class CommunicationsController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY, UserRole.STUDENT)
   async deleteNotification(@Param('id') id: string, @Request() req: any) {
     try {
-      console.log('🗑️ DELETE notification attempt:', {
-        notificationId: id,
-        userId: req.user?.sub || req.user?.userId || req.user?.id,
-        userObject: req.user
-      });
       
       const userId = req.user?.sub || req.user?.userId || req.user?.id;
       await this.communicationsService.deleteNotification(id, userId);
       
-      console.log('🗑️ DELETE notification success:', id);
       return { message: 'Notificación eliminada exitosamente' };
     } catch (error) {
       console.error('🗑️ DELETE notification error:', {
@@ -568,33 +564,9 @@ export class CommunicationsController {
   @ApiOperation({ summary: 'Obtener usuarios disponibles para enviar mensajes' })
   @ApiResponse({ status: 200, description: 'Lista de usuarios disponibles según permisos' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY, UserRole.STUDENT)
-  async getAvailableRecipients(@Request() req: any, @Response() res: any) {
-    console.log('🔥🔥🔥 AVAILABLE-RECIPIENTS CONTROLLER CALLED! 🔥🔥🔥');
-    console.log('🔥 User in request:', req.user);
-    console.log('🔥 Headers:', req.headers?.authorization ? 'Bearer token present' : 'No Authorization header');
-    console.log('🔥 Route path:', req.route?.path);
-    console.log('🔥 HTTP method:', req.method);
-    let userId = req.user?.sub || req.user?.userId || req.user?.id;
-
-    // TEMPORARY: Force testing with specific family user when admin calls
-    const FAMILY_TEST_USER_ID = '7a741cf7-f0e9-4e48-88fb-2f9c6802fda4'; // adrimatus@gmail.com
-    const isAdmin = req.user?.role === 'admin';
-
-    if (isAdmin && req.headers['x-test-family-user'] === 'true') {
-      console.log('🧪 CONTROLLER: Admin testing family user - switching userId');
-      userId = FAMILY_TEST_USER_ID;
-    }
-
-    console.log('🔍 CONTROLLER: getAvailableRecipients called for user:', userId);
-    const result = await this.communicationsService.getAvailableRecipients(userId);
-    console.log('🔍 CONTROLLER: Returning', result.length, 'recipients');
-
-    // Add custom header to verify this method is executing
-    res.setHeader('X-Custom-Method', 'REAL_DATA_EXECUTED');
-    res.setHeader('X-Timestamp', new Date().toISOString());
-    res.setHeader('X-Test-Mode', isAdmin && req.headers['x-test-family-user'] === 'true' ? 'FAMILY_TEST' : 'NORMAL');
-
-    return res.json(result);
+  async getAvailableRecipients(@Request() req: any) {
+    const userId = req.user?.sub || req.user?.userId || req.user?.id;
+    return this.communicationsService.getAvailableRecipients(userId);
   }
 
   @Get('available-groups')
@@ -652,6 +624,16 @@ export class CommunicationsController {
     }
 
     return this.communicationsService.getParentsByClassGroups(classGroupIdsArray);
+  }
+
+  @Get('parents-by-students')
+  @ApiOperation({ summary: 'Obtener contactos familiares de los alumnos especificados' })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  async getParentsByStudents(@Query('studentIds') studentIds: string, @Request() req: any) {
+    const ids = (studentIds || '').split(',').map(id => id.trim()).filter(Boolean);
+    if (!ids.length) throw new BadRequestException('Se requiere al menos un alumno');
+    for (const id of ids) await this.assertTeacherStudentAccess(req, id);
+    return this.communicationsService.getParentsByStudents(ids);
   }
 
   // ==================== BULK OPERATIONS ====================
@@ -755,17 +737,4 @@ export class CommunicationsController {
     };
   }
 
-  // TEMPORARY TESTING ENDPOINT - REMOVE AFTER FIXING FAMILY FILTERING
-  @Get('test-family-filtering/:familyUserId')
-  @ApiOperation({ summary: 'TEMP: Test family filtering directly' })
-  @Roles(UserRole.ADMIN)
-  async testFamilyFiltering(@Param('familyUserId') familyUserId: string) {
-    console.log('🧪 TESTING: Direct call to family filtering for:', familyUserId);
-    const result = await this.communicationsService.testFamilyFiltering(familyUserId);
-    return {
-      familyUserId,
-      recipientCount: result.length,
-      recipients: result
-    };
-  }
 }

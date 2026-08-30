@@ -9,7 +9,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Button,
   Space,
   Tag,
@@ -52,8 +51,9 @@ import dayjs from 'dayjs';
 
 import { emailAutomationService } from '../../services/emailAutomationService';
 import emailNotificationsService from '../../services/emailNotificationsService';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 
 interface EmailAutomation {
@@ -383,59 +383,47 @@ const EmailAutomationPage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '24px' }}>
-        <Title level={2}>
-          <SettingOutlined style={{ marginRight: '8px' }} />
-          Automatización de Emails
-        </Title>
-        <Text type="secondary">
-          Configura cuándo y a quién enviar emails automáticamente basado en eventos del sistema
-        </Text>
-      </div>
+    <Page>
+      <PageHeader
+        title="Automatización de Emails"
+        subtitle="Configura cuándo y a quién enviar emails automáticamente basado en eventos del sistema"
+        icon={<SettingOutlined />}
+      />
 
       {/* Estadísticas */}
       {stats && (
-        <Row gutter={16} style={{ marginBottom: '24px' }}>
+        <Row gutter={16}>
           <Col span={6}>
-            <Card>
-              <Statistic
-                title="Total Automatizaciones"
-                value={stats.total}
-                prefix={<SettingOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              title="Total Automatizaciones"
+              value={stats.total}
+              icon={<SettingOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col span={6}>
-            <Card>
-              <Statistic
-                title="Activas"
-                value={stats.active}
-                prefix={<PlayCircleOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
+            <StatCard
+              title="Activas"
+              value={stats.active}
+              icon={<PlayCircleOutlined />}
+              tone="green"
+            />
           </Col>
           <Col span={6}>
-            <Card>
-              <Statistic
-                title="Inactivas"
-                value={stats.inactive}
-                prefix={<PauseCircleOutlined />}
-                valueStyle={{ color: '#faad14' }}
-              />
-            </Card>
+            <StatCard
+              title="Inactivas"
+              value={stats.inactive}
+              icon={<PauseCircleOutlined />}
+              tone="amber"
+            />
           </Col>
           <Col span={6}>
-            <Card>
-              <Statistic
-                title="Emails Enviados"
-                value={stats.totalEmailsSent}
-                prefix={<MailOutlined />}
-                valueStyle={{ color: '#722ed1' }}
-              />
-            </Card>
+            <StatCard
+              title="Emails Enviados"
+              value={stats.totalEmailsSent}
+              icon={<MailOutlined />}
+              tone="green"
+            />
           </Col>
         </Row>
       )}
@@ -447,15 +435,15 @@ const EmailAutomationPage: React.FC = () => {
             title={
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <GiftOutlined style={{ color: '#ff69b4', fontSize: '20px' }} />
-                <span style={{ color: '#722ed1' }}>Sistema de Cumpleaños</span>
+                <span style={{ color: '#3F6E58' }}>Configuración de cumpleaños</span>
                 <HeartOutlined style={{ color: '#ff1744', fontSize: '16px' }} />
               </div>
             }
             style={{
-              background: 'linear-gradient(135deg, #f8fafc 0%, #fef7ff 100%)',
-              border: '2px solid #d1c4e9',
-              borderRadius: '12px',
-              boxShadow: '0 4px 12px rgba(114, 46, 209, 0.15)',
+              background: '#F7FAF8',
+              border: '1px solid #DCE7D9',
+              borderRadius: '8px',
+              boxShadow: '0 2px 8px rgba(63, 110, 88, 0.08)',
             }}
           >
             <Alert
@@ -464,7 +452,7 @@ const EmailAutomationPage: React.FC = () => {
                   <span style={{ fontSize: '24px' }}>🎂</span>
                   <div>
                     <Text strong style={{ fontSize: '16px', color: '#1890ff' }}>
-                      ¡Sistema de Cumpleaños Completo Implementado!
+                      Notificaciones y experiencia de cumpleaños
                     </Text>
                     <div style={{ marginTop: '4px' }}>
                       <Text type="secondary" style={{ fontSize: '14px' }}>
@@ -480,47 +468,47 @@ const EmailAutomationPage: React.FC = () => {
               style={{
                 marginBottom: '16px',
                 border: '1px solid #b7eb8f',
-                background: 'linear-gradient(135deg, #f6ffed 0%, #f0f9ff 100%)',
+                background: '#F3F8F4',
               }}
             />
             
             <Row gutter={16}>
-              <Col span={12}>
+              <Col xs={24} md={12}>
                 <div style={{ 
                   padding: '16px', 
-                  background: 'rgba(255, 105, 180, 0.05)',
+                  background: '#F3F8F4',
                   borderRadius: '8px',
-                  border: '1px solid rgba(255, 105, 180, 0.2)'
+                  border: '1px solid #DCE7D9'
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                    <MailOutlined style={{ color: '#722ed1' }} />
-                    <Text strong style={{ color: '#722ed1' }}>Automatización de Emails</Text>
+                    <MailOutlined style={{ color: '#6D9F83' }} />
+                    <Text strong style={{ color: '#6D9F83' }}>Automatización de Emails</Text>
                   </div>
                   <ul style={{ margin: 0, paddingLeft: '16px' }}>
-                    <li>✅ Evento "USER_BIRTHDAY" configurado</li>
-                    <li>✅ Plantilla de cumpleaños creada</li>
-                    <li>✅ Envío automático el día del cumpleaños</li>
-                    <li>✅ Destinatarios personalizados por rol</li>
+                    <li>Evento de cumpleaños disponible</li>
+                    <li>Plantilla y destinatarios configurables</li>
+                    <li>Programación del envío editable</li>
+                    <li>Estado visible en la tabla de automatizaciones</li>
                   </ul>
                 </div>
               </Col>
               
-              <Col span={12}>
+              <Col xs={24} md={12}>
                 <div style={{ 
                   padding: '16px', 
-                  background: 'rgba(24, 144, 255, 0.05)',
+                  background: '#F7FAF8',
                   borderRadius: '8px',
-                  border: '1px solid rgba(24, 144, 255, 0.2)'
+                  border: '1px solid #DCE7D9'
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                    <GiftOutlined style={{ color: '#1890ff' }} />
-                    <Text strong style={{ color: '#1890ff' }}>Experiencia Visual</Text>
+                    <GiftOutlined style={{ color: '#579172' }} />
+                    <Text strong style={{ color: '#3F6E58' }}>Experiencia visual</Text>
                   </div>
                   <ul style={{ margin: 0, paddingLeft: '16px' }}>
-                    <li>🎂 Iconos de cumpleaños en listados</li>
-                    <li>🎉 Banner superior personalizado</li>
-                    <li>🎈 Mensaje de felicitación con edad</li>
-                    <li>⚡ Botón "cerrar" hasta mañana</li>
+                    <li>Iconos de cumpleaños en listados</li>
+                    <li>Banner superior personalizado</li>
+                    <li>Mensaje de felicitación con edad</li>
+                    <li>Opción de ocultarlo hasta el día siguiente</li>
                   </ul>
                 </div>
               </Col>
@@ -551,7 +539,7 @@ const EmailAutomationPage: React.FC = () => {
                       setModalVisible(true);
                     }
                   }}
-                  style={{ background: '#722ed1', borderColor: '#722ed1' }}
+                  style={{ background: '#6D9F83', borderColor: '#6D9F83' }}
                 >
                   Configurar Emails de Cumpleaños
                 </Button>
@@ -577,7 +565,7 @@ const EmailAutomationPage: React.FC = () => {
                             <li>🎯 Layout principal con banner superior</li>
                             <li>📧 Sistema de automatización de emails existente</li>
                           </ul>
-                          <p style={{ color: '#722ed1' }}>
+                          <p style={{ color: '#6D9F83' }}>
                             <strong>IMPORTANTE:</strong> No modifica el sistema de plantillas existente, 
                             complementa la experiencia con elementos visuales.
                           </p>
@@ -609,7 +597,7 @@ const EmailAutomationPage: React.FC = () => {
               </Button>
             }
           >
-            <Table
+            <DataTable
               columns={columns}
               dataSource={automations}
               rowKey="id"
@@ -629,7 +617,7 @@ const EmailAutomationPage: React.FC = () => {
         <Col span={8}>
           <Card title="Distribución por Tipo de Evento">
             {chartData.length > 0 ? (
-              <div className="w-full h-64 flex flex-col items-center justify-center bg-gradient-to-br from-green-50 to-blue-50 rounded-lg border border-gray-200">
+              <div className="w-full h-64 flex flex-col items-center justify-center bg-green-50 rounded-lg border border-green-100">
                 <div className="text-center">
                   <div className="text-4xl mb-3">📊</div>
                   <div className="text-gray-700 font-semibold text-lg mb-2">Distribución por Tipo</div>
@@ -828,7 +816,7 @@ const EmailAutomationPage: React.FC = () => {
           />
         </Form>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

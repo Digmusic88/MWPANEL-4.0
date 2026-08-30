@@ -47,7 +47,7 @@ const noteTypeIcons: Record<NoteType, React.ReactNode> = {
   [NoteType.TEXT]: <FileTextOutlined style={{ color: '#1890ff' }} />,
   [NoteType.VOICE]: <AudioOutlined style={{ color: '#52c41a' }} />,
   [NoteType.DRAWING]: <PictureOutlined style={{ color: '#faad14' }} />,
-  [NoteType.PRESENTATION]: <FileImageOutlined style={{ color: '#722ed1' }} />,
+  [NoteType.PRESENTATION]: <FileImageOutlined style={{ color: '#6D9F83' }} />,
   [NoteType.MIXED]: <BookOutlined style={{ color: '#13c2c2' }} />,
 };
 

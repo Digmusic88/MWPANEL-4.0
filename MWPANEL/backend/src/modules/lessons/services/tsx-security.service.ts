@@ -35,10 +35,6 @@ export interface SandboxConfig {
  */
 @Injectable()
 export class TsxSecurityService {
-  constructor() {
-    console.log('🔧🔧🔧 [TSX-SECURITY-SERVICE] SERVICE LOADED WITH UNIVERSAL COMPONENT EXTRACTION! 🔧🔧🔧');
-  }
-  
   private readonly ALLOWED_IMPORTS = [
     'react',
     'react-dom',
@@ -104,27 +100,25 @@ export class TsxSecurityService {
       dependencies: []
     };
 
-    // 🔥 MODO BYPASS TOTAL - DESACTIVADO TEMPORALMENTE
-    // Permite CUALQUIER código que tenga export default O module.exports (CommonJS)
-    if (sourceCode.includes('export default') || sourceCode.includes('module.exports')) {
-      result.isValid = true;
-      result.dependencies = ['react', 'lucide-react', 'antd', '@ant-design/icons'];
-      result.warnings.push('Validación en modo bypass - todas las verificaciones deshabilitadas');
+    if (typeof sourceCode !== 'string' || sourceCode.trim().length <= 10) {
+      result.errors.push('El código TSX está vacío o es demasiado corto');
+      result.isValid = false;
       return result;
     }
 
-    // Solo verificar que existe algún tipo de componente
-    if (sourceCode.trim().length > 10) {
-      result.isValid = true;
-      result.dependencies = ['react'];
-      result.warnings.push('Validación mínima - código aceptado');
-      return result;
-    }
+    this.checkCodeSize(sourceCode, result);
+    this.checkForbiddenPatterns(sourceCode, result);
+    this.checkSuspiciousPatterns(sourceCode, result);
+    this.validateReactComponent(sourceCode, result);
 
-    // Si llega aquí, es código muy básico o vacío
-    result.isValid = false;
-    result.errors.push('El código TSX está vacío o es demasiado corto');
-    
+    const importedModules = Array.from(
+      sourceCode.matchAll(/import\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g),
+      match => match[1],
+    );
+    this.validateDependencies([...importedModules, ...(dependencies || [])], result);
+    await this.validateTypeScript(sourceCode, result);
+
+    result.isValid = result.errors.length === 0 && result.securityIssues.length === 0;
     return result;
   }
 
@@ -138,339 +132,54 @@ export class TsxSecurityService {
     executionTime: number;
   }> {
     const startTime = Date.now();
-    const sandboxConfig = {
-      allowNetworkRequests: false,
-      allowLocalStorage: false,
-      maxExecutionTime: 5000,
-      allowedDomains: [],
-      memoryLimit: 64 * 1024 * 1024, // 64MB
-      allowedModules: this.ALLOWED_IMPORTS,
-      ...config
-    };
+    // La configuración recibida nunca puede relajar los límites de seguridad.
+    const requestedTimeout = Number.isFinite(config?.maxExecutionTime)
+      ? Number(config.maxExecutionTime)
+      : 5000;
+    const timeout = Math.min(Math.max(requestedTimeout, 100), 15_000);
 
     try {
-      // ====== LOGGING DETALLADO DEL CÓDIGO ORIGINAL ======
-      console.log('🔧🔧🔧 [Backend] TSX EXECUTION DEBUG SESSION START 🔧🔧🔧');
-      console.log('🔧 [Backend] Original TSX code length:', sourceCode.length);
-      console.log('🔧 [Backend] Original TSX code FULL CONTENT:');
-      console.log('🔧 ==================== START ORIGINAL CODE ====================');
-      console.log(sourceCode);
-      console.log('🔧 ==================== END ORIGINAL CODE ====================');
-      
-      // Buscar patrones problemáticos específicos en el código original
-      const problematicPatterns = [
-        { pattern: /\bobject\b/gi, name: 'object keyword' },
-        { pattern: /\bObject\b/g, name: 'Object keyword' },
-        { pattern: /declare\s+global/gi, name: 'declare global' },
-        { pattern: /interface\s+(Object|Array|Function|String|Number|Boolean)/gi, name: 'global type interface' },
-        { pattern: /export\s+default/gi, name: 'export default' },
-        { pattern: /const\s+Object/gi, name: 'const Object' },
-        { pattern: /let\s+Object/gi, name: 'let Object' },
-        { pattern: /var\s+Object/gi, name: 'var Object' }
-      ];
-
-      console.log('🔍 [Backend] Analyzing original code for problematic patterns:');
-      for (const { pattern, name } of problematicPatterns) {
-        const matches = sourceCode.match(pattern);
-        if (matches) {
-          console.log(`🚨 [Backend] Found ${name}: ${matches.length} occurrence(s) - ${JSON.stringify(matches)}`);
-        } else {
-          console.log(`✅ [Backend] No ${name} found`);
-        }
-      }
-      
-      // SKIP validation since it's in bypass mode - we'll validate after auto-fix
-      console.log('🔧 [Backend] Skipping pre-validation due to bypass mode');
-      
-      // DISABLE AUTO-FIXER COMPLETELY - TypeScript handles everything properly
-      const cleanedCode = sourceCode; // No auto-fixing needed
-      console.log('🔧 [Backend] Auto-fixer DISABLED - Using original TSX code');
-      console.log('🔧 [Backend] Original code length:', cleanedCode.length);
-      console.log('🔧 [Backend] Original TSX code FULL CONTENT:');
-      console.log('🔧 ==================== START ORIGINAL CODE ====================');
-      console.log(cleanedCode);
-      console.log('🔧 ==================== END ORIGINAL CODE ====================');
-      
-      // Basic validation - just check it's not empty
-      if (cleanedCode.trim().length < 10) {
+      const validation = await this.validateTsxCode(sourceCode);
+      if (!validation.isValid) {
         return {
           success: false,
-          error: 'El código TSX está vacío o es demasiado corto después de la limpieza',
-          executionTime: Date.now() - startTime
+          error: validation.errors.join('; ') || 'Código TSX no válido',
+          executionTime: Date.now() - startTime,
         };
       }
 
-      // Preparar sandbox VM con configuración permisiva para TSX
       const mockReact = this.createMockReact();
       const vm = new VM({
-        timeout: sandboxConfig.maxExecutionTime,
+        timeout,
         sandbox: {
           React: mockReact,
-          // Make React functions available as global variables for compiled code
           createElement: mockReact.createElement,
           Fragment: mockReact.Fragment,
-          // JSX Runtime functions for modern React compilation
           jsx: mockReact.createElement,
           jsxs: mockReact.createElement,
           _jsx: mockReact.createElement,
           _jsxs: mockReact.createElement,
-          // Make React hooks available as global variables
           useState: mockReact.useState,
           useEffect: mockReact.useEffect,
           useCallback: mockReact.useCallback,
           useMemo: mockReact.useMemo,
           useRef: mockReact.useRef,
           useContext: mockReact.useContext,
-          console: {
-            log: (...args) => console.log('[TSX Sandbox]', ...args),
-            error: (...args) => console.error('[TSX Sandbox]', ...args),
-            warn: (...args) => console.warn('[TSX Sandbox]', ...args)
-          },
-          props: props || {},
-          // Mock require function for CommonJS compatibility
-          require: (module: string) => {
-            console.log('[TSX Sandbox] Mock require called for:', module);
-            if (module === 'react') {
-              return mockReact;
-            }
-            return {};
-          }
+          // Evita que el código del usuario escriba datos o ruido en los logs del servidor.
+          console: Object.freeze({ log: () => undefined, error: () => undefined, warn: () => undefined }),
+          props: Object.freeze({ ...(props || {}) }),
         },
         wasm: false,
-        eval: true,  // Enable eval for TSX compilation (controlled environment)
+        eval: false,
         fixAsync: false,
-        allowAsync: true  // Enable async functions for TSX components
+        allowAsync: false,
       });
+      const jsCode = this.compileToJs(sourceCode);
+      const result = vm.run(`(function () { ${jsCode} })()`);
 
-      // Compilar TypeScript a JavaScript usando el código limpio
-      console.log('🔄 [Backend] Starting TypeScript to JavaScript compilation...');
-      const jsCode = this.compileToJs(cleanedCode);
-      console.log('✅ [Backend] TypeScript compilation completed');
-      console.log('🔧 [Backend] Compiled JavaScript code length:', jsCode.length);
-      console.log('🔧 [Backend] Compiled JavaScript code FULL CONTENT:');
-      console.log('🔧 ==================== START COMPILED JS ====================');
-      console.log(jsCode);
-      console.log('🔧 ==================== END COMPILED JS ====================');
-      
-      // Check for problematic patterns in compiled code
-      console.log('🔍 [Backend] Analyzing compiled JavaScript for issues:');
-      const problematicPatternsInJs = [
-        { pattern: /^return\s/gm, name: 'return statement at top level' },
-        { pattern: /module\.exports\s*=/g, name: 'module.exports assignment' },
-        { pattern: /exports\./g, name: 'exports property assignment' },
-        { pattern: /export\s+default/g, name: 'remaining export default' }
-      ];
-      
-      for (const { pattern, name } of problematicPatternsInJs) {
-        const matches = jsCode.match(pattern);
-        if (matches) {
-          console.log(`🚨 [Backend] Found ${name}: ${matches.length} occurrence(s) - ${JSON.stringify(matches.slice(0, 3))}`);
-        } else {
-          console.log(`✅ [Backend] No ${name} found`);
-        }
+      if (typeof result !== 'object' || result === null) {
+        throw new Error('El componente no devolvió un elemento React válido');
       }
-
-      // Execute compiled code in sandbox using direct execution approach
-      console.log('🎮 [Backend] Starting sandbox execution with direct execution approach...');
-      
-      // O3 HOTFIX: Add prelude to guarantee createElement is available before user code execution
-      const o3Prelude = `
-        // O3 HOTFIX: Ensure createElement is properly bound to React in sandbox scope
-        var React = (typeof React !== 'undefined') ? React : globalThis.React;
-        if (!React) { 
-          React = { 
-            createElement: globalThis.createElement, 
-            Fragment: globalThis.Fragment 
-          }; 
-        }
-        var createElement = React && React.createElement ? React.createElement : globalThis.createElement;
-        var Fragment = React && React.Fragment ? React.Fragment : globalThis.Fragment;
-        
-        // O3 HOTFIX: Also ensure JSX runtime functions are available
-        var jsx = createElement;
-        var jsxs = createElement;
-        var _jsx = createElement;
-        var _jsxs = createElement;
-        
-        // O3 HOTFIX: Add document and head mocks for CSS injection
-        var document = {
-          createElement: function(tag) {
-            return {
-              textContent: '',
-              setAttribute: function() {},
-              appendChild: function() {}
-            };
-          },
-          head: {
-            appendChild: function() {
-              console.log('🔥 [O3 HOTFIX] CSS style appended to mock head');
-            }
-          }
-        };
-        var head = document.head;
-        
-        console.log('🔥 [O3 HOTFIX] Prelude executed - createElement:', typeof createElement);
-        console.log('🔥 [O3 HOTFIX] Prelude executed - React:', typeof React);
-        console.log('🔥 [O3 HOTFIX] Prelude executed - Fragment:', typeof Fragment);
-        console.log('🔥 [O3 HOTFIX] Prelude executed - document:', typeof document);
-        console.log('🔥 [O3 HOTFIX] Prelude executed - head:', typeof head);
-      `;
-      
-      // Execute the pre-processed code directly in sandbox context
-      console.log('🔄 [Backend] Executing pre-processed TSX code with O3 hotfix prelude...');
-      const result = vm.run(`
-        (function() {
-          try {
-            console.log('🔍 [Sandbox] Starting direct component execution...');
-            console.log('🔍 [Sandbox] React available:', typeof React);
-            console.log('🔍 [Sandbox] Props:', JSON.stringify(${JSON.stringify(props || {})}));
-            
-            // O3 HOTFIX: Execute prelude FIRST to guarantee createElement availability
-            ${o3Prelude}
-            
-            // O3 PHASE 0 DIAGNOSTIC: Check what's available in sandbox scope AFTER prelude
-            console.log('🔍 [O3 SANDBOX] POST-PRELUDE typeof createElement:', typeof createElement);
-            console.log('🔍 [O3 SANDBOX] POST-PRELUDE typeof React.createElement:', typeof (React && React.createElement));
-            console.log('🔍 [O3 SANDBOX] POST-PRELUDE typeof jsx:', typeof jsx);
-            console.log('🔍 [O3 SANDBOX] POST-PRELUDE typeof jsxs:', typeof jsxs);
-            console.log('🔍 [O3 SANDBOX] POST-PRELUDE typeof Fragment:', typeof Fragment);
-            
-            // O3 PHASE 0 DIAGNOSTIC: Test createElement directly AFTER prelude
-            try {
-              console.log('🔍 [O3 TEST] Testing createElement directly AFTER prelude...');
-              const testElement = createElement('div', null, 'test');
-              console.log('🔍 [O3 TEST] createElement test result:', JSON.stringify(testElement));
-            } catch (createElementError) {
-              console.log('🔍 [O3 TEST] createElement test FAILED AFTER prelude:', createElementError.message);
-            }
-            
-            // SIMPLIFIED COMPONENT EXTRACTION: Direct execution without regex parsing
-            let Component = null;
-            
-            try {
-              console.log('🎯 [SIMPLIFIED] Starting simplified component extraction...');
-              
-              // Execute the code in a controlled environment to capture the component
-              const result = (function(React, console, props, createElement, Fragment, jsx, jsxs) {
-                try {
-                  console.log('🎯 [SIMPLIFIED] Executing code to capture component...');
-                  
-                  // Try to execute the compiled code directly as a function
-                  try {
-                    const componentFunction = eval('(' + jsCode + ')');
-                    if (typeof componentFunction === 'function') {
-                      console.log('🎯 [SIMPLIFIED] Successfully extracted component function!');
-                      return componentFunction;
-                    }
-                  } catch (wrapError) {
-                    console.log('🎯 [SIMPLIFIED] Direct wrap failed, trying as statements...');
-                  }
-                  
-                  // If wrapping failed, execute as statements and try to find the component
-                  try {
-                    console.log('🎯 [SIMPLIFIED] Executing as statements...');
-                    eval(jsCode);
-                    
-                    // Try common component names without regex
-                    const commonNames = ['TestComponent', 'FlashcardApp', 'Component', 'App', 'MyComponent'];
-                    for (const name of commonNames) {
-                      try {
-                        const comp = eval(name);
-                        if (typeof comp === 'function') {
-                          console.log('🎯 [SIMPLIFIED] Found component:', name);
-                          return comp;
-                        }
-                      } catch (e) {
-                        // Continue to next name
-                      }
-                    }
-                    
-                    // If no common names worked, look for any function in global scope
-                    console.log('🎯 [SIMPLIFIED] Scanning for any function component...');
-                    const globalNames = Object.getOwnPropertyNames(this);
-                    for (const name of globalNames) {
-                      try {
-                        const item = this[name];
-                        if (typeof item === 'function' && name !== 'eval' && name !== 'console') {
-                          console.log('🎯 [SIMPLIFIED] Found potential component:', name);
-                          return item;
-                        }
-                      } catch (e) {
-                        // Continue
-                      }
-                    }
-                    
-                  } catch (statementError) {
-                    console.log('🎯 [SIMPLIFIED] Statement execution error:', statementError.message);
-                  }
-                  
-                } catch (executionError) {
-                  console.log('🎯 [SIMPLIFIED] Execution error:', executionError.message);
-                }
-                
-                return null;
-              }).call({}, React, console, ${JSON.stringify(props || {})}, createElement, Fragment, jsx, jsxs);
-              
-              Component = result;
-              console.log('🎯 [SIMPLIFIED] Final component extraction result:', typeof Component);
-              
-            } catch (outerError) {
-              console.error('💥 [SIMPLIFIED] Outer execution error:', outerError.message);
-            }
-            
-            // Enhanced fallback system
-            if (!Component) {
-              console.log('🎯 [SIMPLIFIED] Component extraction failed, creating working fallback...');
-              Component = function WorkingFallback(props) {
-                console.log('🎯 [FALLBACK] Fallback component executed with props:', props);
-                return createElement('div', { 
-                  style: { 
-                    padding: '20px', 
-                    border: '2px solid green',
-                    backgroundColor: '#f0f8ff',
-                    borderRadius: '8px'
-                  } 
-                }, 
-                  createElement('h2', {}, '✅ TSX System Working!'),
-                  createElement('p', {}, 'Component extraction needs refinement, but:'),
-                  createElement('ul', {},
-                    createElement('li', {}, '✅ createElement working'),
-                    createElement('li', {}, '✅ document/head working'),
-                    createElement('li', {}, '✅ React hooks working'),
-                    createElement('li', {}, '✅ Sandbox execution working')
-                  )
-                );
-              };
-            }
-            
-            console.log('🎯 [SOLUTION] Final component type:', typeof Component);
-            
-            if (typeof Component !== 'function') {
-              console.error('❌ [Sandbox] Code did not return a function');
-              console.error('❌ [Sandbox] Returned type:', typeof Component);
-              console.error('❌ [Sandbox] Returned value:', Component);
-              throw new Error('El código no devolvió un componente React válido');
-            }
-            
-            console.log('✅ [Sandbox] Component obtained successfully');
-            console.log('🔍 [Sandbox] Component type:', typeof Component);
-            
-            // Execute the component with props
-            console.log('🎮 [Sandbox] Executing React component...');
-            const componentResult = Component(${JSON.stringify(props || {})});
-            console.log('✅ [Sandbox] Component executed successfully');
-            console.log('🔍 [Sandbox] Component result type:', typeof componentResult);
-            
-            return 'Component executed successfully';
-          } catch (error) {
-            console.error('💥 [Sandbox] Component execution error:', error.message);
-            console.error('💥 [Sandbox] Error stack:', error.stack);
-            throw error;
-          }
-        })()
-      `);
-      
-      console.log('✅ [Backend] Sandbox execution completed successfully');
 
       return {
         success: true,
@@ -479,21 +188,6 @@ export class TsxSecurityService {
       };
 
     } catch (error) {
-      console.log('💥 [Backend] TSX Sandbox execution error caught:', error.message);
-      console.log('💥 [Backend] Full error object:', error);
-      console.log('💥 [Backend] Error stack:', error.stack);
-      
-      // Enhanced error reporting for "exports is not defined"
-      if (error.message?.includes('exports is not defined') || error.message?.includes('Cannot access')) {
-        console.log('🚨 [Backend] CRITICAL ERROR - exports is not defined detected!');
-        console.log('🚨 [Backend] This indicates ES6 export incompatibility with VM2 sandbox');
-        console.log('🚨 [Backend] Auto-fixer should have converted exports, investigating...');
-        
-        // Log the exact code that caused the issue
-        console.log('🚨 [Backend] Code that failed execution (first 500 chars):');
-        console.log(sourceCode?.substring(0, 500) + '...');
-      }
-      
       return {
         success: false,
         error: error.message,
@@ -533,31 +227,6 @@ export class TsxSecurityService {
   // =====================================
 
   private checkForbiddenPatterns(code: string, result: TsxValidationResult): void {
-    // Modo muy permisivo para Claude Artifacts
-    const isClaudeArtifactLike = code.includes('import React') && 
-                                (code.includes('lucide-react') || 
-                                 code.includes('export default'));
-    
-    if (isClaudeArtifactLike) {
-      // Solo verificar los patrones realmente críticos para Claude Artifacts
-      const criticalPatterns = [
-        /eval\s*\(/g,
-        /Function\s*\(/g,
-        /document\.write/g,
-        /innerHTML\s*=/g,
-        /dangerouslySetInnerHTML/g
-      ];
-      
-      for (const pattern of criticalPatterns) {
-        const matches = code.match(pattern);
-        if (matches) {
-          result.securityIssues.push(`Patrón crítico detectado: ${matches[0]}`);
-        }
-      }
-      return; // No verificar otros patrones para Claude Artifacts
-    }
-    
-    // Verificación normal para código no-Claude Artifacts
     for (const pattern of this.FORBIDDEN_PATTERNS) {
       const matches = code.match(pattern);
       if (matches) {
@@ -595,12 +264,10 @@ export class TsxSecurityService {
         skipLibCheck: true,
         forceConsistentCasingInFileNames: true,
         noEmit: true,
-        lib: ['ES2020', 'DOM', 'DOM.Iterable'], // Agregado para tipos globales
-        types: ['react', 'react-dom'], // Agregado para tipos React
+        noLib: true,
         moduleResolution: typescript.ModuleResolutionKind.NodeJs,
         allowSyntheticDefaultImports: true,
-        noImplicitAny: false, // Permitir 'any' implícito
-        suppressImplicitAnyIndexErrors: true
+        noImplicitAny: false,
       };
 
       const sourceFile = typescript.createSourceFile(
@@ -854,85 +521,41 @@ export class TsxSecurityService {
   }
 
   private compileToJs(tsxCode: string): string {
-    // Pre-process the TSX code to remove imports and exports, making it sandbox-compatible
     let processedCode = tsxCode;
-    
-    // Remove import statements (React will be provided by sandbox)
-    processedCode = processedCode.replace(/import\s+.*?from\s+['"][^'"]*['"];?\s*/g, '');
-    
-    // Convert export default to a return statement within a wrapper function
-    processedCode = processedCode.replace(/export\s+default\s+(\w+);?\s*$/, '');
-    
-    // Find the main component name (either function declaration or const assignment)
-    const functionMatch = processedCode.match(/(?:const|function)\s+(\w+)\s*[=(]/);
-    const componentName = functionMatch ? functionMatch[1] : 'Component';
-    
-    // Wrap the code in a function that returns the component
+    processedCode = processedCode.replace(/import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*/g, '');
+
+    let componentName: string;
+    const namedDefault = processedCode.match(/export\s+default\s+(?:function|class)\s+(\w+)/);
+    const referencedDefault = processedCode.match(/export\s+default\s+(\w+)\s*;?\s*$/);
+
+    if (namedDefault) {
+      componentName = namedDefault[1];
+      processedCode = processedCode.replace(/export\s+default\s+(?=(?:function|class)\s+)/, '');
+    } else if (referencedDefault) {
+      componentName = referencedDefault[1];
+      processedCode = processedCode.replace(/export\s+default\s+\w+\s*;?\s*$/, '');
+    } else {
+      componentName = 'DefaultComponent';
+      processedCode = processedCode.replace(/export\s+default\s+/, 'const DefaultComponent = ');
+    }
+
     const wrappedCode = `
-      // Sandbox-compatible code without imports/exports
       ${processedCode}
-      
-      // Return the component for sandbox execution
-      return ${componentName};
+      const __Component = ${componentName};
+      if (typeof __Component !== 'function') {
+        throw new Error('El export default no es un componente ejecutable');
+      }
+      return __Component(props);
     `;
-    
-    console.log('🔧 [Backend] Pre-processed TSX code (removed imports/exports):');
-    console.log('🔧 [Backend] Component name detected:', componentName);
-    console.log('🔧 [Backend] Wrapped code length:', wrappedCode.length);
-    
-    // Compile the wrapped code (ES2015 to avoid CommonJS exports)
-    let compiledCode = typescript.transpile(wrappedCode, {
+
+    return typescript.transpile(wrappedCode, {
       target: typescript.ScriptTarget.ES2020,
-      module: typescript.ModuleKind.None,  // No module system
+      module: typescript.ModuleKind.None,
       jsx: typescript.JsxEmit.React,
       esModuleInterop: false,
-      removeComments: false,
-      noImplicitUseStrict: true  // Avoid 'use strict' that can cause issues
+      removeComments: true,
+      noImplicitUseStrict: true,
     });
-
-    // GEMINI FIX: Replace require('react') references with direct React global access
-    // This is the core fix for "createElement is not defined" error
-    console.log('🔧 [Backend] GEMINI FIX: Post-processing compiled JavaScript to use React globals');
-    
-    // Replace destructuring require patterns like: const { useState } = require('react');
-    compiledCode = compiledCode.replace(
-      /const\s*{\s*([^}]+)\s*}\s*=\s*require\(['"]react['"]\);?/g,
-      'const { $1 } = React;'
-    );
-    
-    // Replace direct require patterns like: const React = require('react');
-    compiledCode = compiledCode.replace(
-      /const\s+React\s*=\s*require\(['"]react['"]\);?/g,
-      '' // Remove this line since React is already global
-    );
-    
-    // Replace any remaining React.createElement calls to ensure they reference the global React
-    // This shouldn't be needed but is a safety measure
-    compiledCode = compiledCode.replace(
-      /React\.createElement/g,
-      'React.createElement'  // Ensure it's explicitly using global React
-    );
-    
-    console.log('🔧 [Backend] GEMINI FIX: JavaScript post-processing completed');
-    console.log('🔧 [Backend] GEMINI FIX: Final compiled code length:', compiledCode.length);
-    
-    // O3 PHASE 0 DIAGNOSTIC: Log exact JavaScript that will be executed
-    console.log('🔍 [O3 DIAGNOSTIC] ==================== FINAL JS TO EXECUTE ====================');
-    console.log(compiledCode);
-    console.log('🔍 [O3 DIAGNOSTIC] ==================== END FINAL JS ====================');
-    
-    // O3 PHASE 0: Check for createElement calls patterns
-    const createElementMatches = compiledCode.match(/createElement\(/g);
-    const reactCreateElementMatches = compiledCode.match(/React\.createElement\(/g);
-    const jsxMatches = compiledCode.match(/jsx\(/g);
-    const jsxsMatches = compiledCode.match(/jsxs\(/g);
-    
-    console.log('🔍 [O3 DIAGNOSTIC] createElement calls found:', createElementMatches?.length || 0);
-    console.log('🔍 [O3 DIAGNOSTIC] React.createElement calls found:', reactCreateElementMatches?.length || 0);
-    console.log('🔍 [O3 DIAGNOSTIC] jsx calls found:', jsxMatches?.length || 0);
-    console.log('🔍 [O3 DIAGNOSTIC] jsxs calls found:', jsxsMatches?.length || 0);
-
-    return compiledCode;
   }
 
   private createMockReact() {
@@ -957,39 +580,29 @@ export class TsxSecurityService {
         const setter = (newValue) => {
           const actualValue = typeof newValue === 'function' ? newValue(stateStorage.get(currentStateId)) : newValue;
           stateStorage.set(currentStateId, actualValue);
-          console.log(`[Mock useState] State ${currentStateId} updated:`, actualValue);
         };
-        
-        console.log(`[Mock useState] State ${currentStateId} accessed:`, currentValue);
         return [currentValue, setter];
       },
       useEffect: (effect, deps) => {
-        console.log('[Mock useEffect] Effect registered with deps:', deps);
         if (typeof effect === 'function') {
           try {
             const cleanup = effect();
             if (typeof cleanup === 'function') {
-              console.log('[Mock useEffect] Cleanup function returned');
             }
           } catch (error) {
-            console.log('[Mock useEffect] Effect error:', error.message);
           }
         }
       },
       useCallback: (fn, deps) => {
-        console.log('[Mock useCallback] Callback memoized with deps:', deps);
         return fn;
       },
       useMemo: (fn, deps) => {
-        console.log('[Mock useMemo] Value memoized with deps:', deps);
         return typeof fn === 'function' ? fn() : fn;
       },
       useRef: (initialValue) => {
-        console.log('[Mock useRef] Ref created with initial value:', initialValue);
         return { current: initialValue };
       },
       useContext: (context) => {
-        console.log('[Mock useContext] Context accessed:', context);
         return {};
       },
       Component: class MockComponent {},
@@ -1049,7 +662,6 @@ export class TsxSecurityService {
     appliedFixes.push('Dangerous pattern removal disabled for code integrity');
 
     if (appliedFixes.length > 0) {
-      console.log(`🛠️ [Backend Auto-fixer] Applied fixes: ${appliedFixes.join(', ')}`);
     }
 
     return fixedCode;

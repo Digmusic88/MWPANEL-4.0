@@ -14,7 +14,6 @@
  * @param options - Opciones adicionales (opcional)
  */
 export const safeNavigate = (path: string, options?: { replace?: boolean }) => {
-  console.log('🚀 SafeNavigate: Navigating to:', path);
   
   try {
     if (options?.replace) {
@@ -33,7 +32,6 @@ export const safeNavigate = (path: string, options?: { replace?: boolean }) => {
  * Navega hacia atrás en el historial
  */
 export const goBack = () => {
-  console.log('🔙 SafeNavigate: Going back');
   window.history.back();
 };
 
@@ -41,7 +39,6 @@ export const goBack = () => {
  * Navega hacia adelante en el historial
  */
 export const goForward = () => {
-  console.log('🔜 SafeNavigate: Going forward');
   window.history.forward();
 };
 
@@ -49,7 +46,6 @@ export const goForward = () => {
  * Recarga la página actual
  */
 export const reloadPage = () => {
-  console.log('🔄 SafeNavigate: Reloading page');
   window.location.reload();
 };
 

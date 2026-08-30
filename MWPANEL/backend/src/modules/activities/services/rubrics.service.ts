@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException, ForbiddenException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, Not, Brackets, ArrayContains, DataSource } from 'typeorm';
+import { Repository, In, Not, Brackets, ArrayContains, DataSource, EntityManager } from 'typeorm';
 import { Rubric, RubricStatus } from '../entities/rubric.entity';
 import { RubricCriterion } from '../entities/rubric-criterion.entity';
 import { RubricLevel } from '../entities/rubric-level.entity';
@@ -10,6 +10,8 @@ import { RubricAssessmentCriterion } from '../entities/rubric-assessment-criteri
 import { Teacher } from '../../teachers/entities/teacher.entity';
 import { SubjectAssignment } from '../../students/entities/subject-assignment.entity';
 import { User } from '../../users/entities/user.entity';
+import { Activity } from '../entities/activity.entity';
+import { ActivityAssessment } from '../entities/activity-assessment.entity';
 import { CreateRubricDto } from '../dto/create-rubric.dto';
 import { UpdateRubricDto } from '../dto/update-rubric.dto';
 import { ImportRubricDto, ImportFormat } from '../dto/import-rubric.dto';
@@ -17,9 +19,16 @@ import { ImportRubricWithCompetenciesDto } from '../dto/import-rubric-with-compe
 import { CreateRubricAssessmentDto, UpdateRubricAssessmentDto } from '../dto/rubric-assessment.dto';
 import { RubricUtilsService } from './rubric-utils.service';
 import { GradeNotificationsService, RubricNotificationData } from '../../communications/services/grade-notifications.service';
+import { SaberAutoEvaluationService } from '../../criterion-assessment/services/saber-auto-evaluation.service';
+import { CriterionRollupService } from '../../criterion-assessment/services/criterion-rollup.service';
+import { AiSuggestionService } from '../../criterion-knowledge/services/ai-suggestion.service';
+import { normalizeWeightsExact } from '../utils/weight-normalize';
+import { Competency } from '../../competencies/entities/competency.entity';
 
 @Injectable()
 export class RubricsService {
+  private readonly logger = new Logger(RubricsService.name);
+
   constructor(
     @InjectRepository(Rubric)
     private rubricsRepository: Repository<Rubric>,
@@ -39,59 +48,149 @@ export class RubricsService {
     private subjectAssignmentsRepository: Repository<SubjectAssignment>,
     @InjectRepository(User)
     private usersRepository: Repository<User>,
+    @InjectRepository(Activity)
+    private activitiesRepository: Repository<Activity>,
+    @InjectRepository(ActivityAssessment)
+    private activityAssessmentsRepository: Repository<ActivityAssessment>,
+    @InjectRepository(Competency)
+    private competenciesRepository: Repository<Competency>,
     private rubricUtilsService: RubricUtilsService,
     private gradeNotificationsService: GradeNotificationsService,
     private dataSource: DataSource,
+    private saberAutoEvaluationService: SaberAutoEvaluationService,
+    @Inject(forwardRef(() => CriterionRollupService))
+    private readonly criterionRollupService: CriterionRollupService,
+    private readonly aiSuggestion: AiSuggestionService,
   ) {}
+
+  // ==================== GENERACIÓN DESDE PDF (IA) ====================
+
+  async generateRubricPreviewFromPdf(buffer: Buffer): Promise<any> {
+    // 1. Extraer texto del PDF
+    let text = '';
+    try {
+      const pdfParse: any = require('pdf-parse');
+      const data = await pdfParse(buffer);
+      text = (data?.text || '').trim();
+    } catch (e) {
+      throw new BadRequestException('No se pudo leer el PDF');
+    }
+    if (!text) {
+      throw new BadRequestException('El PDF no contiene texto legible (¿es una imagen escaneada?)');
+    }
+
+    // 2. IA genera criterios + descriptores
+    const ai = await this.aiSuggestion.generateRubricFromExamText(text);
+
+    // 3. Bandas fijas
+    const levels = [
+      { name: 'Nulo', description: '', order: 0, scoreValue: 0, color: '#ff4d4f' },
+      { name: 'Mejorable', description: '', order: 1, scoreValue: 2.5, color: '#ff7a45' },
+      { name: 'Aceptable', description: '', order: 2, scoreValue: 5, color: '#faad14' },
+      { name: 'Bueno', description: '', order: 3, scoreValue: 7.5, color: '#1890ff' },
+      { name: 'Excelente', description: '', order: 4, scoreValue: 10, color: '#52c41a' },
+    ];
+    const n = ai.criteria.length;
+    const weights = normalizeWeightsExact(ai.criteria.map((c) => Number((c as any).weight) || 0));
+    const criteria = ai.criteria.map((c, i) => ({
+      name: c.name,
+      description: c.description || '',
+      order: i,
+      weight: weights[i],
+    }));
+    // cells FLAT row-major: criterio i × banda j
+    const cells: { content: string }[] = [];
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < levels.length; j++) {
+        cells.push({ content: ai.criteria[i].descriptors[j] || '' });
+      }
+    }
+
+    return {
+      name: ai.name,
+      criteria,
+      levels,
+      cells,
+      criteriaCount: criteria.length,
+      levelsCount: levels.length,
+      maxScore: 100,
+      isTemplate: false,
+      isActive: true,
+      isVisibleToFamilies: false,
+      status: 'draft',
+    };
+  }
 
   // ==================== CRUD RÚBRICAS ====================
 
-  async create(createRubricDto: CreateRubricDto, userId: string): Promise<Rubric> {
+  async create(
+    createRubricDto: CreateRubricDto,
+    userId: string,
+    manager?: EntityManager,
+  ): Promise<Rubric> {
+    const usersRepository = manager?.getRepository(User) || this.usersRepository;
+    const teachersRepository = manager?.getRepository(Teacher) || this.teachersRepository;
+    const assignmentsRepository = manager?.getRepository(SubjectAssignment) || this.subjectAssignmentsRepository;
+    const rubricsRepository = manager?.getRepository(Rubric) || this.rubricsRepository;
+    const criteriaRepository = manager?.getRepository(RubricCriterion) || this.criteriaRepository;
+    const levelsRepository = manager?.getRepository(RubricLevel) || this.levelsRepository;
+    const cellsRepository = manager?.getRepository(RubricCell) || this.cellsRepository;
+
     // Obtener usuario para verificar rol
-    const user = await this.usersRepository.findOne({ where: { id: userId } });
+    const user = await usersRepository.findOne({ where: { id: userId } });
     if (!user) {
       throw new NotFoundException('Usuario no encontrado');
     }
 
     let teacherId: string;
     if (user.role === 'admin') {
-      // Para admin, usar el primer profesor disponible
-      const firstTeacher = await this.teachersRepository.findOne({});
-      if (!firstTeacher) {
-        throw new BadRequestException('No hay profesores disponibles en el sistema');
+      let assignment: SubjectAssignment | null = null;
+      if (createRubricDto.subjectAssignmentId) {
+        assignment = await assignmentsRepository.findOne({
+          where: { id: createRubricDto.subjectAssignmentId },
+        });
+        if (!assignment) {
+          throw new BadRequestException('La asignación seleccionada no existe');
+        }
       }
-      teacherId = firstTeacher.id;
+
+      teacherId = createRubricDto.teacherId || assignment?.teacherId;
+      if (!teacherId) {
+        throw new BadRequestException(
+          'Debes seleccionar el profesor propietario o una asignación con profesor',
+        );
+      }
+      if (assignment && assignment.teacherId !== teacherId) {
+        throw new BadRequestException(
+          'El profesor propietario no coincide con el de la asignación',
+        );
+      }
+      const ownerExists = await teachersRepository.exist({ where: { id: teacherId } });
+      if (!ownerExists) {
+        throw new BadRequestException('El profesor propietario no existe');
+      }
     } else {
       // Para teacher, obtener su perfil de profesor
-      const teacher = await this.getTeacherByUserId(userId);
+      const teacher = await this.getTeacherByUserId(userId, manager);
       teacherId = teacher.id;
     }
-
-    // Validar que los pesos sumen 1
-    console.log('🔍 [CREATE RUBRIC] Validando pesos de criterios...');
-    console.log('🔍 [CREATE RUBRIC] Criterios recibidos:', createRubricDto.criteria.map(c => ({ name: c.name, weight: c.weight })));
     const totalWeight = createRubricDto.criteria.reduce((sum, c) => sum + c.weight, 0);
-    console.log('🔍 [CREATE RUBRIC] Suma total de pesos:', totalWeight);
 
     if (!this.rubricUtilsService.validateCriteriaWeights(createRubricDto.criteria)) {
-      console.log('⚠️ [CREATE RUBRIC] Pesos no válidos, normalizando...');
       // Normalizar automáticamente si no suman 1
       createRubricDto.criteria = this.rubricUtilsService.normalizeCriteriaWeights(createRubricDto.criteria);
       const normalizedTotal = createRubricDto.criteria.reduce((sum, c) => sum + c.weight, 0);
-      console.log('✅ [CREATE RUBRIC] Pesos normalizados:', createRubricDto.criteria.map(c => ({ name: c.name, weight: c.weight })));
-      console.log('✅ [CREATE RUBRIC] Nueva suma total:', normalizedTotal);
     } else {
-      console.log('✅ [CREATE RUBRIC] Pesos válidos, no se requiere normalización');
     }
 
     // Validar acceso a la asignación de asignatura si se especifica
     if (createRubricDto.subjectAssignmentId && user.role !== 'admin') {
-      await this.verifyTeacherSubjectAssignmentAccess(teacherId, createRubricDto.subjectAssignmentId);
+      await this.verifyTeacherSubjectAssignmentAccess(teacherId, createRubricDto.subjectAssignmentId, manager);
     }
 
     // Crear la rúbrica - excluir arrays de relaciones para evitar cascade duplicado
-    const { criteria: _, levels: __, cells: ___, ...rubricData } = createRubricDto;
-    const rubric = this.rubricsRepository.create({
+    const { criteria: _, levels: __, cells: ___, teacherId: ____, ...rubricData } = createRubricDto;
+    const rubric = rubricsRepository.create({
       ...rubricData,
       teacherId: teacherId,
       criteriaCount: createRubricDto.criteria.length,
@@ -99,27 +198,27 @@ export class RubricsService {
       status: RubricStatus.DRAFT,
     });
 
-    const savedRubric = await this.rubricsRepository.save(rubric);
+    const savedRubric = await rubricsRepository.save(rubric);
 
     // Crear criterios
     const savedCriteria = await Promise.all(
       createRubricDto.criteria.map(async (criterionDto, index) => {
-        const criterion = this.criteriaRepository.create({
+        const criterion = criteriaRepository.create({
           ...criterionDto,
           rubricId: savedRubric.id,
         });
-        return await this.criteriaRepository.save(criterion);
+        return await criteriaRepository.save(criterion);
       })
     );
 
     // Crear niveles
     const savedLevels = await Promise.all(
       createRubricDto.levels.map(async (levelDto, index) => {
-        const level = this.levelsRepository.create({
+        const level = levelsRepository.create({
           ...levelDto,
           rubricId: savedRubric.id,
         });
-        return await this.levelsRepository.save(level);
+        return await levelsRepository.save(level);
       })
     );
 
@@ -130,12 +229,12 @@ export class RubricsService {
         const cellIndex = criterionIndex * savedLevels.length + levelIndex;
         
         // Obtener contenido de la celda desde los datos parseados
-        let cellContent = `Criterio ${criterionIndex + 1} - Nivel ${levelIndex + 1}`;
+        let cellContent = '';
         if (createRubricDto.cells && createRubricDto.cells[cellIndex]) {
           cellContent = createRubricDto.cells[cellIndex].content;
         }
         
-        cellsToCreate.push(this.cellsRepository.create({
+        cellsToCreate.push(cellsRepository.create({
           content: cellContent,
           rubricId: savedRubric.id,
           criterionId: savedCriteria[criterionIndex].id,
@@ -145,27 +244,24 @@ export class RubricsService {
     }
 
     if (cellsToCreate.length > 0) {
-      await this.cellsRepository.save(cellsToCreate);
+      await cellsRepository.save(cellsToCreate);
     }
 
     // Establecer puntuación máxima estándar (siempre 100 puntos)
-    await this.rubricsRepository.update(savedRubric.id, {
+    await rubricsRepository.update(savedRubric.id, {
       maxScore: 100
     });
 
-    return this.findOne(savedRubric.id);
+    return this.findOne(savedRubric.id, manager);
   }
 
   async findAll(userId: string, includeTemplates: boolean = false): Promise<Rubric[]> {
-    console.log('[DEBUG] findAll - userId:', userId);
 
     // Check if user is admin
     const user = await this.usersRepository.findOne({ where: { id: userId } });
     if (!user) {
       throw new NotFoundException('Usuario no encontrado');
     }
-
-    console.log('[DEBUG] findAll - user role:', user.role);
 
     let rubrics: Rubric[];
 
@@ -186,11 +282,9 @@ export class RubricsService {
         ],
         order: { createdAt: 'DESC' }
       });
-      console.log('[DEBUG] findAll - admin found rubrics:', rubrics.length);
     } else {
       // Regular teacher flow
       const teacher = await this.getTeacherByUserId(userId);
-      console.log('[DEBUG] findAll - teacher found:', teacher.id);
 
       // Usar consulta directa más simple y confiable
       rubrics = await this.rubricsRepository.find({
@@ -206,8 +300,6 @@ export class RubricsService {
         ],
         order: { createdAt: 'DESC' }
       });
-
-      console.log('[DEBUG] findAll - teacher found rubrics:', rubrics.length);
     }
 
     // CRITICAL FIX: Filtrar solo elementos activos en todas las rúbricas y ordenar
@@ -223,7 +315,7 @@ export class RubricsService {
   /**
    * Recalcula la puntuación máxima de una rúbrica existente
    */
-  async recalculateMaxScore(id: string): Promise<Rubric> {
+  async recalculateMaxScore(id: string, userId: string): Promise<{ rubric: Rubric; previousMaxScore: number }> {
     const rubric = await this.rubricsRepository.findOne({
       where: { id },
       relations: ['criteria', 'levels']
@@ -233,12 +325,25 @@ export class RubricsService {
       throw new NotFoundException('Rúbrica no encontrada');
     }
 
+    const user = await this.usersRepository.findOne({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('Usuario no encontrado');
+    }
+    if (user.role !== 'admin') {
+      const teacher = await this.getTeacherByUserId(userId);
+      if (rubric.teacherId !== teacher.id) {
+        throw new ForbiddenException('No tienes permisos para recalcular esta rúbrica');
+      }
+    }
+
+    const previousMaxScore = rubric.maxScore;
+
     // Las rúbricas siempre tienen un máximo de 100 puntos
     await this.rubricsRepository.update(id, {
       maxScore: 100
     });
 
-    return this.findOne(id);
+    return { rubric: await this.findOne(id), previousMaxScore };
   }
 
   /**
@@ -275,8 +380,9 @@ export class RubricsService {
     };
   }
 
-  async findOne(id: string): Promise<Rubric> {
-    const rubric = await this.rubricsRepository.findOne({
+  async findOne(id: string, manager?: EntityManager): Promise<Rubric> {
+    const rubricsRepository = manager?.getRepository(Rubric) || this.rubricsRepository;
+    const rubric = await rubricsRepository.findOne({
       where: { id, isActive: true },
       relations: [
         'criteria',
@@ -333,23 +439,17 @@ export class RubricsService {
 
       // Si se proporcionan criterios, preparar para actualización completa
       if (criteria && criteria.length > 0) {
-        // DEBUGGING: Log de criterios recibidos
-        console.log('🔍 [UPDATE RUBRIC] Criterios recibidos:', JSON.stringify(criteria, null, 2));
         const totalWeightReceived = criteria.reduce((sum, c) => sum + c.weight, 0);
-        console.log('🔍 [UPDATE RUBRIC] Suma total de pesos recibidos:', totalWeightReceived);
 
         // Validar y normalizar pesos de criterios
         const isValid = this.rubricUtilsService.validateCriteriaWeights(criteria);
-        console.log('🔍 [UPDATE RUBRIC] ¿Pesos válidos (suman 1.0)?:', isValid);
 
         const normalizedCriteria = isValid
           ? criteria
           : this.rubricUtilsService.normalizeCriteriaWeights(criteria);
 
         if (!isValid) {
-          console.log('⚠️ [UPDATE RUBRIC] Pesos normalizados:', JSON.stringify(normalizedCriteria, null, 2));
           const totalWeightNormalized = normalizedCriteria.reduce((sum, c) => sum + c.weight, 0);
-          console.log('⚠️ [UPDATE RUBRIC] Suma total de pesos normalizados:', totalWeightNormalized);
         }
 
         // CRITICAL FIX: Obtener criterios existentes ACTIVOS
@@ -358,8 +458,6 @@ export class RubricsService {
           order: { order: 'ASC' },
         });
 
-        console.log('✅ [UPDATE RUBRIC] Criterios existentes:', existingCriteria.length);
-
         // Estrategia: UPDATE en lugar de DELETE+INSERT para evitar duplicados
         for (let i = 0; i < normalizedCriteria.length; i++) {
           const criterionData = normalizedCriteria[i];
@@ -367,7 +465,6 @@ export class RubricsService {
           if (i < existingCriteria.length) {
             // ACTUALIZAR criterio existente (por orden)
             const existingCriterion = existingCriteria[i];
-            console.log(`✅ [UPDATE RUBRIC] Actualizando criterio ${i}: ${existingCriterion.id}`);
 
             await queryRunner.manager.update(RubricCriterion, existingCriterion.id, {
               name: criterionData.name,
@@ -377,8 +474,6 @@ export class RubricsService {
               isActive: true,
             });
           } else {
-            // CREAR nuevo criterio si hay más en la actualización
-            console.log(`✅ [UPDATE RUBRIC] Creando nuevo criterio ${i}`);
 
             const newCriterion = queryRunner.manager.create(RubricCriterion, {
               rubricId: id,
@@ -395,7 +490,6 @@ export class RubricsService {
         // ELIMINAR criterios sobrantes si se redujo el número
         if (normalizedCriteria.length < existingCriteria.length) {
           for (let i = normalizedCriteria.length; i < existingCriteria.length; i++) {
-            console.log(`⚠️ [UPDATE RUBRIC] Eliminando criterio sobrante ${i}`);
             await queryRunner.manager.update(
               RubricCriterion,
               existingCriteria[i].id,
@@ -415,8 +509,6 @@ export class RubricsService {
           order: { order: 'ASC' },
         });
 
-        console.log('✅ [UPDATE RUBRIC] Niveles existentes:', existingLevels.length);
-
         // Estrategia: UPDATE en lugar de DELETE+INSERT para evitar duplicados
         for (let i = 0; i < levels.length; i++) {
           const levelData = levels[i];
@@ -424,7 +516,6 @@ export class RubricsService {
           if (i < existingLevels.length) {
             // ACTUALIZAR nivel existente (por orden)
             const existingLevel = existingLevels[i];
-            console.log(`✅ [UPDATE RUBRIC] Actualizando nivel ${i}: ${existingLevel.id}`);
 
             await queryRunner.manager.update(RubricLevel, existingLevel.id, {
               name: levelData.name,
@@ -435,8 +526,6 @@ export class RubricsService {
               isActive: true,
             });
           } else {
-            // CREAR nuevo nivel si hay más en la actualización
-            console.log(`✅ [UPDATE RUBRIC] Creando nuevo nivel ${i}`);
 
             const newLevel = queryRunner.manager.create(RubricLevel, {
               rubricId: id,
@@ -454,7 +543,6 @@ export class RubricsService {
         // ELIMINAR niveles sobrantes si se redujo el número
         if (levels.length < existingLevels.length) {
           for (let i = levels.length; i < existingLevels.length; i++) {
-            console.log(`⚠️ [UPDATE RUBRIC] Eliminando nivel sobrante ${i}`);
             await queryRunner.manager.update(
               RubricLevel,
               existingLevels[i].id,
@@ -469,8 +557,11 @@ export class RubricsService {
       // Actualizar datos básicos de la rúbrica
       await queryRunner.manager.update(Rubric, id, finalUpdateData);
 
-      // Si se proporcionan criterios Y niveles, regenerar celdas
-      if (criteria && criteria.length > 0 && levels && levels.length > 0) {
+      // Regenerar celdas SOLO si el payload trae contenido de celdas.
+      // Si `cells` viene vacío/ausente (p.ej. RubricEditor/RubricWeightEditor envían cells:[]),
+      // NO tocar las celdas existentes: los ids de criterios/niveles son estables (update in-place),
+      // así que las celdas siguen siendo válidas. Evita borrar todos los descriptores al guardar.
+      if (criteria && criteria.length > 0 && levels && levels.length > 0 && cells && cells.length > 0) {
         // Eliminar celdas anteriores
         await queryRunner.manager.delete(RubricCell, { rubricId: id });
 
@@ -485,21 +576,27 @@ export class RubricsService {
           order: { order: 'ASC' },
         });
 
-        // Crear celdas vacías para cada combinación criterio-nivel
+        // Crear celdas para cada combinación criterio-nivel. Empareja el contenido
+        // preferentemente por id (criterionId/levelId), y si no, por ÍNDICE row-major
+        // (criterio×nivel), igual que create(). Así funciona tanto si el frontend envía
+        // ids reales como si envía un array plano en orden (criterios nuevos incluidos).
         const newCells = [];
-        for (const criterion of savedCriteria) {
-          for (const level of savedLevels) {
-            // Buscar contenido existente si se proporcionó
-            const existingCell = cells?.find(
+        for (let ci = 0; ci < savedCriteria.length; ci++) {
+          for (let li = 0; li < savedLevels.length; li++) {
+            const criterion = savedCriteria[ci];
+            const level = savedLevels[li];
+            const byId = cells.find(
               c => c.criterionId === criterion.id && c.levelId === level.id
             );
+            const byIndex = cells[ci * savedLevels.length + li];
+            const content = byId?.content ?? byIndex?.content ?? '';
 
             newCells.push(
               queryRunner.manager.create(RubricCell, {
                 rubricId: id,
                 criterionId: criterion.id,
                 levelId: level.id,
-                content: existingCell?.content || '',
+                content,
               })
             );
           }
@@ -602,9 +699,11 @@ export class RubricsService {
     };
   }
 
-  async importFromChatGPT(importDto: ImportRubricDto, userId: string): Promise<Rubric> {
-    const teacher = await this.getTeacherByUserId(userId);
-
+  async importFromChatGPT(
+    importDto: ImportRubricDto,
+    userId: string,
+    manager?: EntityManager,
+  ): Promise<Rubric> {
     let parsedData;
     try {
       if (importDto.format === ImportFormat.MARKDOWN) {
@@ -625,6 +724,7 @@ export class RubricsService {
       isTemplate: importDto.isTemplate || false,
       isVisibleToFamilies: importDto.isVisibleToFamilies || false,
       subjectAssignmentId: importDto.subjectAssignmentId,
+      teacherId: importDto.teacherId,
       maxScore: 100,
       importSource: importDto.format,
       originalImportData: importDto.data,
@@ -634,17 +734,22 @@ export class RubricsService {
     };
 
     // Crear la rúbrica base
-    const createdRubric = await this.create(createRubricDto, userId);
+    const createdRubric = await this.create(createRubricDto, userId, manager);
     
     // Actualizar el contenido de las celdas con los datos parseados
-    return this.updateCellsContent(createdRubric.id, parsedData.cells);
+    return this.updateCellsContent(createdRubric.id, parsedData.cells, manager);
   }
 
   /**
    * Actualizar el contenido de las celdas de una rúbrica con datos parseados
    */
-  private async updateCellsContent(rubricId: string, parsedCells: any[]): Promise<Rubric> {
-    const rubric = await this.findOne(rubricId);
+  private async updateCellsContent(
+    rubricId: string,
+    parsedCells: any[],
+    manager?: EntityManager,
+  ): Promise<Rubric> {
+    const cellsRepository = manager?.getRepository(RubricCell) || this.cellsRepository;
+    const rubric = await this.findOne(rubricId, manager);
     
     // Ordenar criterios y niveles para mapeo correcto
     const sortedCriteria = rubric.criteria.sort((a, b) => a.order - b.order);
@@ -666,7 +771,7 @@ export class RubricsService {
           
           if (cell) {
             // Actualizar el contenido de la celda
-            await this.cellsRepository.update(cell.id, {
+            await cellsRepository.update(cell.id, {
               content: parsedCells[cellIndex].content
             });
           }
@@ -675,7 +780,7 @@ export class RubricsService {
     }
     
     // Devolver la rúbrica actualizada
-    return this.findOne(rubricId);
+    return this.findOne(rubricId, manager);
   }
 
   // ==================== EVALUACIONES CON RÚBRICAS ====================
@@ -759,6 +864,27 @@ export class RubricsService {
       percentage: scoreCalculation.percentage,
     });
 
+    // Motor de auto-evaluación de saberes + derivación de criterios LOMLOE (nuevos hooks —
+    // esta vía de calificación no tenía ninguno hasta ahora, a diferencia de las de Tareas
+    // y de assessStudent/bulkAssess). Orden crítico: saberes PRIMERO, criterios DESPUÉS
+    // (ver commit 455596b — el orden inverso deja los criterios sin reflejar los saberes).
+    const activityAssessment = await this.activityAssessmentsRepository.findOne({ where: { id: createDto.activityAssessmentId } });
+    if (activityAssessment) {
+      try {
+        await this.saberAutoEvaluationService.autoEvaluateForWork({
+          workId: activityAssessment.activityId,
+          workType: 'activity',
+          studentId: createDto.studentId,
+          overallPercentage: scoreCalculation.percentage,
+          rubricCriteriaScores: criterionAssessments.map((ca) => ({ criterionId: ca.criterionId, score: ca.score })),
+          maxLevelScoreValue: maxPossibleLevelValue,
+        });
+      } catch (e) {
+        this.logger.warn(`Auto-evaluación de saberes (rubrica actividad, activityAssessmentId=${createDto.activityAssessmentId}) falló: ${(e as any)?.message}`);
+      }
+      await this.deriveActivityCriteriaSafe(activityAssessment.activityId, createDto.studentId);
+    }
+
     // Obtener la evaluación completa con todas las relaciones
     const fullAssessment = await this.getAssessment(savedAssessment.id);
 
@@ -766,8 +892,6 @@ export class RubricsService {
     try {
       await this.sendRubricNotificationToFamilies(fullAssessment, rubric, criterionAssessments);
     } catch (notificationError) {
-      // Log error pero no fallar la evaluación
-      console.error('Error enviando notificación de rúbrica:', notificationError);
     }
 
     return fullAssessment;
@@ -784,6 +908,13 @@ export class RubricsService {
         'student',
         'student.user',
         'student.user.profile',
+        'activityAssessment',
+        'activityAssessment.activity',
+        'activityAssessment.activity.teacher',
+        'activityAssessment.activity.teacher.user',
+        'activityAssessment.activity.teacher.user.profile',
+        'activityAssessment.activity.subjectAssignment',
+        'activityAssessment.activity.subjectAssignment.subject',
         'criterionAssessments',
         'criterionAssessments.criterion',
         'criterionAssessments.selectedLevel',
@@ -800,14 +931,12 @@ export class RubricsService {
 
   // ==================== MÉTODOS HELPER ====================
 
-  private async getTeacherByUserId(userId: string): Promise<Teacher> {
-    console.log('[DEBUG] getTeacherByUserId - userId:', userId);
-    const teacher = await this.teachersRepository.findOne({
+  private async getTeacherByUserId(userId: string, manager?: EntityManager): Promise<Teacher> {
+    const teachersRepository = manager?.getRepository(Teacher) || this.teachersRepository;
+    const teacher = await teachersRepository.findOne({
       where: { user: { id: userId } },
       relations: ['user']
     });
-
-    console.log('[DEBUG] getTeacherByUserId - teacher found:', teacher ? teacher.id : 'null');
 
     if (!teacher) {
       throw new NotFoundException('Profesor no encontrado para este usuario');
@@ -816,13 +945,38 @@ export class RubricsService {
     return teacher;
   }
 
-  private async verifyTeacherSubjectAssignmentAccess(teacherId: string, subjectAssignmentId: string): Promise<void> {
-    const assignment = await this.subjectAssignmentsRepository.findOne({
+  private async verifyTeacherSubjectAssignmentAccess(
+    teacherId: string,
+    subjectAssignmentId: string,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const assignmentsRepository = manager?.getRepository(SubjectAssignment) || this.subjectAssignmentsRepository;
+    const assignment = await assignmentsRepository.findOne({
       where: { id: subjectAssignmentId, teacher: { id: teacherId } },
     });
 
     if (!assignment) {
       throw new ForbiddenException('No tienes acceso a esta asignación de asignatura');
+    }
+  }
+
+  // SP-B2 Fase 2 (extendido a rúbricas): recalcula (roll-up saberes+nota) los criterios LOMLOE
+  // atados a una actividad para un alumno (fail-soft). Mismo patrón que
+  // ActivitiesService.deriveActivityCriteriaSafe.
+  private async deriveActivityCriteriaSafe(activityId: string, studentId: string): Promise<void> {
+    try {
+      const activity = await this.activitiesRepository.findOne({ where: { id: activityId }, relations: ['evaluationCriteria'] });
+      if (!activity) return;
+      const criterionIds = (activity.evaluationCriteria || []).map((c) => c.id);
+      if (criterionIds.length === 0) return;
+      await this.criterionRollupService.rollupForWork({
+        studentId,
+        subjectAssignmentId: activity.subjectAssignmentId,
+        criterionIds,
+        referenceDate: activity.assignedDate || new Date(),
+      });
+    } catch (e) {
+      this.logger.warn(`Derivación de criterios (activity=${activityId}, student=${studentId}) falló: ${e?.message}`);
     }
   }
 
@@ -906,7 +1060,6 @@ export class RubricsService {
 
   async getSharedWithMe(userId: string): Promise<Rubric[]> {
     try {
-      console.log('[DEBUG] getSharedWithMe - userId:', userId);
       
       // Check if user is admin
       const user = await this.usersRepository.findOne({ where: { id: userId } });
@@ -935,16 +1088,15 @@ export class RubricsService {
         const filteredRubrics = sharedRubrics.filter(rubric => 
           rubric.sharedWith && rubric.sharedWith.length > 0
         );
-        
-        console.log('[DEBUG] getSharedWithMe - admin found shared rubrics:', filteredRubrics.length);
-        return filteredRubrics;
+        return filteredRubrics.map((rubric) => ({
+          ...rubric,
+          sharedByTeacher: rubric.teacher,
+        }));
       } else {
         // Regular teacher flow
         const teacher = await this.getTeacherByUserId(userId);
-        console.log('[DEBUG] getSharedWithMe - teacher found:', teacher.id);
       
       // Buscar rúbricas donde el teacherId del profesor actual esté en el array sharedWith
-      // Simplificamos las relaciones temporalmente para debug
       const sharedRubrics = await this.rubricsRepository.find({
         where: { 
           isActive: true,
@@ -954,31 +1106,21 @@ export class RubricsService {
           'criteria',
           'levels', 
           'cells',
-          'teacher'
+          'teacher',
+          'teacher.user',
+          'teacher.user.profile'
         ],
         order: { updatedAt: 'DESC' }
       });
 
-      console.log('[DEBUG] getSharedWithMe - found shared rubrics:', sharedRubrics.length);
-
-        // Agregar información del profesor que compartió cada rúbrica (simplificado)
+        // Exponer la identidad real del autor. No se inventa una fecha de
+        // compartición: el modelo actual no almacena ese dato.
         return sharedRubrics.map(rubric => ({
           ...rubric,
-          sharedByTeacher: {
-            id: rubric.teacher.id,
-            user: {
-              profile: {
-                firstName: 'Profesor',
-                lastName: 'Compartido'
-              }
-            }
-          },
-          // Agregar fecha de cuando fue compartida (simulada)
-          sharedAt: rubric.updatedAt
+          sharedByTeacher: rubric.teacher,
         }));
       }
     } catch (error) {
-      console.error('[ERROR] getSharedWithMe:', error);
       throw error;
     }
   }
@@ -1015,7 +1157,6 @@ export class RubricsService {
         totalCompetencies: competencies.length
       };
     } catch (error) {
-      console.error('[ERROR] getCompetencySuggestions:', error);
       throw new BadRequestException('Error al generar sugerencias de competencias');
     }
   }
@@ -1025,19 +1166,13 @@ export class RubricsService {
    */
   async previewImportWithCompetencies(dto: any, userId: string): Promise<any> {
     try {
-      console.log('[DEBUG] previewImportWithCompetencies called with dto:', JSON.stringify(dto, null, 2));
-      console.log('[DEBUG] previewImportWithCompetencies dto.includeCompetencies:', dto.includeCompetencies);
-      console.log('[DEBUG] previewImportWithCompetencies typeof dto.includeCompetencies:', typeof dto.includeCompetencies);
       
       // Esta función siempre usa parsing con competencias (endpoint específico)
       let basePreview;
       // Force competencies parsing since this is the competencies-specific endpoint
-      const shouldUseCompetencies = dto.includeCompetencies !== false; // Default to true for this endpoint
-      console.log('[DEBUG] previewImportWithCompetencies shouldUseCompetencies:', shouldUseCompetencies);
-      console.log('[DEBUG] previewImportWithCompetencies - about to branch on shouldUseCompetencies');
+      const shouldUseCompetencies = dto.includeCompetencies !== false;
       
       if (shouldUseCompetencies) {
-        console.log('[DEBUG] previewImportWithCompetencies - TAKING COMPETENCIES BRANCH');
         let parsedData;
         try {
           if (dto.format === ImportFormat.MARKDOWN) {
@@ -1067,7 +1202,6 @@ export class RubricsService {
           updatedAt: new Date().toISOString(),
         };
       } else {
-        console.log('[DEBUG] previewImportWithCompetencies - TAKING REGULAR BRANCH (NO COMPETENCIES)');
         // Si no incluye competencias, usar la función normal
         basePreview = await this.previewImportFromChatGPT(dto.format, dto.data);
         return { ...basePreview };
@@ -1096,7 +1230,6 @@ export class RubricsService {
         mappingMethod: dto.useAutomaticMapping ? 'automatic' : 'manual'
       };
     } catch (error) {
-      console.error('[ERROR] previewImportWithCompetencies:', error);
       throw new BadRequestException('Error al generar vista previa con competencias');
     }
   }
@@ -1114,11 +1247,7 @@ export class RubricsService {
       let rubric;
       
       if (dto.includeCompetencies) {
-        console.log('[DEBUG] Starting competency-enabled rubric import');
         
-        // Usar las funciones especializadas para competencias
-        const teacher = await this.getTeacherByUserId(userId);
-
         let parsedData;
         try {
           if (dto.format === ImportFormat.MARKDOWN) {
@@ -1129,11 +1258,8 @@ export class RubricsService {
             throw new BadRequestException('Formato de importación no soportado');
           }
         } catch (error) {
-          console.error('[ERROR] Parsing error:', error.message);
           throw new BadRequestException(`Error al parsear los datos con competencias: ${error.message}`);
         }
-
-        console.log('[DEBUG] Parsed data successfully, creating rubric DTO');
 
         // Crear DTO para la rúbrica con competencias
         const createRubricDto: CreateRubricDto = {
@@ -1142,6 +1268,7 @@ export class RubricsService {
           isTemplate: dto.isTemplate || false,
           isVisibleToFamilies: dto.isVisibleToFamilies || false,
           subjectAssignmentId: dto.subjectAssignmentId,
+          teacherId: dto.teacherId,
           maxScore: 100,
           importSource: dto.format,
           originalImportData: dto.data,
@@ -1150,20 +1277,13 @@ export class RubricsService {
           cells: [], // Vacío - se generarán automáticamente
         };
 
-        console.log('[DEBUG] Creating rubric with transaction...');
-
         // Crear la rúbrica base usando el método normal DENTRO DE LA TRANSACCIÓN
-        rubric = await this.create(createRubricDto, userId);
-        
-        console.log('[DEBUG] Rubric created successfully, ID:', rubric.id);
+        rubric = await this.create(createRubricDto, userId, queryRunner.manager);
         
         // Actualizar el contenido de las celdas con los datos parseados
-        rubric = await this.updateCellsContent(rubric.id, parsedData.cells);
-        
-        console.log('[DEBUG] Cells content updated');
+        rubric = await this.updateCellsContent(rubric.id, parsedData.cells, queryRunner.manager);
         
       } else {
-        console.log('[DEBUG] Starting regular rubric import (no competencies)');
         
         // Si no incluye competencias, usar la función normal
         const baseImportDto = {
@@ -1176,36 +1296,34 @@ export class RubricsService {
           subjectAssignmentId: dto.subjectAssignmentId
         };
 
-        rubric = await this.importFromChatGPT(baseImportDto, userId);
+        rubric = await this.importFromChatGPT(
+          { ...baseImportDto, teacherId: dto.teacherId },
+          userId,
+          queryRunner.manager,
+        );
       }
 
       // Si incluye competencias, actualizar los criterios con las competencias
       if (dto.includeCompetencies && dto.competencyMappings) {
-        console.log('[DEBUG] Processing competency mappings...');
         
         // SMART FIX: Auto-generar criterionIndex si no existe
         const fixedMappings = dto.competencyMappings.map((mapping, index) => ({
           ...mapping,
           criterionIndex: mapping.criterionIndex !== undefined ? mapping.criterionIndex : index
         }));
-        
-        console.log('[DEBUG] Fixed competency mappings:', JSON.stringify(fixedMappings, null, 2));
-        
-        // RE-HABILITADO: Convert competency codes to valid UUID references
-        console.log('[DEBUG] Converting competency codes to UUIDs...');
-        const mappingsWithValidUUIDs = await this.convertCompetencyMappingsToUUIDs(fixedMappings);
-        console.log('[DEBUG] Converted mappings with valid UUIDs:', JSON.stringify(mappingsWithValidUUIDs, null, 2));
-        
-        console.log('[DEBUG] Assigning competencies to criteria...');
-        await this.assignCompetenciesToCriteria(rubric.id, mappingsWithValidUUIDs);
-        
-        console.log('[DEBUG] Competencies assigned successfully');
+        const mappingsWithValidUUIDs = await this.convertCompetencyMappingsToUUIDs(
+          fixedMappings,
+          queryRunner.manager,
+        );
+        await this.assignCompetenciesToCriteria(
+          rubric.id,
+          mappingsWithValidUUIDs,
+          queryRunner.manager,
+        );
         
         // Marcar la rúbrica como que usa competencias (TODO: agregar columna usesCompetencies)
         // await this.rubricsRepository.update(rubric.id, { usesCompetencies: true });
       }
-
-      console.log('[DEBUG] Import successful, committing transaction');
       
       // COMMIT DE LA TRANSACCIÓN SOLO SI TODO FUE EXITOSO
       await queryRunner.commitTransaction();
@@ -1213,11 +1331,6 @@ export class RubricsService {
       // Retornar la rúbrica actualizada con las relaciones de competencias
       return this.findOne(rubric.id);
     } catch (error) {
-      console.error('[ERROR] importWithCompetencies failed:', error.message);
-      console.error('[ERROR] Stack trace:', error.stack);
-      
-      // ROLLBACK DE LA TRANSACCIÓN EN CASO DE ERROR
-      console.log('[DEBUG] Rolling back transaction due to error');
       await queryRunner.rollbackTransaction();
       
       // Re-lanzar el error con información detallada
@@ -1234,13 +1347,25 @@ export class RubricsService {
    * Obtiene competencias disponibles para un profesor
    */
   private async getAvailableCompetencies(teacherId: string): Promise<any[]> {
-    // Esto es un placeholder - necesitaría implementarse según la lógica de negocio
-    // Por ahora devolvemos competencias básicas como ejemplo
-    return [
-      { id: 'ccl-1', code: 'CCL', name: 'Competencia en comunicación lingüística', description: 'Comunicación oral y escrita' },
-      { id: 'stem-1', code: 'STEM', name: 'Competencia matemática y en ciencia y tecnología', description: 'Razonamiento matemático y científico' },
-      { id: 'cd-1', code: 'CD', name: 'Competencia digital', description: 'Uso responsable de tecnologías digitales' }
-    ];
+    const assignments = await this.subjectAssignmentsRepository.find({
+      where: { teacherId },
+      relations: ['subject', 'subject.course', 'subject.course.cycle', 'subject.course.cycle.educationalLevel'],
+    });
+    const educationalLevelIds = Array.from(new Set(
+      assignments
+        .map(assignment => assignment.subject?.course?.cycle?.educationalLevel?.id)
+        .filter((id): id is string => Boolean(id)),
+    ));
+
+    if (educationalLevelIds.length === 0) {
+      return [];
+    }
+
+    return this.competenciesRepository.find({
+      where: { educationalLevel: { id: In(educationalLevelIds) } },
+      relations: ['educationalLevel'],
+      order: { code: 'ASC' },
+    });
   }
 
   /**
@@ -1280,14 +1405,15 @@ export class RubricsService {
   /**
    * Convierte códigos de competencias a UUIDs válidos de la base de datos
    */
-  private async convertCompetencyMappingsToUUIDs(competencyMappings: any[]): Promise<any[]> {
+  private async convertCompetencyMappingsToUUIDs(
+    competencyMappings: any[],
+    manager?: EntityManager,
+  ): Promise<any[]> {
     try {
       // Obtener todas las competencias de la base de datos
-      const allCompetencies = await this.dataSource.query(`
+      const allCompetencies = await (manager || this.dataSource.manager).query(`
         SELECT id, code, name FROM competencies ORDER BY code
       `);
-      
-      console.log('[DEBUG] Available competencies in DB:', allCompetencies.map(c => `${c.code} -> ${c.id}`));
       
       // Crear un mapa de código a UUID
       const competencyCodeToUUID = {};
@@ -1312,8 +1438,6 @@ export class RubricsService {
         // Convertir a mayúsculas para hacer match
         competencyCode = competencyCode.toUpperCase();
         
-        console.log(`[DEBUG] Converting competencyId "${competencyId}" -> code "${competencyCode}"`);
-        
         // Buscar el UUID correspondiente
         const uuid = competencyCodeToUUID[competencyCode];
         
@@ -1322,16 +1446,13 @@ export class RubricsService {
             ...rest,
             competencyId: uuid
           });
-          console.log(`[DEBUG] Successfully mapped ${competencyCode} -> ${uuid}`);
         } else {
-          console.warn(`[WARNING] No UUID found for competency code: ${competencyCode}`);
           // Skip this mapping if no UUID found
         }
       }
       
       return convertedMappings;
     } catch (error) {
-      console.error('[ERROR] convertCompetencyMappingsToUUIDs:', error);
       throw error;
     }
   }
@@ -1339,10 +1460,15 @@ export class RubricsService {
   /**
    * Asigna competencias a criterios de una rúbrica
    */
-  private async assignCompetenciesToCriteria(rubricId: string, competencyMappings: any[]): Promise<void> {
+  private async assignCompetenciesToCriteria(
+    rubricId: string,
+    competencyMappings: any[],
+    manager?: EntityManager,
+  ): Promise<void> {
     try {
+      const criteriaRepository = manager?.getRepository(RubricCriterion) || this.criteriaRepository;
       // Obtener los criterios de la rúbrica
-      const criteria = await this.criteriaRepository.find({
+      const criteria = await criteriaRepository.find({
         where: { rubricId },
         order: { order: 'ASC' }
       });
@@ -1351,13 +1477,12 @@ export class RubricsService {
       for (const mapping of competencyMappings) {
         const criterion = criteria[mapping.criterionIndex];
         if (criterion) {
-          await this.criteriaRepository.update(criterion.id, {
+          await criteriaRepository.update(criterion.id, {
             competencyId: mapping.competencyId
           });
         }
       }
     } catch (error) {
-      console.error('[ERROR] assignCompetenciesToCriteria:', error);
       throw error;
     }
   }
@@ -1374,16 +1499,23 @@ export class RubricsService {
       // Obtener datos del estudiante y profesor
       const student = assessment.student;
       if (!student || !student.user) {
-        console.warn('No se encontró información del estudiante para la notificación');
         return;
       }
 
-      // Buscar el profesor (necesitamos más contexto sobre la actividad/tarea)
-      // Por ahora usaremos un placeholder, pero esto debería venir del contexto de la actividad
-      const teacherName = 'Profesor'; // TODO: Obtener del contexto de la actividad
+      const activity = assessment.activityAssessment?.activity;
+      const teacherProfile = activity?.teacher?.user?.profile;
+      const teacherName = `${teacherProfile?.firstName || ''} ${teacherProfile?.lastName || ''}`.trim();
+      const subjectName = activity?.subjectAssignment?.subject?.name;
+      const activityName = activity?.name;
+      if (!teacherName || !subjectName || !activityName) {
+        this.logger.warn(
+          `No se envió la notificación de rúbrica ${assessment.id}: falta contexto académico real`,
+        );
+        return;
+      }
 
-      // Determinar si es passing (por ejemplo, >60%)
-      const passingThreshold = 60;
+      // Las evaluaciones de rúbrica están normalizadas internamente a 0-100.
+      const passingThreshold = 50;
       const isPassing = assessment.percentage >= passingThreshold;
 
       // Preparar resultados por criterio
@@ -1404,13 +1536,13 @@ export class RubricsService {
         assessmentId: assessment.id,
         studentId: student.id,
         studentFullName: `${student.user.profile?.firstName || ''} ${student.user.profile?.lastName || ''}`.trim(),
-        subjectName: 'Actividad', // TODO: Obtener del contexto de la actividad
-        activityName: 'Evaluación con Rúbrica', // TODO: Obtener del contexto de la actividad
+        subjectName,
+        activityName,
         rubricName: rubric.name,
         totalScore: assessment.totalScore,
         maxPossibleScore: assessment.maxPossibleScore,
         percentage: assessment.percentage,
-        teacherName: teacherName,
+        teacherName,
         comments: assessment.comments,
         isPassing: isPassing,
         criteriaResults: criteriaResults,
@@ -1419,11 +1551,8 @@ export class RubricsService {
 
       // Enviar notificación
       await this.gradeNotificationsService.notifyRubricAssessment(notificationData);
-      
-      console.log(`✅ Notificación de rúbrica enviada para estudiante: ${notificationData.studentFullName}`);
 
     } catch (error) {
-      console.error('❌ Error enviando notificación de rúbrica a familias:', error);
       throw error;
     }
   }

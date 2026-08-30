@@ -68,7 +68,7 @@
 
 /* Indicador de calidad de datos */
 .data-quality-indicator {
-  background: linear-gradient(135deg, #f9f9f9 0%, #f0f0f0 100%);
+  background: #f7f8f7;
   border: 1px solid #e8e8e8;
   border-radius: 8px;
   transition: all 0.3s ease;
@@ -173,7 +173,7 @@
 }
 
 .date-filter-preset.active {
-  background: linear-gradient(135deg, #f0f9f4 0%, #e6f1ea 100%);
+  background: #f0f7f2;
   border: 1px solid #a9cdb8;
   color: #579172;
   font-weight: 500;
@@ -192,14 +192,14 @@
 }
 
 .date-filter-button.active {
-  background: linear-gradient(135deg, #f0f9f4 0%, #e6f1ea 100%);
+  background: #f0f7f2;
   border-color: #3F6E58;
   color: #579172;
 }
 
 /* Estilos para el indicador de período activo */
 .period-indicator {
-  background: linear-gradient(135deg, #f6ffed 0%, #f0f9f4 100%);
+  background: #f3f8f4;
   border: 1px solid #b7eb8f;
   border-radius: 8px;
   position: relative;
@@ -213,7 +213,7 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, #52c41a 0%, #73d13d 100%);
+  background: #579172;
 }
 
 .period-badge {
@@ -355,7 +355,7 @@
 
 /* Vista previa del reporte */
 .export-preview {
-  background: linear-gradient(135deg, #f6faf8 0%, #ffffff 100%);
+  background: #f8fbf9;
   border: 1px solid #d9ece2;
   border-radius: 8px;
   padding: 16px;
@@ -367,7 +367,7 @@
 
 /* Progreso de exportación */
 .export-progress {
-  background: linear-gradient(135deg, #f0f9f4 0%, #e6f1ea 100%);
+  background: #f0f7f2;
   border: 1px solid #a9cdb8;
   border-radius: 8px;
   padding: 16px;
@@ -406,14 +406,14 @@
 
 /* Botones del modal */
 .export-modal .ant-btn-primary {
-  background: linear-gradient(135deg, #579172 0%, #3F6E58 100%);
+  background: #579172;
   border: none;
   box-shadow: 0 2px 8px rgba(87, 145, 114, 0.3);
   transition: all 0.3s ease;
 }
 
 .export-modal .ant-btn-primary:hover {
-  background: linear-gradient(135deg, #3F6E58 0%, #579172 100%);
+  background: #3F6E58;
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(87, 145, 114, 0.4);
 }

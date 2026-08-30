@@ -65,7 +65,6 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
   const [globalMetadata, setGlobalMetadata] = useState<Partial<CreateAttachmentDto>>({
     isStudentSubmission: !isTeacher,
     isTeacherMaterial: isTeacher,
-    academicYear: '2024-2025',
     tags: [],
   });
 

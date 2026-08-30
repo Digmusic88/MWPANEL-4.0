@@ -5,13 +5,14 @@
  * @features: CRUD acomodaciones, flujo de aprobación, efectividad
  */
 
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { DuaAccommodation, AccommodationStatus } from '../entities/dua-accommodation.entity';
 import { AccommodationEffectiveness } from '../entities/accommodation-effectiveness.entity';
 import { DuaProfile } from '../entities/dua-profile.entity';
+import { Teacher } from '../../teachers/entities/teacher.entity';
 
 @Injectable()
 export class AccommodationService {
@@ -24,6 +25,8 @@ export class AccommodationService {
     private effectivenessRepository: Repository<AccommodationEffectiveness>,
     @InjectRepository(DuaProfile)
     private duaProfileRepository: Repository<DuaProfile>,
+    @InjectRepository(Teacher)
+    private teacherRepository: Repository<Teacher>,
   ) {}
 
   /**
@@ -39,10 +42,19 @@ export class AccommodationService {
       throw new NotFoundException('Estudiante no encontrado o sin perfil DUA');
     }
 
-    // Crear la acomodación
+    let requestingTeacher = await this.teacherRepository.findOne({
+      where: { user: { id: createdBy } },
+    });
+    if (!requestingTeacher && data.requestedById) {
+      requestingTeacher = await this.teacherRepository.findOne({ where: { id: data.requestedById } });
+    }
+    if (!requestingTeacher) {
+      throw new BadRequestException('La acomodación debe estar vinculada a un profesor válido');
+    }
+
     const accommodation = this.accommodationRepository.create({
       ...data,
-      requestedById: createdBy,
+      requestedById: requestingTeacher.id,
       status: AccommodationStatus.PENDING,
     });
 
@@ -50,7 +62,7 @@ export class AccommodationService {
 
     this.logger.log(`Acomodación creada: ${savedAccommodation.id} por usuario ${createdBy}`);
 
-    return await this.findOneAccommodation(savedAccommodation.id);
+    return await this.loadAccommodation(savedAccommodation.id);
   }
 
   /**
@@ -79,6 +91,13 @@ export class AccommodationService {
         requestedById: where.requestedById 
       });
     }
+    if (where.requestedByUserId) {
+      queryBuilder
+        .innerJoin('accommodation.requestedBy', 'requestingTeacher')
+        .andWhere('requestingTeacher.userId = :requestedByUserId', {
+          requestedByUserId: where.requestedByUserId,
+        });
+    }
 
     if (where.status) {
       queryBuilder.andWhere('accommodation.status = :status', { 
@@ -106,12 +125,14 @@ export class AccommodationService {
   /**
    * Obtener una acomodación por ID
    */
-  async findOneAccommodation(id: string): Promise<DuaAccommodation> {
+  private async loadAccommodation(id: string): Promise<DuaAccommodation> {
     const accommodation = await this.accommodationRepository.findOne({
       where: { id },
       relations: [
         'student',
         'subject',
+        'requestedBy',
+        'requestedBy.user',
         'effectivenessRecords',
       ],
     });
@@ -123,6 +144,12 @@ export class AccommodationService {
     return accommodation;
   }
 
+  async findOneAccommodation(id: string, actorUserId: string, isAdmin: boolean): Promise<DuaAccommodation> {
+    const accommodation = await this.loadAccommodation(id);
+    this.assertActorCanAccess(accommodation, actorUserId, isAdmin);
+    return accommodation;
+  }
+
   /**
    * Actualizar una acomodación
    */
@@ -130,8 +157,9 @@ export class AccommodationService {
     id: string,
     updateData: any,
     userId: string,
+    isAdmin: boolean,
   ): Promise<DuaAccommodation> {
-    const accommodation = await this.findOneAccommodation(id);
+    const accommodation = await this.findOneAccommodation(id, userId, isAdmin);
 
     // Actualizar campos
     Object.assign(accommodation, updateData);
@@ -141,14 +169,14 @@ export class AccommodationService {
 
     this.logger.log(`Acomodación ${id} actualizada por usuario ${userId}`);
 
-    return await this.findOneAccommodation(id);
+    return await this.loadAccommodation(id);
   }
 
   /**
    * Eliminar una acomodación
    */
-  async removeAccommodation(id: string): Promise<void> {
-    const accommodation = await this.findOneAccommodation(id);
+  async removeAccommodation(id: string, userId: string, isAdmin: boolean): Promise<void> {
+    const accommodation = await this.findOneAccommodation(id, userId, isAdmin);
 
     await this.accommodationRepository.remove(accommodation);
 
@@ -162,9 +190,10 @@ export class AccommodationService {
     id: string,
     newStatus: AccommodationStatus,
     userId: string,
+    isAdmin: boolean,
     comments?: string,
   ): Promise<DuaAccommodation> {
-    const accommodation = await this.findOneAccommodation(id);
+    const accommodation = await this.findOneAccommodation(id, userId, isAdmin);
 
     accommodation.status = newStatus;
     // accommodation.statusComments = comments; // Campo no existe en BD
@@ -179,20 +208,26 @@ export class AccommodationService {
 
     this.logger.log(`Acomodación ${id} cambió estado a ${newStatus} por usuario ${userId}`);
 
-    return await this.findOneAccommodation(id);
+    return await this.loadAccommodation(id);
   }
 
   /**
    * Obtener acomodaciones por perfil DUA
    */
-  async findAccommodationsByProfile(studentId: string): Promise<DuaAccommodation[]> {
-    return await this.accommodationRepository.find({
-      where: { studentId },
-      relations: [
-        'effectivenessRecords',
-      ],
-      order: { createdAt: 'DESC' },
-    });
+  async findAccommodationsByProfile(
+    studentId: string,
+    actorUserId: string,
+    isAdmin: boolean,
+  ): Promise<DuaAccommodation[]> {
+    const query = this.accommodationRepository.createQueryBuilder('accommodation')
+      .leftJoinAndSelect('accommodation.effectivenessRecords', 'effectivenessRecords')
+      .where('accommodation.studentId = :studentId', { studentId });
+    if (!isAdmin) {
+      query
+        .innerJoin('accommodation.requestedBy', 'profileRequestingTeacher')
+        .andWhere('profileRequestingTeacher.userId = :actorUserId', { actorUserId });
+    }
+    return query.orderBy('accommodation.createdAt', 'DESC').getMany();
   }
 
   /**
@@ -200,36 +235,28 @@ export class AccommodationService {
    */
   async getAccommodationStatistics(filters: any = {}): Promise<any> {
     const baseQuery = this.accommodationRepository.createQueryBuilder('accommodation');
-
-    // Aplicar filtros
-    if (filters.requestedById) {
-      baseQuery.andWhere('accommodation.requestedById = :requestedById', { 
-        requestedById: filters.requestedById 
-      });
-    }
+    this.scopeAccommodationQuery(baseQuery, filters, 'statisticsOwner');
 
     // Total de acomodaciones
     const totalAccommodations = await baseQuery.getCount();
 
     // Acomodaciones por estado
-    const accommodationsByStatus = await this.accommodationRepository
+    const statusQuery = this.accommodationRepository
       .createQueryBuilder('accommodation')
       .select('accommodation.status', 'status')
-      .addSelect('COUNT(*)', 'count')
-      .where(filters.requestedById ? 'accommodation.requestedById = :requestedById' : '1=1', {
-        requestedById: filters.requestedById
-      })
+      .addSelect('COUNT(*)', 'count');
+    this.scopeAccommodationQuery(statusQuery, filters, 'statisticsStatusOwner');
+    const accommodationsByStatus = await statusQuery
       .groupBy('accommodation.status')
       .getRawMany();
 
     // Acomodaciones por tipo
-    const accommodationsByType = await this.accommodationRepository
+    const typeQuery = this.accommodationRepository
       .createQueryBuilder('accommodation')
       .select('accommodation.type', 'type')
-      .addSelect('COUNT(*)', 'count')
-      .where(filters.requestedById ? 'accommodation.requestedById = :requestedById' : '1=1', {
-        requestedById: filters.requestedById
-      })
+      .addSelect('COUNT(*)', 'count');
+    this.scopeAccommodationQuery(typeQuery, filters, 'statisticsTypeOwner');
+    const accommodationsByType = await typeQuery
       .groupBy('accommodation.type')
       .getRawMany();
 
@@ -257,9 +284,10 @@ export class AccommodationService {
     accommodationId: string,
     evaluationData: any,
     evaluatedBy: string,
+    isAdmin: boolean,
   ): Promise<AccommodationEffectiveness> {
     // Verificar que la acomodación existe
-    const accommodation = await this.findOneAccommodation(accommodationId);
+    await this.findOneAccommodation(accommodationId, evaluatedBy, isAdmin);
 
     // Crear la evaluación
     const evaluation = this.effectivenessRepository.create({
@@ -279,7 +307,12 @@ export class AccommodationService {
   /**
    * Obtener evaluaciones de efectividad
    */
-  async getEffectivenessEvaluations(accommodationId: string): Promise<AccommodationEffectiveness[]> {
+  async getEffectivenessEvaluations(
+    accommodationId: string,
+    actorUserId: string,
+    isAdmin: boolean,
+  ): Promise<AccommodationEffectiveness[]> {
+    await this.findOneAccommodation(accommodationId, actorUserId, isAdmin);
     return await this.effectivenessRepository.find({
       where: { accommodationId },
       relations: [],
@@ -290,7 +323,12 @@ export class AccommodationService {
   /**
    * Obtener promedio de efectividad
    */
-  async getAverageEffectiveness(accommodationId: string): Promise<number> {
+  async getAverageEffectiveness(
+    accommodationId: string,
+    actorUserId: string,
+    isAdmin: boolean,
+  ): Promise<number> {
+    await this.findOneAccommodation(accommodationId, actorUserId, isAdmin);
     const result = await this.effectivenessRepository
       .createQueryBuilder('effectiveness')
       .select('AVG(effectiveness.effectivenessRating)', 'average')
@@ -303,16 +341,8 @@ export class AccommodationService {
   /**
    * Crear registro de efectividad general
    */
-  async createEffectivenessRecord(data: any, evaluatedBy: string): Promise<any> {
-    // Verificar que la acomodación existe
-    const accommodation = await this.accommodationRepository.findOne({
-      where: { id: data.accommodationId },
-      relations: ['student', 'student.user', 'student.user.profile'],
-    });
-
-    if (!accommodation) {
-      throw new NotFoundException('Acomodación no encontrada');
-    }
+  async createEffectivenessRecord(data: any, evaluatedBy: string, isAdmin: boolean): Promise<any> {
+    await this.findOneAccommodation(data.accommodationId, evaluatedBy, isAdmin);
 
     // Crear el registro de efectividad
     const effectivenessRecord = this.effectivenessRepository.create({
@@ -344,6 +374,31 @@ export class AccommodationService {
     });
   }
 
+  private assertActorCanAccess(
+    accommodation: DuaAccommodation,
+    actorUserId: string,
+    isAdmin: boolean,
+  ): void {
+    if (isAdmin) return;
+    if (accommodation.requestedBy?.user?.id !== actorUserId) {
+      throw new ForbiddenException('No tiene permisos para acceder a esta acomodación');
+    }
+  }
+
+  private scopeAccommodationQuery(query: any, filters: any, ownerAlias: string): void {
+    if (filters.requestedByUserId) {
+      query
+        .innerJoin('accommodation.requestedBy', ownerAlias)
+        .andWhere(`${ownerAlias}.userId = :requestedByUserId`, {
+          requestedByUserId: filters.requestedByUserId,
+        });
+    } else if (filters.requestedById) {
+      query.andWhere('accommodation.requestedById = :requestedById', {
+        requestedById: filters.requestedById,
+      });
+    }
+  }
+
   /**
    * Obtener registros de efectividad con filtros
    */
@@ -362,6 +417,13 @@ export class AccommodationService {
       queryBuilder.andWhere('effectiveness.evaluatedBy = :evaluatedBy', { 
         evaluatedBy: filters.evaluatedBy 
       });
+    }
+    if (filters.requestedByUserId) {
+      queryBuilder
+        .innerJoin('accommodation.requestedBy', 'effectivenessOwner')
+        .andWhere('effectivenessOwner.userId = :requestedByUserId', {
+          requestedByUserId: filters.requestedByUserId,
+        });
     }
 
     // Aplicar filtros de fecha
@@ -533,6 +595,7 @@ export class AccommodationService {
    */
   async getAccommodationAnalytics(filters: any = {}): Promise<any> {
     const queryBuilder = this.accommodationRepository.createQueryBuilder('accommodation');
+    this.scopeAccommodationQuery(queryBuilder, filters, 'analyticsOwner');
 
     // Aplicar filtros de fecha
     if (filters.startDate) {
@@ -553,6 +616,7 @@ export class AccommodationService {
 
     // Acomodaciones por mes - nuevo query builder
     const monthlyQueryBuilder = this.accommodationRepository.createQueryBuilder('accommodation');
+    this.scopeAccommodationQuery(monthlyQueryBuilder, filters, 'analyticsMonthOwner');
     if (filters.startDate) {
       monthlyQueryBuilder.andWhere('accommodation.createdAt >= :startDate', { startDate: filters.startDate });
     }
@@ -570,6 +634,7 @@ export class AccommodationService {
 
     // Acomodaciones por tipo - nuevo query builder
     const typeQueryBuilder = this.accommodationRepository.createQueryBuilder('accommodation');
+    this.scopeAccommodationQuery(typeQueryBuilder, filters, 'analyticsTypeOwner');
     if (filters.startDate) {
       typeQueryBuilder.andWhere('accommodation.createdAt >= :startDate', { startDate: filters.startDate });
     }
@@ -586,6 +651,7 @@ export class AccommodationService {
 
     // Acomodaciones por estado - nuevo query builder
     const statusQueryBuilder = this.accommodationRepository.createQueryBuilder('accommodation');
+    this.scopeAccommodationQuery(statusQueryBuilder, filters, 'analyticsStatusOwner');
     if (filters.startDate) {
       statusQueryBuilder.andWhere('accommodation.createdAt >= :startDate', { startDate: filters.startDate });
     }
@@ -617,6 +683,14 @@ export class AccommodationService {
       .select('AVG(effectiveness.effectivenessRating)', 'average')
       .where('accommodation.isActive = :isActive', { isActive: true });
 
+    if (filters.requestedByUserId) {
+      effectivenessQuery
+        .innerJoin('accommodation.requestedBy', 'analyticsEffectivenessOwner')
+        .andWhere('analyticsEffectivenessOwner.userId = :requestedByUserId', {
+          requestedByUserId: filters.requestedByUserId,
+        });
+    }
+
     if (filters.startDate) {
       effectivenessQuery.andWhere('effectiveness.evaluationDate >= :startDate', { 
         startDate: filters.startDate 
@@ -634,30 +708,30 @@ export class AccommodationService {
     const topEffectiveTypes = await this.effectivenessRepository
       .createQueryBuilder('effectiveness')
       .leftJoin('effectiveness.accommodation', 'accommodation')
+      .leftJoin('accommodation.requestedBy', 'analyticsTopOwner')
       .select('accommodation.type', 'type')
       .addSelect('AVG(effectiveness.effectivenessRating)', 'avgRating')
       .addSelect('COUNT(*)', 'evaluationCount')
       .where('accommodation.isActive = :isActive', { isActive: true })
+      .andWhere(filters.requestedByUserId ? 'analyticsTopOwner.userId = :requestedByUserId' : '1=1', {
+        requestedByUserId: filters.requestedByUserId,
+      })
       .groupBy('accommodation.type')
       .having('COUNT(*) >= 3') // Al menos 3 evaluaciones
       .orderBy('AVG(effectiveness.effectivenessRating)', 'DESC')
       .limit(5)
       .getRawMany();
 
-    // Plantillas más utilizadas (datos simulados basados en tipos comunes)
-    const mostUsedTemplates = [
-      { name: 'Tiempo Extra para Evaluaciones', uses: Math.floor(Math.random() * 20) + 10 },
-      { name: 'Reducción de Distractores Visuales', uses: Math.floor(Math.random() * 15) + 8 },
-      { name: 'Apoyo Tecnológico', uses: Math.floor(Math.random() * 12) + 6 },
-      { name: 'Modificación de Contenido', uses: Math.floor(Math.random() * 18) + 5 },
-      { name: 'Evaluación Alternativa', uses: Math.floor(Math.random() * 10) + 4 },
-    ].sort((a, b) => b.uses - a.uses);
+    const mostUsedTemplates = accommodationsByType
+      .map((item) => ({ name: item.type, uses: Number(item.count) }))
+      .sort((a, b) => b.uses - a.uses)
+      .slice(0, 5);
 
     return {
       // Datos principales para el frontend
       totalAccommodations,
-      activeAccommodations: accommodationsByStatus.find(s => s.status === 'IMPLEMENTED')?.count || 0,
-      averageEffectiveness: Math.round((parseFloat(avgEffectiveness.average) || 3.5) * 10) / 10,
+      activeAccommodations: Number(accommodationsByStatus.find(s => s.status === 'IMPLEMENTED')?.count || 0),
+      averageEffectiveness: Math.round((parseFloat(avgEffectiveness.average) || 0) * 10) / 10,
       
       // Datos para gráficos del dashboard
       accommodationsByType: accommodationsByType.reduce((acc, item) => {

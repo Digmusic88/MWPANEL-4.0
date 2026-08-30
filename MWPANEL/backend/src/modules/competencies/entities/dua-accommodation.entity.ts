@@ -88,7 +88,8 @@ export enum AccommodationStatus {
  * Representa ajustes específicos para garantizar el acceso al currículo
  * sin modificar los estándares de aprendizaje
  */
-@Entity('dua_accommodations')
+// Modelo legacy deshabilitado; la entidad activa vive en modules/dua.
+@Entity('legacy_competencies_dua_accommodations_disabled')
 @Index(['duaProfileId', 'status'])
 @Index(['category', 'type'])
 export class DuaAccommodation {

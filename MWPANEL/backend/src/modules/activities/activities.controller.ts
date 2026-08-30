@@ -194,8 +194,6 @@ export class ActivitiesController {
   @ApiResponse({ status: 200, description: 'Lista de asignaciones con estudiantes', type: [SubjectAssignmentWithStudentsDto] })
   async getTeacherSubjectAssignments(@Request() req: any): Promise<SubjectAssignmentWithStudentsDto[]> {
     const userId = req.user.sub;
-    console.log('[DEBUG] ActivitiesController subject-assignments - userId:', userId, 'userRole:', req.user.role);
-    console.log('[DEBUG] ActivitiesController subject-assignments - full user object:', JSON.stringify(req.user, null, 2));
     return this.activitiesService.getTeacherSubjectAssignmentsByUserId(userId);
   }
 

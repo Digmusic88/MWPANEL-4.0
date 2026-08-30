@@ -33,6 +33,11 @@ export class SubjectGradeDto {
   @ApiProperty({ description: 'Average grade from all sources or "sin datos"', example: 8.5 })
   averageGrade: number | string;
 
+  @ApiProperty({ description: 'Proportional LOMLOE grade (0-10), derived from averageGrade', required: false })
+  @IsOptional()
+  @IsNumber()
+  lomloeGrade?: number | null;
+
   @ApiProperty({ description: 'Task grades average or "sin datos"', required: false })
   @IsOptional()
   taskAverage?: number | string;
@@ -97,6 +102,15 @@ export class GradeDetailDto {
   @ApiProperty({ description: 'Maximum possible grade' })
   @IsNumber()
   maxGrade: number;
+
+  @ApiProperty({ description: 'Proportional internal center grade (0-100)' })
+  @IsNumber()
+  centerGrade: number;
+
+  @ApiProperty({ description: 'Proportional LOMLOE grade (0-10)', required: false })
+  @IsOptional()
+  @IsNumber()
+  lomloeGrade?: number | null;
 
   @ApiProperty({ description: 'Weight of this grade', required: false })
   @IsOptional()
@@ -188,9 +202,9 @@ export class ClassGradesResponseDto {
     firstName: string;
     lastName: string;
     grades: {
-      taskAverage: number | string;
-      activityAverage: number | string;
-      overallAverage: number | string;
+      taskAverage: number | string | null;
+      activityAverage: number | string | null;
+      overallAverage: number | string | null;
       gradedTasks: number;
       pendingTasks: number;
       lastActivity: Date;
@@ -199,9 +213,10 @@ export class ClassGradesResponseDto {
 
   @ApiProperty({ description: 'Class statistics' })
   statistics: {
-    classAverage: number;
-    highestGrade: number;
-    lowestGrade: number;
-    passingRate: number;
+    classAverage: number | null;
+    highestGrade: number | null;
+    lowestGrade: number | null;
+    passingRate: number | null;
+    gradedStudents: number;
   };
 }

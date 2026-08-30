@@ -28,6 +28,7 @@ import {
   ValidateNested,
   ArrayMinSize,
   IsObject,
+  IsUUID,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { CreateCampaignDto, CampaignResourceDto, CampaignTargetDto } from './create-campaign.dto';
@@ -179,7 +180,7 @@ export class UpdateCampaignConfigDto {
 export class BulkUpdateCampaignsDto {
   @IsArray()
   @ArrayMinSize(1)
-  @IsString({ each: true })
+  @IsUUID('4', { each: true })
   campaignIds: string[];
 
   @IsOptional()

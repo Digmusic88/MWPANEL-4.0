@@ -29,9 +29,9 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import ResponsiveTable from '../../components/common/ResponsiveTable';
 import { useResponsive } from '../../hooks/useResponsive';
 import apiClient from '@services/apiClient';
+import { Page, PageHeader, DataTable } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -261,20 +261,10 @@ const ClassGroupsPage: React.FC = () => {
   };
 
   const handleManageStudents = async (record: ClassGroup) => {
-    console.log('🔍 [ClassGroups Frontend] Abriendo modal de estudiantes:', {
-      classGroupId: record.id,
-      classGroupName: record.name,
-      currentStudents: record.students.length,
-    });
-
     // Obtener datos frescos del servidor antes de abrir el modal
     try {
       const response = await apiClient.get(`/class-groups/${record.id}`);
       const freshClassGroup = response.data;
-
-      console.log('✅ [ClassGroups Frontend] Datos frescos obtenidos:', {
-        studentCount: freshClassGroup.students.length,
-      });
 
       setSelectedClassGroup(freshClassGroup);
 
@@ -290,10 +280,6 @@ const ClassGroupsPage: React.FC = () => {
   };
 
   const handleTransferChange = (targetKeys: React.Key[]) => {
-    console.log('🔄 [ClassGroups Frontend] Transfer cambiado:', {
-      newTargetKeys: targetKeys,
-      count: targetKeys.length,
-    });
     setTargetKeys(targetKeys as string[]);
   };
 
@@ -301,18 +287,11 @@ const ClassGroupsPage: React.FC = () => {
     if (!selectedClassGroup) return;
 
     try {
-      console.log('🔄 [ClassGroups Frontend] Enviando actualización:', {
-        classGroupId: selectedClassGroup.id,
-        studentIds: targetKeys,
-        count: targetKeys.length,
-      });
-
       // Update students for the class group
       await apiClient.patch(`/class-groups/${selectedClassGroup.id}`, {
         studentIds: targetKeys,
       });
 
-      console.log('✅ [ClassGroups Frontend] Actualización exitosa');
 
       message.success('Estudiantes actualizados exitosamente');
 
@@ -324,7 +303,6 @@ const ClassGroupsPage: React.FC = () => {
       // Recargar datos actualizados
       await fetchClassGroups();
 
-      console.log('✅ [ClassGroups Frontend] Datos recargados correctamente');
     } catch (error: any) {
       console.error('❌ [ClassGroups Frontend] Error al actualizar:', error);
       message.error('Error al actualizar estudiantes: ' + (error.response?.data?.message || error.message));
@@ -576,20 +554,22 @@ const ClassGroupsPage: React.FC = () => {
   }));
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <Title level={2}>Gestión de Grupos de Clase</Title>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={handleCreate}
-        >
-          Crear Grupo de Clase
-        </Button>
-      </div>
+    <Page>
+      <PageHeader
+        title="Gestión de Grupos de Clase"
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={handleCreate}
+          >
+            Crear Grupo de Clase
+          </Button>
+        }
+      />
 
       <Card>
-        <ResponsiveTable
+        <DataTable
           columns={columns}
           dataSource={classGroups}
           rowKey="id"
@@ -826,7 +806,7 @@ const ClassGroupsPage: React.FC = () => {
           }}
         />
       </Modal>
-    </div>
+    </Page>
   );
 };
 

@@ -46,6 +46,7 @@ import { ResourceComment } from './entities/resource-comment.entity';
 import { ResourceFolder } from './entities/resource-folder.entity';
 import { Subject } from '../students/entities/subject.entity';
 import { EducationalLevel } from '../students/entities/educational-level.entity';
+import { Course } from '../students/entities/course.entity';
 import { Student } from '../students/entities/student.entity';
 import { User } from '../users/entities/user.entity';
 import { CreateResourceDto, UpdateResourceDto, ResourceFiltersDto, CreateFolderDto, UpdateFolderDto, CreateLinkResourceDto } from './dto';
@@ -71,6 +72,8 @@ export class EducationalResourcesService {
     private subjectRepository: Repository<Subject>,
     @InjectRepository(EducationalLevel)
     private educationalLevelRepository: Repository<EducationalLevel>,
+    @InjectRepository(Course)
+    private courseRepository: Repository<Course>,
     @InjectRepository(Student)
     private studentsRepository: Repository<Student>,
     private googleDriveService: GoogleDriveService,
@@ -78,19 +81,12 @@ export class EducationalResourcesService {
     private readonly currentAcademicYearService: CurrentAcademicYearService,
   ) {}
 
-  // Helper para generar año académico en formato correcto (ej: "2025-2026")
-  private generateAcademicYear(): string {
-    const currentDate = new Date();
-    const currentYear = currentDate.getFullYear();
-    const currentMonth = currentDate.getMonth() + 1; // JavaScript months are 0-indexed
-    
-    // Si estamos en enero-agosto, el año académico empezó el año anterior
-    // Si estamos en septiembre-diciembre, el año académico empezó este año
-    if (currentMonth >= 9) {
-      return `${currentYear}-${currentYear + 1}`;
-    } else {
-      return `${currentYear - 1}-${currentYear}`;
+  private async requireCurrentAcademicYearName(): Promise<string> {
+    const academicYear = await this.currentAcademicYearService.getCurrentName();
+    if (!academicYear) {
+      throw new BadRequestException('No hay un curso académico actual configurado');
     }
+    return academicYear;
   }
 
   async scrapeUrlMetadata(url: string): Promise<{
@@ -206,7 +202,7 @@ export class EducationalResourcesService {
       description: dto.description ?? null,
       type: ResourceType.LINK,
       gradeLevel: dto.gradeLevel,
-      academicYear: this.generateAcademicYear(),
+      academicYear: await this.requireCurrentAcademicYearName(),
       externalUrl: dto.externalUrl,
       previewTitle,
       previewDescription,
@@ -227,8 +223,6 @@ export class EducationalResourcesService {
   }
 
   async getResourcesList(filters: ResourceFiltersDto, userId?: string) {
-    console.log('🔍 RESOURCES LIST DEBUG - incoming filters:', JSON.stringify(filters, null, 2));
-    console.log('🔍 RESOURCES LIST DEBUG - userId:', userId);
     
     try {
       // Build WHERE condition based on filters
@@ -237,42 +231,33 @@ export class EducationalResourcesService {
       // Apply filters
       if (filters.subjectId) {
         whereCondition.subjectId = filters.subjectId;
-        console.log('🔍 FILTER: subjectId =', filters.subjectId);
       }
       
       if (filters.educationalLevelId) {
         whereCondition.educationalLevelId = filters.educationalLevelId;
-        console.log('🔍 FILTER: educationalLevelId =', filters.educationalLevelId);
       }
       
       if (filters.gradeLevel) {
         whereCondition.gradeLevel = filters.gradeLevel;
-        console.log('🔍 FILTER: gradeLevel =', filters.gradeLevel);
       }
       
       if (filters.authorId) {
         whereCondition.authorId = filters.authorId;
-        console.log('🔍 FILTER: authorId =', filters.authorId);
       }
       
       if (filters.type) {
         whereCondition.type = filters.type;
-        console.log('🔍 FILTER: type =', filters.type);
       }
       
       if (filters.search) {
         whereCondition.title = Like(`%${filters.search}%`);
-        console.log('🔍 FILTER: search =', filters.search);
       }
       
       // Tags filter - since tags are stored as comma-separated string
       if (filters.tags && filters.tags.length > 0) {
         // For PostgreSQL, we need to search within the comma-separated tags field
         whereCondition.tags = Like(`%${filters.tags.join('%')}%`);
-        console.log('🔍 FILTER: tags =', filters.tags);
       }
-      
-      console.log('🔍 FINAL WHERE CONDITION:', whereCondition);
 
       // Build QueryBuilder for better control over relations
       let queryBuilder = this.resourceRepository
@@ -358,16 +343,8 @@ export class EducationalResourcesService {
       }
 
       const totalCount = await countQueryBuilder.getCount();
-
-      console.log('🔍 REPOSITORY FIND - found resources:', allResources.length);
-      console.log('🔍 REPOSITORY COUNT - total count:', totalCount);
-
-      // Manually load User and UserProfile for ALL assignments using raw SQL
-      // Same fix as getResourceById - ensure profiles load correctly
-      console.log('🔧 STARTING MANUAL PROFILE LOADING FOR', allResources.length, 'resources');
       for (const resource of allResources) {
         if (resource.assignments && resource.assignments.length > 0) {
-          console.log('📦 Resource', resource.id, 'has', resource.assignments.length, 'assignments');
           for (const assignment of resource.assignments) {
             // Load student user with profile via raw SQL
             if (assignment.studentId) {
@@ -382,8 +359,6 @@ export class EducationalResourcesService {
                 WHERE u.id = $1
               `, [assignment.studentId]);
 
-              console.log('👤 Loaded student data:', studentData);
-
               if (studentData) {
                 assignment.student = {
                   id: studentData.id,
@@ -396,7 +371,6 @@ export class EducationalResourcesService {
                     lastName: studentData.profile_lastName
                   } : null
                 } as any;
-                console.log('✅ Student profile set:', assignment.student.profile);
               }
             }
 
@@ -433,32 +407,11 @@ export class EducationalResourcesService {
 
       // DEBUG: Log assignments for first resource
       if (allResources.length > 0 && allResources[0].assignments) {
-        console.log('🔍 FIRST RESOURCE ASSIGNMENTS DEBUG:', {
-          resourceId: allResources[0].id,
-          assignmentsCount: allResources[0].assignments?.length || 0,
-          firstAssignment: allResources[0].assignments[0] ? {
-            id: allResources[0].assignments[0].id,
-            hasStudent: !!allResources[0].assignments[0].student,
-            hasStudentProfile: !!allResources[0].assignments[0].student?.profile,
-            studentEmail: allResources[0].assignments[0].student?.email,
-            studentProfileData: allResources[0].assignments[0].student?.profile ? {
-              firstName: allResources[0].assignments[0].student.profile.firstName,
-              lastName: allResources[0].assignments[0].student.profile.lastName
-            } : null,
-            hasAssignedBy: !!allResources[0].assignments[0].assignedBy,
-            assignedByEmail: allResources[0].assignments[0].assignedBy?.email,
-            assignedByProfileData: allResources[0].assignments[0].assignedBy?.profile ? {
-              firstName: allResources[0].assignments[0].assignedBy.profile.firstName,
-              lastName: allResources[0].assignments[0].assignedBy.profile.lastName
-            } : null
-          } : null
-        });
       }
 
       // Transform resources to include virtual properties
       const transformedResources = allResources.map(resource => {
         const tagsArray = (resource.tags && resource.tags.trim() !== '') ? resource.tags.split(',').map(tag => tag.trim()) : [];
-        console.log('🏷️ TAGS DEBUG - resource:', resource.id, 'tags:', resource.tags, 'tagsArray:', tagsArray);
 
         return {
           ...resource,
@@ -478,17 +431,8 @@ export class EducationalResourcesService {
         hasPreviousPage: (filters.page || 1) > 1,
       };
       
-      console.log('🔍 RESOURCES LIST DEBUG - returning result:', {
-        resourceCount: result.resources.length,
-        total: result.total,
-        page: result.page,
-        totalPages: result.totalPages
-      });
-      
       return result;
     } catch (error) {
-      console.error('❌ ERROR getting resources list:', error);
-      console.error('❌ ERROR stack:', error.stack);
       return {
         resources: [],
         total: 0,
@@ -604,25 +548,7 @@ export class EducationalResourcesService {
 
       // DEBUG: Log assignment data to verify relations are loaded
       if (resource.assignments && resource.assignments.length > 0) {
-        console.log('🔍 DEBUG ASSIGNMENTS - Total:', resource.assignments.length);
         resource.assignments.forEach((assignment, index) => {
-          console.log(`📋 Assignment ${index + 1}:`, {
-            id: assignment.id,
-            hasStudent: !!assignment.student,
-            studentId: assignment.studentId,
-            hasStudentProfile: !!assignment.student?.profile,
-            studentName: assignment.student?.profile ?
-              `${assignment.student.profile.firstName} ${assignment.student.profile.lastName}` :
-              'NO PROFILE',
-            studentEmail: assignment.student?.email || 'NO EMAIL',
-            hasClassGroup: !!assignment.classGroup,
-            classGroupName: assignment.classGroup?.name || 'N/A',
-            hasAssignedBy: !!assignment.assignedBy,
-            assignedByName: assignment.assignedBy?.profile ?
-              `${assignment.assignedBy.profile.firstName} ${assignment.assignedBy.profile.lastName}` :
-              assignment.assignedBy?.email || 'NO DATA',
-            assignedByEmail: assignment.assignedBy?.email || 'NO EMAIL'
-          });
         });
       }
 
@@ -660,9 +586,9 @@ export class EducationalResourcesService {
         throw new BadRequestException('Invalid educational level or subject');
       }
 
-      const academicYear = createResourceDto.academicYear || this.generateAcademicYear();
+      const academicYear = createResourceDto.academicYear || await this.requireCurrentAcademicYearName();
 
-      // Upload file to Google Drive (with fallback to mock)
+      // Upload file to Google Drive. El servicio falla explícitamente si no está configurado.
       const driveResponse = await this.googleDriveService.uploadFile(
         file.buffer,
         file.originalname,
@@ -672,16 +598,6 @@ export class EducationalResourcesService {
         createResourceDto.gradeLevel,
         subject.name
       );
-
-      // Create resource record in database
-      console.log('💾 DEBUGGING - Creating resource with data:', {
-        gradeLevel: createResourceDto.gradeLevel,
-        educationalLevelId: createResourceDto.educationalLevelId,
-        subjectId: createResourceDto.subjectId,
-        academicYear,
-        title: createResourceDto.title,
-        type: createResourceDto.type
-      });
 
       const resource = this.resourceRepository.create({
         ...createResourceDto,
@@ -697,13 +613,6 @@ export class EducationalResourcesService {
         tags: createResourceDto.tags && createResourceDto.tags.length > 0 ? createResourceDto.tags.join(',') : null,
       });
 
-      console.log('🔧 DEBUGGING - Resource object before save:', {
-        gradeLevel: resource.gradeLevel,
-        educationalLevelId: resource.educationalLevelId,
-        subjectId: resource.subjectId,
-        academicYear: resource.academicYear
-      });
-
       const savedResource = await this.resourceRepository.save(resource);
       
       // Transform resource to include tagsArray
@@ -713,7 +622,6 @@ export class EducationalResourcesService {
         tagsArray: tagsArray
       };
     } catch (error) {
-      console.error('Error creating resource:', error);
       throw new BadRequestException(`Failed to create resource: ${error.message}`);
     }
   }
@@ -731,38 +639,28 @@ export class EducationalResourcesService {
   }
 
   async deleteResource(id: string): Promise<void> {
-    console.log('🗑️ DELETE RESOURCE SERVICE - Starting deletion for ID:', id);
     
     // Check if resource exists in database
     const resource = await this.resourceRepository.findOne({ where: { id, isActive: true } });
     if (!resource) {
-      console.log('❌ Resource not found in database:', id);
       throw new NotFoundException(`Recurso no encontrado: ${id}`);
     }
-    
-    console.log('📁 Resource found:', resource.title, 'Drive ID:', resource.driveFileId);
     
     // Try to delete from Google Drive if driveFileId exists
     if (resource.driveFileId) {
       try {
-        console.log('🗑️ Attempting to delete from Google Drive:', resource.driveFileId);
         await this.googleDriveService.deleteFile(resource.driveFileId);
-        console.log('✅ Successfully deleted from Google Drive');
       } catch (driveError) {
-        console.error('❌ Error deleting from Google Drive (continuing with database deletion):', driveError.message);
         // Continue with database deletion even if Drive deletion fails
       }
     } else {
-      console.log('⚠️ No Google Drive file ID found, skipping Drive deletion');
     }
     
     // Soft delete from database (mark as inactive)
     try {
       resource.isActive = false;
       await this.resourceRepository.save(resource);
-      console.log('✅ Successfully marked resource as deleted in database');
     } catch (dbError) {
-      console.error('❌ Error updating database:', dbError.message);
       throw new BadRequestException(`Error al eliminar el recurso de la base de datos: ${dbError.message}`);
     }
   }
@@ -780,57 +678,39 @@ export class EducationalResourcesService {
     ];
   }
 
-  async getSubjects() {
-    try {
-      // Get subjects from actual database using TypeORM repository
-      const subjects = await this.subjectRepository.find({
-        order: { name: 'ASC' }
-      });
-      console.log('📚 DEBUGGING - Subjects from DB:', subjects.length, 'subjects found');
-      console.log('📚 First subject example:', subjects[0]);
-      return subjects.map(subject => ({
+  async getSubjects(includeCourse = false) {
+    const subjects = await this.subjectRepository.find({
+      relations: includeCourse ? ['course'] : [],
+      order: { name: 'ASC' },
+    });
+    return subjects.map(subject => {
+      const courseName = includeCourse ? subject.course?.name : undefined;
+      return {
         id: subject.id,
-        name: subject.name
-      }));
-    } catch (error) {
-      console.error('❌ Error fetching subjects from database:', error);
-      // Fallback to empty array if database query fails
-      return [];
-    }
+        name: subject.name,
+        ...(courseName ? {
+          courseName,
+          displayName: `${subject.name} (${courseName})`,
+        } : {}),
+      };
+    });
   }
 
   async getEducationalLevels() {
-    try {
-      // Get educational levels from actual database using TypeORM repository
-      const levels = await this.educationalLevelRepository.find({
-        order: { name: 'ASC' }
-      });
-      console.log('🎓 DEBUGGING - Educational levels from DB:', levels.length, 'levels found');
-      console.log('🎓 First level example:', levels[0]);
-      return levels.map(level => ({
-        id: level.id,
-        name: level.name,
-        // Add grades based on the educational level
-        grades: this.getGradesForLevel(level.name)
-      }));
-    } catch (error) {
-      console.error('❌ Error fetching educational levels from database:', error);
-      // Fallback to empty array if database query fails
-      return [];
-    }
-  }
-
-  private getGradesForLevel(levelName: string): string[] {
-    // Map educational level names to their corresponding grades  
-    // Only including the levels that exist in the database
-    const gradeMap = {
-      'Educación Infantil': ['3 años', '4 años', '5 años'],
-      'Educación Primaria': ['1º Primaria', '2º Primaria', '3º Primaria', '4º Primaria', '5º Primaria', '6º Primaria'],
-      'Educación Secundaria Obligatoria': ['1º ESO', '2º ESO', '3º ESO', '4º ESO']
-    };
-
-    // Return grades for the level, or default grades if not found
-    return gradeMap[levelName] || ['General'];
+    const [levels, courses] = await Promise.all([
+      this.educationalLevelRepository.find({ order: { name: 'ASC' } }),
+      this.courseRepository.find({
+        relations: ['cycle', 'cycle.educationalLevel'],
+        order: { order: 'ASC' },
+      }),
+    ]);
+    return levels.map(level => ({
+      id: level.id,
+      name: level.name,
+      grades: courses
+        .filter((course) => course.cycle?.educationalLevel?.id === level.id)
+        .map((course) => course.name),
+    }));
   }
 
   async getFileLimits() {
@@ -972,7 +852,6 @@ export class EducationalResourcesService {
         totalViews,
       };
     } catch (error) {
-      console.error('Error getting resource stats:', error);
       return {
         views: 0,
         downloads: 0,
@@ -1081,7 +960,6 @@ export class EducationalResourcesService {
     }
 
     const savedAssignments = await this.assignmentRepository.save(assignments);
-    console.log(`✅ Created ${savedAssignments.length} assignments for resource ${resourceId}`);
     
     return {
       assignments: savedAssignments,
@@ -1108,8 +986,6 @@ export class EducationalResourcesService {
 
     // Check if user is the one who made the assignment (or admin)
     if (assignment.assignedById !== userId) {
-      // Here you could add admin role check if needed
-      console.log(`User ${userId} attempting to remove assignment made by ${assignment.assignedById}`);
     }
 
     await this.assignmentRepository.remove(assignment);
@@ -1155,57 +1031,71 @@ export class EducationalResourcesService {
   }
 
   async getTeacherStudents(teacherId: string): Promise<any[]> {
-    console.log(`🔍 DEBUG: getTeacherStudents called with teacherId: ${teacherId}`);
-    
-    // For now, return hardcoded data to test if the endpoint works
-    return [
-      {
-        id: '9b5ff3fc-aa99-42fa-b669-442d8c5fb547',
-        firstName: 'Laura',
-        lastName: 'Fernández Torres',
-        className: 'Grupo 1'
-      },
-      {
-        id: '9ad1281d-a957-4388-886a-3bfc2d18276d',
-        firstName: 'Diego',
-        lastName: 'López Martín',
-        className: 'Grupo 2'
-      },
-      {
-        id: '6cf2b772-8e7d-4364-8db7-7ab052f2c657',
-        firstName: 'Carmen',
-        lastName: 'Álvarez Ramos',
-        className: 'Grupo 2'
-      },
-      {
-        id: '1df3b922-ace5-407b-bb3d-006d7bce3127',
-        firstName: 'Pablo',
-        lastName: 'González Ruiz',
-        className: 'Grupo 1'
-      }
-    ];
+    const academicYearId = await this.currentAcademicYearService.getCurrentId();
+    if (!academicYearId) throw new BadRequestException('No hay un curso académico actual configurado');
+
+    return this.dataSource.query(`
+      WITH teacher_groups AS (
+        SELECT sacg."classGroupId" AS id
+        FROM subject_assignments sa
+        JOIN subject_assignment_class_groups sacg ON sacg."subjectAssignmentId" = sa.id
+        WHERE sa."teacherId" = $1 AND sa."academicYearId" = $2
+        UNION
+        SELECT sa."classGroupId" AS id
+        FROM subject_assignments sa
+        WHERE sa."teacherId" = $1 AND sa."academicYearId" = $2 AND sa."classGroupId" IS NOT NULL
+      ), teacher_students AS (
+        SELECT cs."studentId" AS id FROM class_students cs JOIN teacher_groups tg ON tg.id = cs."classId"
+        UNION
+        SELECT sas."studentId" AS id
+        FROM subject_assignment_students sas
+        JOIN subject_assignments sa ON sa.id = sas."subjectAssignmentId"
+        WHERE sa."teacherId" = $1 AND sa."academicYearId" = $2
+      )
+      SELECT s.id,
+             COALESCE(up."firstName", '') AS "firstName",
+             COALESCE(up."lastName", '') AS "lastName",
+             COALESCE(string_agg(DISTINCT cg.name, ', ' ORDER BY cg.name), 'Sin grupo') AS "className"
+      FROM teacher_students ts
+      JOIN students s ON s.id = ts.id
+      JOIN users u ON u.id = s."userId" AND u."isActive" = true
+      LEFT JOIN user_profiles up ON up."userId" = u.id
+      LEFT JOIN class_students cs ON cs."studentId" = s.id
+      LEFT JOIN teacher_groups tg ON tg.id = cs."classId"
+      LEFT JOIN class_groups cg ON cg.id = tg.id
+      GROUP BY s.id, up."firstName", up."lastName"
+      ORDER BY up."lastName" ASC NULLS LAST, up."firstName" ASC NULLS LAST
+    `, [teacherId, academicYearId]);
   }
 
   async getTeacherClassGroups(teacherId: string): Promise<any[]> {
-    console.log(`🔍 DEBUG: getTeacherClassGroups called with teacherId: ${teacherId}`);
-    
-    // For now, return hardcoded data to test if the endpoint works
-    return [
-      {
-        id: 'ac38c5d6-bb22-4706-915a-0d650968a838',
-        name: 'Grupo 1',
-        section: 'A',
-        studentCount: 3,
-        educationalLevelName: 'Primaria'
-      },
-      {
-        id: '5e8db540-7c8d-43fe-9a4f-1a342220a5db',
-        name: 'Grupo 2', 
-        section: 'A',
-        studentCount: 3,
-        educationalLevelName: 'Primaria'
-      }
-    ];
+    const academicYearId = await this.currentAcademicYearService.getCurrentId();
+    if (!academicYearId) throw new BadRequestException('No hay un curso académico actual configurado');
+
+    return this.dataSource.query(`
+      WITH teacher_groups AS (
+        SELECT sacg."classGroupId" AS id
+        FROM subject_assignments sa
+        JOIN subject_assignment_class_groups sacg ON sacg."subjectAssignmentId" = sa.id
+        WHERE sa."teacherId" = $1 AND sa."academicYearId" = $2
+        UNION
+        SELECT sa."classGroupId" AS id
+        FROM subject_assignments sa
+        WHERE sa."teacherId" = $1 AND sa."academicYearId" = $2 AND sa."classGroupId" IS NOT NULL
+      )
+      SELECT cg.id, cg.name, cg.section,
+             COUNT(DISTINCT cs."studentId")::int AS "studentCount",
+             COALESCE(MIN(el.name), 'Sin nivel') AS "educationalLevelName"
+      FROM teacher_groups tg
+      JOIN class_groups cg ON cg.id = tg.id
+      LEFT JOIN class_students cs ON cs."classId" = cg.id
+      LEFT JOIN class_group_courses cgc ON cgc."classGroupId" = cg.id
+      LEFT JOIN courses c ON c.id = cgc."courseId"
+      LEFT JOIN cycles cy ON cy.id = c."cycleId"
+      LEFT JOIN educational_levels el ON el.id = cy."educationalLevelId"
+      GROUP BY cg.id, cg.name, cg.section
+      ORDER BY cg.name ASC, cg.section ASC NULLS LAST
+    `, [teacherId, academicYearId]);
   }
 
   private buildResourceQuery(filters: ResourceFiltersDto, userId?: string): SelectQueryBuilder<EducationalResource> {
@@ -1262,8 +1152,8 @@ export class EducationalResourcesService {
 
     // Handle favorites filter
     if (filters.isFavorite && userId) {
-      query.innerJoin('resource_favorites', 'favorite', 
-        'favorite.resourceId = resource.id AND favorite.userId = :userId', 
+      query.innerJoin('resource_favorites', 'favorite',
+        'favorite."resourceId" = resource.id AND favorite."userId" = :userId',
         { userId }
       );
     }
@@ -1287,7 +1177,6 @@ export class EducationalResourcesService {
 
   async getAnalytics() {
     try {
-      console.log('📊 Getting real analytics data from database...');
 
       // Get total resources count
       const totalResources = await this.resourceRepository.count({
@@ -1343,12 +1232,58 @@ export class EducationalResourcesService {
       // Get recent activity (last 30 days)
       const thirtyDaysAgo = new Date();
       thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+      const sixtyDaysAgo = new Date();
+      sixtyDaysAgo.setDate(sixtyDaysAgo.getDate() - 60);
 
       const recentViews = await this.viewRepository.count({
         where: {
           viewedAt: MoreThanOrEqual(thirtyDaysAgo)
         }
       });
+
+      const [previousViews, usageRow, mostActiveDayRow, peakHourRow, viewsOverTimeRows] = await Promise.all([
+        this.viewRepository
+          .createQueryBuilder('view')
+          .where('view.viewedAt >= :start', { start: sixtyDaysAgo })
+          .andWhere('view.viewedAt < :end', { end: thirtyDaysAgo })
+          .getCount(),
+        this.viewRepository
+          .createQueryBuilder('view')
+          .select('COUNT(DISTINCT view.userId)', 'activeUsers')
+          .addSelect('AVG(view.duration)', 'averageSessionTime')
+          .where('view.viewedAt >= :start', { start: thirtyDaysAgo })
+          .getRawOne(),
+        this.viewRepository
+          .createQueryBuilder('view')
+          .select("TO_CHAR(view.viewedAt, 'FMDay')", 'day')
+          .addSelect('COUNT(*)', 'count')
+          .where('view.viewedAt >= :start', { start: thirtyDaysAgo })
+          .groupBy("TO_CHAR(view.viewedAt, 'FMDay')")
+          .orderBy('count', 'DESC')
+          .limit(1)
+          .getRawOne(),
+        this.viewRepository
+          .createQueryBuilder('view')
+          .select('EXTRACT(HOUR FROM view.viewedAt)', 'hour')
+          .addSelect('COUNT(*)', 'count')
+          .where('view.viewedAt >= :start', { start: thirtyDaysAgo })
+          .groupBy('EXTRACT(HOUR FROM view.viewedAt)')
+          .orderBy('count', 'DESC')
+          .limit(1)
+          .getRawOne(),
+        this.viewRepository
+          .createQueryBuilder('view')
+          .select("TO_CHAR(view.viewedAt, 'YYYY-MM-DD')", 'date')
+          .addSelect("COUNT(*) FILTER (WHERE view.viewType <> 'download')", 'views')
+          .addSelect("COUNT(*) FILTER (WHERE view.viewType = 'download')", 'downloads')
+          .where('view.viewedAt >= :start', { start: thirtyDaysAgo })
+          .groupBy("TO_CHAR(view.viewedAt, 'YYYY-MM-DD')")
+          .orderBy('date', 'ASC')
+          .getRawMany(),
+      ]);
+      const monthlyGrowth = previousViews > 0
+        ? Math.round(((recentViews - previousViews) / previousViews) * 1000) / 10
+        : recentViews > 0 ? 100 : 0;
 
       const analytics = {
         totalResources,
@@ -1370,37 +1305,27 @@ export class EducationalResourcesService {
           downloads: resource.downloads || 0,
           type: resource.type
         })),
+        viewsOverTime: viewsOverTimeRows.map((row) => ({
+          date: row.date,
+          views: Number(row.views) || 0,
+          downloads: Number(row.downloads) || 0,
+        })),
         usage: {
           dailyAverage: Math.round(recentViews / 30),
-          monthlyGrowth: 0, // Would need historical data
-          totalActiveUsers: 0, // Would need to count unique viewers
-          averageSessionTime: 0 // Would need session tracking
+          monthlyGrowth,
+          totalActiveUsers: Number(usageRow?.activeUsers) || 0,
+          averageSessionTime: Math.round(Number(usageRow?.averageSessionTime) || 0),
+          mostActiveDay: mostActiveDayRow?.day?.trim() || null,
+          peakHour: peakHourRow?.hour === undefined || peakHourRow?.hour === null
+            ? null
+            : Number(peakHourRow.hour),
         },
         lastUpdated: new Date().toISOString()
       };
-
-      console.log('📊 Real analytics generated:', analytics);
       return analytics;
 
     } catch (error) {
-      console.error('❌ Error getting analytics:', error);
-      // Return empty analytics if there's an error
-      return {
-        totalResources: 0,
-        totalViews: 0,
-        totalDownloads: 0,
-        totalAssignments: 0,
-        resourcesByType: [],
-        resourcesBySubject: [],
-        topResources: [],
-        usage: {
-          dailyAverage: 0,
-          monthlyGrowth: 0,
-          totalActiveUsers: 0,
-          averageSessionTime: 0
-        },
-        lastUpdated: new Date().toISOString()
-      };
+      throw error;
     }
   }
 
@@ -1408,7 +1333,6 @@ export class EducationalResourcesService {
    * Configura permisos públicos para un recurso específico
    */
   async setResourcePublic(resourceId: string, userId?: string) {
-    console.log('🔍 SET RESOURCE PUBLIC - resourceId:', resourceId, 'userId:', userId);
     
     try {
       // Verificar que el recurso existe
@@ -1422,8 +1346,6 @@ export class EducationalResourcesService {
 
       // Solo permitir a admins o al autor del recurso
       if (userId && resource.authorId !== userId) {
-        // Aquí se podría agregar verificación de rol admin si es necesario
-        console.log('⚠️ User trying to set public permissions for resource they dont own');
       }
 
       // Configurar permisos públicos en Google Drive
@@ -1435,8 +1357,6 @@ export class EducationalResourcesService {
           isPublic: true,
           updatedAt: new Date()
         });
-
-        console.log('✅ Resource set as public successfully:', resourceId);
         return {
           success: true,
           resourceId,
@@ -1444,7 +1364,6 @@ export class EducationalResourcesService {
           message: 'Permisos públicos configurados correctamente'
         };
       } else {
-        console.log('❌ Failed to set public permissions in Google Drive');
         return {
           success: false,
           resourceId,
@@ -1453,7 +1372,6 @@ export class EducationalResourcesService {
         };
       }
     } catch (error) {
-      console.error('❌ Error setting resource public:', error);
       throw new BadRequestException(`Error al configurar permisos públicos: ${error.message}`);
     }
   }
@@ -1462,7 +1380,6 @@ export class EducationalResourcesService {
    * Verifica si un recurso tiene permisos públicos
    */
   async checkResourcePublic(resourceId: string, userId?: string): Promise<boolean> {
-    console.log('🔍 CHECK RESOURCE PUBLIC - resourceId:', resourceId, 'userId:', userId);
     
     try {
       // Verificar que el recurso existe
@@ -1483,12 +1400,10 @@ export class EducationalResourcesService {
           isPublic: hasPublicPermissions,
           updatedAt: new Date()
         });
-        console.log('🔄 Updated isPublic flag in database to match Google Drive:', hasPublicPermissions);
       }
 
       return hasPublicPermissions;
     } catch (error) {
-      console.error('❌ Error checking resource public status:', error);
       throw new BadRequestException(`Error al verificar permisos públicos: ${error.message}`);
     }
   }
@@ -1497,7 +1412,6 @@ export class EducationalResourcesService {
    * Configura permisos públicos para todos los recursos existentes (Solo administradores)
    */
   async batchSetPublicPermissions(userId: string) {
-    console.log('🔍 BATCH SET PUBLIC PERMISSIONS - userId:', userId);
     
     try {
       // Obtener todos los recursos activos
@@ -1506,8 +1420,6 @@ export class EducationalResourcesService {
         select: ['id', 'driveFileId', 'title', 'isPublic']
       });
 
-      console.log(`📦 Found ${resources.length} resources to process`);
-
       let successful = 0;
       let failed = 0;
       const results = [];
@@ -1515,7 +1427,6 @@ export class EducationalResourcesService {
       // Procesar cada recurso
       for (const resource of resources) {
         try {
-          console.log(`🔄 Processing resource ${resource.id}: ${resource.title}`);
           
           // Configurar permisos públicos en Google Drive
           const success = await this.googleDriveService.setPublicPermissions(resource.driveFileId);
@@ -1534,7 +1445,6 @@ export class EducationalResourcesService {
               success: true,
               message: 'Permisos públicos configurados'
             });
-            console.log(`✅ Successfully set public permissions for: ${resource.title}`);
           } else {
             failed++;
             results.push({
@@ -1543,7 +1453,6 @@ export class EducationalResourcesService {
               success: false,
               message: 'Error al configurar permisos en Google Drive'
             });
-            console.log(`❌ Failed to set public permissions for: ${resource.title}`);
           }
         } catch (resourceError) {
           failed++;
@@ -1553,7 +1462,6 @@ export class EducationalResourcesService {
             success: false,
             message: `Error: ${resourceError.message}`
           });
-          console.error(`❌ Error processing resource ${resource.id}:`, resourceError);
         }
 
         // Pequeña pausa para no sobrecargar la API de Google Drive
@@ -1567,12 +1475,9 @@ export class EducationalResourcesService {
         results: results.slice(0, 10), // Solo mostrar los primeros 10 resultados
         completedAt: new Date().toISOString()
       };
-
-      console.log('📊 Batch operation completed:', summary);
       return summary;
 
     } catch (error) {
-      console.error('❌ Error in batch set public permissions:', error);
       throw new BadRequestException(`Error en operación masiva: ${error.message}`);
     }
   }
@@ -1582,7 +1487,6 @@ export class EducationalResourcesService {
    * CRITICAL: Converts userId to studentId for resource assignments
    */
   async getStudentByUserId(userId: string): Promise<Student | null> {
-    console.log('🔍 SERVICE: Finding student record for user:', userId);
 
     try {
       const student = await this.studentsRepository.findOne({
@@ -1590,20 +1494,15 @@ export class EducationalResourcesService {
       });
 
       if (!student) {
-        console.log('⚠️ SERVICE: No student found for userId:', userId);
         return null;
       }
-
-      console.log('✅ SERVICE: Found student:', student.id, 'for user:', userId);
       return student;
     } catch (error) {
-      console.error('❌ SERVICE: Error finding student by userId:', error);
       return null;
     }
   }
 
   async getAssignedResourcesForStudent(studentId: string, academicYearId?: string): Promise<EducationalResource[]> {
-    console.log('🎓 SERVICE: Getting assigned resources for studentId (actually userId):', studentId);
 
     try {
       // CRITICAL FIX: studentId is actually the user.id
@@ -1617,7 +1516,6 @@ export class EducationalResourcesService {
       });
 
       if (student) {
-        console.log('🎓 SERVICE: Found student record:', student.id);
 
         // Get class groups for this student using raw SQL
         const classStudents = await this.dataSource.query(`
@@ -1627,10 +1525,7 @@ export class EducationalResourcesService {
         `, [student.id]);
 
         classGroupIds = classStudents.map((cs: any) => cs.classGroupId);
-        console.log('🎓 SERVICE: Found', classGroupIds.length, 'class groups for student:', classGroupIds);
-        console.log('🔍 DEBUG: classGroupIds array:', JSON.stringify(classGroupIds));
       } else {
-        console.log('🎓 SERVICE: No student record found for userId:', studentId);
       }
 
       // Get assignments for this user directly OR for their class groups (only non-expired)
@@ -1647,14 +1542,11 @@ export class EducationalResourcesService {
 
       // Add condition for direct user assignments OR group assignments
       if (classGroupIds.length > 0) {
-        console.log('🔍 DEBUG: Adding group condition with classGroupIds:', classGroupIds);
-        console.log('🔍 DEBUG: StudentId for direct assignments:', studentId);
         queryBuilder.andWhere(
           '(assignment.studentId = :studentId OR assignment.classGroupId IN (:...classGroupIds))',
           { studentId, classGroupIds }
         );
       } else {
-        console.log('🔍 DEBUG: No groups found, using only direct assignment condition');
         queryBuilder.andWhere('assignment.studentId = :studentId', { studentId });
       }
 
@@ -1700,10 +1592,6 @@ export class EducationalResourcesService {
         ])
         .getMany();
 
-      console.log('🎓 SERVICE: Found', studentAssignments.length, 'assignments for student');
-      console.log('🔍 DEBUG: Assignment IDs:', studentAssignments.map(a => a.id));
-      console.log('🔍 DEBUG: Resource IDs:', studentAssignments.map(a => a.resource?.id));
-
       // Extract unique resources (avoid duplicates from multiple assignments)
       const resourcesMap = new Map();
       
@@ -1725,12 +1613,9 @@ export class EducationalResourcesService {
 
       const assignedResources = Array.from(resourcesMap.values());
       
-      console.log('✅ SERVICE: Returning', assignedResources.length, 'unique assigned resources');
-      
       return assignedResources;
       
     } catch (error) {
-      console.error('❌ SERVICE: Error getting assigned resources:', error);
       throw new BadRequestException('Error retrieving assigned resources');
     }
   }
@@ -1740,7 +1625,6 @@ export class EducationalResourcesService {
    * Used for smart filtering in student resource filters
    */
   async getSubjectsWithAssignedResources(studentId: string, academicYearId?: string): Promise<any[]> {
-    console.log('🎯 SERVICE: Getting subjects with assigned resources for studentId (actually userId):', studentId);
 
     try {
       // CRITICAL FIX: studentId is actually the user.id
@@ -1754,9 +1638,7 @@ export class EducationalResourcesService {
 
       if (student && student.classGroups) {
         classGroupIds = student.classGroups.map(cg => cg.id);
-        console.log('🎯 SERVICE: Found student record with', classGroupIds.length, 'class groups for subject filtering');
       } else {
-        console.log('🎯 SERVICE: No student record found, will search by userId directly for subjects');
       }
 
       // Get unique subjects from assigned resources (direct assignments OR group assignments)
@@ -1797,12 +1679,9 @@ export class EducationalResourcesService {
         code: row.subject_code
       }));
 
-      console.log('✅ SERVICE: Found', subjects.length, 'subjects with assigned resources:', subjects.map(s => s.name));
-
       return subjects;
 
     } catch (error) {
-      console.error('❌ SERVICE: Error getting subjects with assigned resources:', error);
       throw new BadRequestException('Error retrieving subjects with assigned resources');
     }
   }
@@ -2031,6 +1910,95 @@ export class EducationalResourcesService {
     await this.folderRepository.remove(folder);
   }
 
+  async cloneResourcesToAcademicYear(
+    input: {
+      resourceIds?: string[];
+      folderId?: string;
+      subjectId?: string;
+      targetAcademicYearId: string;
+      targetGradeLevel?: string;
+    },
+    userId: string,
+    isAdmin: boolean,
+  ): Promise<{ cloned: number; resources: EducationalResource[] }> {
+    const targetYear = (await this.dataSource.query(
+      'SELECT id, name FROM academic_years WHERE id=$1 LIMIT 1',
+      [input.targetAcademicYearId],
+    ))[0];
+    if (!targetYear) throw new BadRequestException('Curso académico de destino no encontrado');
+
+    const query = this.resourceRepository
+      .createQueryBuilder('resource')
+      .where('resource.isActive = true');
+
+    if (input.resourceIds?.length) {
+      query.andWhere('resource.id IN (:...resourceIds)', { resourceIds: input.resourceIds });
+    } else if (input.folderId) {
+      const folder = await this.folderRepository.findOne({ where: { id: input.folderId } });
+      if (!folder || (!isAdmin && folder.createdById !== userId)) {
+        throw new NotFoundException('Carpeta no encontrada');
+      }
+      const folders = await this.folderRepository.find({
+        where: { subjectId: folder.subjectId, ...(isAdmin ? {} : { createdById: userId }) },
+      });
+      const descendantIds = new Set<string>([folder.id]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const candidate of folders) {
+          if (candidate.parentFolderId && descendantIds.has(candidate.parentFolderId) && !descendantIds.has(candidate.id)) {
+            descendantIds.add(candidate.id);
+            changed = true;
+          }
+        }
+      }
+      query.andWhere('resource.folderId IN (:...folderIds)', { folderIds: [...descendantIds] });
+    } else if (input.subjectId) {
+      query.andWhere('resource.subjectId = :subjectId', { subjectId: input.subjectId });
+    } else {
+      throw new BadRequestException('Selecciona recursos, una carpeta o una asignatura para clonar');
+    }
+
+    if (!isAdmin) query.andWhere('resource.authorId = :userId', { userId });
+    const sources = await query.getMany();
+    if (!sources.length) throw new BadRequestException('No hay recursos disponibles para clonar');
+
+    const clones = sources.map(source => this.resourceRepository.create({
+      title: source.title,
+      description: source.description,
+      type: source.type,
+      gradeLevel: input.targetGradeLevel || source.gradeLevel,
+      academicYear: targetYear.name,
+      academicYearId: targetYear.id,
+      tags: source.tags,
+      // The binary remains the same Drive asset; omit the unique file ID on
+      // the catalogue clone while retaining its view/download links.
+      driveFileId: null,
+      driveFolderId: source.driveFolderId,
+      driveFileName: source.driveFileName,
+      webViewLink: source.webViewLink,
+      downloadLink: source.downloadLink,
+      thumbnailLink: source.thumbnailLink,
+      mimeType: source.mimeType,
+      fileSize: source.fileSize,
+      externalUrl: source.externalUrl,
+      previewTitle: source.previewTitle,
+      previewDescription: source.previewDescription,
+      previewImage: source.previewImage,
+      authorId: userId,
+      subjectId: source.subjectId,
+      educationalLevelId: source.educationalLevelId,
+      folderId: source.folderId,
+      isPublic: source.isPublic,
+      isActive: true,
+      displayOrder: source.displayOrder,
+      views: 0,
+      downloads: 0,
+    }));
+    const saved = await this.resourceRepository.save(clones);
+    return { cloned: saved.length, resources: saved };
+  }
+
   /**
    * Mover recursos a una carpeta
    */
@@ -2058,7 +2026,6 @@ export class EducationalResourcesService {
     resourceOrders: Array<{ id: string; displayOrder: number }>,
     teacherId: string,
   ): Promise<void> {
-    console.log('🔄 SERVICE: Reordering', resourceOrders.length, 'resources for teacher:', teacherId);
 
     try {
       // Use a transaction to ensure atomicity
@@ -2076,14 +2043,10 @@ export class EducationalResourcesService {
               { displayOrder }
             );
           } else {
-            console.warn('⚠️ Resource not found or not owned by teacher:', id);
           }
         }
       });
-
-      console.log('✅ SERVICE: Resources reordered successfully');
     } catch (error) {
-      console.error('❌ SERVICE: Error reordering resources:', error);
       throw new BadRequestException('Error al reordenar recursos');
     }
   }
@@ -2097,7 +2060,6 @@ export class EducationalResourcesService {
     newDisplayOrder: number | undefined,
     teacherId: string,
   ): Promise<void> {
-    console.log('📦 SERVICE: Moving resource', resourceId, 'to folder:', targetFolderId || 'root');
 
     try {
       // Verify the resource belongs to the teacher
@@ -2121,10 +2083,7 @@ export class EducationalResourcesService {
       }
 
       await this.resourceRepository.update({ id: resourceId }, updateData);
-
-      console.log('✅ SERVICE: Resource moved successfully');
     } catch (error) {
-      console.error('❌ SERVICE: Error moving resource:', error);
       throw error;
     }
   }
@@ -2136,7 +2095,6 @@ export class EducationalResourcesService {
     folderOrders: Array<{ id: string; displayOrder: number }>,
     teacherId: string,
   ): Promise<void> {
-    console.log('📁 SERVICE: Reordering', folderOrders.length, 'folders for teacher:', teacherId);
 
     try {
       // Use a transaction to ensure atomicity
@@ -2154,14 +2112,10 @@ export class EducationalResourcesService {
               { displayOrder }
             );
           } else {
-            console.warn('⚠️ Folder not found or not owned by teacher:', id);
           }
         }
       });
-
-      console.log('✅ SERVICE: Folders reordered successfully');
     } catch (error) {
-      console.error('❌ SERVICE: Error reordering folders:', error);
       throw new BadRequestException('Error al reordenar carpetas');
     }
   }
@@ -2182,7 +2136,6 @@ export class EducationalResourcesService {
     totalStudents: number;
     excludedCount: number;
   }> {
-    console.log('🔍 SERVICE: getAssignmentStudents - assignmentId:', assignmentId);
 
     // Get the assignment with class group
     const assignment = await this.assignmentRepository.findOne({
@@ -2248,7 +2201,6 @@ export class EducationalResourcesService {
    * Exclude a student from a group assignment
    */
   async excludeStudentFromAssignment(assignmentId: string, studentId: string): Promise<void> {
-    console.log('🔍 SERVICE: excludeStudentFromAssignment - assignmentId:', assignmentId, 'studentId:', studentId);
 
     const assignment = await this.assignmentRepository.findOne({
       where: { id: assignmentId },
@@ -2270,9 +2222,7 @@ export class EducationalResourcesService {
       excludedIds.push(studentId);
       assignment.excludedStudentIds = excludedIds;
       await this.assignmentRepository.save(assignment);
-      console.log('✅ SERVICE: Student excluded from assignment');
     } else {
-      console.log('⚠️ SERVICE: Student already excluded');
     }
   }
 
@@ -2280,7 +2230,6 @@ export class EducationalResourcesService {
    * Re-include a previously excluded student in a group assignment
    */
   async includeStudentInAssignment(assignmentId: string, studentId: string): Promise<void> {
-    console.log('🔍 SERVICE: includeStudentInAssignment - assignmentId:', assignmentId, 'studentId:', studentId);
 
     const assignment = await this.assignmentRepository.findOne({
       where: { id: assignmentId },
@@ -2303,9 +2252,7 @@ export class EducationalResourcesService {
       excludedIds.splice(index, 1);
       assignment.excludedStudentIds = excludedIds;
       await this.assignmentRepository.save(assignment);
-      console.log('✅ SERVICE: Student re-included in assignment');
     } else {
-      console.log('⚠️ SERVICE: Student was not excluded');
     }
   }
 }

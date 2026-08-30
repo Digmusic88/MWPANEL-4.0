@@ -8,10 +8,10 @@
  * @propósito: Gestión centralizada de envío de correos con plantillas HTML
  */
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThanOrEqual } from 'typeorm';
+import { Between, Repository, MoreThanOrEqual } from 'typeorm';
 import * as nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import * as handlebars from 'handlebars';
@@ -21,12 +21,13 @@ import * as path from 'path';
 import { EmailNotification, EmailStatus, EmailPriority } from '../entities/email-notification.entity';
 import { EmailTemplate, EmailTemplateType } from '../entities/email-template.entity';
 import { EmailAutomation } from '../entities/email-automation.entity';
-import { User } from '../../users/entities/user.entity';
-import { NotificationService } from './notification.service';
+import { User, UserRole } from '../../users/entities/user.entity';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 interface EmailSendOptions {
   to: string;
   subject: string;
+  templateId?: string;
   templateType?: EmailTemplateType;
   templateData?: Record<string, any>;
   htmlContent?: string;
@@ -41,7 +42,7 @@ interface EmailSendOptions {
 }
 
 interface EmailProviderConfig {
-  type: 'smtp' | 'resend' | 'sendgrid';
+  type: 'smtp' | 'resend';
   smtp?: {
     host: string;
     port: number;
@@ -54,19 +55,18 @@ interface EmailProviderConfig {
   resend?: {
     apiKey: string;
   };
-  sendgrid?: {
-    apiKey: string;
-  };
 }
 
 @Injectable()
-export class EmailService {
+export class EmailService implements OnModuleInit {
   private readonly logger = new Logger(EmailService.name);
   private transporter: nodemailer.Transporter;
   private resend: Resend;
-  private readonly fromEmail = 'no-reply@mundoworld.school';
-  private readonly fromName = 'Mundo World School';
+  private readonly fromEmail: string;
+  private readonly fromName: string;
   private readonly platformUrl: string;
+  private readonly schoolName: string;
+  private readonly supportEmail: string;
 
   constructor(
     @InjectRepository(EmailNotification)
@@ -77,8 +77,15 @@ export class EmailService {
     private emailAutomationRepository: Repository<EmailAutomation>,
     private configService: ConfigService,
   ) {
-    this.platformUrl = this.configService.get<string>('PLATFORM_URL', 'https://plataforma.mundoworld.school');
-    this.initializeEmailProviders();
+    this.fromEmail = this.configService.get<string>('EMAIL_FROM', 'no-reply@mundoworld.school');
+    this.fromName = this.configService.get<string>('EMAIL_FROM_NAME', 'Mundo World School');
+    this.schoolName = this.configService.get<string>('SCHOOL_NAME', this.fromName);
+    this.supportEmail = this.configService.get<string>('SUPPORT_EMAIL', 'soporte@mundoworld.school');
+    this.platformUrl = PUBLIC_PLATFORM_URL;
+  }
+
+  async onModuleInit(): Promise<void> {
+    await this.initializeEmailProviders();
   }
 
   /**
@@ -111,16 +118,12 @@ export class EmailService {
           }
           break;
 
-        case 'sendgrid':
-          // Implementar SendGrid si es necesario
-          this.logger.warn('SendGrid provider not implemented yet');
-          break;
-
         default:
-          this.logger.warn('No email provider configured - emails will be logged only');
+          throw new Error(`Proveedor de correo no soportado: ${(emailConfig as any).type}`);
       }
     } catch (error) {
       this.logger.error('❌ Failed to initialize email providers:', error);
+      throw error;
     }
   }
 
@@ -128,7 +131,7 @@ export class EmailService {
    * Obtiene la configuración del proveedor de correo desde variables de entorno
    */
   private getEmailConfig(): EmailProviderConfig {
-    const type = this.configService.get<string>('EMAIL_PROVIDER', 'smtp') as 'smtp' | 'resend' | 'sendgrid';
+    const type = this.configService.get<string>('EMAIL_PROVIDER', 'smtp');
 
     switch (type) {
       case 'resend':
@@ -140,7 +143,6 @@ export class EmailService {
         };
 
       case 'smtp':
-      default:
         return {
           type: 'smtp',
           smtp: {
@@ -153,6 +155,8 @@ export class EmailService {
             },
           },
         };
+      default:
+        throw new Error(`EMAIL_PROVIDER no soportado: ${type}`);
     }
   }
 
@@ -160,28 +164,72 @@ export class EmailService {
    * Envía un correo electrónico
    */
   async sendEmail(options: EmailSendOptions): Promise<EmailNotification> {
-    this.logger.log(`📧 Preparing email for: ${options.to}`);
+    this.logger.log('Preparando envío de correo');
 
+    if (/\r|\n/.test(options.subject || '')) {
+      throw new Error('El asunto del correo contiene saltos de línea no permitidos');
+    }
+
+    // 🚫 Los ALUMNOS nunca reciben email: su dirección es inventada para la plataforma
+    // (no existe un buzón real) y enviarla gasta cuota diaria de Resend sin destino.
+    // Bloqueo global en el choke point de envío — cubre todas las rutas (notificaciones,
+    // notas, tareas vencidas, cumpleaños, grupos, etc.).
+    if (options.to) {
+      try {
+        const recip = await this.emailNotificationRepository.manager
+          .createQueryBuilder()
+          .select('u.role', 'role')
+          .from('users', 'u')
+          .where('u.email = :email', { email: options.to })
+          .getRawOne();
+        if (recip?.role === UserRole.STUDENT) {
+          this.logger.log(`🚫 Email OMITIDO: ${options.to} es un alumno (email inventado, no se envía).`);
+          return null;
+        }
+      } catch (e) {
+        throw new Error(`No se pudo verificar si el destinatario admite correo: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+
+    let subject = options.subject;
     let htmlContent = options.htmlContent;
     let textContent = options.textContent;
     let templateId: string | null = null;
 
-    // Si se especifica un tipo de plantilla, cargarla y procesarla
-    if (options.templateType) {
-      const template = await this.getTemplate(options.templateType);
+    // An automation points to one exact template; templateType remains available
+    // for callers that intentionally select the active template by category.
+    if (options.templateId || options.templateType) {
+      const template = options.templateId
+        ? await this.emailTemplateRepository.findOne({
+            where: { id: options.templateId, isActive: true },
+          })
+        : await this.getTemplate(options.templateType);
       if (template) {
         templateId = template.id;
         const processedTemplate = await this.processTemplate(template, options.templateData || {});
+        subject = processedTemplate.subject;
         htmlContent = processedTemplate.html;
         textContent = processedTemplate.text;
+      } else if (options.templateId) {
+        throw new Error(`La plantilla configurada ${options.templateId} no existe o está inactiva`);
       }
+    }
+
+    if (/\r|\n/.test(subject || '')) {
+      throw new Error('El asunto procesado del correo contiene saltos de línea no permitidos');
+    }
+
+    if (!htmlContent?.trim()) {
+      throw new Error(
+        options.templateType
+          ? `No existe una plantilla activa ni contenido alternativo para ${options.templateType}`
+          : 'El correo no contiene HTML para enviar',
+      );
     }
 
     // Buscar recipientId si no se proporcionó pero tenemos email
     let recipientId = options.userId;
-    this.logger.log(`🔍 recipientId: ${recipientId}, email: ${options.to}`);
     if (!recipientId && options.to) {
-      this.logger.log(`🔎 Buscando usuario para email: ${options.to}`);
       try {
         const user = await this.emailNotificationRepository.manager
           .createQueryBuilder()
@@ -194,16 +242,13 @@ export class EmailService {
           recipientId = user.id;
         } else {
           // Si no encontramos usuario, crear uno temporal con email nulo para evitar constraint
-          this.logger.warn(`Usuario no encontrado para email ${options.to}, enviando sin logging en DB`);
+          this.logger.warn('Destinatario externo no registrado; el envío no quedará asociado a un usuario');
           // Enviar directamente sin guardar en DB
-          await this.sendEmailDirectly(options.to, options.subject, htmlContent || '', textContent || '');
+          await this.sendEmailDirectly(options.to, subject, htmlContent || '', textContent || '');
           return null;
         }
       } catch (error) {
-        this.logger.warn(`Error buscando usuario para email ${options.to}:`, error);
-        // Enviar directamente sin guardar en DB
-        await this.sendEmailDirectly(options.to, options.subject, htmlContent || '', textContent || '');
-        return null;
+        throw new Error(`No se pudo resolver el destinatario del correo: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
@@ -212,7 +257,7 @@ export class EmailService {
       recipientId: recipientId,
       recipientEmail: options.to,
       templateId,
-      subject: options.subject,
+      subject,
       htmlContent: htmlContent || '',
       textContent: textContent || '',
       templateData: options.templateData ? JSON.stringify(options.templateData) : null,
@@ -227,12 +272,16 @@ export class EmailService {
 
     const savedNotification = await this.emailNotificationRepository.save(emailNotification);
 
-    // Enviar el correo de forma asíncrona (con logging mejorado para debug)
-    this.logger.log(`🚀 About to call sendEmailAsync for: ${savedNotification.recipientEmail}`);
-    this.sendEmailAsync(savedNotification, htmlContent || '', textContent || '')
-      .catch(error => {
-        this.logger.error(`❌ Unhandled error in sendEmailAsync for ${savedNotification.recipientEmail}:`, error);
-      });
+    // Los envíos de prueba deben confirmar el resultado real al solicitante.
+    // Los avisos ordinarios siguen desacoplados y quedan auditados por estado.
+    if (options.isTest) {
+      await this.sendEmailAsync(savedNotification, htmlContent, textContent || '', true);
+    } else {
+      this.sendEmailAsync(savedNotification, htmlContent, textContent || '')
+        .catch(error => {
+          this.logger.error(`❌ Error asíncrono enviando a ${savedNotification.recipientEmail}:`, error);
+        });
+    }
 
     return savedNotification;
   }
@@ -243,15 +292,15 @@ export class EmailService {
   private async processTemplate(
     template: EmailTemplate,
     data: Record<string, any>,
-  ): Promise<{ html: string; text: string }> {
+  ): Promise<{ subject: string; html: string; text: string }> {
     // Datos por defecto disponibles en todas las plantillas
     const defaultData = {
       platformUrl: this.platformUrl,
       currentYear: new Date().getFullYear(),
-      schoolName: 'Mundo World School',
+      schoolName: this.schoolName,
       logoUrl: `${this.platformUrl}/assets/logo-MWSchool.png`,
       unsubscribeUrl: `${this.platformUrl}/unsubscribe`,
-      supportEmail: 'soporte@mundoworld.school',
+      supportEmail: this.supportEmail,
       ...data,
     };
 
@@ -263,7 +312,11 @@ export class EmailService {
     
     // Si es una plantilla MJML, convertir a HTML
     if (htmlContent.includes('<mjml>')) {
-      const mjmlResult = await mjml(htmlContent);
+      const mjmlResult = await mjml(htmlContent, {
+        // Las plantillas se guardan en BD; nunca deben poder leer ficheros del host.
+        ignoreIncludes: true,
+        minify: false,
+      });
       if (mjmlResult.errors.length === 0) {
         htmlContent = mjmlResult.html;
       } else {
@@ -277,8 +330,11 @@ export class EmailService {
     // Procesar contenido de texto
     const textTemplate = handlebars.compile(template.textContent);
     const processedText = textTemplate(defaultData);
+    const subjectTemplate = handlebars.compile(template.subject);
+    const processedSubject = subjectTemplate(defaultData);
 
     return {
+      subject: processedSubject,
       html: processedHtml,
       text: processedText,
     };
@@ -310,7 +366,7 @@ export class EmailService {
 
     // Log para debugging si contiene problemas
     if (cleaned.includes('\\!DOCTYPE') || cleaned.includes('&lt;!DOCTYPE')) {
-      console.warn('❌ DOCTYPE cleanup may not be complete:', {
+      this.logger.warn('DOCTYPE cleanup may not be complete', {
         original: html.substring(0, 100),
         cleaned: cleaned.substring(0, 100)
       });
@@ -377,10 +433,7 @@ export class EmailService {
           break;
 
         default:
-          // Modo desarrollo - solo log
-          this.logger.log(`📧 [DEV MODE] Email would be sent to: ${recipientEmail}`);
-          this.logger.log(`Subject: ${subject}`);
-          result = { messageId: 'dev-mode-' + Date.now() };
+          throw new Error(`Proveedor de correo no soportado: ${(emailConfig as any).type}`);
       }
 
       this.logger.log(`✅ Email sent directly to: ${recipientEmail} (${result.messageId || result.id})`);
@@ -398,6 +451,7 @@ export class EmailService {
     notification: EmailNotification,
     htmlContent: string,
     textContent: string,
+    throwOnFailure = false,
   ): Promise<void> {
     this.logger.log(`🔄 Starting sendEmailAsync for: ${notification.recipientEmail}`);
     try {
@@ -420,10 +474,7 @@ export class EmailService {
           break;
 
         default:
-          // Modo desarrollo - solo log
-          this.logger.log(`📧 [DEV MODE] Email would be sent to: ${notification.recipientEmail}`);
-          this.logger.log(`Subject: ${notification.subject}`);
-          result = { messageId: 'dev-mode-' + Date.now() };
+          throw new Error(`Proveedor de correo no soportado: ${(emailConfig as any).type}`);
       }
 
       // Actualizar estado exitoso
@@ -448,6 +499,7 @@ export class EmailService {
       }
 
       this.logger.error(`❌ Failed to send email to: ${notification.recipientEmail}`, error);
+      if (throwOnFailure) throw error;
     } finally {
       await this.emailNotificationRepository.save(notification);
     }
@@ -571,7 +623,13 @@ export class EmailService {
     try {
       const now = new Date();
       const currentTime = now.toTimeString().substring(0, 5); // HH:mm format
-      const today = now.toISOString().split('T')[0]; // YYYY-MM-DD format
+      const today = [
+        now.getFullYear(),
+        String(now.getMonth() + 1).padStart(2, '0'),
+        String(now.getDate()).padStart(2, '0'),
+      ].join('-');
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, -1);
       
       this.logger.log(`🎂 Checking birthday automations at ${currentTime} for date ${today}`);
 
@@ -580,9 +638,9 @@ export class EmailService {
         .createQueryBuilder()
         .select('ea.*')
         .from('email_automations', 'ea')
-        .where('ea.eventType = :eventType', { eventType: 'user_birthday' })
-        .andWhere('ea.isActive = :isActive', { isActive: true })
-        .andWhere('ea.reminderTime = :reminderTime', { reminderTime: currentTime })
+        .where('ea."eventType" = :eventType', { eventType: 'user_birthday' })
+        .andWhere('ea."isActive" = :isActive', { isActive: true })
+        .andWhere('ea."reminderTime" = :reminderTime', { reminderTime: currentTime })
         .getRawMany();
 
       if (automations.length === 0) {
@@ -595,12 +653,12 @@ export class EmailService {
       // Buscar usuarios que cumplen años hoy
       const birthdayUsers = await this.emailNotificationRepository.manager
         .createQueryBuilder()
-        .select('u.id, u.email, up.firstName, up.lastName, up.dateOfBirth')
+        .select('u.id, u.email, up."firstName", up."lastName", up."dateOfBirth"')
         .from('users', 'u')
-        .innerJoin('user_profiles', 'up', 'u.id = up.userId')
-        .where('u.isActive = :isActive', { isActive: true })
-        .andWhere('up.dateOfBirth IS NOT NULL')
-        .andWhere("TO_CHAR(up.dateOfBirth, 'MM-DD') = TO_CHAR(CURRENT_DATE, 'MM-DD')")
+        .innerJoin('user_profiles', 'up', 'u.id = up."userId"')
+        .where('u."isActive" = :isActive', { isActive: true })
+        .andWhere('up."dateOfBirth" IS NOT NULL')
+        .andWhere('TO_CHAR(up."dateOfBirth", \'MM-DD\') = TO_CHAR(CURRENT_DATE, \'MM-DD\')')
         .getRawMany();
 
       this.logger.log(`🎂 Found ${birthdayUsers.length} users with birthday today`);
@@ -624,7 +682,7 @@ export class EmailService {
               where: {
                 recipientEmail: user.email,
                 triggerEvent: 'user_birthday',
-                createdAt: new Date(today) // Solo verificar hoy
+                createdAt: Between(startOfToday, endOfToday),
               }
             });
 

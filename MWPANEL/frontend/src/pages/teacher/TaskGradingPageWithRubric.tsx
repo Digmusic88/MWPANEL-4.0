@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Card,
   Form,
   Input,
   InputNumber,
@@ -35,8 +34,9 @@ import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 import RubricGradingInterface from '../../components/rubrics/RubricGradingInterface';
 import useTaskRubrics, { Rubric, SelectedCell, GradeWithRubricRequest } from '../../hooks/useTaskRubrics';
+import { Page, PageHeader, SectionCard } from '@/components/ui';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 const { TextArea } = Input;
 const { TabPane } = Tabs;
 
@@ -125,7 +125,6 @@ const TaskGradingPageWithRubric: React.FC = () => {
       
       // Si la tarea tiene rúbrica, cargarla
       if (submissionData.task.rubricId) {
-        console.log('[FETCH] Cargando rúbrica:', submissionData.task.rubricId);
         await loadRubric(submissionData.task.rubricId);
         setGradingMode('rubric');
         setActiveTab('rubric');
@@ -166,20 +165,16 @@ const TaskGradingPageWithRubric: React.FC = () => {
   const loadExistingRubricAssessment = async () => {
     if (!submissionId) return;
     
-    console.log('[RUBRIC LOAD] Cargando evaluación existente para submission:', submissionId);
     const existingAssessment = await getTaskRubricAssessment(submissionId);
     
     if (existingAssessment) {
-      console.log('[RUBRIC LOAD] Evaluación existente encontrada:', existingAssessment);
       
       // Cargar celdas seleccionadas de evaluación previa
       const cellsMap: Record<string, string> = {};
       existingAssessment.selectedCells.forEach(cell => {
         cellsMap[cell.criterionId] = cell.levelId;
-        console.log(`[RUBRIC LOAD] Mapeando celda: ${cell.criterionId} -> ${cell.levelId}`);
       });
       
-      console.log('[RUBRIC LOAD] SelectedCells map final:', cellsMap);
       setSelectedCells(cellsMap);
       setFinalGrade(existingAssessment.finalGrade);
       setFinalPercentage(existingAssessment.percentage);
@@ -189,7 +184,6 @@ const TaskGradingPageWithRubric: React.FC = () => {
         teacherFeedback: existingAssessment.teacherFeedback,
       });
     } else {
-      console.log('[RUBRIC LOAD] No se encontró evaluación existente');
     }
   };
 
@@ -327,64 +321,54 @@ const TaskGradingPageWithRubric: React.FC = () => {
     );
   }
 
-  const maxPoints = submission.task.maxPoints || 10;
+  const maxPoints = submission.task.maxPoints || 100;
   const isLateSubmission = submission.isLate;
   const latePenalty = submission.task.latePenalty || 0;
   const hasRubric = !!submission.task.rubricId && !!rubric;
 
   return (
-    <div className="max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="mb-6">
-        <Button 
-          icon={<ArrowLeftOutlined />} 
-          onClick={() => safeNavigate('/teacher/tasks-dashboard')}
-          className="mb-4"
-        >
-          Volver al Dashboard
-        </Button>
-        
-        <div className="flex items-center justify-between">
-          <div>
-            <Title level={2}>
-              Calificar Entrega
-              {hasRubric && (
+    <Page maxWidth={1280}>
+      <PageHeader
+        title="Calificar Entrega"
+        subtitle={submission.task.title}
+        actions={
+          <Space wrap align="center">
+            <Button
+              icon={<ArrowLeftOutlined />}
+              onClick={() => safeNavigate('/teacher/tasks-dashboard')}
+            >
+              Volver al Dashboard
+            </Button>
+            {hasRubric && (
+              <>
                 <Badge
                   count="Con Rúbrica"
-                  style={{ backgroundColor: '#722ed1', marginLeft: 16 }}
+                  style={{ backgroundColor: '#6D9F83' }}
                 />
-              )}
-            </Title>
-            <Text type="secondary">
-              {submission.task.title}
-            </Text>
-          </div>
-          
-          {hasRubric && (
-            <Space>
-              <Button
-                type={activeTab === 'rubric' ? 'primary' : 'default'}
-                icon={<TableOutlined />}
-                onClick={() => setActiveTab('rubric')}
-              >
-                Evaluación con Rúbrica
-              </Button>
-              <Button
-                type={activeTab === 'manual' ? 'primary' : 'default'}
-                icon={<EditOutlined />}
-                onClick={() => setActiveTab('manual')}
-              >
-                Evaluación Manual
-              </Button>
-            </Space>
-          )}
-        </div>
-      </div>
+                <Button
+                  type={activeTab === 'rubric' ? 'primary' : 'default'}
+                  icon={<TableOutlined />}
+                  onClick={() => setActiveTab('rubric')}
+                >
+                  Evaluación con Rúbrica
+                </Button>
+                <Button
+                  type={activeTab === 'manual' ? 'primary' : 'default'}
+                  icon={<EditOutlined />}
+                  onClick={() => setActiveTab('manual')}
+                >
+                  Evaluación Manual
+                </Button>
+              </>
+            )}
+          </Space>
+        }
+      />
 
       <Row gutter={[24, 24]}>
         {/* Student and Task Info */}
         <Col xs={24} lg={hasRubric ? 6 : 8}>
-          <Card title="Información del Estudiante">
+          <SectionCard title="Información del Estudiante">
             <Space direction="vertical" className="w-full">
               <div className="flex items-center gap-3">
                 <Avatar size="large" icon={<UserOutlined />} />
@@ -421,10 +405,10 @@ const TaskGradingPageWithRubric: React.FC = () => {
                 />
               )}
             </Space>
-          </Card>
+          </SectionCard>
 
           {/* Task Details */}
-          <Card title="Detalles de la Tarea" className="mt-4">
+          <SectionCard title="Detalles de la Tarea" className="mt-4">
             <Space direction="vertical" className="w-full">
               <div>
                 <Text strong>Puntuación máxima:</Text>
@@ -455,11 +439,11 @@ const TaskGradingPageWithRubric: React.FC = () => {
                 </div>
               )}
             </Space>
-          </Card>
+          </SectionCard>
 
           {/* Attachments */}
           {submission.attachments && submission.attachments.length > 0 && (
-            <Card title="Archivos Entregados" className="mt-4">
+            <SectionCard title="Archivos Entregados" className="mt-4">
               <List
                 size="small"
                 dataSource={submission.attachments}
@@ -488,7 +472,7 @@ const TaskGradingPageWithRubric: React.FC = () => {
                   </List.Item>
                 )}
               />
-            </Card>
+            </SectionCard>
           )}
         </Col>
 
@@ -521,7 +505,7 @@ const TaskGradingPageWithRubric: React.FC = () => {
                     />
                     
                     {/* Feedback Form for Rubric */}
-                    <Card title="Comentarios adicionales">
+                    <SectionCard title="Comentarios adicionales">
                       <Form form={form} layout="vertical">
                         <Form.Item
                           name="teacherFeedback"
@@ -560,7 +544,7 @@ const TaskGradingPageWithRubric: React.FC = () => {
                           </Space>
                         </Form.Item>
                       </Form>
-                    </Card>
+                    </SectionCard>
                   </div>
                 )}
               </TabPane>
@@ -575,7 +559,7 @@ const TaskGradingPageWithRubric: React.FC = () => {
                 key="manual"
               >
                 {/* Manual Grading Form */}
-                <Card title="Calificación Manual">
+                <SectionCard title="Calificación Manual">
                   <Form
                     form={form}
                     layout="vertical"
@@ -649,12 +633,12 @@ const TaskGradingPageWithRubric: React.FC = () => {
                       </Space>
                     </Form.Item>
                   </Form>
-                </Card>
+                </SectionCard>
               </TabPane>
             </Tabs>
           ) : (
             // Manual grading only (no rubric)
-            <Card title="Calificación">
+            <SectionCard title="Calificación">
               <Form
                 form={form}
                 layout="vertical"
@@ -728,11 +712,11 @@ const TaskGradingPageWithRubric: React.FC = () => {
                   </Space>
                 </Form.Item>
               </Form>
-            </Card>
+            </SectionCard>
           )}
         </Col>
       </Row>
-    </div>
+    </Page>
   );
 };
 

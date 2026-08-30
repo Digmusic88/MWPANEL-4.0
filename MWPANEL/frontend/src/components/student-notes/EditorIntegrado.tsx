@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
+import DOMPurify from 'dompurify';
+import { apiUrl } from '../../config/api';
 import {
   Layout,
   Button,
@@ -347,14 +349,6 @@ const EditorIntegrado: React.FC<EditorIntegradoProps> = ({
   }, [isOpen]);
   */
 
-  // Efecto simplificado - solo aplicar estilos CSS para videos grandes
-  useEffect(() => {
-    if (isOpen) {
-      console.log('📝 Editor abierto - Los videos aparecerán en 800x450px por CSS');
-    }
-  }, [isOpen]);
-
-
   // Funciones auxiliares para YouTube
   const getYouTubeVideoId = (url: string): string | null => {
     // Múltiples patrones para diferentes formatos de URL de YouTube
@@ -378,16 +372,12 @@ const EditorIntegrado: React.FC<EditorIntegradoProps> = ({
 
   const insertYouTubeVideo = () => {
     const url = prompt('Ingresa la URL del video de YouTube:');
-    console.log('📹 URL ingresada:', url);
     
     if (url && url.trim()) {
       const videoId = getYouTubeVideoId(url.trim());
-      console.log('🔍 Video ID extraído:', videoId);
       
       if (videoId) {
         try {
-          console.log('💡 Insertando video usando método nativo de ReactQuill (sin modificaciones DOM)...');
-          
           const embedUrl = `https://www.youtube.com/embed/${videoId}`;
           const quill = editorRef.current?.getEditor();
           
@@ -395,11 +385,8 @@ const EditorIntegrado: React.FC<EditorIntegradoProps> = ({
             const selection = quill.getSelection(true);
             const index = selection ? selection.index : quill.getLength();
             
-            console.log('📍 Insertando en posición:', index);
             quill.insertEmbed(index, 'video', embedUrl);
             quill.setSelection(index + 1);
-            
-            console.log('✅ Video insertado correctamente usando formato nativo ReactQuill');
             message.success('Video de YouTube insertado correctamente (800x450px por defecto)');
           }
         } catch (error) {
@@ -415,8 +402,6 @@ const EditorIntegrado: React.FC<EditorIntegradoProps> = ({
   // Función para manejar la grabación de voz
   const handleVoiceRecording = async (audioBlob: Blob, duration: number) => {
     try {
-      console.log('🎤 Guardando nota de voz...', { duration, size: audioBlob.size });
-      
       // Crear FormData para el upload
       const formData = new FormData();
       
@@ -452,8 +437,6 @@ const EditorIntegrado: React.FC<EditorIntegradoProps> = ({
         },
       });
 
-      console.log('✅ Nota de voz guardada:', response.data);
-      
       message.success('Nota de voz guardada exitosamente');
       onSave(response.data);
       setShowVoiceRecorder(false);
@@ -891,7 +874,7 @@ const EditorIntegrado: React.FC<EditorIntegradoProps> = ({
                     <Divider />
                     <div 
                       className="prose max-w-none"
-                      dangerouslySetInnerHTML={{ __html: contenido }}
+                      dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(contenido) }}
                     />
                   </Card>
                 </motion.div>
@@ -918,13 +901,7 @@ const EditorIntegrado: React.FC<EditorIntegradoProps> = ({
                         <div className="mb-6">
                           {(() => {
                             // Usar el endpoint de streaming del backend como en VoiceNoteModal
-                            const audioUrl = `${import.meta.env.VITE_API_BASE_URL || 'https://plataforma.mundoworld.school'}/api/student-notes/${editingNote.id}/stream`;
-                            
-                            console.log('🎵 EditorIntegrado: Renderizando VoicePlayer con streaming proxy:', {
-                              noteId: editingNote.id,
-                              streamingUrl: audioUrl,
-                              originalGoogleDriveUrl: editingNote.webContentLink
-                            });
+                            const audioUrl = apiUrl(`/student-notes/${editingNote.id}/stream`);
                             
                             return (
                               <VoicePlayer

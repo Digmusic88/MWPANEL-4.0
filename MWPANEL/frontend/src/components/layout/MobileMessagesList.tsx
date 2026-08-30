@@ -1,5 +1,6 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
+import DOMPurify from 'dompurify';
 import {
   List,
   Typography,
@@ -126,8 +127,8 @@ export const MobileMessagesList: React.FC = () => {
   const getMessageIcon = (type: string, priority: string) => {
     if (priority === 'urgent') return <MailOutlined style={{ color: '#ff4d4f' }} />;
     if (priority === 'high') return <MailOutlined style={{ color: '#fa8c16' }} />;
-    if (type === 'group') return <MailOutlined style={{ color: '#722ed1' }} />;
-    return <MailOutlined style={{ color: '#1890ff' }} />;
+    if (type === 'group') return <MailOutlined style={{ color: 'var(--mw-primary-dark)' }} />;
+    return <MailOutlined style={{ color: 'var(--mw-primary)' }} />;
   };
 
   const getPriorityColor = (priority: string) => {
@@ -136,7 +137,7 @@ export const MobileMessagesList: React.FC = () => {
       case 'high': return '#fa8c16';
       case 'medium': return '#faad14';
       case 'low': return '#52c41a';
-      default: return '#d9d9d9';
+      default: return 'var(--mw-border-light)';
     }
   };
 
@@ -157,7 +158,7 @@ export const MobileMessagesList: React.FC = () => {
 
   return (
     <div style={{ height: 'calc(100vh - 110px)', overflowY: 'auto' }}>
-      <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
+      <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--mw-border-light)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text strong style={{ fontSize: '16px' }}>Mensajes Recientes</Text>
           {unreadCount > 0 && (
@@ -171,7 +172,7 @@ export const MobileMessagesList: React.FC = () => {
             {messages.length} mensajes, {unreadCount} sin leer
           </Text>
           {groupUnreadCount > 0 && (
-            <Tag color="purple" style={{ fontSize: '11px', margin: 0 }}>
+            <Tag color="green" style={{ fontSize: '11px', margin: 0 }}>
               <TeamOutlined /> {groupUnreadCount} en grupos
             </Tag>
           )}
@@ -190,9 +191,9 @@ export const MobileMessagesList: React.FC = () => {
               style={{
                 padding: '12px 16px',
                 cursor: 'pointer',
-                backgroundColor: msg.isRead ? 'white' : '#f0f9ff',
-                borderLeft: `4px solid ${msg.isRead ? '#f0f0f0' : getPriorityColor(msg.priority)}`,
-                borderBottom: '1px solid #f5f5f5',
+                backgroundColor: msg.isRead ? 'white' : 'var(--mw-primary-light)',
+                borderLeft: `4px solid ${msg.isRead ? 'var(--mw-border-light)' : getPriorityColor(msg.priority)}`,
+                borderBottom: '1px solid var(--mw-border-light)',
               }}
               onClick={() => handleMessageClick(msg)}
             >
@@ -208,12 +209,12 @@ export const MobileMessagesList: React.FC = () => {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
                     <Avatar size={18} icon={<UserOutlined />} />
                     <Text type="secondary" style={{ fontSize: '12px' }}>{msg.sender.profile.firstName} {msg.sender.profile.lastName}</Text>
-                    <ClockCircleOutlined style={{ fontSize: '11px', color: '#999' }} />
+                    <ClockCircleOutlined style={{ fontSize: '11px', color: 'var(--mw-text-muted)' }} />
                     <Text type="secondary" style={{ fontSize: '11px' }}>{dayjs(msg.createdAt).fromNow()}</Text>
                   </div>
                   <div
-                    style={{ fontSize: '13px', lineHeight: 1.4, color: '#666' }}
-                    dangerouslySetInnerHTML={{ __html: msg.content ? msg.content.replace(/<[^>]*>/g, '').substring(0, 100) + '...' : 'Sin contenido' }}
+                    style={{ fontSize: '13px', lineHeight: 1.4, color: 'var(--mw-text-secondary)' }}
+                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(msg.content ? msg.content.replace(/<[^>]*>/g, '').substring(0, 100) + '...' : 'Sin contenido') }}
                   />
               </div>
             </List.Item>
@@ -224,7 +225,7 @@ export const MobileMessagesList: React.FC = () => {
           <Empty description="No hay mensajes" />
         </div>
       )}
-      <div style={{ padding: '12px', textAlign: 'center', borderTop: '1px solid #f0f0f0' }}>
+      <div style={{ padding: '12px', textAlign: 'center', borderTop: '1px solid var(--mw-border-light)' }}>
          <Button type="primary" icon={<SendOutlined />} onClick={() => { window.location.href = `${roleBasePath}/messages`; }}>
             Ver todos los mensajes
          </Button>

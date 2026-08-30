@@ -1005,7 +1005,7 @@ const AccommodationSystem: React.FC<AccommodationSystemProps> = ({
                   <Text>El coordinador pedagógico revisa la propuesta</Text>
                 </Card>
               </Timeline.Item>
-              <Timeline.Item color="purple" dot={<BulbOutlined />}>
+              <Timeline.Item color="green" dot={<BulbOutlined />}>
                 <Card size="small">
                   <Title level={5}>Evaluación del Especialista</Title>
                   <Text>El especialista DUA evalúa la pertinencia técnica</Text>

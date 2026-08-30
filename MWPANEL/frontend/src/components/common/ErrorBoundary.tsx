@@ -59,7 +59,6 @@
  * - Compatible con SafeRender.tsx para prevención
  * - Complementa AppErrorBoundary.tsx en app level
  * - Usado en RenderErrorBoundary.tsx para casos específicos
- * - Context tracking para ObjectDetector.tsx
  * 
  * CASOS DE USO TÍPICOS:
  * - Wrapper de componentes que manejan datos dinámicos
@@ -171,7 +170,7 @@ class ErrorBoundary extends Component<Props, State> {
               </Button>
             ]}
           >
-            {process.env.NODE_ENV === 'development' && (
+            {import.meta.env.DEV && (
               <div style={{ textAlign: 'left', marginTop: '20px' }}>
                 <Paragraph>
                   <Text strong>Contexto: </Text>

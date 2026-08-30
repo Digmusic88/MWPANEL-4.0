@@ -115,10 +115,13 @@ import {
   Tabs,
   Alert
 } from 'antd';
-import { PlusOutlined, DeleteOutlined, BgColorsOutlined } from '@ant-design/icons';
-import { Rubric, RubricCriterion, RubricLevel, CreateRubricData, useRubrics } from '../../hooks/useRubrics';
+import { PlusOutlined, DeleteOutlined, BgColorsOutlined, RobotOutlined } from '@ant-design/icons';
+import { Rubric, RubricCriterion, RubricLevel, RubricCell, CreateRubricData, useRubrics } from '../../hooks/useRubrics';
 import { useResponsive } from '../../hooks/useResponsive';
 import RubricGrid from './RubricGrid';
+import RubricCriterionSaberTaggingPanel from './RubricCriterionSaberTaggingPanel';
+import RubricBulkSaberSuggestModal from './RubricBulkSaberSuggestModal';
+import apiClient from '../../services/apiClient';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -129,7 +132,9 @@ interface RubricEditorProps {
   onCancel: () => void;
   onSuccess: (rubric: Rubric) => void;
   editingRubric?: Rubric | null;
-  subjectAssignments?: Array<{ id: string; subject: { name: string; code: string } }>;
+  subjectAssignments?: Array<{ id: string; subject: { id: string; name: string; code: string } }>;
+  isAdmin?: boolean;
+  ownerTeachers?: Array<{ id: string; name: string }>;
 }
 
 interface FormRubricData extends Omit<CreateRubricData, 'criteria' | 'levels' | 'cells'> {
@@ -137,22 +142,91 @@ interface FormRubricData extends Omit<CreateRubricData, 'criteria' | 'levels' | 
   levelsCount: number;
 }
 
+// Construye el array row-major (criterioIdx * levels.length + nivelIdx) de
+// contenidos de celda a partir de las celdas reales (criterionId/levelId) de
+// una rúbrica. Se usa tanto al inicializar el editor con una rúbrica
+// existente como al reconciliar la rejilla editable con el estado local.
+const buildRowMajorCells = (
+  criteriaList: Array<{ id: string }>,
+  levelsList: Array<{ id: string }>,
+  cellsList: Array<{ criterionId: string; levelId: string; content: string }>
+): string[] => {
+  const result: string[] = [];
+  for (const criterion of criteriaList) {
+    for (const level of levelsList) {
+      const cell = cellsList.find(c => c.criterionId === criterion.id && c.levelId === level.id);
+      result.push(cell?.content || '');
+    }
+  }
+  return result;
+};
+
+// Redimensiona el array row-major de celdas cuando cambia el número de
+// criterios y/o niveles, preservando el contenido existente por posición
+// (criterioIdx, nivelIdx) y rellenando los huecos nuevos con ''.
+const resizeCellsMatrix = (
+  oldCells: string[],
+  oldCriteriaCount: number,
+  oldLevelsCount: number,
+  newCriteriaCount: number,
+  newLevelsCount: number
+): string[] => {
+  const result: string[] = [];
+  for (let i = 0; i < newCriteriaCount; i++) {
+    for (let j = 0; j < newLevelsCount; j++) {
+      if (i < oldCriteriaCount && j < oldLevelsCount) {
+        result.push(oldCells[i * oldLevelsCount + j] || '');
+      } else {
+        result.push('');
+      }
+    }
+  }
+  return result;
+};
+
 const RubricEditor: React.FC<RubricEditorProps> = ({
   visible,
   onCancel,
   onSuccess,
   editingRubric,
-  subjectAssignments = []
+  subjectAssignments = [],
+  isAdmin = false,
+  ownerTeachers = [],
 }) => {
   const [form] = Form.useForm();
-  const { createRubric, updateRubric, generateColors, loading } = useRubrics();
+  const { createRubric, updateRubric, fetchRubric, generateColors, loading } = useRubrics();
   const { isMobile, isTablet } = useResponsive();
-  
+
   const [criteria, setCriteria] = useState<Array<Omit<RubricCriterion, 'id' | 'isActive'>>>([]);
   const [levels, setLevels] = useState<Array<Omit<RubricLevel, 'id' | 'isActive'>>>([]);
-  const [previewRubric, setPreviewRubric] = useState<Rubric | null>(null);
+  // Contenido de los descriptores de celda en orden row-major
+  // (criterioIdx * levels.length + nivelIdx), alineado con los arrays
+  // `criteria`/`levels` de arriba.
+  const [cells, setCells] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState('config');
   const [isInitialized, setIsInitialized] = useState(false);
+  const [saberCriterionIndex, setSaberCriterionIndex] = useState<number | null>(null);
+  const [bulkSaberOpen, setBulkSaberOpen] = useState(false);
+  const [ownerAssignments, setOwnerAssignments] = useState(subjectAssignments);
+
+  useEffect(() => {
+    setOwnerAssignments(subjectAssignments);
+  }, [subjectAssignments]);
+
+  const loadOwnerAssignments = async (teacherId?: string) => {
+    if (!teacherId) {
+      setOwnerAssignments([]);
+      return;
+    }
+    try {
+      const response = await apiClient.get(`/subjects/assignments/teacher/${teacherId}`);
+      setOwnerAssignments(Array.isArray(response.data) ? response.data : []);
+      form.setFieldValue('subjectAssignmentId', undefined);
+    } catch (error) {
+      setOwnerAssignments([]);
+      message.error('No se pudieron cargar las asignaturas del profesor');
+    }
+  };
 
   // Inicializar formulario cuando se edita una rúbrica
   useEffect(() => {
@@ -182,7 +256,22 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
         scoreValue: l.scoreValue,
         color: l.color
       })));
-      
+
+      // Celdas (descriptores por criterio x nivel). El `editingRubric` puede
+      // venir de un endpoint de listado que no incluya `cells`; si faltan o
+      // vienen vacías, se re-consulta la rúbrica completa por id para no
+      // perder descriptores ya guardados.
+      if (editingRubric.cells && editingRubric.cells.length > 0) {
+        setCells(buildRowMajorCells(editingRubric.criteria, editingRubric.levels, editingRubric.cells));
+      } else {
+        setCells(new Array(editingRubric.criteria.length * editingRubric.levels.length).fill(''));
+        fetchRubric(editingRubric.id).then((full) => {
+          if (full?.cells && full.cells.length > 0) {
+            setCells(buildRowMajorCells(editingRubric.criteria, editingRubric.levels, full.cells));
+          }
+        });
+      }
+
       setIsInitialized(true);
     } else if (visible && !editingRubric && !isInitialized) {
       // Valores por defecto para nueva rúbrica
@@ -191,14 +280,14 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
         isVisibleToFamilies: true,
         maxScore: 100,
         criteriaCount: 3,
-        levelsCount: 4
+        levelsCount: 5
       });
       initializeDefaultStructure();
       setIsInitialized(true);
     } else if (!visible) {
       // Reset del flag cuando se cierre el modal
       setIsInitialized(false);
-      setPreviewRubric(null);
+      setCells([]);
       setActiveTab('config');
     }
   }, [editingRubric, visible, isInitialized, form]);
@@ -211,23 +300,24 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
       { name: 'Criterio 3', description: '', order: 2, weight: 0.34 }
     ];
 
-    const defaultColors = generateColors(5);
     const defaultLevels = [
-      { name: 'Nulo', description: 'Sin conocimiento demostrado', order: 0, scoreValue: 0, color: defaultColors[0] },
-      { name: 'Mejorable', description: 'Conocimiento muy básico', order: 1, scoreValue: 2.5, color: defaultColors[1] },
-      { name: 'Aceptable', description: 'Conocimiento suficiente', order: 2, scoreValue: 5, color: defaultColors[2] },
-      { name: 'Bueno', description: 'Buen conocimiento', order: 3, scoreValue: 7.5, color: defaultColors[3] },
-      { name: 'Excelente', description: 'Excelente dominio', order: 4, scoreValue: 10, color: defaultColors[4] || '#52c41a' }
+      { name: 'Nulo', description: 'Sin conocimiento demostrado', order: 0, scoreValue: 0, color: '#ff4d4f' },
+      { name: 'Mejorable', description: 'Conocimiento muy básico', order: 1, scoreValue: 2.5, color: '#ff7a45' },
+      { name: 'Aceptable', description: 'Conocimiento suficiente', order: 2, scoreValue: 5, color: '#faad14' },
+      { name: 'Bueno', description: 'Buen conocimiento', order: 3, scoreValue: 7.5, color: '#1890ff' },
+      { name: 'Excelente', description: 'Excelente dominio', order: 4, scoreValue: 10, color: '#52c41a' }
     ];
 
     setCriteria(defaultCriteria);
     setLevels(defaultLevels);
+    setCells(new Array(defaultCriteria.length * defaultLevels.length).fill(''));
   };
 
   // Actualizar cantidad de criterios
   const updateCriteriaCount = (count: number) => {
     const currentCount = criteria.length;
-    
+    const levelsLen = levels.length;
+
     if (count > currentCount) {
       // Añadir criterios
       const newCriteria = [...criteria];
@@ -242,12 +332,14 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
       // Reajustar pesos
       const adjustedCriteria = newCriteria.map(c => ({ ...c, weight: 1 / count }));
       setCriteria(adjustedCriteria);
+      setCells(resizeCellsMatrix(cells, currentCount, levelsLen, count, levelsLen));
     } else if (count < currentCount) {
       // Eliminar criterios
       const trimmedCriteria = criteria.slice(0, count);
       // Reajustar pesos
       const adjustedCriteria = trimmedCriteria.map(c => ({ ...c, weight: 1 / count }));
       setCriteria(adjustedCriteria);
+      setCells(resizeCellsMatrix(cells, currentCount, levelsLen, count, levelsLen));
     }
   };
 
@@ -255,7 +347,8 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
   const updateLevelsCount = (count: number) => {
     const currentCount = levels.length;
     const colors = generateColors(count);
-    
+    const criteriaLen = criteria.length;
+
     if (count > currentCount) {
       // Añadir niveles
       const newLevels = [...levels];
@@ -269,6 +362,7 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
         });
       }
       setLevels(newLevels);
+      setCells(resizeCellsMatrix(cells, criteriaLen, currentCount, criteriaLen, count));
     } else if (count < currentCount) {
       // Eliminar niveles y recolorear
       const trimmedLevels = levels.slice(0, count).map((level, index) => ({
@@ -276,6 +370,7 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
         color: colors[index]
       }));
       setLevels(trimmedLevels);
+      setCells(resizeCellsMatrix(cells, criteriaLen, currentCount, criteriaLen, count));
     }
   };
 
@@ -295,46 +390,111 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
     setLevels(updatedLevels);
   };
 
+  // Construye una rúbrica temporal (con ids estables crit-i / lvl-j) a partir
+  // del estado local del constructor, para renderizarla en RubricGrid en modo
+  // edición. Mismo patrón que `buildGridRubric` en RubricPdfImportModal.tsx.
+  const buildGridRubric = (): Rubric => {
+    const formValues = form.getFieldsValue();
+
+    const gridCriteria: RubricCriterion[] = criteria.map((c, i) => ({
+      id: `crit-${i}`,
+      name: c.name,
+      description: c.description || '',
+      order: i,
+      weight: c.weight,
+      isActive: true
+    }));
+    const gridLevels: RubricLevel[] = levels.map((l, j) => ({
+      id: `lvl-${j}`,
+      name: l.name,
+      description: l.description || '',
+      order: j,
+      scoreValue: l.scoreValue,
+      color: l.color,
+      isActive: true
+    }));
+    const gridCells: RubricCell[] = [];
+    gridCriteria.forEach((c, i) => {
+      gridLevels.forEach((l, j) => {
+        gridCells.push({
+          id: `cell-${i}-${j}`,
+          content: cells[i * gridLevels.length + j] || '',
+          criterionId: c.id,
+          levelId: l.id
+        });
+      });
+    });
+
+    return {
+      id: editingRubric?.id || 'editor-grid',
+      name: formValues.name || 'Rúbrica',
+      description: formValues.description || '',
+      status: editingRubric?.status || 'draft',
+      isTemplate: !!formValues.isTemplate,
+      isActive: true,
+      isVisibleToFamilies: !!formValues.isVisibleToFamilies,
+      criteriaCount: gridCriteria.length,
+      levelsCount: gridLevels.length,
+      maxScore: formValues.maxScore || 100,
+      // En una rúbrica nueva la propiedad se asigna en backend desde el
+      // usuario autenticado; la vista previa no inventa un identificador.
+      teacherId: editingRubric?.teacherId || '',
+      subjectAssignmentId: formValues.subjectAssignmentId,
+      criteria: gridCriteria,
+      levels: gridLevels,
+      cells: gridCells,
+      createdAt: editingRubric?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+  };
+
+  // Reconcilia los cambios hechos en la rejilla editable (contenido de
+  // celdas, nombre/color de criterios y niveles, alta/baja de filas o
+  // columnas) de vuelta al estado del constructor (criteria/levels/cells),
+  // manteniendo una única fuente de verdad entre las pestañas Configuración y
+  // Vista Previa.
+  const handleGridChange = (updated: Rubric) => {
+    const sortedCriteria = [...updated.criteria].sort((a, b) => a.order - b.order);
+    const sortedLevels = [...updated.levels].sort((a, b) => a.order - b.order);
+
+    const newCriteria = sortedCriteria.map((c, i) => ({
+      name: c.name,
+      description: c.description || '',
+      order: i,
+      weight: c.weight
+    }));
+    const newLevels = sortedLevels.map((l, j) => ({
+      name: l.name,
+      description: l.description || '',
+      order: j,
+      scoreValue: l.scoreValue,
+      color: l.color
+    }));
+    const newCells = buildRowMajorCells(sortedCriteria, sortedLevels, updated.cells);
+
+    setCriteria(newCriteria);
+    setLevels(newLevels);
+    setCells(newCells);
+    form.setFieldsValue({ criteriaCount: newCriteria.length, levelsCount: newLevels.length });
+  };
+
   // Generar vista previa
   const generatePreview = async () => {
     try {
       // Validar solo los campos necesarios para la vista previa
       await form.validateFields(['name']);
-      
-      const formValues = form.getFieldsValue();
-      
+
       // Validar que hay criterios y niveles
       if (criteria.length === 0) {
         message.error('Debe tener al menos un criterio para generar la vista previa');
         return;
       }
-      
+
       if (levels.length === 0) {
         message.error('Debe tener al menos un nivel para generar la vista previa');
         return;
       }
-      
-      const mockRubric: Rubric = {
-        id: 'preview',
-        name: formValues.name || 'Vista Previa',
-        description: formValues.description || '',
-        status: 'draft',
-        isTemplate: formValues.isTemplate || false,
-        isActive: true,
-        isVisibleToFamilies: formValues.isVisibleToFamilies || false,
-        criteriaCount: criteria.length,
-        levelsCount: levels.length,
-        maxScore: formValues.maxScore || 100,
-        teacherId: 'current-teacher',
-        subjectAssignmentId: formValues.subjectAssignmentId,
-        criteria: criteria.map((c, i) => ({ ...c, id: `preview-c-${i}`, isActive: true })),
-        levels: levels.map((l, i) => ({ ...l, id: `preview-l-${i}`, isActive: true })),
-        cells: [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
 
-      setPreviewRubric(mockRubric);
       setActiveTab('preview');
     } catch (error) {
       console.error('Error generating preview:', error);
@@ -359,27 +519,38 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
       }
 
       // FIX: Convertir todos los valores numéricos de string a number
+      // NOTA: `order` se envía como el índice real dentro del array (no
+      // `c.order`/`l.order`) para garantizar que coincide exactamente con el
+      // orden row-major usado al construir `cells` más abajo. El backend
+      // (RubricsService.update) reconstruye el orden final consultando la BD
+      // tras el upsert, así que enviar aquí un índice consistente es lo que
+      // hace fiable el fallback por índice plano.
       const rubricData: CreateRubricData = {
+        ...(!editingRubric && isAdmin ? { teacherId: formValues.teacherId } : {}),
         name: formValues.name,
         description: formValues.description,
         isTemplate: formValues.isTemplate,
         isVisibleToFamilies: formValues.isVisibleToFamilies,
         subjectAssignmentId: formValues.subjectAssignmentId,
         maxScore: typeof formValues.maxScore === 'string' ? parseFloat(formValues.maxScore) : formValues.maxScore,
-        criteria: criteria.map(c => ({
+        criteria: criteria.map((c, i) => ({
           name: c.name,
           description: c.description,
-          order: typeof c.order === 'string' ? parseInt(c.order, 10) : c.order,
+          order: i,
           weight: typeof c.weight === 'string' ? parseFloat(c.weight) : c.weight
         })),
-        levels: levels.map(l => ({
+        levels: levels.map((l, i) => ({
           name: l.name,
           description: l.description,
-          order: typeof l.order === 'string' ? parseInt(l.order, 10) : l.order,
+          order: i,
           scoreValue: typeof l.scoreValue === 'string' ? parseFloat(l.scoreValue) : l.scoreValue,
           color: l.color
         })),
-        cells: [] // Las células se crearán vacías inicialmente
+        // Row-major: índice = criterioIdx * levels.length + nivelIdx, alineado
+        // con el `order: i` enviado arriba. Se castea porque el tipo
+        // `CreateRubricData.cells` exige criterionId/levelId, pero el backend
+        // acepta también celdas planas `{content}` y las resuelve por índice.
+        cells: cells.map((content) => ({ content })) as any
       };
 
       let result: Rubric | null = null;
@@ -404,7 +575,7 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
     form.resetFields();
     setCriteria([]);
     setLevels([]);
-    setPreviewRubric(null);
+    setCells([]);
     setActiveTab('config');
     onCancel();
   };
@@ -440,18 +611,38 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
                       <Input placeholder="Ej: Rúbrica de Redacción" />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={24} md={12}>
+                  {isAdmin && !editingRubric && (
+                    <Col xs={24} sm={24} md={12}>
+                      <Form.Item
+                        name="teacherId"
+                        label="Profesor propietario"
+                        rules={[{ required: true, message: 'Selecciona el profesor propietario' }]}
+                      >
+                        <Select
+                          placeholder="Selecciona un profesor"
+                          showSearch
+                          optionFilterProp="children"
+                          onChange={loadOwnerAssignments}
+                        >
+                          {ownerTeachers.map(teacher => (
+                            <Option key={teacher.id} value={teacher.id}>{teacher.name}</Option>
+                          ))}
+                        </Select>
+                      </Form.Item>
+                    </Col>
+                  )}
+                  <Col xs={24} sm={24} md={isAdmin && !editingRubric ? 24 : 12}>
                     <Form.Item name="subjectAssignmentId" label="Asignatura">
                       <Select placeholder="Seleccionar asignatura (opcional)" allowClear>
                         {/* Mostrar la asignatura actual de la rúbrica si existe */}
                         {editingRubric?.subjectAssignmentId && 
-                         !subjectAssignments.some(sa => sa.id === editingRubric.subjectAssignmentId) && (
+                         !ownerAssignments.some(sa => sa.id === editingRubric.subjectAssignmentId) && (
                           <Option key={editingRubric.subjectAssignmentId} value={editingRubric.subjectAssignmentId}>
                             Asignatura Existente
                           </Option>
                         )}
                         {/* Mostrar asignaturas disponibles del profesor */}
-                        {subjectAssignments.map(assignment => (
+                        {ownerAssignments.map(assignment => (
                           <Option key={assignment.id} value={assignment.id}>
                             {assignment.subject.name} ({assignment.subject.code})
                           </Option>
@@ -496,7 +687,15 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
                 </Form.Item>
 
                 <Divider>Criterios de Evaluación</Divider>
-                
+
+                {editingRubric?.id && (
+                  <div style={{ marginBottom: 12 }}>
+                    <Button icon={<RobotOutlined />} onClick={() => setBulkSaberOpen(true)}>
+                      Saberes por IA (toda la rúbrica)
+                    </Button>
+                  </div>
+                )}
+
                 {criteria.map((criterion, index) => (
                   <Card key={index} size="small" style={{ marginBottom: '8px' }}>
                     <Row gutter={[8, 8]} align="middle">
@@ -534,6 +733,15 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
                         </Text>
                       </Col>
                     </Row>
+                    {editingRubric && index < editingRubric.criteria.length && (
+                      <Row style={{ marginTop: 8 }}>
+                        <Col span={24}>
+                          <Button size="small" onClick={() => setSaberCriterionIndex(index)}>
+                            Saberes
+                          </Button>
+                        </Col>
+                      </Row>
+                    )}
                   </Card>
                 ))}
 
@@ -604,16 +812,22 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
             key: 'preview',
             label: 'Vista Previa',
             children: (
-              previewRubric ? (
-                <RubricGrid
-                  rubric={previewRubric}
-                  editable={false}
-                  viewMode="view"
-                />
+              criteria.length > 0 && levels.length > 0 ? (
+                <div style={{ overflowX: 'auto' }}>
+                  <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
+                    Haz clic en una celda para editar su descriptor. Los cambios de nombre/color de criterios y niveles se sincronizan con la pestaña Configuración.
+                  </Text>
+                  <RubricGrid
+                    rubric={buildGridRubric()}
+                    editable
+                    viewMode="edit"
+                    onRubricChange={handleGridChange}
+                  />
+                </div>
               ) : (
                 <div style={{ textAlign: 'center', padding: '40px' }}>
                   <Text type="secondary">
-                    Completa la configuración y haz clic en "Vista Previa" para ver cómo quedará la rúbrica
+                    Añade al menos un criterio y un nivel en la pestaña Configuración para editar la rejilla
                   </Text>
                 </div>
               )
@@ -640,43 +854,82 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
     </div>
   ) : null;
 
+  const saberModal = (
+    <Modal
+      title="Saberes básicos del criterio"
+      open={saberCriterionIndex !== null}
+      onCancel={() => setSaberCriterionIndex(null)}
+      footer={null}
+      width={640}
+      destroyOnClose
+    >
+      {saberCriterionIndex !== null && editingRubric && (
+        <RubricCriterionSaberTaggingPanel
+          rubricCriterionId={editingRubric.criteria[saberCriterionIndex].id}
+          defaultSubjectId={subjectAssignments.find((a) => a.id === editingRubric.subjectAssignmentId)?.subject.id}
+          criterionDescription={criteria[saberCriterionIndex]?.description}
+          onSaved={() => setSaberCriterionIndex(null)}
+        />
+      )}
+    </Modal>
+  );
+
+  const bulkSaberModal = editingRubric?.id && (
+    <RubricBulkSaberSuggestModal
+      open={bulkSaberOpen}
+      onClose={() => setBulkSaberOpen(false)}
+      rubricId={editingRubric.id}
+      defaultSubjectId={subjectAssignments.find((a) => a.id === editingRubric.subjectAssignmentId)?.subject.id}
+      isAdmin={false}
+      onSaved={() => {}}
+    />
+  );
+
   // Renderizado condicional: Drawer en móvil, Modal en desktop
   if (isMobile) {
     return (
-      <Drawer
-        title={editingRubric ? 'Editar Rúbrica' : 'Nueva Rúbrica'}
-        open={visible}
-        onClose={handleCancel}
-        placement="bottom"
-        height="90vh"
-        styles={{ body: { padding: 12, paddingBottom: 80 } }}
-        footer={formFooter}
-      >
-        {formContent}
-      </Drawer>
+      <>
+        <Drawer
+          title={editingRubric ? 'Editar Rúbrica' : 'Nueva Rúbrica'}
+          open={visible}
+          onClose={handleCancel}
+          placement="bottom"
+          height="90vh"
+          styles={{ body: { padding: 12, paddingBottom: 80 } }}
+          footer={formFooter}
+        >
+          {formContent}
+        </Drawer>
+        {saberModal}
+        {bulkSaberModal}
+      </>
     );
   }
 
   return (
-    <Modal
-      title={editingRubric ? 'Editar Rúbrica' : 'Nueva Rúbrica'}
-      open={visible}
-      onCancel={handleCancel}
-      width={isTablet ? 800 : 1200}
-      footer={[
-        <Button key="cancel" onClick={handleCancel}>
-          Cancelar
-        </Button>,
-        <Button key="preview" onClick={generatePreview}>
-          Vista Previa
-        </Button>,
-        <Button key="save" type="primary" loading={loading} onClick={handleSave}>
-          {editingRubric ? 'Actualizar' : 'Crear'} Rúbrica
-        </Button>
-      ]}
-    >
-      {formContent}
-    </Modal>
+    <>
+      <Modal
+        title={editingRubric ? 'Editar Rúbrica' : 'Nueva Rúbrica'}
+        open={visible}
+        onCancel={handleCancel}
+        width={isTablet ? 800 : Math.min(window.innerWidth - 32, 1600)}
+        footer={[
+          <Button key="cancel" onClick={handleCancel}>
+            Cancelar
+          </Button>,
+          <Button key="preview" onClick={generatePreview}>
+            Vista Previa
+          </Button>,
+          <Button key="save" type="primary" loading={loading} onClick={handleSave}>
+            {editingRubric ? 'Actualizar' : 'Crear'} Rúbrica
+          </Button>
+        ]}
+      >
+        {formContent}
+      </Modal>
+      {saberModal}
+      {bulkSaberModal}
+    </>
   );
 };
 

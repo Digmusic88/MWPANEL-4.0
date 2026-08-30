@@ -10,6 +10,8 @@ import { Teacher } from '../teachers/entities/teacher.entity';
 import { ClassGroup } from '../students/entities/class-group.entity';
 import { Course } from '../students/entities/course.entity';
 import { AcademicYear } from '../students/entities/academic-year.entity';
+import { GradebookStructureModule } from '../gradebook-structure/gradebook-structure.module';
+import { SchedulesModule } from '../schedules/schedules.module';
 // import { EducationalResourcesModule } from '../educational-resources/educational-resources.module';
 
 @Module({
@@ -24,6 +26,8 @@ import { AcademicYear } from '../students/entities/academic-year.entity';
       Course,
       AcademicYear,
     ]),
+    GradebookStructureModule,
+    SchedulesModule,
     // EducationalResourcesModule,
   ],
   controllers: [SubjectsController],

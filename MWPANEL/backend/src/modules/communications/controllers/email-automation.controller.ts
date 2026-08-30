@@ -25,7 +25,6 @@ import { UserRole } from '../../users/entities/user.entity';
 import { EmailAutomationService } from '../services/email-automation.service';
 import { BirthdayAutomationService } from '../services/birthday-automation.service';
 import { OverdueTasksService } from '../services/overdue-tasks.service';
-import { GradeNotificationsService } from '../services/grade-notifications.service';
 import { EmailService } from '../services/email.service';
 import { CreateEmailAutomationDto, UpdateEmailAutomationDto } from '../dto/email-automation.dto';
 import { EmailAutomation, EmailEventType, EmailRecipientType } from '../entities/email-automation.entity';
@@ -40,7 +39,6 @@ export class EmailAutomationController {
     private readonly emailService: EmailService,
     private readonly birthdayAutomationService: BirthdayAutomationService,
     private readonly overdueTasksService: OverdueTasksService,
-    private readonly gradeNotificationsService: GradeNotificationsService,
   ) {
     // Force instantiation of BirthdayAutomationService to ensure cron jobs are active
     this.birthdayAutomationService;
@@ -152,9 +150,7 @@ export class EmailAutomationController {
   @ApiResponse({ status: 200, description: 'Test ejecutado correctamente' })
   async testBirthdayAutomation(): Promise<{ message: string }> {
     try {
-      console.log('🎂 Manual test birthday automation called via controller');
       await this.emailService.processBirthdayAutomations();
-      console.log('🎂 Manual test birthday automation completed successfully');
       return { message: 'Birthday automation test ejecutado correctamente' };
     } catch (error) {
       console.error('❌ Manual test birthday automation failed:', error);
@@ -168,7 +164,6 @@ export class EmailAutomationController {
   @ApiResponse({ status: 200, description: 'Cron test ejecutado correctamente' })
   async forceCronTest(): Promise<{ message: string }> {
     try {
-      console.log('🎂 Forcing BirthdayAutomationService cron test via controller');
       await this.birthdayAutomationService.checkBirthdayAutomations();
       return { message: 'BirthdayAutomationService cron test ejecutado correctamente' };
     } catch (error) {
@@ -183,47 +178,10 @@ export class EmailAutomationController {
   @ApiResponse({ status: 200, description: 'Test de tareas vencidas ejecutado correctamente' })
   async testOverdueTasks(): Promise<{ message: string; tasksFound: number }> {
     try {
-      console.log('📋 Manual test overdue tasks called via controller');
       const result = await this.overdueTasksService.triggerOverdueTaskDetection();
-      console.log('📋 Manual test overdue tasks completed successfully');
       return result;
     } catch (error) {
       console.error('❌ Manual test overdue tasks failed:', error);
-      throw error;
-    }
-  }
-
-  @Post('test-grade-notification')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Test manual para notificaciones de calificaciones' })
-  @ApiResponse({ status: 200, description: 'Test de notificaciones de calificaciones ejecutado correctamente' })
-  async testGradeNotification(@Body() testData?: any): Promise<{ message: string; familiesFound: number }> {
-    try {
-      console.log('📊 Manual test grade notification called via controller');
-      
-      // Datos de prueba para el test
-      const gradeData = testData || {
-        gradeId: 'test-grade-' + Date.now(),
-        studentId: '9ad1281d-a957-4388-886a-3bfc2d18276d', // Diego López Martín real ID
-        studentFullName: 'Diego López Martín',
-        subjectName: 'Matemáticas',
-        activityName: 'Examen Unidad 3: Geometría',
-        gradeValue: 8.5,
-        gradeScale: 10,
-        passingThreshold: 60,
-        teacherName: 'Prof. Ana Martín',
-        teacherComments: 'Excelente comprensión de los conceptos geométricos. Sigue así.',
-        isPassing: true,
-        achievementLevel: 'Notable',
-        period: '1º Trimestre 2025',
-        gradeDate: new Date().toLocaleDateString('es-ES').split('/').reverse().join('-'),
-      };
-      
-      const result = await this.gradeNotificationsService.testGradeNotification(gradeData);
-      console.log('📊 Manual test grade notification completed successfully');
-      return result;
-    } catch (error) {
-      console.error('❌ Manual test grade notification failed:', error);
       throw error;
     }
   }

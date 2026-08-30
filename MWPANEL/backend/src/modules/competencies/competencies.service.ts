@@ -34,18 +34,20 @@ export class CompetenciesService {
 
   async findOne(id: string): Promise<Competency> {
     // Simplified query to avoid cross-module dependencies
-    return this.competenciesRepository.findOne({
+    const competency = await this.competenciesRepository.findOne({
       where: { id },
     });
+    if (!competency) {
+      throw new NotFoundException('Competencia no encontrada');
+    }
+    return competency;
   }
 
   // Exit Profile methods - MAIN FUNCTIONALITY FOR THE API ENDPOINT
   async findAllExitProfiles(stage?: string): Promise<ExitProfile[]> {
-    try {
-      // Use simple find instead of query builder to avoid JOIN issues
-      const findOptions: any = {
-        order: { type: 'ASC' }
-      };
+    const findOptions: any = {
+      order: { type: 'ASC' }
+    };
 
       if (stage) {
         // Map stage to ExitProfileType
@@ -64,11 +66,7 @@ export class CompetenciesService {
         }
       }
 
-      return this.exitProfileRepository.find(findOptions);
-    } catch (error) {
-      // Return empty array if there's an error instead of crashing
-      return [];
-    }
+    return this.exitProfileRepository.find(findOptions);
   }
 
   async findExitProfileByType(type: ExitProfileType): Promise<ExitProfile> {
@@ -105,26 +103,18 @@ export class CompetenciesService {
   }
 
   async findDescriptorsByExitProfile(exitProfileId: string): Promise<OperativeDescriptor[]> {
-    try {
-      return this.operativeDescriptorRepository.find({
-        where: { exitProfile: { id: exitProfileId } },
-        relations: ['competency', 'exitProfile'],
-        order: { order: 'ASC' },
-      });
-    } catch (error) {
-      return [];
-    }
+    return this.operativeDescriptorRepository.find({
+      where: { exitProfile: { id: exitProfileId } },
+      relations: ['competency', 'exitProfile'],
+      order: { order: 'ASC' },
+    });
   }
 
   async findAllOperativeDescriptors(): Promise<OperativeDescriptor[]> {
-    try {
-      return this.operativeDescriptorRepository.find({
-        relations: ['competency', 'exitProfile'],
-        order: { order: 'ASC' },
-      });
-    } catch (error) {
-      return [];
-    }
+    return this.operativeDescriptorRepository.find({
+      relations: ['competency', 'exitProfile'],
+      order: { order: 'ASC' },
+    });
   }
 
   async findSpecificCompetenciesBySubject(subjectId: string): Promise<SpecificCompetency[]> {
@@ -132,15 +122,6 @@ export class CompetenciesService {
       where: { subjectId },
       order: { order: 'ASC' },
     });
-  }
-
-  async findSpecificCompetenciesByArea(_areaId: string): Promise<SpecificCompetency[]> {
-    // TODO(2b): SpecificCompetency no tiene relación con Area en el modelo actual.
-    // La entidad SpecificCompetency sólo se relaciona con Subject (subjectId) y
-    // EducationalLevel (educationalLevelId); Area no tiene FK ni inversa hacia
-    // SpecificCompetency ni hacia Subject.  Cuando se defina esa relación en Fase 2b,
-    // implementar el join/filtro correspondiente aquí.
-    return [];
   }
 
   async createSpecificCompetency(data: CreateSpecificCompetencyDto | Partial<SpecificCompetency>): Promise<SpecificCompetency> {

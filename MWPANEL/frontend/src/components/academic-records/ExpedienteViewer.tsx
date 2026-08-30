@@ -8,7 +8,15 @@ import { lomloeConversion, lomloeColor } from '@/utils/lomloe';
 
 export interface ExpedienteViewerProps {
   studentId: string;
+  /** Año que debe abrirse inicialmente desde una vista coordinadora. */
+  initialAcademicYearName?: string;
   showPdfButton?: boolean;
+  // La vista de familia se quiere más sencilla: sin la tarjeta de criterios/saberes LOMLOE.
+  showLomloeProgress?: boolean;
+  // RGPD (defense-in-depth): fuerza la tabla plana sin agrupar por curso escolar,
+  // sin depender de que el backend haya eliminado `course` del payload. Pasar `true`
+  // desde las vistas de familia/alumno (roles restringidos).
+  hideGrouping?: boolean;
 }
 
 interface Entry {
@@ -55,7 +63,7 @@ const num = (v: number | string | null | undefined): number | null => {
 
 type ThreeState = 'NOT_ACHIEVED' | 'IN_PROGRESS' | 'ACHIEVED';
 interface TrimStates { T1: ThreeState | null; T2: ThreeState | null; T3: ThreeState | null }
-interface LomloeSaberRow { basicKnowledgeId: string; code: string; name: string; states: TrimStates }
+interface LomloeSaberRow { basicKnowledgeId: string; code: string; name: string; description?: string; states: TrimStates }
 interface LomloeCriterionRow { criterionId: string; code: string; name: string; specificCompetencyCode?: string; states: TrimStates; saberes: LomloeSaberRow[] }
 interface LomloeSubjectRow { subjectName: string; subjectAssignmentId: string; criteria: LomloeCriterionRow[] }
 
@@ -77,7 +85,7 @@ const GradeCell: React.FC<{ entry?: Entry }> = ({ entry }) => {
   );
 };
 
-const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, showPdfButton = true }) => {
+const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, initialAcademicYearName, showPdfButton = true, showLomloeProgress = true, hideGrouping = false }) => {
   const { allAcademicYears } = useAcademicYear();
   const [yearId, setYearId] = useState<string | undefined>(undefined);
   const [record, setRecord] = useState<RecordDto | null>(null);
@@ -88,6 +96,12 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, showPdfB
   const [adaptations, setAdaptations] = useState<Record<string, string>>({});
 
   const yearName = allAcademicYears.find((y) => y.id === yearId)?.name;
+
+  useEffect(() => {
+    if (!initialAcademicYearName) return;
+    const requested = allAcademicYears.find((item) => item.name === initialAcademicYearName);
+    if (requested) setYearId(requested.id);
+  }, [initialAcademicYearName, allAcademicYears]);
 
   const fetchExpediente = useCallback(async () => {
     if (!studentId || !yearName) return;
@@ -111,7 +125,16 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, showPdfB
   // Re-fetch al cambiar alumno o año (el nombre del año se resuelve desde yearId)
   useEffect(() => { fetchExpediente(); }, [fetchExpediente]);
   // Limpiar el año al cambiar de alumno (contrato de AcademicYearSelector)
-  useEffect(() => { setYearId(undefined); setRecord(null); }, [studentId]);
+  useEffect(() => {
+    const requested = initialAcademicYearName
+      ? allAcademicYears.find((item) => item.name === initialAcademicYearName)
+      : undefined;
+    setYearId(requested?.id);
+    setRecord(null);
+    // `allAcademicYears` se resuelve en el efecto anterior. No se incluye aquí:
+    // algunos proveedores reconstruyen el array y borrarían una selección manual.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId, initialAcademicYearName]);
 
   // Fetch aparte del progreso LOMLOE (criterios/saberes) — un fallo aquí no debe romper el expediente/notas
   useEffect(() => {
@@ -258,7 +281,7 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, showPdfB
           {(() => {
             // Agrupar por curso escolar solo cuando hay dato de curso (profesor/admin).
             // Para familia/alumno el RGPD lo elimina en el backend → tabla plana sin nivel.
-            const hasCourse = rows.some((r) => r.course);
+            const hasCourse = !hideGrouping && rows.some((r) => r.course);
             if (!hasCourse) {
               return <Table rowKey="key" columns={columns} dataSource={rows} pagination={false} size="middle" />;
             }
@@ -277,7 +300,7 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, showPdfB
             ));
           })()}
 
-          {lomloe.length > 0 && (
+          {showLomloeProgress && lomloe.length > 0 && (
             <Card size="small" title="Progreso LOMLOE (criterios y saberes)" style={{ marginTop: 16 }}>
               {lomloe.map((subj) => (
                 <div key={subj.subjectAssignmentId} style={{ marginBottom: 16 }}>
@@ -296,7 +319,14 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, showPdfB
                           pagination={false}
                           dataSource={r.saberes}
                           columns={[
-                            { title: 'Saber', key: 'saber', render: (_: any, k: LomloeSaberRow) => `${k.code} — ${k.name}` },
+                            { title: 'Saber', key: 'saber', render: (_: any, k: LomloeSaberRow) => (
+                              <div>
+                                <div>{k.code} — {k.name}</div>
+                                {k.description && (
+                                  <div style={{ fontSize: 11, color: '#8c8c8c', lineHeight: 1.3, marginTop: 2 }}>{k.description}</div>
+                                )}
+                              </div>
+                            ) },
                             { title: '1ºT', key: 't1', width: 110, render: (_: any, k: LomloeSaberRow) => <StateTag s={k.states.T1} /> },
                             { title: '2ºT', key: 't2', width: 110, render: (_: any, k: LomloeSaberRow) => <StateTag s={k.states.T2} /> },
                             { title: '3ºT', key: 't3', width: 110, render: (_: any, k: LomloeSaberRow) => <StateTag s={k.states.T3} /> },

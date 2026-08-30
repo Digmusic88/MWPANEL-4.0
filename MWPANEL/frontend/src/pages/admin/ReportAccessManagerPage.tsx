@@ -12,12 +12,10 @@ import {
   Col,
   Select,
   Button,
-  Table,
   Tag,
   Space,
   Modal,
   message,
-  Statistic,
   Typography,
   Avatar,
   Popconfirm,
@@ -45,8 +43,9 @@ import reportPermissionService, {
   PermissionStats,
 } from '@services/reportPermissionService';
 import { useCurrentAcademicYear } from '@hooks/useCurrentAcademicYear';
+import { Page, PageHeader, StatCard, DataTable, FilterBar } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 
 interface Teacher {
@@ -375,19 +374,13 @@ const ReportAccessManagerPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: 24 }}>
+    <Page>
       {/* Header */}
-      <Row justify="space-between" align="middle" style={{ marginBottom: 24 }}>
-        <Col>
-          <Title level={2} style={{ margin: 0 }}>
-            <FileTextOutlined style={{ marginRight: 12 }} />
-            Gestión de Permisos de Informes
-          </Title>
-          <Text type="secondary">
-            Asigna profesores para escribir informes cualitativos sobre estudiantes
-          </Text>
-        </Col>
-        <Col>
+      <PageHeader
+        title="Gestión de Permisos de Informes"
+        subtitle="Asigna profesores para escribir informes cualitativos sobre estudiantes"
+        icon={<FileTextOutlined />}
+        actions={
           <Button
             type="primary"
             icon={<PlusOutlined />}
@@ -396,60 +389,56 @@ const ReportAccessManagerPage: React.FC = () => {
           >
             Asignar Permisos
           </Button>
-        </Col>
-      </Row>
+        }
+      />
 
       {/* Stats Cards */}
-      <Row gutter={16} style={{ marginBottom: 24 }}>
+      <Row gutter={16}>
         <Col xs={24} sm={12} md={6}>
-          <Card>
-            <Statistic
-              title="Permisos Activos"
-              value={stats?.activePermissions || 0}
-              prefix={<CheckCircleOutlined style={{ color: '#52c41a' }} />}
-              loading={statsLoading}
-            />
-          </Card>
+          <StatCard
+            title="Permisos Activos"
+            value={stats?.activePermissions || 0}
+            icon={<CheckCircleOutlined />}
+            tone="green"
+            loading={statsLoading}
+          />
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Card>
-            <Statistic
-              title="Profesores Asignados"
-              value={stats?.teachersWithPermissions || 0}
-              prefix={<UserOutlined style={{ color: '#1890ff' }} />}
-              loading={statsLoading}
-            />
-          </Card>
+          <StatCard
+            title="Profesores Asignados"
+            value={stats?.teachersWithPermissions || 0}
+            icon={<UserOutlined />}
+            tone="blue"
+            loading={statsLoading}
+          />
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Card>
-            <Statistic
-              title="Estudiantes con Evaluadores"
-              value={stats?.studentsWithReporters || 0}
-              prefix={<TeamOutlined style={{ color: '#722ed1' }} />}
-              loading={statsLoading}
-            />
-          </Card>
+          <StatCard
+            title="Estudiantes con Evaluadores"
+            value={stats?.studentsWithReporters || 0}
+            icon={<TeamOutlined />}
+            tone="green"
+            loading={statsLoading}
+          />
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Card>
-            <Statistic
-              title="Total Permisos"
-              value={stats?.totalPermissions || 0}
-              prefix={<FileTextOutlined style={{ color: '#fa8c16' }} />}
-              loading={statsLoading}
-            />
-          </Card>
+          <StatCard
+            title="Total Permisos"
+            value={stats?.totalPermissions || 0}
+            icon={<FileTextOutlined />}
+            tone="amber"
+            loading={statsLoading}
+          />
         </Col>
       </Row>
 
       {/* Filters */}
-      <Card style={{ marginBottom: 24 }}>
-        <Row gutter={16} align="middle">
-          <Col xs={24} sm={8}>
+      <Card>
+        <FilterBar>
+          <div>
             <Text strong>Año Académico:</Text>
             <Select
-              style={{ width: '100%', marginTop: 8 }}
+              style={{ width: 240, marginLeft: 8 }}
               placeholder="Seleccionar año"
               value={filterAcademicYear}
               onChange={setFilterAcademicYear}
@@ -461,11 +450,11 @@ const ReportAccessManagerPage: React.FC = () => {
                 </Option>
               ))}
             </Select>
-          </Col>
-          <Col xs={24} sm={8}>
+          </div>
+          <div>
             <Text strong>Filtrar por Profesor:</Text>
             <Select
-              style={{ width: '100%', marginTop: 8 }}
+              style={{ width: 240, marginLeft: 8 }}
               placeholder="Todos los profesores"
               value={filterTeacher}
               onChange={setFilterTeacher}
@@ -479,18 +468,16 @@ const ReportAccessManagerPage: React.FC = () => {
                 </Option>
               ))}
             </Select>
-          </Col>
-          <Col xs={24} sm={8} style={{ display: 'flex', alignItems: 'flex-end', paddingTop: 28 }}>
-            <Button icon={<ReloadOutlined />} onClick={loadPermissions}>
-              Actualizar
-            </Button>
-          </Col>
-        </Row>
+          </div>
+          <Button icon={<ReloadOutlined />} onClick={loadPermissions}>
+            Actualizar
+          </Button>
+        </FilterBar>
       </Card>
 
       {/* Permissions Table */}
       <Card>
-        <Table
+        <DataTable
           columns={columns}
           dataSource={permissions}
           rowKey="id"
@@ -641,7 +628,7 @@ const ReportAccessManagerPage: React.FC = () => {
           </Col>
         </Row>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

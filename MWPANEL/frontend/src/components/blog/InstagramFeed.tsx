@@ -102,7 +102,7 @@ const InstagramFeed: React.FC<InstagramFeedProps> = ({
   const { data: categories = [] } = useQuery<BlogCategory[]>({
     queryKey: ['blog-categories'],
     queryFn: async () => {
-      const response = await api.get('/blog/categories');
+      const response = await api.get('/blog-categories');
       // Handle both array response and {data: []} response format
       const data = response.data;
       if (Array.isArray(data)) {
@@ -111,7 +111,7 @@ const InstagramFeed: React.FC<InstagramFeedProps> = ({
       if (data && Array.isArray(data.data)) {
         return data.data;
       }
-      return [];
+      throw new Error('Formato de categorías de blog no reconocido');
     },
   });
 
@@ -213,11 +213,11 @@ const InstagramFeed: React.FC<InstagramFeedProps> = ({
   // Delete post mutation
   const deletePostMutation = useMutation({
     mutationFn: async (postId: string) => {
-      await api.delete(`/blog/posts/${postId}`);
+      await api.delete(`/blog-posts/${postId}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['blog-posts'] });
-      message.success('Publicacion eliminada correctamente');
+      message.success('Publicación eliminada correctamente');
     },
   });
 

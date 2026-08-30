@@ -32,6 +32,7 @@ import { LearningSituationStatus } from '../entities';
 @ApiTags('Situaciones de Aprendizaje')
 @Controller('learning-situations')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.TEACHER, UserRole.ADMIN)
 @ApiBearerAuth()
 export class LearningSituationsController {
   constructor(
@@ -60,6 +61,7 @@ export class LearningSituationsController {
   @ApiQuery({ name: 'includeShared', required: false, type: Boolean })
   @ApiQuery({ name: 'isTemplate', required: false, type: Boolean })
   findAll(
+    @Request() req,
     @Query('teacherId') teacherId?: string,
     @Query('classGroupId') classGroupId?: string,
     @Query('subjectId') subjectId?: string,
@@ -69,7 +71,7 @@ export class LearningSituationsController {
     @Query('includeShared') includeShared?: boolean,
     @Query('isTemplate') isTemplate?: boolean,
   ) {
-    return this.learningSituationsService.findAll({
+    const filters = {
       teacherId,
       classGroupId,
       subjectId,
@@ -78,7 +80,10 @@ export class LearningSituationsController {
       endDate,
       includeShared,
       isTemplate,
-    });
+    };
+    return req.user.role === UserRole.TEACHER
+      ? this.learningSituationsService.findAccessible(req.user.id, filters)
+      : this.learningSituationsService.findAll(filters);
   }
 
   @Get('my-situations')
@@ -111,13 +116,13 @@ export class LearningSituationsController {
   @ApiQuery({ name: 'status', required: false, enum: LearningSituationStatus })
   findByCompetency(
     @Param('competencyId', ParseUUIDPipe) competencyId: string,
+    @Request() req,
     @Query('teacherId') teacherId?: string,
     @Query('status') status?: LearningSituationStatus,
   ) {
-    return this.learningSituationsService.findByCompetency(competencyId, {
-      teacherId,
-      status,
-    });
+    return req.user.role === UserRole.TEACHER
+      ? this.learningSituationsService.findAccessibleByCompetency(competencyId, req.user.id, status)
+      : this.learningSituationsService.findByCompetency(competencyId, { teacherId, status });
   }
 
   @Get('statistics')
@@ -142,7 +147,11 @@ export class LearningSituationsController {
   @Get(':id/dua-analysis')
   @ApiOperation({ summary: 'Analizar cobertura DUA de una situación' })
   @ApiParam({ name: 'id' })
-  analyzeDUA(@Param('id', ParseUUIDPipe) id: string) {
+  async analyzeDUA(@Param('id', ParseUUIDPipe) id: string, @Request() req) {
+    await this.learningSituationsService.findOne(
+      id,
+      req.user.role === UserRole.TEACHER ? req.user.id : undefined,
+    );
     return this.learningSituationsService.analyzeDUACoverage(id);
   }
 
@@ -201,8 +210,13 @@ export class LearningSituationsController {
   @ApiQuery({ name: 'studentId', required: false })
   getAssessments(
     @Param('id', ParseUUIDPipe) id: string,
+    @Request() req,
     @Query('studentId') studentId?: string,
   ) {
-    return this.learningSituationsService.getAssessments(id, studentId);
+    return this.learningSituationsService.getAssessments(
+      id,
+      studentId,
+      req.user.role === UserRole.TEACHER ? req.user.id : undefined,
+    );
   }
 }

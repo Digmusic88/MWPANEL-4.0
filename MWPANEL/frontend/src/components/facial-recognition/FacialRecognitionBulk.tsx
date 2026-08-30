@@ -92,8 +92,7 @@ export const FacialRecognitionBulk: React.FC<FacialRecognitionBulkProps> = ({
   const [statistics, setStatistics] = useState({
     totalFaces: 0,
     assignedFaces: 0,
-    unassignedFaces: 0,
-    processingTime: 0
+    unassignedFaces: 0
   });
 
   // Get access token from auth store
@@ -114,22 +113,17 @@ export const FacialRecognitionBulk: React.FC<FacialRecognitionBulkProps> = ({
   const loadClassGroups = async () => {
     try {
       if (!accessToken) {
-        console.log('🔄 Sin token de autenticación, esperando...');
         return;
       }
 
-      console.log('🔄 Cargando grupos de clase...');
       const response = await fetch('/api/class-groups', {
         headers: {
           'Authorization': `Bearer ${accessToken}`
         }
       });
 
-      console.log('🔄 Respuesta grupos de clase:', response.status);
-
       if (response.ok) {
         const result = await response.json();
-        console.log('🔄 Grupos de clase recibidos:', result.length || result.data?.length || 0);
         // Handle both formats - direct array or wrapped in data
         const groups = Array.isArray(result) ? result : (result.data || []);
         setClassGroups(groups);
@@ -138,12 +132,9 @@ export const FacialRecognitionBulk: React.FC<FacialRecognitionBulkProps> = ({
           message.info('No hay grupos de clase disponibles');
         }
       } else {
-        const errorText = await response.text();
-        console.error('🔄 Error respuesta grupos:', response.status, errorText);
         message.error('Error cargando grupos de clase');
       }
-    } catch (error) {
-      console.error('🔄 Error cargando grupos de clase:', error);
+    } catch {
       message.error('Error cargando grupos de clase');
     }
   };
@@ -152,8 +143,6 @@ export const FacialRecognitionBulk: React.FC<FacialRecognitionBulkProps> = ({
   const loadExistingPhoto = async (photoId: string) => {
     setLoading(true);
     try {
-      console.log('🔄 Cargando foto existente para edición:', photoId);
-      
       // Load photo details
       const photoResponse = await fetch(`/api/group-photos/${photoId}`, {
         headers: {
@@ -165,8 +154,6 @@ export const FacialRecognitionBulk: React.FC<FacialRecognitionBulkProps> = ({
         const photoResult = await photoResponse.json();
         const groupPhoto = photoResult.data;
         setCurrentGroupPhoto(groupPhoto);
-        console.log('🔄 Foto cargada:', groupPhoto.originalFilename);
-
         // Load face detections for this photo
         await loadFaceDetections(photoId);
         
@@ -177,8 +164,7 @@ export const FacialRecognitionBulk: React.FC<FacialRecognitionBulkProps> = ({
       } else {
         message.error('Error cargando la foto para edición');
       }
-    } catch (error) {
-      console.error('🔄 Error cargando foto existente:', error);
+    } catch {
       message.error('Error cargando la foto para edición');
     } finally {
       setLoading(false);
@@ -220,25 +206,17 @@ export const FacialRecognitionBulk: React.FC<FacialRecognitionBulkProps> = ({
     setStatistics({
       totalFaces: faces.length,
       assignedFaces: assigned,
-      unassignedFaces: unassigned,
-      processingTime: 0 // Se calcularía en implementación real
+      unassignedFaces: unassigned
     });
   };
 
   // Manejar subida completada
   const handleUploadComplete = (groupPhoto: GroupPhoto, faces: FaceDetection[]) => {
-    console.log('🔍 [FacialRecognitionBulk] handleUploadComplete called with:', {
-      groupPhoto: groupPhoto?.id,
-      facesCount: faces?.length,
-      currentStep: currentStep
-    });
-    
     setCurrentGroupPhoto(groupPhoto);
     setFaceDetections(faces);
     updateStatistics(faces);
     setCurrentStep(1);
     
-    console.log('🔍 [FacialRecognitionBulk] Setting currentStep to 1');
     message.success('Foto procesada exitosamente');
   };
 
@@ -302,8 +280,7 @@ export const FacialRecognitionBulk: React.FC<FacialRecognitionBulkProps> = ({
     setStatistics({
       totalFaces: 0,
       assignedFaces: 0,
-      unassignedFaces: 0,
-      processingTime: 0
+      unassignedFaces: 0
     });
   };
 

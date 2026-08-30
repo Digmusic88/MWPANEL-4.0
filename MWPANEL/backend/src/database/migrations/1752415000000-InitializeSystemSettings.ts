@@ -9,7 +9,7 @@ export class InitializeSystemSettings1752415000000 implements MigrationInterface
       // GENERAL Category
       { key: 'system_maintenanceMode', value: 'false', type: 'BOOLEAN', category: 'GENERAL', description: 'Enable maintenance mode' },
       { key: 'system_systemName', value: 'MW Panel 2.0', type: 'STRING', category: 'GENERAL', description: 'System name' },
-      { key: 'system_systemEmail', value: 'admin@mwpanel.com', type: 'STRING', category: 'GENERAL', description: 'System email address' },
+      { key: 'system_systemEmail', value: '', type: 'STRING', category: 'GENERAL', description: 'System email address' },
       { key: 'system_allowRegistrations', value: 'false', type: 'BOOLEAN', category: 'GENERAL', description: 'Allow new user registrations' },
       { key: 'system_defaultUserRole', value: 'student', type: 'STRING', category: 'GENERAL', description: 'Default role for new users' },
       { key: 'system_sessionTimeout', value: '3600', type: 'NUMBER', category: 'GENERAL', description: 'Session timeout in seconds' },
@@ -69,7 +69,7 @@ export class InitializeSystemSettings1752415000000 implements MigrationInterface
       { key: 'notification_enableSystemAlerts', value: 'true', type: 'BOOLEAN', category: 'NOTIFICATION', description: 'Enable system alerts' },
       { key: 'notification_enableErrorNotifications', value: 'true', type: 'BOOLEAN', category: 'NOTIFICATION', description: 'Enable error notifications' },
       { key: 'notification_enableSecurityAlerts', value: 'true', type: 'BOOLEAN', category: 'NOTIFICATION', description: 'Enable security alerts' },
-      { key: 'notification_adminEmails', value: '["admin@mwpanel.com"]', type: 'JSON', category: 'NOTIFICATION', description: 'Admin notification emails' },
+      { key: 'notification_adminEmails', value: '[]', type: 'JSON', category: 'NOTIFICATION', description: 'Admin notification emails' },
       { key: 'notification_alertThresholds', value: '{"diskUsage":80,"memoryUsage":85,"errorRate":5,"loginFailures":10}', type: 'JSON', category: 'NOTIFICATION', description: 'Alert thresholds configuration' },
 
       // LOG Category

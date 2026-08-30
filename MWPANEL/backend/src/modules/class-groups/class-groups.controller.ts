@@ -96,11 +96,7 @@ export class ClassGroupsController {
   @ApiResponse({ status: 200, description: 'Lista de grupos del profesor' })
   @Roles(UserRole.TEACHER)
   async getMyGroups(@Request() req) {
-    const userId = req.user?.id;
-    if (!userId) {
-      return [];
-    }
-    return this.classGroupsService.findByTeacherUserId(userId);
+    return this.classGroupsService.findByTeacherUserId(req.user.id);
   }
 
   @Get(':id')

@@ -16,7 +16,7 @@ describe('CriterionKnowledgeService', () => {
         { provide: getRepositoryToken(SpecificCompetency), useValue: repos.spec },
         { provide: CandidatePoolService, useValue: repos.pool ?? { getCandidates: jest.fn() } },
       ],
-    }).compile();
+    }).useMocker(() => ({})).compile();
     return mod.get(CriterionKnowledgeService);
   };
 

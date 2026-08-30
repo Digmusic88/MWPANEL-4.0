@@ -25,7 +25,7 @@ export const ReportVerdictHeader: React.FC<{ result: StudentAutoReportResult }> 
           <Title level={4} style={{ margin: 0 }}>{student.firstName} {student.lastName}</Title>
           <Tag color={v.color}>{v.label}</Tag>
           {narrative.aiGenerated
-            ? <Tag icon={<RobotOutlined />} color="purple">IA</Tag>
+            ? <Tag icon={<RobotOutlined />} color="green">IA</Tag>
             : <Tag icon={<ThunderboltOutlined />}>Automático</Tag>}
         </Space>
         <Text type="secondary">

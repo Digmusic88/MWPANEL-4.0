@@ -1,7 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Card,
-  Table,
   Button,
   Modal,
   Form,
@@ -13,8 +11,6 @@ import {
   Space,
   Tag,
   Typography,
-  Row,
-  Col,
   Empty,
   Tooltip,
   Alert,
@@ -39,8 +35,9 @@ import {
   AttendanceStatus,
   CreateAttendanceRequestDto,
 } from '../../types/attendance';
+import { Page, PageHeader, DataTable, SectionCard } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
 
@@ -65,6 +62,7 @@ const AttendancePage: React.FC = () => {
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [attendanceRequests, setAttendanceRequests] = useState<AttendanceRequest[]>([]);
   const [isModalVisible, setIsModalVisible] = useState(false);
+  const [justifyingRecordDate, setJustifyingRecordDate] = useState<string | null>(null);
   const [form] = Form.useForm();
 
   // Cargar estudiantes relacionados con la familia
@@ -113,10 +111,13 @@ const AttendancePage: React.FC = () => {
     try {
       setLoading(true);
       
-      // Cargar registros de asistencia del último mes
+      // Por defecto, cargar el AÑO ACADÉMICO completo (no solo el último mes), para que se vean
+      // y se puedan justificar todas las ausencias del curso. El AcademicYearSelector afina luego
+      // al año exacto (academicYearId); esta ventana de 12 meses cubre el curso actual mientras tanto
+      // y sirve de fallback si el alumno no tiene años con datos en el selector.
       const endDate = dayjs().format('YYYY-MM-DD');
-      const startDate = dayjs().subtract(1, 'month').format('YYYY-MM-DD');
-      
+      const startDate = dayjs().subtract(12, 'month').format('YYYY-MM-DD');
+
       const attendanceQuery = selectedYearId
         ? `?academicYearId=${selectedYearId}`
         : `?startDate=${startDate}&endDate=${endDate}`;
@@ -148,10 +149,11 @@ const AttendancePage: React.FC = () => {
 
       await apiClient.post('/attendance/requests', requestData);
       message.success('Solicitud de asistencia creada exitosamente');
-      
+
       setIsModalVisible(false);
+      setJustifyingRecordDate(null);
       form.resetFields();
-      
+
       // Recargar datos
       if (selectedStudent) {
         loadAttendanceData(selectedStudent);
@@ -160,6 +162,31 @@ const AttendancePage: React.FC = () => {
       console.error('Error creating attendance request:', error);
       message.error(error.response?.data?.message || 'Error al crear solicitud');
     }
+  };
+
+  const closeRequestModal = () => {
+    setIsModalVisible(false);
+    setJustifyingRecordDate(null);
+    form.resetFields();
+  };
+
+  const openJustifyModal = (record: AttendanceRecord) => {
+    setJustifyingRecordDate(record.date);
+    form.resetFields();
+    form.setFieldsValue({
+      type: AttendanceRequestType.ABSENCE,
+      date: dayjs(record.date),
+    });
+    setIsModalVisible(true);
+  };
+
+  const hasPendingRequestForDate = (date: string) => {
+    const target = dayjs(date).format('YYYY-MM-DD');
+    return attendanceRequests.some(
+      (req) =>
+        dayjs(req.date).format('YYYY-MM-DD') === target &&
+        req.status === AttendanceRequestStatus.PENDING
+    );
   };
 
   const getStatusColor = (status: AttendanceStatus) => {
@@ -271,6 +298,34 @@ const AttendancePage: React.FC = () => {
       key: 'departureTime',
       render: (time: string) => time || '-',
     },
+    {
+      title: 'Acciones',
+      key: 'actions',
+      render: (_: any, record: AttendanceRecord) => {
+        const isUnjustifiedAbsence =
+          record.status === AttendanceStatus.ABSENT && !record.justification;
+
+        if (!isUnjustifiedAbsence) {
+          return '-';
+        }
+
+        if (hasPendingRequestForDate(record.date)) {
+          return (
+            <Tooltip title="Ya existe una solicitud de justificación pendiente de revisión para esta fecha">
+              <Tag color="processing" icon={<SyncOutlined spin />}>
+                Pendiente de aprobación
+              </Tag>
+            </Tooltip>
+          );
+        }
+
+        return (
+          <Button size="small" onClick={() => openJustifyModal(record)}>
+            Justificar
+          </Button>
+        );
+      },
+    },
   ];
 
   const requestsColumns = [
@@ -330,150 +385,141 @@ const AttendancePage: React.FC = () => {
   ];
 
 
-  return (
-    <div className="p-6">
-      <Row gutter={[16, 16]}>
-        <Col span={24}>
-          <Card>
-            <Space direction="vertical" size="large" style={{ width: '100%' }}>
-              <div className="flex justify-between items-center">
-                <div>
-                  <Title level={2}>
-                    <CalendarOutlined className="mr-2" />
-                    Control de Asistencia
-                  </Title>
-                  <Text type="secondary">
-                    Consulta la asistencia y envía solicitudes de justificación
-                  </Text>
-                </div>
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  size="large"
-                  style={{
-                    height: '44px',
-                    borderRadius: '8px',
-                    fontSize: '15px',
-                    fontWeight: '500'
-                  }}
-                  onClick={() => setIsModalVisible(true)}
-                  disabled={!selectedStudent}
-                >
-                  Nueva Solicitud
-                </Button>
+  const studentSelector = students.length > 0 && (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <Text strong style={{ fontSize: 13 }}>
+        Estudiante:
+      </Text>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Select
+          style={{
+            minWidth: '220px'
+          }}
+          size="large"
+          value={selectedStudent}
+          onChange={(v) => { setSelectedStudent(v); setSelectedYearId(undefined); }}
+          placeholder="Seleccionar estudiante"
+          dropdownStyle={{
+            fontSize: '16px'
+          }}
+        >
+          {students.map(student => (
+            <Option key={student.id} value={student.id}>
+              <div style={{
+                padding: '4px 0',
+                fontSize: '16px'
+              }}>
+                {student.user.profile.firstName} {student.user.profile.lastName}
               </div>
+            </Option>
+          ))}
+        </Select>
+        {selectedStudent && (
+          <AcademicYearSelector
+            key={selectedStudent}
+            studentId={selectedStudent}
+            value={selectedYearId}
+            onChange={setSelectedYearId}
+          />
+        )}
+      </div>
+    </div>
+  );
 
-              {students.length > 0 && (
-                <div style={{ marginBottom: '16px' }}>
-                  <Text strong style={{ display: 'block', marginBottom: '8px' }}>
-                    Estudiante:
-                  </Text>
-                  <Select
-                    style={{
-                      width: '100%',
-                      minWidth: '200px'
-                    }}
-                    size="large"
-                    value={selectedStudent}
-                    onChange={(v) => { setSelectedStudent(v); setSelectedYearId(undefined); }}
-                    placeholder="Seleccionar estudiante"
-                    dropdownStyle={{
-                      fontSize: '16px'
-                    }}
-                  >
-                    {students.map(student => (
-                      <Option key={student.id} value={student.id}>
-                        <div style={{
-                          padding: '4px 0',
-                          fontSize: '16px'
-                        }}>
-                          {student.user.profile.firstName} {student.user.profile.lastName}
-                        </div>
-                      </Option>
-                    ))}
-                  </Select>
-                  {selectedStudent && (
-                    <AcademicYearSelector
-                      key={selectedStudent}
-                      studentId={selectedStudent}
-                      value={selectedYearId}
-                      onChange={setSelectedYearId}
-                    />
-                  )}
-                </div>
-              )}
-            </Space>
-          </Card>
-        </Col>
+  return (
+    <>
+      <Page>
+        <PageHeader
+          title="Control de Asistencia"
+          subtitle="Consulta la asistencia y envía solicitudes de justificación"
+          icon={<CalendarOutlined />}
+          actions={
+            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+              {studentSelector}
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                size="large"
+                style={{
+                  height: '44px',
+                  borderRadius: '8px',
+                  fontSize: '15px',
+                  fontWeight: '500'
+                }}
+                onClick={() => {
+                  setJustifyingRecordDate(null);
+                  form.resetFields();
+                  setIsModalVisible(true);
+                }}
+                disabled={!selectedStudent}
+              >
+                Nueva Solicitud
+              </Button>
+            </div>
+          }
+        />
 
         {selectedStudent && (
           <>
-            <Col span={24}>
-              <Card title="Solicitudes de Justificación" loading={loading}>
-                {attendanceRequests.length > 0 ? (
-                  <Table
-                    columns={requestsColumns}
-                    dataSource={attendanceRequests}
-                    rowKey="id"
-                    pagination={{
-                      pageSize: window.innerWidth < 768 ? 5 : 10,
-                      showSizeChanger: false,
-                      showQuickJumper: false,
-                      simple: window.innerWidth < 768
-                    }}
-                    scroll={{
-                      x: 'max-content',
-                      scrollToFirstRowOnChange: true
-                    }}
-                    size={window.innerWidth < 768 ? 'small' : 'middle'}
-                    style={{
-                      marginTop: '12px'
-                    }}
-                  />
-                ) : (
-                  <Empty description="No hay solicitudes de justificación" />
-                )}
-              </Card>
-            </Col>
+            <SectionCard title="Solicitudes de Justificación" loading={loading}>
+              {attendanceRequests.length > 0 ? (
+                <DataTable
+                  columns={requestsColumns}
+                  dataSource={attendanceRequests}
+                  rowKey="id"
+                  pagination={{
+                    pageSize: window.innerWidth < 768 ? 5 : 10,
+                    showSizeChanger: false,
+                    showQuickJumper: false,
+                    simple: window.innerWidth < 768
+                  }}
+                  scroll={{
+                    x: 'max-content',
+                    scrollToFirstRowOnChange: true
+                  }}
+                  size={window.innerWidth < 768 ? 'small' : 'middle'}
+                  style={{
+                    marginTop: '12px'
+                  }}
+                />
+              ) : (
+                <Empty description="No hay solicitudes de justificación" />
+              )}
+            </SectionCard>
 
-            <Col span={24}>
-              <Card title="Historial de Asistencia" loading={loading}>
-                {attendanceRecords.length > 0 ? (
-                  <Table
-                    columns={recordsColumns}
-                    dataSource={attendanceRecords}
-                    rowKey="id"
-                    pagination={{
-                      pageSize: window.innerWidth < 768 ? 5 : 10,
-                      showSizeChanger: false,
-                      showQuickJumper: false,
-                      simple: window.innerWidth < 768
-                    }}
-                    scroll={{
-                      x: 'max-content',
-                      scrollToFirstRowOnChange: true
-                    }}
-                    size={window.innerWidth < 768 ? 'small' : 'middle'}
-                    style={{
-                      marginTop: '12px'
-                    }}
-                  />
-                ) : (
-                  <Empty description="No hay registros de asistencia" />
-                )}
-              </Card>
-            </Col>
+            <SectionCard title="Historial de Asistencia" loading={loading}>
+              {attendanceRecords.length > 0 ? (
+                <DataTable
+                  columns={recordsColumns}
+                  dataSource={attendanceRecords}
+                  rowKey="id"
+                  pagination={{
+                    pageSize: window.innerWidth < 768 ? 5 : 10,
+                    showSizeChanger: false,
+                    showQuickJumper: false,
+                    simple: window.innerWidth < 768
+                  }}
+                  scroll={{
+                    x: 'max-content',
+                    scrollToFirstRowOnChange: true
+                  }}
+                  size={window.innerWidth < 768 ? 'small' : 'middle'}
+                  style={{
+                    marginTop: '12px'
+                  }}
+                />
+              ) : (
+                <Empty description="No hay registros de asistencia" />
+              )}
+            </SectionCard>
           </>
         )}
-      </Row>
+      </Page>
 
       <Modal
-        title="Nueva Solicitud de Justificación"
+        title={justifyingRecordDate ? 'Justificar Ausencia' : 'Nueva Solicitud de Justificación'}
         open={isModalVisible}
-        onCancel={() => {
-          setIsModalVisible(false);
-          form.resetFields();
-        }}
+        onCancel={closeRequestModal}
         footer={null}
         width={window.innerWidth < 768 ? '95%' : 600}
         style={{
@@ -544,6 +590,7 @@ const AttendancePage: React.FC = () => {
               }}
               size="large"
               format="DD/MM/YYYY"
+              disabled={!!justifyingRecordDate}
               disabledDate={(current) => {
                 // No permitir fechas muy pasadas (más de 7 días) o muy futuras (más de 30 días)
                 const today = dayjs();
@@ -643,10 +690,7 @@ const AttendancePage: React.FC = () => {
                 Enviar Solicitud
               </Button>
               <Button
-                onClick={() => {
-                  setIsModalVisible(false);
-                  form.resetFields();
-                }}
+                onClick={closeRequestModal}
                 size="large"
                 style={{
                   width: window.innerWidth < 768 ? '100%' : 'auto',
@@ -661,7 +705,7 @@ const AttendancePage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </>
   );
 };
 

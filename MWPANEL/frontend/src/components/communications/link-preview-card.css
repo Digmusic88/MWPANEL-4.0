@@ -1,0 +1,16 @@
+.link-preview-card:focus-visible {
+  outline: 3px solid rgba(63, 117, 89, 0.42);
+  outline-offset: 3px;
+}
+
+@media (max-width: 480px) {
+  .link-preview-card {
+    max-width: 100% !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link-preview-card {
+    transition: none !important;
+  }
+}

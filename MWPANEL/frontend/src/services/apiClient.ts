@@ -128,13 +128,12 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse } from 'axios'
 import { message } from 'antd'
 import { showSessionExpiredModal } from '../components/common/SessionExpiredModal'
+import { API_BASE_URL } from '../config/api'
 
 // Environment configuration
-const finalBaseURL = import.meta.env.VITE_API_URL || '/api';
-
 // Create axios instance
 export const apiClient: AxiosInstance = axios.create({
-  baseURL: finalBaseURL,
+  baseURL: API_BASE_URL,
   timeout: 300000, // Aumentado a 5 minutos para facial recognition y requests largos
   headers: {
     'Content-Type': 'application/json',
@@ -330,7 +329,7 @@ apiClient.interceptors.response.use(
 
       try {
         const response = await axios.post(
-          `${import.meta.env.VITE_API_URL || '/api'}/auth/refresh`,
+          `${API_BASE_URL}/auth/refresh`,
           { refreshToken }
         );
 

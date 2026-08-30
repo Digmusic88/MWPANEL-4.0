@@ -279,33 +279,22 @@ class LearningSituationsService {
    */
   async createAssessment(learningSituationId: string, data: {
     studentId: string;
-    competencyId: string;
-    criterionId: string;
-    score: number;
-    observations: string;
-    evidences?: string[];
-  }): Promise<LearningSituationAssessment> {
+    assessmentDate: Date | string;
+    overallScore: number;
+    competencyScores: Array<{
+      specificCompetencyId: string;
+      score: number;
+      observation?: string;
+    }>;
+    generalObservations: string;
+    strengths?: string[];
+    areasForImprovement?: string[];
+    nextSteps?: string;
+    deliveredProducts?: string[];
+    successCriteriaScores?: Record<string, number>;
+  }): Promise<LearningSituationAssessment[]> {
     const response = await apiClient.post(`${this.baseUrl}/${learningSituationId}/assessments`, data);
     return response.data;
-  }
-
-  /**
-   * Actualizar evaluación
-   */
-  async updateAssessment(assessmentId: string, data: Partial<{
-    score: number;
-    observations: string;
-    evidences: string[];
-  }>): Promise<LearningSituationAssessment> {
-    const response = await apiClient.put(`${this.baseUrl}/assessments/${assessmentId}`, data);
-    return response.data;
-  }
-
-  /**
-   * Eliminar evaluación
-   */
-  async deleteAssessment(assessmentId: string): Promise<void> {
-    await apiClient.delete(`${this.baseUrl}/assessments/${assessmentId}`);
   }
 
   // ========== COLABORACIÓN Y COMPARTIR ==========

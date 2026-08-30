@@ -1,10 +1,9 @@
-export enum AcademicYear {
-  YEAR_2023_2024 = '2023-2024',
-  YEAR_2024_2025 = '2024-2025',
-  YEAR_2025_2026 = '2025-2026',
-  YEAR_2026_2027 = '2026-2027',
-  YEAR_2027_2028 = '2027-2028',
-}
+/**
+ * Nombre de curso persistido (por ejemplo, `2026-2027`). Los cursos disponibles
+ * pertenecen a `academic_years`; no deben codificarse en el binario porque el
+ * catálogo crece en cada cierre de curso.
+ */
+export type AcademicYear = string;
 
 export enum AcademicPeriod {
   FIRST_TRIMESTER = 'first_trimester',

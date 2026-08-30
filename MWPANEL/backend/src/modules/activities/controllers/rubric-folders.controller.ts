@@ -44,17 +44,6 @@ import { Rubric } from '../entities/rubric.entity';
 @Controller('rubric-folders')
 export class RubricFoldersController {
   constructor(private readonly foldersService: RubricFoldersService) {
-    console.log('[DEBUG] RubricFoldersController initialized with endpoints:', [
-      'GET /rubric-folders',
-      'POST /rubric-folders',
-      'POST /rubric-folders/move-rubric',
-      'POST /rubric-folders/bulk-move-rubrics',
-      'GET /rubric-folders/tree',
-      'GET /rubric-folders/:id',
-      'GET /rubric-folders/:id/stats',
-      'PATCH /rubric-folders/:id',
-      'DELETE /rubric-folders/:id'
-    ]);
   }
 
   // ==================== CRUD CARPETAS ====================
@@ -69,7 +58,6 @@ export class RubricFoldersController {
     @Query('includeShared', new ParseBoolPipe({ optional: true })) includeShared?: boolean,
   ): Promise<RubricFolder[]> {
     const userId = req.user.sub || req.user.id;
-    console.log('[DEBUG] RubricFoldersController findAll - userId:', userId, 'includeShared:', includeShared);
     return this.foldersService.findAll(userId, includeShared || false);
   }
 
@@ -106,7 +94,6 @@ export class RubricFoldersController {
     @Request() req: any,
   ): Promise<RubricFolder> {
     const userId = req.user.sub || req.user.id;
-    console.log('[DEBUG] RubricFoldersController create - userId:', userId, 'folderData:', createFolderDto);
     return this.foldersService.create(createFolderDto, userId);
   }
 
@@ -123,7 +110,6 @@ export class RubricFoldersController {
     @Request() req: any,
   ): Promise<RubricFolder> {
     const userId = req.user.sub || req.user.id;
-    console.log('[DEBUG] RubricFoldersController update - id:', id, 'userId:', userId, 'updateData:', updateFolderDto);
     return this.foldersService.update(id, updateFolderDto, userId);
   }
 
@@ -140,7 +126,6 @@ export class RubricFoldersController {
     @Request() req: any,
   ): Promise<{ message: string }> {
     const userId = req.user.sub || req.user.id;
-    console.log('[DEBUG] RubricFoldersController remove - id:', id, 'userId:', userId);
     return this.foldersService.remove(id, userId);
   }
 
@@ -172,7 +157,6 @@ export class RubricFoldersController {
     @Request() req: any,
   ): Promise<Rubric> {
     const userId = req.user.sub || req.user.id;
-    console.log('[DEBUG] RubricFoldersController moveRubric - userId:', userId, 'moveData:', moveDto);
     
     // ⚠️ CRITICAL: Frontend sends { rubricId, folderId } but DTO expects MoveRubricToFolderDto
     // Let's handle both formats for compatibility
@@ -182,7 +166,6 @@ export class RubricFoldersController {
     };
     
     const result = await this.foldersService.moveRubricToFolder(moveData, userId);
-    console.log('[DEBUG] RubricFoldersController moveRubric - SUCCESS:', result.id, 'moved to folder:', result.folderId);
     return result;
   }
 
@@ -198,39 +181,7 @@ export class RubricFoldersController {
     @Request() req: any,
   ): Promise<Rubric[]> {
     const userId = req.user.sub || req.user.id;
-    console.log('[DEBUG] RubricFoldersController bulkMoveRubrics - userId:', userId, 'bulkMoveData:', bulkMoveDto);
     return this.foldersService.bulkMoveRubrics(bulkMoveDto, userId);
   }
 
-  // ==================== ENDPOINTS DE TESTING (OPCIONAL) ====================
-
-  @Get('test/validate/:rubricId')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'TEST: Validar acceso a rúbrica' })
-  async testValidateRubricAccess(
-    @Param('rubricId', ParseUUIDPipe) rubricId: string,
-    @Request() req: any,
-  ) {
-    const userId = req.user.sub || req.user.id;
-    // Este endpoint es para testing - validar que el profesor tiene acceso a la rúbrica
-    try {
-      console.log('[TEST] Validating rubric access - rubricId:', rubricId, 'userId:', userId);
-      // Intentar mover la rúbrica a null (carpeta raíz) para verificar permisos
-      const moveDto: MoveRubricToFolderDto = { rubricId, folderId: undefined };
-      const result = await this.foldersService.moveRubricToFolder(moveDto, userId);
-      return {
-        success: true,
-        message: 'Usuario tiene acceso a la rúbrica',
-        rubricId: result.id,
-        currentFolderId: result.folderId,
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message,
-        rubricId,
-        userId,
-      };
-    }
-  }
 }

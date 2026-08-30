@@ -10,6 +10,7 @@ import {
 import type { DataNode } from 'antd/es/tree';
 
 import { FolderItem } from '../common/types';
+import AttachmentsApiService from '../../../services/attachmentsApiService';
 
 interface FolderTreeProps {
   taskId: string;
@@ -31,58 +32,6 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   const [treeData, setTreeData] = useState<DataNode[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<string[]>(['root']);
   const [loading, setLoading] = useState(false);
-
-  // Mock folder data - replace with actual API call
-  const mockFolders: FolderItem[] = [
-    {
-      id: 'root',
-      name: 'Archivos de la tarea',
-      type: 'folder',
-      childCount: 3,
-    },
-    {
-      id: 'submissions',
-      name: 'Entregas de estudiantes',
-      type: 'folder',
-      parentId: 'root',
-      childCount: 5,
-    },
-    {
-      id: 'materials',
-      name: 'Material del profesor',
-      type: 'folder',
-      parentId: 'root',
-      childCount: 2,
-    },
-    {
-      id: 'resources',
-      name: 'Recursos adicionales',
-      type: 'folder',
-      parentId: 'root',
-      childCount: 1,
-    },
-    {
-      id: 'student-1',
-      name: 'Juan Pérez',
-      type: 'folder',
-      parentId: 'submissions',
-      childCount: 3,
-    },
-    {
-      id: 'student-2',
-      name: 'María García',
-      type: 'folder',
-      parentId: 'submissions',
-      childCount: 2,
-    },
-    {
-      id: 'images',
-      name: 'Imágenes',
-      type: 'folder',
-      parentId: 'resources',
-      childCount: 4,
-    },
-  ];
 
   const buildTreeData = (folders: FolderItem[], parentId: string | null = null): DataNode[] => {
     return folders
@@ -111,9 +60,18 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   const loadFolderData = async () => {
     setLoading(true);
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 300));
-      const treeNodes = buildTreeData(mockFolders);
+      const structure = await AttachmentsApiService.getFolderStructure(taskId);
+      const currentFolder: FolderItem = {
+        id: structure.currentFolder?.id || 'root',
+        name: structure.currentFolder?.name || 'Archivos de la tarea',
+        type: 'folder',
+        childCount: structure.folders.length,
+      };
+      const children = structure.folders.map((folder) => ({
+        ...folder,
+        parentId: folder.parentId || currentFolder.id,
+      }));
+      const treeNodes = buildTreeData([currentFolder, ...children]);
       setTreeData(treeNodes);
     } catch (error) {
       console.error('Error loading folder data:', error);

@@ -14,6 +14,7 @@ import { StaffMeetingsService } from './staff-meetings.service';
 import { EmailService } from '../../communications/services/email.service';
 import { EmailPriority } from '../../communications/entities/email-notification.entity';
 import { deriveEndDate } from '../utils/staff-meeting.utils';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 const ACTIVE = [StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS];
 const PENDING_CLOSE_DAYS = [3, 10];
@@ -134,7 +135,7 @@ export class StaffMeetingRemindersService {
           <p style="margin:0 0 16px;">Por favor, revisa el acta y ciérrala desde la plataforma. Si no se cierra,
             el sistema la archivará automáticamente a los 30 días.</p>
           <div style="text-align:center;margin-top:20px;">
-            <a href="https://plataforma.mundoworld.school/admin/staff/meetings" style="display:inline-block;background:#560797;color:#fff;text-decoration:none;padding:10px 20px;border-radius:6px;font-size:14px;">Ir a reuniones</a>
+            <a href="${PUBLIC_PLATFORM_URL}/admin/staff/meetings" style="display:inline-block;background:#6D9F83;color:#fff;text-decoration:none;padding:10px 20px;border-radius:6px;font-size:14px;">Ir a reuniones</a>
           </div>
           <p style="margin-top:22px;color:#8c8c8c;font-size:12px;">Mundo World School · Gestión del claustro</p>
         </div>

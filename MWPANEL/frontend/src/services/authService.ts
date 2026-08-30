@@ -176,24 +176,8 @@ export const authService = {
   },
 
   async getCurrentUser(): Promise<User> {
-    // EMERGENCY FIX: Prevent React.Children.only error by bypassing API call
-    console.log('🔧 getCurrentUser bypassed to prevent React.Children.only error')
-    
-    // Get user from localStorage instead
-    const authData = localStorage.getItem('mw-panel-auth')
-    if (authData) {
-      try {
-        const { state } = JSON.parse(authData)
-        if (state.user) {
-          return state.user
-        }
-      } catch (error) {
-        console.warn('Failed to parse auth data:', error)
-      }
-    }
-    
-    // If no user in localStorage, create a fake error to trigger fallback
-    throw new Error('No user data available in localStorage')
+    const response = await apiClient.get<User>('/auth/me')
+    return response.data
   },
 
   async updateProfile(data: Partial<User>): Promise<User> {

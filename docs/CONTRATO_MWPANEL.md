@@ -113,11 +113,42 @@ Secretaría (espejo de `report-generator` de MW Panel).
 - **`public.users` como identidad común**: un mismo usuario/contraseña sirve en
   ambos sistemas.
 
+### Claves personales de integración (Hermes)
+
+MW Panel y Secretaría comparten también `public.integration_api_keys`. La clave
+en claro no se persiste: ambos backends validan el SHA-256 de una credencial con
+formato `mwpk_v1_<uuid>_<base64url32>`. El propietario y la revocación son
+comunes, por lo que una sola clave funciona en las dos plataformas y revocarla
+en cualquiera la invalida en ambas.
+
+El contrato de tabla común es:
+
+| Columna | Uso |
+|---|---|
+| `id`, `owner_user_id` | Identificador incluido en la clave e identidad `public.users` propietaria |
+| `name`, `purpose` | Nombre del dispositivo y propósito (`hermes`) |
+| `secret_hash`, `key_prefix` | SHA-256 hexadecimal y fragmento no secreto para identificarla |
+| `scopes` | Capacidad estable; inicialmente `teacher_panel:read` |
+| `created_by_platform`, `created_at` | Origen y fecha de creación |
+| `last_used_at`, `last_used_platform` | Telemetría mínima de uso |
+| `expires_at`, `revoked_at` | Caducidad y revocación compartidas |
+
+Secretaría gestiona las credenciales con sesión JWT en
+`/api/secretaria/integrations/api-keys` y solo acepta usuarios activos cuyo rol
+de plataforma sea `teacher`. No exige una fila en `public.teachers`: esa ficha es
+un perfil de MW Panel, no la identidad común. La API de lectura para agentes vive
+aislada en `/api/secretaria/integrations/v1`, acepta `Authorization: Bearer` o
+`X-API-Key` y expone únicamente recursos allowlisted del profesor enlazado por
+`secretaria.teachers.user_id`. Si no existe ese enlace, responde
+`teacher_profile_not_mapped` y no devuelve datos.
+
 ## Fuera del contrato (no lo verifica el check)
 
-- `secretaria.students.mwpanel_student_id` — enlace de alumnos, hoy **dormido**
-  (NULL en todos; ningún código lo escribe). Si se activa en el futuro, la vista
-  `v_alumnos_escuela` empezará a entregar datos y este contrato gana valor.
+- `secretaria.students.mwpanel_student_id` — enlace activo entre la ficha
+  administrativa de Secretaría y la identidad académica de MW Panel. Lo escribe
+  el aprovisionamiento descrito más abajo y lo consumen la vista
+  `v_alumnos_escuela` y el endpoint de ficha. No debe borrarse ni reasignarse
+  manualmente.
 - `secretaria.academic_years.mwpanel_academic_year_id` — sembrado una vez, nadie
   lo lee/escribe.
 
@@ -128,9 +159,9 @@ Secretaría (espejo de `report-generator` de MW Panel).
 # exit 0 = OK · exit 1 = roto (ver detalle) · exit 2 = BD no disponible
 ```
 
-El deploy de MW Panel (`/opt/mw-panel/ultra-fast-rebuild.sh`) corre esta
-verificación automáticamente al final y muestra un aviso ⚠️ **no bloqueante**
-si el contrato se rompió (el deploy se completa igual).
+La guía de despliegue de MW Panel exige ejecutar esta verificación después de
+las migraciones y antes de publicar los frontends. Un fallo es **bloqueante**:
+no se continúa el despliegue hasta reparar el contrato o revertir la aplicación.
 
 ## Regla operativa
 

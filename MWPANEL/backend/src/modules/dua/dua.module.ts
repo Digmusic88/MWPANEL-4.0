@@ -12,11 +12,13 @@ import { DuaProfile } from './entities/dua-profile.entity';
 import { DuaAccommodation } from './entities/dua-accommodation.entity';
 import { AccommodationEffectiveness } from './entities/accommodation-effectiveness.entity';
 import { CurricularAdaptation } from './entities/curricular-adaptation.entity';
+import { DuaUserConfiguration } from './entities/dua-user-configuration.entity';
 
 // Entities necesarias para las relaciones
 import { Student } from '../students/entities/student.entity';
 import { User } from '../users/entities/user.entity';
 import { AcademicYear } from '../students/entities/academic-year.entity';
+import { Teacher } from '../teachers/entities/teacher.entity';
 
 // Services
 import { DuaService } from './services/dua.service';
@@ -39,9 +41,11 @@ import { FamilyAccessModule } from '../../common/family-access/family-access.mod
       DuaAccommodation,
       AccommodationEffectiveness,
       CurricularAdaptation,
+      DuaUserConfiguration,
       Student,
       User,
       AcademicYear,
+      Teacher,
     ]),
     // No importamos StudentsModule para evitar dependencias circulares
     TeacherAccessModule,

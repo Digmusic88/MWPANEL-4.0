@@ -10,10 +10,11 @@ interface GradingPageHelpProps {
   steps: string[];
   purpose: React.ReactNode;
   levels?: { label: string; color: string; meaning: string }[];
+  defaultCollapsed?: boolean;
 }
 
 export const GradingPageHelp: React.FC<GradingPageHelpProps> = ({
-  title, whatIs, steps, purpose, levels,
+  title, whatIs, steps, purpose, levels, defaultCollapsed = false,
 }) => {
   const helpContent = (
     <div style={{ lineHeight: 1.7 }}>
@@ -56,7 +57,7 @@ export const GradingPageHelp: React.FC<GradingPageHelpProps> = ({
 
   return (
     <Collapse
-      defaultActiveKey={['help']}
+      defaultActiveKey={defaultCollapsed ? [] : ['help']}
       style={{ marginBottom: 16 }}
       items={[
         {

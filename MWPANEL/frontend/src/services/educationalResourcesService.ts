@@ -455,36 +455,26 @@ class EducationalResourcesService {
   }
 
   async getAssignedResources(academicYearId?: string): Promise<EducationalResource[]> {
-    try {
-      const response = await api.get('/recursos/assigned', { params: { academicYearId } });
+    const response = await api.get('/recursos/assigned', { params: { academicYearId } });
 
-      // Backend returns array directly for students
-      return Array.isArray(response.data) ? response.data : [];
-
-    } catch (error) {
-      console.error('Error fetching assigned resources:', error);
-      // Return empty array for graceful degradation
-      return [];
+    if (!Array.isArray(response.data)) {
+      throw new Error('La respuesta de recursos asignados no es válida');
     }
+
+    return response.data;
   }
 
   async getSubjectsWithAssignedResources(academicYearId?: string): Promise<any[]> {
-    try {
-      const response = await api.get('/recursos/assigned/subjects', { params: { academicYearId } });
+    const response = await api.get('/recursos/assigned/subjects', { params: { academicYearId } });
 
-      // Backend returns array of subjects
-      return Array.isArray(response.data) ? response.data : [];
-
-    } catch (error) {
-      console.error('❌ Error fetching subjects with assigned resources:', error);
-
-      // Return empty array for graceful degradation
-      return [];
+    if (!Array.isArray(response.data)) {
+      throw new Error('La respuesta de asignaturas con recursos no es válida');
     }
+
+    return response.data;
   }
 
   async getResourceMetadata() {
-    console.log('🔗 SERVICE: Starting metadata fetch...');
     
     try {
       const [subjects, levels, types, limits, academicYears] = await Promise.all([
@@ -495,21 +485,6 @@ class EducationalResourcesService {
         api.get('/academic-years'),
       ]);
 
-      console.log('📡 SERVICE: Raw API responses:', {
-        subjectsStatus: subjects.status,
-        subjectsDataStructure: {
-          hasData: 'data' in subjects.data,
-          dataType: typeof subjects.data.data,
-          dataLength: Array.isArray(subjects.data.data) ? subjects.data.data.length : 'Not array'
-        },
-        levelsStatus: levels.status,
-        levelsDataStructure: {
-          hasData: 'data' in levels.data,
-          dataType: typeof levels.data.data,
-          dataLength: Array.isArray(levels.data.data) ? levels.data.data.length : 'Not array'
-        }
-      });
-
       const result = {
         subjects: subjects.data.data,
         levels: levels.data.data,
@@ -517,15 +492,6 @@ class EducationalResourcesService {
         limits: limits.data.data,
         academicYears: academicYears.data,
       };
-
-      console.log('✅ SERVICE: Processed metadata result:', {
-        subjects: result.subjects?.length || 0,
-        levels: result.levels?.length || 0,
-        types: result.types?.length || 0,
-        academicYears: result.academicYears?.length || 0,
-        firstSubject: result.subjects?.[0]?.name || 'None',
-        firstLevel: result.levels?.[0]?.name || 'None'
-      });
 
       return result;
     } catch (error) {
@@ -552,6 +518,17 @@ class EducationalResourcesService {
     const params = subjectId ? { subjectId } : {};
     const response = await api.get('/recursos/folders', { params });
     return response.data.data || response.data;
+  }
+
+  async cloneToAcademicYear(payload: {
+    resourceIds?: string[];
+    folderId?: string;
+    subjectId?: string;
+    targetAcademicYearId: string;
+    targetGradeLevel?: string;
+  }): Promise<{ cloned: number }> {
+    const response = await api.post('/recursos/clone-to-academic-year', payload);
+    return response.data.data;
   }
 
   async getFoldersHierarchy(subjectId: string): Promise<ResourceFolder[]> {

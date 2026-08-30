@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Spin, Empty, Typography } from 'antd';
+import { Spin, Empty } from 'antd';
 import apiClient from '@services/apiClient';
 import ExpedienteViewer from '@/components/academic-records/ExpedienteViewer';
 import BetaSectionBanner from '@/components/common/BetaSectionBanner';
-
-const { Title } = Typography;
+import { Page, PageHeader } from '@/components/ui';
 
 const StudentExpedientePage: React.FC = () => {
   const [studentId, setStudentId] = useState<string | null>(null);
@@ -33,11 +32,11 @@ const StudentExpedientePage: React.FC = () => {
   if (!studentId) return <Empty description="No se pudo cargar tu expediente" />;
 
   return (
-    <div>
-      <Title level={3}>Mi expediente</Title>
+    <Page>
+      <PageHeader title="Mi expediente" />
       <BetaSectionBanner />
-      <ExpedienteViewer studentId={studentId} showPdfButton={false} />
-    </div>
+      <ExpedienteViewer studentId={studentId} showPdfButton={false} hideGrouping />
+    </Page>
   );
 };
 

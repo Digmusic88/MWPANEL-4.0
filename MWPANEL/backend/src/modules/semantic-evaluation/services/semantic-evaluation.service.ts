@@ -154,11 +154,13 @@ export class SemanticEvaluationService {
     limit: number = 10,
   ): Promise<{ data: AutoActivityEvaluation[]; total: number }> {
     try {
+      const safePage = Math.max(1, Math.trunc(page));
+      const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
       const [data, total] = await this.autoActivityEvaluationRepository.findAndCount({
         where: { teacherId: userId },
         order: { createdAt: 'DESC' },
-        skip: (page - 1) * limit,
-        take: limit,
+        skip: (safePage - 1) * safeLimit,
+        take: safeLimit,
       });
 
       return { data, total };

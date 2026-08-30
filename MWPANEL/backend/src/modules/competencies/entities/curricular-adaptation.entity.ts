@@ -27,7 +27,8 @@ export enum AdaptationType {
  * Para alumnado con necesidades educativas especiales o altas capacidades
  * Implementa principios DUA (Diseño Universal para el Aprendizaje)
  */
-@Entity('curricular_adaptations')
+// Modelo legacy deshabilitado; no se registra sobre tablas funcionales.
+@Entity('legacy_competencies_curricular_adaptations_disabled')
 export class CurricularAdaptation {
   @PrimaryGeneratedColumn('uuid')
   id: string;

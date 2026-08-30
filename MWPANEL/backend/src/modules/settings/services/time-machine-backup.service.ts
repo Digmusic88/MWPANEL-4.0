@@ -1,14 +1,18 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { BackupRecord, BackupType, BackupStatus } from '../entities/backup-record.entity';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as zlib from 'zlib';
+import { createWriteStream } from 'fs';
+import { createGzip } from 'zlib';
+import { spawn } from 'child_process';
+import { pipeline } from 'stream/promises';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 interface TimeMachineConfig {
   hourly: { retain: number; path: string };
@@ -199,15 +203,38 @@ export class TimeMachineBackupService {
   private async createDatabaseBackupCompressed(outputPath: string): Promise<void> {
     try {
       // Obtener credenciales de la conexión activa
-      const dbHost = process.env.DB_HOST || 'postgres';
-      const dbUser = process.env.DB_USER || 'mwpanel';
-      const dbPassword = process.env.DB_PASSWORD || 'mwpanel123';
-      const dbName = process.env.DB_NAME || 'mwpanel';
+      const dbHost = process.env.DB_HOST;
+      const dbPort = process.env.DB_PORT || '5432';
+      const dbUser = process.env.DB_USER;
+      const dbPassword = process.env.DB_PASSWORD;
+      const dbName = process.env.DB_NAME;
+      if (!dbHost || !dbUser || !dbPassword || !dbName) {
+        throw new Error('Configuración de base de datos incompleta');
+      }
 
-      // Crear backup comprimido directamente
-      const command = `PGPASSWORD="${dbPassword}" pg_dump -h ${dbHost} -U ${dbUser} -d ${dbName} --no-owner --no-privileges | gzip > "${outputPath}"`;
-
-      await execAsync(command, { timeout: 120000 }); // 2 minutos timeout
+      const child = spawn('pg_dump', [
+        '-h', dbHost,
+        '-p', dbPort,
+        '-U', dbUser,
+        '-d', dbName,
+        '--no-owner',
+        '--no-privileges',
+      ], {
+        env: { ...process.env, PGPASSWORD: dbPassword },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stderr = '';
+      child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+      const exitPromise = new Promise<void>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', (code) => code === 0
+          ? resolve()
+          : reject(new Error(`pg_dump terminó con código ${code}: ${stderr.trim()}`)));
+      });
+      await Promise.all([
+        pipeline(child.stdout, createGzip(), createWriteStream(outputPath)),
+        exitPromise,
+      ]);
 
       // Verificar que el backup tiene contenido
       const stats = await fs.promises.stat(outputPath);
@@ -218,45 +245,8 @@ export class TimeMachineBackupService {
 
       this.logger.log(`   📊 Database backup size: ${this.formatBytes(stats.size)}`);
     } catch (error) {
-      this.logger.warn(`pg_dump failed: ${error.message}, trying TypeORM export...`);
-
-      // Fallback: Exportar usando TypeORM queries
-      await this.createDatabaseBackupViaTypeORM(outputPath);
-    }
-  }
-
-  /**
-   * Fallback: Exportar datos críticos usando TypeORM
-   */
-  private async createDatabaseBackupViaTypeORM(outputPath: string): Promise<void> {
-    try {
-      const tables = ['users', 'students', 'teachers', 'families', 'evaluations', 'activities'];
-      let sqlContent = `-- MW Panel Database Backup via TypeORM\n-- Generated: ${new Date().toISOString()}\n\n`;
-
-      for (const table of tables) {
-        try {
-          const data = await this.dataSource.query(`SELECT * FROM "${table}"`);
-          if (data && data.length > 0) {
-            sqlContent += `-- Table: ${table} (${data.length} rows)\n`;
-            sqlContent += `-- Data exported as JSON for safety\n`;
-            sqlContent += `-- ${JSON.stringify(data).substring(0, 500)}...\n\n`;
-          }
-        } catch (tableError) {
-          sqlContent += `-- Table ${table}: Error - ${tableError.message}\n\n`;
-        }
-      }
-
-      // Comprimir y guardar
-      const gzipped = zlib.gzipSync(Buffer.from(sqlContent, 'utf-8'));
-      await fs.promises.writeFile(outputPath, gzipped);
-
-      this.logger.log(`   📊 TypeORM backup created: ${this.formatBytes(gzipped.length)}`);
-    } catch (error) {
-      this.logger.error(`TypeORM backup also failed: ${error.message}`);
-      // Crear archivo placeholder
-      const placeholder = `-- Backup failed at ${new Date().toISOString()}\n-- Error: ${error.message}\n`;
-      const gzipped = zlib.gzipSync(Buffer.from(placeholder, 'utf-8'));
-      await fs.promises.writeFile(outputPath, gzipped);
+      this.logger.error(`pg_dump failed: ${error.message}`);
+      throw new Error('No se pudo crear una copia restaurable de la base de datos');
     }
   }
 
@@ -266,28 +256,18 @@ export class TimeMachineBackupService {
   private async createUploadsBackup(outputPath: string): Promise<void> {
     const uploadsPath = '/app/uploads';
 
-    try {
-      await fs.promises.access(uploadsPath);
-      const { stdout } = await execAsync(`du -s "${uploadsPath}" | cut -f1`);
-      const sizeKB = parseInt(stdout.trim()) || 0;
-
-      if (sizeKB > 0) {
-        await execAsync(`tar -czf "${outputPath}" -C "/app" uploads/`, { timeout: 300000 });
-      } else {
-        // Crear archivo vacío si no hay uploads
-        await execAsync(`tar -czf "${outputPath}" --files-from=/dev/null`);
-      }
-    } catch (error) {
-      this.logger.warn(`Uploads backup warning: ${error.message}`);
-      await execAsync(`tar -czf "${outputPath}" --files-from=/dev/null`);
-    }
+    await fs.promises.access(uploadsPath);
+    await execFileAsync('tar', ['-czf', outputPath, '-C', '/app', 'uploads/'], {
+      timeout: 300000,
+    });
+    await this.assertNonEmptyFile(outputPath, 'Uploads backup archive');
   }
 
   /**
    * Backup de configuración (archivos .env, docker-compose, etc.)
    */
   private async createConfigBackup(outputPath: string): Promise<void> {
-    const configDir = '/tmp/config-backup-temp';
+    const configDir = await fs.promises.mkdtemp('/tmp/mw-config-backup-');
 
     try {
       await fs.promises.mkdir(configDir, { recursive: true });
@@ -307,11 +287,13 @@ export class TimeMachineBackupService {
         }
       }
 
-      // Crear el tar.gz
-      await execAsync(`tar -czf "${outputPath}" -C "${configDir}" .`);
-    } catch (error) {
-      this.logger.warn(`Config backup warning: ${error.message}`);
-      await execAsync(`tar -czf "${outputPath}" --files-from=/dev/null`);
+      const copiedFiles = await fs.promises.readdir(configDir);
+      if (copiedFiles.length === 0) {
+        throw new Error('No configuration files are available in the runtime image');
+      }
+
+      await execFileAsync('tar', ['-czf', outputPath, '-C', configDir, '.']);
+      await this.assertNonEmptyFile(outputPath, 'Configuration backup archive');
     } finally {
       // Limpiar directorio temporal
       try {
@@ -326,14 +308,27 @@ export class TimeMachineBackupService {
    * Backup del código fuente compilado (dist)
    */
   private async createSourceBackup(outputPath: string): Promise<void> {
-    try {
-      await execAsync(
-        `tar -czf "${outputPath}" -C /app --exclude='node_modules' --exclude='time-machine-backups' --exclude='*.log' --exclude='uploads' dist/`,
-        { timeout: 300000 },
-      );
-    } catch (error) {
-      this.logger.warn(`Source backup warning: ${error.message}`);
-      await execAsync(`tar -czf "${outputPath}" --files-from=/dev/null`);
+    await fs.promises.access('/app/dist');
+    await execFileAsync(
+      'tar',
+      [
+        '-czf', outputPath,
+        '-C', '/app',
+        '--exclude=node_modules',
+        '--exclude=time-machine-backups',
+        '--exclude=*.log',
+        '--exclude=uploads',
+        'dist/',
+      ],
+      { timeout: 300000 },
+    );
+    await this.assertNonEmptyFile(outputPath, 'Source backup archive');
+  }
+
+  private async assertNonEmptyFile(filePath: string, label: string): Promise<void> {
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile() || stat.size === 0) {
+      throw new Error(`${label} is empty`);
     }
   }
 
@@ -530,7 +525,10 @@ export class TimeMachineBackupService {
 
     for (const [type, config] of Object.entries(this.config)) {
       try {
-        const entries = await fs.promises.readdir(config.path);
+        const rawEntries = await fs.promises.readdir(config.path, { withFileTypes: true });
+        const entries = rawEntries
+          .filter(entry => entry.isDirectory() && /^\d{8}_\d{6}$/.test(entry.name))
+          .map(entry => entry.name);
         stats[type].count = entries.length;
 
         const { stdout } = await execAsync(`du -sm "${config.path}" 2>/dev/null | cut -f1`);
@@ -572,9 +570,17 @@ export class TimeMachineBackupService {
       // Ignorar
     }
 
+    let databaseStatus = 'unavailable';
+    try {
+      await this.dataSource.query('SELECT 1');
+      databaseStatus = 'available';
+    } catch {
+      // El estado debe reflejar la conexión real, no asumir disponibilidad.
+    }
+
     return {
       containerStatus: 'running',
-      databaseStatus: 'available',
+      databaseStatus,
       diskSpace,
       cronJobs: { enabled: true, count: 4 },
       backupStats: stats,
@@ -628,13 +634,14 @@ export class TimeMachineBackupService {
     const diffMs = now.getTime() - date.getTime();
     const diffMins = Math.floor(diffMs / (1000 * 60));
 
-    if (diffMins < 60) return `${diffMins} minutes ago`;
+    if (diffMins < 1) return 'hace menos de un minuto';
+    if (diffMins < 60) return `hace ${diffMins} min`;
 
     const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours} hours ago`;
+    if (diffHours < 24) return `hace ${diffHours} h`;
 
     const diffDays = Math.floor(diffHours / 24);
-    return `${diffDays} days ago`;
+    return `hace ${diffDays} d`;
   }
 
   async listBackups(type?: 'hourly' | 'daily' | 'weekly' | 'monthly'): Promise<
@@ -644,6 +651,8 @@ export class TimeMachineBackupService {
       size: string;
       path: string;
       contents: string[];
+      date: string;
+      age: string;
     }>
   > {
     const backups = [];
@@ -657,6 +666,8 @@ export class TimeMachineBackupService {
 
         for (const entry of entries.sort().reverse()) {
           const backupPath = path.join(config.path, entry);
+          const stat = await fs.promises.stat(backupPath);
+          if (!stat.isDirectory() || !/^\d{8}_\d{6}$/.test(entry)) continue;
           const size = await this.calculateDirectorySize(backupPath);
 
           backups.push({
@@ -665,6 +676,8 @@ export class TimeMachineBackupService {
             size,
             path: backupPath,
             contents: this.backupContents[backupType],
+            date: stat.mtime.toISOString(),
+            age: this.calculateAge(stat.mtime),
           });
         }
       } catch {
@@ -676,6 +689,12 @@ export class TimeMachineBackupService {
   }
 
   async deleteBackup(type: 'hourly' | 'daily' | 'weekly' | 'monthly', timestamp: string): Promise<void> {
+    if (!Object.prototype.hasOwnProperty.call(this.config, type)) {
+      throw new Error('Tipo de backup no válido');
+    }
+    if (!/^\d{8}_\d{6}$/.test(timestamp)) {
+      throw new Error('Identificador de backup no válido');
+    }
     const backupPath = path.join(this.config[type].path, timestamp);
 
     try {
@@ -686,5 +705,54 @@ export class TimeMachineBackupService {
       this.logger.error(`❌ Error deleting ${type} backup ${timestamp}: ${error.message}`);
       throw error;
     }
+  }
+
+  async verifyBackup(
+    type: 'hourly' | 'daily' | 'weekly' | 'monthly',
+    timestamp: string,
+  ): Promise<{ valid: true; type: string; timestamp: string; checkedFiles: string[] }> {
+    if (!Object.prototype.hasOwnProperty.call(this.config, type) || !/^\d{8}_\d{6}$/.test(timestamp)) {
+      throw new Error('Identificador de backup no válido');
+    }
+
+    const backupPath = path.join(this.config[type].path, timestamp);
+    const stat = await fs.promises.stat(backupPath).catch(() => null);
+    if (!stat?.isDirectory()) throw new NotFoundException('La copia de seguridad no existe');
+
+    let metadata: any;
+    try {
+      metadata = JSON.parse(await fs.promises.readFile(path.join(backupPath, 'metadata.json'), 'utf8'));
+    } catch {
+      throw new Error('La metadata de la copia no existe o no es válida');
+    }
+    if (metadata.type !== type || !Array.isArray(metadata.contents)) {
+      throw new Error('La metadata no corresponde con la copia solicitada');
+    }
+
+    const checkedFiles = ['metadata.json'];
+    for (const content of this.backupContents[type]) {
+      const filename = content === 'database' ? 'database.sql.gz' : `${content}.tar.gz`;
+      const filePath = path.join(backupPath, filename);
+      const fileStat = await fs.promises.stat(filePath).catch(() => null);
+      if (!fileStat?.isFile() || fileStat.size === 0) throw new Error(`Falta el archivo requerido ${filename}`);
+      await this.runIntegrityCheck(content === 'database' ? 'gzip' : 'tar', filePath);
+      checkedFiles.push(filename);
+    }
+
+    return { valid: true, type, timestamp, checkedFiles };
+  }
+
+  private async runIntegrityCheck(kind: 'gzip' | 'tar', filePath: string): Promise<void> {
+    const command = kind === 'gzip' ? 'gzip' : 'tar';
+    const args = kind === 'gzip' ? ['-t', filePath] : ['-tzf', filePath];
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', chunk => { stderr += chunk.toString(); });
+      child.once('error', reject);
+      child.once('close', code => code === 0
+        ? resolve()
+        : reject(new Error(`Archivo corrupto: ${path.basename(filePath)}${stderr ? ` (${stderr.trim()})` : ''}`)));
+    });
   }
 }

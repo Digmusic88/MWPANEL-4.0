@@ -1,9 +1,10 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { google } from 'googleapis';
 import { ConfigService } from '@nestjs/config';
 import * as path from 'path';
 import * as fs from 'fs';
 import axios from 'axios';
+import { randomUUID } from 'crypto';
 
 @Injectable()
 export class BlogGoogleDriveService {
@@ -153,7 +154,7 @@ export class BlogGoogleDriveService {
       const finalFileName = `${timestamp}_${sanitizedFileName}`;
 
       // Generar sessionId único para tracking
-      const sessionId = `upload_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      const sessionId = `upload_${randomUUID()}`;
 
       this.logger.log(`🔄 [BlogGoogleDrive] Creating resumable upload session for ${finalFileName} (${this.formatFileSize(fileSize)})`);
 
@@ -541,7 +542,7 @@ export class BlogGoogleDriveService {
   async getAvailableMonths(academicYear: string): Promise<string[]> {
     try {
       if (!this.drive || !this.sharedDriveId) {
-        return [];
+        throw new ServiceUnavailableException('Google Drive no está configurado para el blog');
       }
 
       // Buscar carpeta del año académico
@@ -561,7 +562,8 @@ export class BlogGoogleDriveService {
       return (response.data.files || []).map(folder => folder.name);
     } catch (error) {
       this.logger.error(`Failed to get available months for ${academicYear}:`, error.message);
-      return [];
+      if (error instanceof ServiceUnavailableException) throw error;
+      throw new ServiceUnavailableException('No se pudieron consultar los meses de Google Drive');
     }
   }
 
@@ -571,7 +573,7 @@ export class BlogGoogleDriveService {
   async getAvailableAcademicYears(): Promise<string[]> {
     try {
       if (!this.drive || !this.sharedDriveId) {
-        return [];
+        throw new ServiceUnavailableException('Google Drive no está configurado para el blog');
       }
 
       // Buscar carpeta principal
@@ -591,7 +593,8 @@ export class BlogGoogleDriveService {
       return (response.data.files || []).map(folder => folder.name);
     } catch (error) {
       this.logger.error('Failed to get available academic years:', error.message);
-      return [];
+      if (error instanceof ServiceUnavailableException) throw error;
+      throw new ServiceUnavailableException('No se pudieron consultar los cursos de Google Drive');
     }
   }
 

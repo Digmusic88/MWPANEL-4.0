@@ -31,7 +31,6 @@ export class GroupPhotosService {
   }
 
   async findAll(): Promise<GroupPhoto[]> {
-    console.error('🔍 [GroupPhotosService] findAll called!!!!');
     // Use raw SQL to get enriched data with assigned faces count
     const rawResults = await this.groupPhotoRepository.query(`
       SELECT 
@@ -48,15 +47,7 @@ export class GroupPhotosService {
       LEFT JOIN class_groups cg ON gp."classGroupId" = cg.id
       ORDER BY gp."createdAt" DESC
     `);
-
-    console.log('🔍 [GroupPhotos] Raw results count:', rawResults.length);
     if (rawResults.length > 0) {
-      console.log('🔍 [GroupPhotos] First result sample:', {
-        originalFilename: rawResults[0].originalFilename,
-        assigned_faces_count: rawResults[0].assigned_faces_count,
-        uploader_first_name: rawResults[0].uploader_first_name,
-        uploader_last_name: rawResults[0].uploader_last_name
-      });
     }
 
     return rawResults.map(row => ({

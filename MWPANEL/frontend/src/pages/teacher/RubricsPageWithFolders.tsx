@@ -9,18 +9,16 @@ import { HTML5Backend } from 'react-dnd-html5-backend';
 import {
   Card,
   Button,
-  Table,
   Space,
   Typography,
   Tag,
   Dropdown,
   Modal,
+  Drawer,
   message,
-  Input,
   Select,
   Row,
   Col,
-  Statistic,
   Empty,
   Tooltip,
   Tabs,
@@ -44,12 +42,14 @@ import {
   UnorderedListOutlined,
   HomeOutlined,
   AppstoreOutlined,
-  DragOutlined
+  DragOutlined,
+  FilePdfOutlined
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Rubric, useRubrics } from '../../hooks/useRubrics';
 import RubricEditor from '../../components/rubrics/RubricEditor';
 import RubricImporter from '../../components/rubrics/RubricImporter';
+import RubricPdfImportModal from '../../components/rubrics/RubricPdfImportModal';
 import RubricGrid from '../../components/rubrics/RubricGrid';
 import RubricSharingModal from '../../components/rubrics/RubricSharingModal';
 import RubricWeightEditor from '../../components/rubrics/RubricWeightEditor';
@@ -58,9 +58,10 @@ import FolderTree from '../../components/rubrics/FolderTree';
 import FoldersErrorBoundary from '../../components/common/FoldersErrorBoundary';
 import apiClient from '@services/apiClient';
 import { RubricFoldersApiService } from '../../services/rubricFoldersApi';
+import { Page, PageHeader, StatCard, DataTable, FilterBar, SectionCard } from '@/components/ui';
+import { useResponsive } from '../../hooks/useResponsive';
 
-const { Title, Text } = Typography;
-const { Search } = Input;
+const { Text } = Typography;
 const { Option } = Select;
 const { TabPane } = Tabs;
 
@@ -72,6 +73,8 @@ const ItemTypes = {
 interface RubricsPageWithFoldersProps {}
 
 const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
+  const { isMobile, isTablet } = useResponsive();
+
   // Componente de fila de rúbrica draggable
   const DraggableRubricRow: React.FC<{ children: React.ReactNode; rubric?: Rubric }> = ({ children, rubric }) => {
     const [{ isDragging }, drag] = useDrag({
@@ -117,13 +120,14 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
   const [showFoldersPanel, setShowFoldersPanel] = useState(true);
   
   // Estados de datos
-  const [subjectAssignments, setSubjectAssignments] = useState<Array<{ id: string; subject: { name: string; code: string } }>>([]);
+  const [subjectAssignments, setSubjectAssignments] = useState<Array<{ id: string; subject: { id: string; name: string; code: string } }>>([]);
   const [modalFolders, setModalFolders] = useState<Array<any>>([]);
   const [modalFoldersLoading, setModalFoldersLoading] = useState(false);
   
   // Modals
   const [editorVisible, setEditorVisible] = useState(false);
   const [importerVisible, setImporterVisible] = useState(false);
+  const [pdfModalVisible, setPdfModalVisible] = useState(false);
   const [viewerVisible, setViewerVisible] = useState(false);
   const [sharingVisible, setSharingVisible] = useState(false);
   const [weightEditorVisible, setWeightEditorVisible] = useState(false);
@@ -183,18 +187,14 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
   useEffect(() => {
     // CRITICAL: Prevent execution during loading to avoid race conditions
     if (loading) {
-      console.log('🔍 RUBRICS FILTERING: Skipping filter during loading state');
       return;
     }
     
-    console.log('🔍 RUBRICS FILTERING: Starting with', rubrics.length, 'rubrics, selectedFolderId:', selectedFolderId);
     
     let filtered = [...rubrics];
 
     // Filtro por carpeta seleccionada
     if (selectedFolderId) {
-      console.log('🔍 RUBRICS FILTERING: Applying folder filter for', selectedFolderId);
-      console.log('🔍 RUBRICS FILTERING: Available rubrics:', rubrics.map(r => ({ name: r?.name, folderId: r?.folderId, id: r?.id })));
       
       filtered = filtered.filter(rubric => {
         if (!rubric) {
@@ -203,18 +203,13 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
         }
         // Filtrar por folderId - incluir rúbricas que pertenecen a la carpeta seleccionada
         const matches = rubric.folderId === selectedFolderId;
-        console.log('🔍 COMPARING:', rubric.name, '| rubric.folderId:', rubric.folderId, '| selectedFolderId:', selectedFolderId, '| matches:', matches);
         
         if (matches) {
-          console.log('✅ RUBRIC MATCHES FOLDER:', rubric.name, 'folderId:', rubric.folderId);
         }
         return matches;
       });
-      console.log('🔍 RUBRICS FILTERING: Found', filtered.length, 'rubrics in folder', selectedFolderId);
     } else {
       // Si no hay carpeta seleccionada, mostrar solo rúbricas sin carpeta (carpeta raíz)
-      console.log('🔍 RUBRICS FILTERING: Showing root folder (no folder selected)');
-      console.log('🔍 RUBRICS FILTERING: Available rubrics for root:', rubrics.map(r => ({ name: r?.name, folderId: r?.folderId })));
       
       filtered = filtered.filter(rubric => {
         if (!rubric) {
@@ -223,19 +218,15 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
         }
         // Mostrar rúbricas que no tienen carpeta asignada (null o undefined)
         const isRoot = !rubric.folderId;
-        console.log('🔍 ROOT CHECK:', rubric.name, '| folderId:', rubric.folderId, '| isRoot:', isRoot);
         
         if (isRoot) {
-          console.log('✅ RUBRIC IN ROOT:', rubric.name, 'folderId:', rubric.folderId);
         }
         return isRoot;
       });
-      console.log('🔍 RUBRICS FILTERING: Found', filtered.length, 'rubrics in root folder');
     }
 
     // Filtro por texto
     if (searchText) {
-      console.log('🔍 RUBRICS FILTERING: Applying text filter:', searchText);
       filtered = filtered.filter(rubric => {
         if (!rubric || !rubric.name) {
           console.warn('⚠️ Invalid rubric in text filter:', rubric);
@@ -248,7 +239,6 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
 
     // Filtro por estado
     if (statusFilter !== 'all') {
-      console.log('🔍 RUBRICS FILTERING: Applying status filter:', statusFilter);
       filtered = filtered.filter(rubric => {
         if (!rubric) {
           console.warn('⚠️ Invalid rubric in status filter:', rubric);
@@ -260,7 +250,6 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
 
     // Filtro por template
     if (templateFilter !== 'all') {
-      console.log('🔍 RUBRICS FILTERING: Applying template filter:', templateFilter);
       const isTemplate = templateFilter === 'template';
       filtered = filtered.filter(rubric => {
         if (!rubric) {
@@ -271,8 +260,6 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
       });
     }
 
-    console.log('🔍 RUBRICS FILTERING: Result', filtered.length, 'filtered rubrics');
-    console.log('🔍 RENDERING STATE CHECK: loading =', loading, '| error =', error, '| filteredRubrics.length will be =', filtered.length);
     setFilteredRubrics(filtered);
   }, [rubrics, searchText, statusFilter, templateFilter, selectedFolderId, loading]);
 
@@ -316,16 +303,6 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
         }
       }
     });
-  };
-
-  const handleDuplicateRubric = async (rubric: Rubric) => {
-    try {
-      const duplicated = { ...rubric, name: `${rubric.name} (Copia)`, id: '' };
-      // TODO: Implementar duplicación de rúbrica
-      message.success('Rúbrica duplicada exitosamente');
-    } catch (error) {
-      message.error('Error al duplicar la rúbrica');
-    }
   };
 
   const handleShareRubric = (rubric: Rubric) => {
@@ -424,12 +401,6 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
   // Menu de acciones para cada rúbrica
   const getActionMenu = (rubric: Rubric) => ({
     items: [
-      {
-        key: 'duplicate',
-        label: 'Duplicar',
-        icon: <CopyOutlined />,
-        onClick: () => handleDuplicateRubric(rubric)
-      },
       {
         key: 'share',
         label: 'Compartir',
@@ -533,7 +504,7 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
             </Tag>
           )}
           {rubric.sharedWith && rubric.sharedWith.length > 0 && (
-            <Tag color="purple" style={{ margin: 0 }}>
+            <Tag color="green" style={{ margin: 0 }}>
               Compartida
             </Tag>
           )}
@@ -621,59 +592,60 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
 
   return (
     <DndProvider backend={HTML5Backend}>
-      <div style={{ padding: '24px', minHeight: '100vh', overflow: 'auto' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-        <div>
-          <Title level={2} style={{ margin: 0 }}>
-            Gestión de Rúbricas
-          </Title>
-          <Text type="secondary">Organiza y gestiona tus rúbricas con el nuevo sistema de carpetas</Text>
-        </div>
-        <Space>
-          <Switch
-            checkedChildren={<FolderOutlined />}
-            unCheckedChildren={<UnorderedListOutlined />}
-            checked={showFoldersPanel}
-            onChange={setShowFoldersPanel}
-          />
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={handleNewRubric}
-          >
-            Nueva Rúbrica
-          </Button>
-          <Button
-            icon={<ImportOutlined />}
-            onClick={handleImportRubric}
-          >
-            Importar desde ChatGPT
-          </Button>
-        </Space>
-      </div>
+      <Page>
+      <PageHeader
+        title="Gestión de Rúbricas"
+        subtitle="Organiza y gestiona tus rúbricas con el nuevo sistema de carpetas"
+        actions={
+          <Space wrap>
+            <Switch
+              checkedChildren={<FolderOutlined />}
+              unCheckedChildren={<UnorderedListOutlined />}
+              checked={showFoldersPanel}
+              onChange={setShowFoldersPanel}
+            />
+            <Tooltip title={isMobile ? 'Nueva Rúbrica' : ''}>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={handleNewRubric}
+              >
+                {isMobile ? null : 'Nueva Rúbrica'}
+              </Button>
+            </Tooltip>
+            <Tooltip title={isMobile ? 'Importar desde ChatGPT' : ''}>
+              <Button
+                icon={<ImportOutlined />}
+                onClick={handleImportRubric}
+              >
+                {isMobile ? null : 'Importar desde ChatGPT'}
+              </Button>
+            </Tooltip>
+            <Tooltip title={isMobile ? 'Crear desde PDF' : ''}>
+              <Button
+                icon={<FilePdfOutlined />}
+                onClick={() => setPdfModalVisible(true)}
+              >
+                {isMobile ? null : 'Crear desde PDF'}
+              </Button>
+            </Tooltip>
+          </Space>
+        }
+      />
 
       {/* Estadísticas */}
       <Row gutter={16} style={{ marginBottom: '16px' }}>
-        <Col span={6}>
-          <Card size="small">
-            <Statistic title="Total" value={stats.total} />
-          </Card>
+        <Col xs={12} md={6}>
+          <StatCard title="Total" value={stats.total} tone="blue" />
         </Col>
-        <Col span={6}>
-          <Card size="small">
-            <Statistic title="Activas" value={stats.active} valueStyle={{ color: '#52c41a' }} />
-          </Card>
+        <Col xs={12} md={6}>
+          <StatCard title="Activas" value={stats.active} tone="green" />
         </Col>
-        <Col span={6}>
-          <Card size="small">
-            <Statistic title="Borradores" value={stats.drafts} valueStyle={{ color: '#fa8c16' }} />
-          </Card>
+        <Col xs={12} md={6}>
+          <StatCard title="Borradores" value={stats.drafts} tone="amber" />
         </Col>
-        <Col span={6}>
-          <Card size="small">
-            <Statistic title="Plantillas" value={stats.templates} valueStyle={{ color: '#1890ff' }} />
-          </Card>
+        <Col xs={12} md={6}>
+          <StatCard title="Plantillas" value={stats.templates} tone="blue" />
         </Col>
       </Row>
 
@@ -700,19 +672,18 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
       
       {/* Lista de rúbricas - Bloque independiente completamente separado */}
       <div style={{ marginTop: showFoldersPanel ? '24px' : '0', marginBottom: '40px' }}>
-          <Card 
+          <SectionCard
             title="Rúbricas"
             style={{ width: '100%' }}
             bodyStyle={{ overflow: 'visible' }}
             extra={
-              <Space>
-                <Search
-                  placeholder="Buscar rúbricas..."
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  style={{ width: 200 }}
-                  allowClear
-                />
+              <FilterBar
+                search={{
+                  value: searchText,
+                  onChange: setSearchText,
+                  placeholder: 'Buscar rúbricas...',
+                }}
+              >
                 <Select
                   placeholder="Estado"
                   value={statusFilter}
@@ -734,7 +705,7 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
                   <Option value="template">Plantillas</Option>
                   <Option value="rubric">Rúbricas</Option>
                 </Select>
-              </Space>
+              </FilterBar>
             }
           >
             {error ? (
@@ -746,7 +717,6 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
                 </Button>
               </div>
             ) : (() => {
-              console.log('🔍 RENDER CHECK: filteredRubrics.length =', filteredRubrics.length, '| loading =', loading, '| Should show empty?', filteredRubrics.length === 0 && !loading);
               return filteredRubrics.length === 0 && !loading;
             })() ? (
               <Empty
@@ -758,9 +728,8 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
                 </Button>
               </Empty>
             ) : (() => {
-              console.log('🔍 RENDERING TABLE: with', filteredRubrics.length, 'rubrics, loading =', loading);
               return (
-                <Table
+                <DataTable
                   columns={columns}
                   dataSource={filteredRubrics}
                   rowKey="id"
@@ -783,11 +752,80 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
                     showQuickJumper: true,
                     showTotal: (total, range) => `${range[0]}-${range[1]} de ${total} rúbricas`
                   }}
-                  scroll={{ y: 300 }}
+                  mobileCardRender={(rubric: Rubric, index: number) => {
+                    const statusConfig = {
+                      draft: { color: 'orange', text: 'Borrador' },
+                      active: { color: 'green', text: 'Activo' },
+                      archived: { color: 'red', text: 'Archivado' }
+                    };
+                    const config = statusConfig[rubric.status as keyof typeof statusConfig] || { color: 'default', text: rubric.status };
+
+                    return (
+                      <Card key={rubric.id || index} size="small" className="mb-3">
+                        <Space direction="vertical" size="small" className="w-full" style={{ width: '100%' }}>
+                          <div>
+                            <Text
+                              strong
+                              style={{ color: '#1890ff', cursor: 'pointer' }}
+                              onClick={() => handleViewRubric(rubric)}
+                            >
+                              {rubric.name}
+                            </Text>
+                            {rubric.description && (
+                              <div>
+                                <Text type="secondary" style={{ fontSize: '12px' }}>
+                                  {rubric.description}
+                                </Text>
+                              </div>
+                            )}
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <Tag
+                              color={config.color}
+                              style={{ cursor: rubric.status !== 'archived' ? 'pointer' : 'default', margin: 0 }}
+                              onClick={() => rubric.status !== 'archived' && handleToggleRubricStatus(rubric)}
+                            >
+                              {config.text}
+                            </Tag>
+                            <Space size={2}>
+                              {rubric.isTemplate && <Tag color="blue" style={{ margin: 0 }}>Plantilla</Tag>}
+                              {rubric.sharedWith && rubric.sharedWith.length > 0 && (
+                                <Tag color="green" style={{ margin: 0 }}>Compartida</Tag>
+                              )}
+                              {rubric.isVisibleToFamilies && <Tag color="cyan" style={{ margin: 0 }}>Familias</Tag>}
+                            </Space>
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'center', gap: 8, paddingTop: 8, borderTop: '1px solid #f0f0f0' }}>
+                            <Tooltip title="Ver rúbrica">
+                              <Button
+                                type="text"
+                                size="small"
+                                icon={<EyeOutlined />}
+                                onClick={() => handleViewRubric(rubric)}
+                              />
+                            </Tooltip>
+                            <Tooltip title="Editar">
+                              <Button
+                                type="text"
+                                size="small"
+                                icon={<EditOutlined />}
+                                onClick={() => handleEditRubric(rubric)}
+                              />
+                            </Tooltip>
+                            <Dropdown menu={getActionMenu(rubric)} trigger={['click']}>
+                              <Button type="text" size="small" icon={<MoreOutlined />} />
+                            </Dropdown>
+                          </div>
+                        </Space>
+                      </Card>
+                    );
+                  }}
                 />
               );
             })()}
-          </Card>
+          </SectionCard>
         </div>
 
       {/* Modals */}
@@ -805,38 +843,89 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
         onSuccess={handleOperationSuccess}
       />
 
-      <Modal
-        title={viewingRubric?.name}
-        open={viewerVisible}
-        onCancel={() => setViewerVisible(false)}
-        width={1200}
-        footer={[
-          <Button key="close" onClick={() => setViewerVisible(false)}>
-            Cerrar
-          </Button>,
-          <Button
-            key="edit"
-            type="primary"
-            icon={<EditOutlined />}
-            onClick={() => {
-              if (viewingRubric) {
-                setViewerVisible(false);
-                handleEditRubric(viewingRubric);
-              }
-            }}
-          >
-            Editar
-          </Button>
-        ]}
-      >
-        {viewingRubric && (
-          <RubricGrid
-            rubric={viewingRubric}
-            editable={false}
-            viewMode="view"
-          />
-        )}
-      </Modal>
+      <RubricPdfImportModal
+        visible={pdfModalVisible}
+        onClose={() => setPdfModalVisible(false)}
+        onSuccess={handleOperationSuccess}
+        subjectAssignments={subjectAssignments}
+      />
+
+      {isMobile ? (
+        <Drawer
+          title={viewingRubric?.name || 'Rúbrica'}
+          open={viewerVisible}
+          onClose={() => setViewerVisible(false)}
+          placement="bottom"
+          height="90vh"
+          styles={{ body: { padding: 12, overflow: 'auto' } }}
+          footer={
+            <div className="flex gap-2">
+              <Button block onClick={() => setViewerVisible(false)}>
+                Cerrar
+              </Button>
+              <Button
+                block
+                type="primary"
+                icon={<EditOutlined />}
+                onClick={() => {
+                  if (viewingRubric) {
+                    setViewerVisible(false);
+                    handleEditRubric(viewingRubric);
+                  }
+                }}
+              >
+                Editar
+              </Button>
+            </div>
+          }
+        >
+          {viewingRubric && (
+            <div className="overflow-auto">
+              <RubricGrid
+                rubric={viewingRubric}
+                editable={false}
+                viewMode="view"
+              />
+            </div>
+          )}
+        </Drawer>
+      ) : (
+        <Modal
+          title={viewingRubric?.name}
+          open={viewerVisible}
+          onCancel={() => setViewerVisible(false)}
+          width={isTablet ? '95%' : Math.min(window.innerWidth - 32, 1600)}
+          centered
+          footer={[
+            <Button key="close" onClick={() => setViewerVisible(false)}>
+              Cerrar
+            </Button>,
+            <Button
+              key="edit"
+              type="primary"
+              icon={<EditOutlined />}
+              onClick={() => {
+                if (viewingRubric) {
+                  setViewerVisible(false);
+                  handleEditRubric(viewingRubric);
+                }
+              }}
+            >
+              Editar
+            </Button>
+          ]}
+        >
+          {viewingRubric && (
+            <div style={{ overflowX: 'auto' }}>
+              <RubricGrid
+                rubric={viewingRubric}
+                editable={false}
+                viewMode="view"
+              />
+            </div>
+          )}
+        </Modal>
+      )}
 
       <RubricSharingModal
         visible={sharingVisible}
@@ -860,7 +949,7 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
         onOk={() => handleMoveRubricConfirm(selectedFolderId)}
         okText="Mover"
         cancelText="Cancelar"
-        width={600}
+        width={isMobile ? '95%' : 600}
         styles={{
           body: { padding: '20px 0' }
         }}
@@ -903,7 +992,7 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
           )}
         </div>
       </Modal>
-      </div>
+      </Page>
     </DndProvider>
   );
 };

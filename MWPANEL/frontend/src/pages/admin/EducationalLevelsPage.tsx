@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card,
-  Table,
   Button,
   Space,
   Modal,
@@ -16,6 +15,7 @@ import {
   Row,
   Col,
   Divider,
+  Tooltip,
 } from 'antd';
 import {
   PlusOutlined,
@@ -33,8 +33,9 @@ import FadeInUp from '@components/animations/FadeInUp';
 import AnimatedModal from '@components/animations/AnimatedModal';
 import AnimatedDrawer from '@components/animations/AnimatedDrawer';
 import { useResponsive } from '../../hooks/useResponsive';
+import { Page, PageHeader, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
 
@@ -84,7 +85,7 @@ const EducationalLevelsPage: React.FC = () => {
       key: 'name',
       render: (text: string, record: EducationalLevel) => (
         <Space>
-          <BookOutlined className="text-blue-500" />
+          <BookOutlined className="text-[#579172]" />
           <div>
             <div className="font-medium">{text}</div>
             <Text type="secondary" className="text-xs">
@@ -99,7 +100,7 @@ const EducationalLevelsPage: React.FC = () => {
       dataIndex: 'code',
       key: 'code',
       render: (code: string) => (
-        <Tag color="blue" className="font-mono">
+        <Tag color="#579172" className="font-mono">
           {code}
         </Tag>
       ),
@@ -223,32 +224,28 @@ const EducationalLevelsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <Page>
       {/* Header */}
       <FadeInUp>
-        <div className="flex justify-between items-center">
-          <div>
-            <Title level={2} className="!mb-2">
-              Niveles Educativos
-            </Title>
-            <Text type="secondary">
-              Gestiona los niveles educativos del centro
-            </Text>
-          </div>
-          <InteractiveButton
-            variant="primary"
-            icon={<PlusOutlined />}
-            onClick={handleAddLevel}
-          >
-            Nuevo Nivel
-          </InteractiveButton>
-        </div>
+        <PageHeader
+          title="Niveles Educativos"
+          subtitle="Gestiona los niveles educativos del centro"
+          actions={
+            <InteractiveButton
+              variant="primary"
+              icon={<PlusOutlined />}
+              onClick={handleAddLevel}
+            >
+              Nuevo Nivel
+            </InteractiveButton>
+          }
+        />
       </FadeInUp>
 
       {/* Educational Levels Table */}
       <ScrollReveal direction="up" delay={0.2}>
         <Card>
-          <Table
+          <DataTable
             columns={columns}
             dataSource={educationalLevels}
             loading={loading}
@@ -294,13 +291,13 @@ const EducationalLevelsPage: React.FC = () => {
           <div className="space-y-6">
             {/* Level Header */}
             <div className="text-center border-b pb-6">
-              <div className="w-20 h-20 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <BookOutlined className="text-3xl text-blue-600" />
+              <div className="w-20 h-20 bg-[#EDF6F1] rounded-full flex items-center justify-center mx-auto mb-4">
+                <BookOutlined className="text-3xl text-[#579172]" />
               </div>
               <h2 className="text-2xl font-bold mb-2">
                 {viewingLevel.name}
               </h2>
-              <Tag color="blue" className="text-sm font-mono">
+              <Tag color="#579172" className="text-sm font-mono">
                 {viewingLevel.code}
               </Tag>
             </div>
@@ -319,7 +316,7 @@ const EducationalLevelsPage: React.FC = () => {
                   <div>
                     <Text type="secondary">Código</Text>
                     <div className="font-medium">
-                      <Tag color="blue" className="font-mono">
+                      <Tag color="#579172" className="font-mono">
                         {viewingLevel.code}
                       </Tag>
                     </div>
@@ -342,7 +339,7 @@ const EducationalLevelsPage: React.FC = () => {
                 <h3 className="text-lg font-semibold mb-4">Ciclos Asociados</h3>
                 <Space wrap>
                   {viewingLevel.cycles.map((cycle) => (
-                    <Tag key={cycle.id} color="purple">
+                    <Tag key={cycle.id} color="green">
                       {cycle.name}
                     </Tag>
                   ))}
@@ -350,22 +347,6 @@ const EducationalLevelsPage: React.FC = () => {
               </div>
             )}
 
-            <Divider />
-
-            {/* Quick Actions */}
-            <div>
-              <h3 className="text-lg font-semibold mb-4">Acciones Rápidas</h3>
-              <Space direction="vertical" className="w-full">
-                <Button
-                  type="default"
-                  block
-                  icon={<SettingOutlined />}
-                  onClick={() => message.info('Gestión de ciclos en desarrollo')}
-                >
-                  Gestionar Ciclos
-                </Button>
-              </Space>
-            </div>
           </div>
         )}
       </AnimatedDrawer>
@@ -433,7 +414,7 @@ const EducationalLevelsPage: React.FC = () => {
           </div>
         </Form>
       </AnimatedModal>
-    </div>
+    </Page>
   );
 };
 

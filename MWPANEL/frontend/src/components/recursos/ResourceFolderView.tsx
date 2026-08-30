@@ -37,6 +37,7 @@ import {
   FolderAddOutlined,
   ArrowUpOutlined,
   ArrowDownOutlined,
+  CopyOutlined,
 } from '@ant-design/icons';
 import { motion } from 'framer-motion';
 import { EducationalResource, ResourceFolder } from '../../services/educationalResourcesService';
@@ -59,6 +60,7 @@ interface ResourceFolderViewProps {
   showAuthorInfo?: boolean;
   pagination?: any;
   hideEmptyFolders?: boolean; // Para estudiantes: ocultar carpetas sin recursos asignados
+  onCloneFolder?: (folder: ResourceFolder) => void;
 }
 
 interface GroupedData {
@@ -306,6 +308,7 @@ const ResourceFolderView: React.FC<ResourceFolderViewProps> = ({
   showAuthorInfo = false,
   pagination,
   hideEmptyFolders = false, // Por defecto no ocultar (profesores/admin ven todo)
+  onCloneFolder,
 }) => {
   const [activeKeys, setActiveKeys] = useState<string[]>([]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
@@ -503,7 +506,7 @@ const ResourceFolderView: React.FC<ResourceFolderViewProps> = ({
 
   const resourceColors: { [key: string]: string } = {
     PDF: '#ff4d4f',
-    VIDEO: '#722ed1',
+    VIDEO: '#6D9F83',
     IMAGE: '#13c2c2',
     AUDIO: '#faad14',
     PRESENTATION: '#eb2f96',
@@ -791,6 +794,19 @@ const ResourceFolderView: React.FC<ResourceFolderViewProps> = ({
 
           {canManageFolders && (
             <Space onClick={(e) => e.stopPropagation()}>
+              {onCloneFolder && (
+                <Tooltip title="Repetir esta carpeta en otro curso">
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<CopyOutlined style={{ color: '#fff' }} />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloneFolder(folder);
+                    }}
+                  />
+                </Tooltip>
+              )}
               <Tooltip title="Agregar subcarpeta">
                 <Button
                   size="small"
@@ -1001,6 +1017,8 @@ const ResourceFolderView: React.FC<ResourceFolderViewProps> = ({
                 <Select
                   placeholder="Sin carpeta (raíz de asignatura)"
                   allowClear
+                  showSearch
+                  optionFilterProp="children"
                 >
                   {resourceToMove.subject?.id &&
                     flattenFoldersForSelect(

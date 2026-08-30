@@ -84,7 +84,7 @@ import { BarLoader } from 'react-spinners'
 
 const LoadingPage: React.FC = () => {
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
+    <div className="min-h-screen bg-[#f3f8f5] flex items-center justify-center">
       <div className="text-center">
         <motion.div
           initial={{ y: 20, opacity: 0 }}

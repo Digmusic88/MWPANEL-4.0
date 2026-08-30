@@ -28,8 +28,6 @@ import {
   DownloadOutlined,
   DeleteOutlined,
   RestoreOutlined,
-  CommentOutlined,
-  HistoryOutlined,
   SearchOutlined,
   FilterOutlined,
   SortAscendingOutlined,
@@ -105,10 +103,8 @@ export const TaskFileExplorer: React.FC<TaskFileExplorerProps> = ({
   } = useQuery({
     queryKey: ['attachments', taskId, filters, sortConfig],
     queryFn: async () => {
-      console.log('🔍 TaskFileExplorer: Loading attachments for taskId:', taskId);
       try {
         const attachments = await taskAttachmentsApiService.getTaskAttachments(taskId);
-        console.log('✅ TaskFileExplorer: Attachments loaded:', attachments);
         return {
           attachments,
           total: attachments.length,
@@ -128,7 +124,7 @@ export const TaskFileExplorer: React.FC<TaskFileExplorerProps> = ({
     isLoading: loadingStructure,
   } = useQuery({
     queryKey: ['folderStructure', taskId, currentPath],
-    queryFn: () => Promise.resolve({ breadcrumb: [{ id: 'root', name: 'Raíz', path: '' }] }),
+    queryFn: () => taskAttachmentsApiService.getFolderStructure(taskId, currentPath || undefined),
     enabled: !!taskId,
   });
 
@@ -210,7 +206,7 @@ export const TaskFileExplorer: React.FC<TaskFileExplorerProps> = ({
     if (mimeType.includes('word')) return <FileWordOutlined style={{ color: '#1890ff' }} />;
     if (mimeType.includes('excel') || mimeType.includes('spreadsheet'))
       return <FileExcelOutlined style={{ color: '#52c41a' }} />;
-    if (mimeType.startsWith('video/')) return <VideoCameraOutlined style={{ color: '#722ed1' }} />;
+    if (mimeType.startsWith('video/')) return <VideoCameraOutlined style={{ color: '#6D9F83' }} />;
     if (mimeType.startsWith('audio/')) return <SoundOutlined style={{ color: '#fa8c16' }} />;
     if (mimeType.includes('zip') || mimeType.includes('rar') || mimeType.includes('7z'))
       return <FileZipOutlined style={{ color: '#faad14' }} />;
@@ -236,7 +232,6 @@ export const TaskFileExplorer: React.FC<TaskFileExplorerProps> = ({
         isStudentSubmission: !isTeacher,
         isTeacherMaterial: isTeacher,
         description: `Archivo subido: ${file.name}`,
-        academicYear: '2024-2025',
       };
 
       setUploadProgress((prev) => ({
@@ -318,8 +313,6 @@ export const TaskFileExplorer: React.FC<TaskFileExplorerProps> = ({
                 height="600px"
                 title={attachment.originalFileName}
                 sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
-                onLoad={() => console.log(`PDF loaded: ${attachment.originalFileName}`)}
-                onError={() => console.log('PDF preview fallback')}
               />
             </div>
           ) : (
@@ -465,22 +458,6 @@ export const TaskFileExplorer: React.FC<TaskFileExplorerProps> = ({
       icon: <FileOutlined />,
       onClick: () => handlePreview(attachment),
       disabled: false,
-    },
-    {
-      key: 'comments',
-      label: `Comentarios (${attachment.commentsCount})`,
-      icon: <CommentOutlined />,
-      onClick: () => {
-        // TODO: Open comments panel
-      },
-    },
-    {
-      key: 'versions',
-      label: `Versiones (${attachment.versionsCount})`,
-      icon: <HistoryOutlined />,
-      onClick: () => {
-        // TODO: Open versions panel
-      },
     },
     {
       type: 'divider' as const,

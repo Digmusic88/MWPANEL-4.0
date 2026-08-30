@@ -1,5 +1,4 @@
 import { DataSource } from 'typeorm';
-import { ConfigService } from '@nestjs/config';
 import { config } from 'dotenv';
 import { seedEducationalLevels } from './01-educational-levels.seed';
 import { seedCompetencies } from './02-competencies.seed';
@@ -16,22 +15,33 @@ import { seedCommunications } from './09-communications.seed';
 // Load environment variables
 config();
 
-const configService = new ConfigService();
-
 const AppDataSource = new DataSource({
   type: 'postgres',
   host: process.env.DB_HOST || 'postgres',
   port: parseInt(process.env.DB_PORT || '5432', 10),
   username: process.env.DB_USER || 'mwpanel',
-  password: process.env.DB_PASSWORD || 'changeme-strong-password',
+  password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME || 'mwpanel',
   entities: [__dirname + '/../**/*.entity{.ts,.js}'],
-  synchronize: true,
+  synchronize: false,
   logging: false,
 });
 
 async function runSeeds() {
   try {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Las semillas de demostración no se pueden ejecutar en producción.');
+    }
+
+    if (process.env.SEED_DEMO_DATA !== 'true') {
+      throw new Error('Define SEED_DEMO_DATA=true para confirmar la creación de datos de demostración.');
+    }
+
+    const demoPassword = process.env.DEMO_SEED_PASSWORD;
+    if (!demoPassword || demoPassword.length < 12) {
+      throw new Error('DEMO_SEED_PASSWORD debe contener al menos 12 caracteres.');
+    }
+
     console.log('🌱 Iniciando semillas de la base de datos...\n');
 
     await AppDataSource.initialize();
@@ -58,7 +68,7 @@ async function runSeeds() {
     console.log('');
 
     console.log('👥 Creando usuarios de prueba...');
-    await seedUsers(AppDataSource);
+    await seedUsers(AppDataSource, demoPassword);
     console.log('');
 
     console.log('🏫 Creando estructura académica...');
@@ -82,11 +92,7 @@ async function runSeeds() {
     console.log('');
 
     console.log('🎉 ¡Semillas ejecutadas exitosamente!');
-    console.log('\n📋 Usuarios de prueba creados:');
-    console.log('  👨‍💼 Admin: admin@mwpanel.com / Admin123!');
-    console.log('  👨‍🏫 Profesor: profesor@mwpanel.com / Profesor123!');
-    console.log('  👨‍🎓 Estudiante: estudiante@mwpanel.com / Estudiante123!');
-    console.log('  👨‍👩‍👧‍👦 Familia: familia@mwpanel.com / Familia123!');
+    console.log('\n📋 Usuarios de demostración creados con DEMO_SEED_PASSWORD.');
     console.log('\n✨ El sistema está listo para usar');
 
   } catch (error) {

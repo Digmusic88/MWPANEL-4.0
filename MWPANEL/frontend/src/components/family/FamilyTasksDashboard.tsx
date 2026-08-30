@@ -515,7 +515,7 @@ const FamilyTasksDashboard: React.FC<FamilyTasksDashboardProps> = ({
           {testYourselfTasks.length > 0 && (
             <>
               <div style={{ marginBottom: '16px' }}>
-                <Title level={5} style={{ margin: 0, color: '#722ed1' }}>
+                <Title level={5} style={{ margin: 0, color: '#6D9F83' }}>
                   <ExclamationCircleOutlined style={{ marginRight: '8px' }} />
                   Test Yourself Próximos ({testYourselfTasks.length})
                 </Title>
@@ -527,11 +527,11 @@ const FamilyTasksDashboard: React.FC<FamilyTasksDashboardProps> = ({
                   <List.Item
                     style={{
                       cursor: 'pointer',
-                      backgroundColor: '#f9f0ff',
+                      backgroundColor: '#F2F6F1',
                       margin: '4px 0',
                       padding: '12px',
                       borderRadius: '6px',
-                      border: '1px solid #d3adf7',
+                      border: '1px solid #DCE7D9',
                     }}
                     onClick={() => handleTaskClick(task)}
                   >
@@ -539,7 +539,7 @@ const FamilyTasksDashboard: React.FC<FamilyTasksDashboardProps> = ({
                       {/* Task type icon */}
                       <Avatar
                         icon={getTaskIcon(task.taskType)}
-                        style={{ backgroundColor: '#722ed1' }}
+                        style={{ backgroundColor: '#6D9F83' }}
                         size="small"
                       />
                       
@@ -557,7 +557,7 @@ const FamilyTasksDashboard: React.FC<FamilyTasksDashboardProps> = ({
                       <div style={{ flex: 1 }}>
                         <div style={{ marginBottom: '4px' }}>
                           <Space wrap>
-                            <Text strong style={{ color: '#722ed1' }}>{task.title}</Text>
+                            <Text strong style={{ color: '#6D9F83' }}>{task.title}</Text>
                             {selectedChildId === 'all' && (
                               <Tag color="blue">{task.studentName}</Tag>
                             )}
@@ -566,8 +566,8 @@ const FamilyTasksDashboard: React.FC<FamilyTasksDashboardProps> = ({
                         </div>
                         <Space direction="vertical" size={4}>
                           <Space wrap>
-                            <Tag color="purple">{task.subjectAssignment.subject.code}</Tag>
-                            <Tag color="purple">{getTaskTypeLabel(task.taskType)}</Tag>
+                            <Tag color="green">{task.subjectAssignment.subject.code}</Tag>
+                            <Tag color="green">{getTaskTypeLabel(task.taskType)}</Tag>
                             {getStatusTag(task) || <></>}
                           </Space>
                           <Text type="secondary" style={{ fontSize: '12px' }}>

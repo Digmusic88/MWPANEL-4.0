@@ -12,6 +12,7 @@ import {
   CalendarEventSubject,
   CalendarEventStudent,
   CalendarEventReminder,
+  CalendarEventTemplate,
   CalendarEventType,
   CalendarEventVisibility,
 } from './entities';
@@ -19,12 +20,18 @@ import {
   CreateCalendarEventDto,
   UpdateCalendarEventDto,
   CalendarEventQueryDto,
+  CreateEventTemplateDto,
+  UpdateEventTemplateDto,
 } from './dto';
 import { User } from '../users/entities/user.entity';
 import { Teacher } from '../teachers/entities/teacher.entity';
 import { Student } from '../students/entities/student.entity';
 import { Family, FamilyStudent } from '../users/entities/family.entity';
 import { SubjectAssignment } from '../students/entities/subject-assignment.entity';
+
+// TypeORM expands empty IN lists poorly for UUID columns. A valid UUID that
+// cannot belong to any persisted entity keeps the query type-safe and empty.
+const NON_MATCHING_UUID = '00000000-0000-0000-0000-000000000000';
 
 @Injectable()
 export class CalendarService {
@@ -39,6 +46,8 @@ export class CalendarService {
     private eventStudentsRepository: Repository<CalendarEventStudent>,
     @InjectRepository(CalendarEventReminder)
     private eventRemindersRepository: Repository<CalendarEventReminder>,
+    @InjectRepository(CalendarEventTemplate)
+    private eventTemplatesRepository: Repository<CalendarEventTemplate>,
     @InjectRepository(User)
     private usersRepository: Repository<User>,
     @InjectRepository(Teacher)
@@ -97,8 +106,6 @@ export class CalendarService {
     query: CalendarEventQueryDto,
     userId: string,
   ): Promise<CalendarEvent[]> {
-    console.log('🔍 [DEBUG] Calendar findAll - userId:', userId);
-    console.log('🔍 [DEBUG] Calendar findAll - query:', query);
 
     const user = await this.usersRepository.findOne({
       where: { id: userId },
@@ -109,8 +116,6 @@ export class CalendarService {
       throw new NotFoundException('Usuario no encontrado');
     }
 
-    console.log('🔍 [DEBUG] Calendar findAll - user role:', user.role);
-    console.log('🔍 [DEBUG] Calendar findAll - user email:', user.email);
 
     const queryBuilder = this.calendarEventsRepository
       .createQueryBuilder('event')
@@ -184,11 +189,8 @@ export class CalendarService {
     queryBuilder.orderBy('event.startDate', 'ASC');
 
     // DEBUG: Log SQL query
-    console.log('🔍 [DEBUG] Final SQL Query:', queryBuilder.getSql());
-    console.log('🔍 [DEBUG] Final Params:', JSON.stringify(queryBuilder.getParameters()));
 
     const results = await queryBuilder.getMany();
-    console.log('🔍 [DEBUG] Results count:', results.length);
     return results;
   }
 
@@ -430,18 +432,13 @@ export class CalendarService {
       relations: ['classGroups'],
     });
 
-    console.log('🔍 [DEBUG] Student filter - userId:', userId);
-    console.log('🔍 [DEBUG] Student found:', !!student);
 
     if (!student) {
-      console.log('❌ [DEBUG] No student found, showing only public events');
       // Si no es un estudiante, solo mostrar eventos públicos
       queryBuilder.andWhere('event.visibility = :publicVisibility', visibilityParams);
       return;
     }
 
-    console.log('🔍 [DEBUG] Student ID:', student.id);
-    console.log('🔍 [DEBUG] Student classGroups:', student.classGroups?.map(cg => ({ id: cg.id, name: cg.name })));
 
     // Obtener los IDs de todas las clases y asignaturas del estudiante
     const classGroupIds: string[] = [];
@@ -450,7 +447,6 @@ export class CalendarService {
     // Obtener los IDs de los grupos de clase
     student.classGroups?.forEach(classGroup => {
       classGroupIds.push(classGroup.id);
-      console.log('🔍 [DEBUG] ClassGroup:', classGroup.name, 'ID:', classGroup.id);
     });
 
     // Buscar asignaciones de materias para los grupos del estudiante
@@ -463,13 +459,10 @@ export class CalendarService {
       subjectAssignments.forEach(sa => {
         if (sa.subject && !subjectIds.includes(sa.subject.id)) {
           subjectIds.push(sa.subject.id);
-          console.log('🔍 [DEBUG] Subject:', sa.subject.name, 'ID:', sa.subject.id);
         }
       });
     }
 
-    console.log('🔍 [DEBUG] Final classGroupIds:', classGroupIds);
-    console.log('🔍 [DEBUG] Final subjectIds:', subjectIds);
 
     // Filtro completo para estudiantes usando subconsultas para evitar problemas con LEFT JOINs
     let whereClause = `(
@@ -503,13 +496,10 @@ export class CalendarService {
       studentsOnly: CalendarEventVisibility.STUDENTS_ONLY,
       classSpecific: CalendarEventVisibility.CLASS_SPECIFIC,
       subjectSpecific: CalendarEventVisibility.SUBJECT_SPECIFIC,
-      classGroupIds: classGroupIds.length > 0 ? classGroupIds : ['dummy'], // Evitar error si no hay clases
-      subjectIds: subjectIds.length > 0 ? subjectIds : ['dummy'], // Evitar error si no hay asignaturas
+      classGroupIds: classGroupIds.length > 0 ? classGroupIds : [NON_MATCHING_UUID],
+      subjectIds: subjectIds.length > 0 ? subjectIds : [NON_MATCHING_UUID],
       studentId: student.id,
     };
-
-    console.log('🔍 [DEBUG] WhereClause:', whereClause);
-    console.log('🔍 [DEBUG] Params:', params);
 
     queryBuilder.andWhere(whereClause, params);
   }
@@ -601,9 +591,9 @@ export class CalendarService {
       familiesOnly: CalendarEventVisibility.FAMILIES_ONLY,
       classSpecific: CalendarEventVisibility.CLASS_SPECIFIC,
       subjectSpecific: CalendarEventVisibility.SUBJECT_SPECIFIC,
-      classGroupIds: classGroupIds.length > 0 ? classGroupIds : ['dummy'],
-      subjectIds: subjectIds.length > 0 ? subjectIds : ['dummy'],
-      studentIds: studentIds.length > 0 ? studentIds : ['dummy'],
+      classGroupIds: classGroupIds.length > 0 ? classGroupIds : [NON_MATCHING_UUID],
+      subjectIds: subjectIds.length > 0 ? subjectIds : [NON_MATCHING_UUID],
+      studentIds: studentIds.length > 0 ? studentIds : [NON_MATCHING_UUID],
     };
 
     queryBuilder.andWhere(whereClause, params);
@@ -774,65 +764,56 @@ export class CalendarService {
         visibility: item.visibility,
         count: parseInt(item.count)
       })),
-      participationRate: 85, // Placeholder - could be calculated based on actual data
+      // El calendario no registra confirmaciones ni asistencia a eventos, por lo
+      // que no existe una fuente válida con la que calcular participación.
+      participationRate: null,
     };
   }
 
-  async getEventTemplates() {
-    // For now, return static templates - in the future could be stored in DB
-    return [
-      {
-        id: '1',
-        name: 'Examen Final',
-        type: CalendarEventType.TEST_YOURSELF,
-        visibility: CalendarEventVisibility.CLASS_SPECIFIC,
-        duration: 120,
-        description: 'Plantilla para exámenes finales',
-        autoNotify: true,
-        reminderDays: [7, 3, 1]
-      },
-      {
-        id: '2',
-        name: 'Reunión de Padres',
-        type: CalendarEventType.MEETING,
-        visibility: CalendarEventVisibility.FAMILIES_ONLY,
-        duration: 60,
-        description: 'Plantilla para reuniones con familias',
-        autoNotify: true,
-        reminderDays: [14, 7, 1]
-      },
-      {
-        id: '3',
-        name: 'Excursión',
-        type: CalendarEventType.EXCURSION,
-        visibility: CalendarEventVisibility.PUBLIC,
-        duration: 480,
-        description: 'Plantilla para excursiones escolares',
-        autoNotify: true,
-        reminderDays: [30, 14, 7]
-      },
-      {
-        id: '4',
-        name: 'Festividad Escolar',
-        type: CalendarEventType.FESTIVAL,
-        visibility: CalendarEventVisibility.PUBLIC,
-        duration: 240,
-        description: 'Plantilla para festividades escolares',
-        autoNotify: true,
-        reminderDays: [21, 14, 7]
-      }
-    ];
+  async getEventTemplates(): Promise<CalendarEventTemplate[]> {
+    // Plantillas reales, persistidas en calendar_event_templates (ver
+    // migración CreateCalendarEventTemplates). El seed de las 4 plantillas
+    // legacy se hace una sola vez desde la propia migración, no aquí.
+    return this.eventTemplatesRepository.find({
+      order: { createdAt: 'ASC' },
+    });
   }
 
-  async createEventTemplate(templateData: any, userId: string) {
-    // For now, just return the template data with an ID
-    // In the future, this could save to a templates table
-    return {
-      id: Date.now().toString(),
+  async createEventTemplate(
+    templateData: CreateEventTemplateDto,
+    userId: string,
+  ): Promise<CalendarEventTemplate> {
+    const template = this.eventTemplatesRepository.create({
       ...templateData,
       createdBy: userId,
-      createdAt: new Date()
-    };
+    });
+
+    return this.eventTemplatesRepository.save(template);
+  }
+
+  async updateEventTemplate(
+    id: string,
+    templateData: UpdateEventTemplateDto,
+  ): Promise<CalendarEventTemplate> {
+    const template = await this.eventTemplatesRepository.findOne({ where: { id } });
+
+    if (!template) {
+      throw new NotFoundException(`Plantilla con ID ${id} no encontrada`);
+    }
+
+    await this.eventTemplatesRepository.update(id, templateData);
+
+    return this.eventTemplatesRepository.findOne({ where: { id } });
+  }
+
+  async removeEventTemplate(id: string): Promise<{ message: string }> {
+    const result = await this.eventTemplatesRepository.delete(id);
+
+    if (!result.affected) {
+      throw new NotFoundException(`Plantilla con ID ${id} no encontrada`);
+    }
+
+    return { message: 'Plantilla eliminada exitosamente' };
   }
 
   async bulkImportEvents(importData: any, userId: string) {

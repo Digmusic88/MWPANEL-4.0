@@ -74,11 +74,8 @@ export class EducationalLevelsController {
   @ApiResponse({ status: 200, description: 'Lista de niveles educativos' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   async findAll(): Promise<EducationalLevel[]> {
-    console.log('🎯 EducationalLevelsController.findAll() called');
     const result = await this.educationalLevelsService.findAll();
-    console.log('🎯 Controller received result with', result.length, 'educational levels');
     result.forEach((level, index) => {
-      console.log(`🎯 Level ${index + 1}: ${level.name} has ${level.cycles?.length || 0} cycles`);
     });
     return result;
   }

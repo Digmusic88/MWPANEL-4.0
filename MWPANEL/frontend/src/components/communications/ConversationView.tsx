@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import DOMPurify from 'dompurify';
 import {
   Card,
   Avatar,
@@ -344,7 +345,7 @@ interface Message {
             {/* Message content */}
             <div
               className="text-sm"
-              dangerouslySetInnerHTML={{ __html: msg.content }}
+              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(msg.content) }}
             />
 
             {/* Link Previews */}
@@ -485,7 +486,7 @@ interface Message {
               )}
             </Title>
             {isGroup && (
-              <Tag color="purple" className="text-xs">
+              <Tag color="green" className="text-xs">
                 Grupo
               </Tag>
             )}

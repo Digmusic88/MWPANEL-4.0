@@ -36,13 +36,20 @@ export class ExamenesController {
 
   // Lista de convocatorias con conteos (inscritos / asisten / sin confirmar)
   @Get() @Roles('secretaria_admin', 'secretaria_staff', 'direccion', 'secretaria_teacher')
-  list() {
+  list(@Req() req: any) {
+    const onlyTeacher = isOnlyTeacher(req.user);
     return this.ds.query(`
       SELECT s.id, s.name, s.level, s.exam_date AS "examDate", s.notes,
-             (SELECT count(*) FROM secretaria.exam_candidates c WHERE c.session_id=s.id) AS "total",
-             (SELECT count(*) FROM secretaria.exam_candidates c WHERE c.session_id=s.id AND c.status='asiste') AS "asisten",
-             (SELECT count(*) FROM secretaria.exam_candidates c WHERE c.session_id=s.id AND c.status='sin_confirmar') AS "sinConfirmar"
-      FROM secretaria.exam_sessions s ORDER BY s.exam_date DESC NULLS LAST, s.created_at DESC`);
+             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id LEFT JOIN secretaria.teachers ct ON ct.id=cg.teacher_id WHERE c.session_id=s.id AND ($1::boolean=false OR ct.user_id=$2)) AS "total",
+             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id LEFT JOIN secretaria.teachers ct ON ct.id=cg.teacher_id WHERE c.session_id=s.id AND c.status='asiste' AND ($1::boolean=false OR ct.user_id=$2)) AS "asisten",
+             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id LEFT JOIN secretaria.teachers ct ON ct.id=cg.teacher_id WHERE c.session_id=s.id AND c.status='sin_confirmar' AND ($1::boolean=false OR ct.user_id=$2)) AS "sinConfirmar"
+      FROM secretaria.exam_sessions s
+      WHERE $1::boolean=false OR EXISTS (
+        SELECT 1 FROM secretaria.exam_candidates c
+        JOIN secretaria.groups g ON g.id=c.group_id JOIN secretaria.teachers t ON t.id=g.teacher_id
+        WHERE c.session_id=s.id AND t.user_id=$2
+      )
+      ORDER BY s.exam_date DESC NULLS LAST, s.created_at DESC`, [onlyTeacher, req.user.id]);
   }
 
   // Crear convocatoria + autocargar candidatos de los grupos del nivel
@@ -90,7 +97,8 @@ export class ExamenesController {
 
   // Candidatos de una convocatoria (con nombre, grupo, estado)
   @Get(':id/candidates') @Roles('secretaria_admin', 'secretaria_staff', 'direccion', 'secretaria_teacher')
-  candidates(@Param('id') id: string) {
+  candidates(@Req() req: any, @Param('id') id: string) {
+    const onlyTeacher = isOnlyTeacher(req.user);
     return this.ds.query(`
       SELECT c.id, c.student_id AS "studentId", c.group_id AS "groupId", c.status, c.added_manually AS "addedManually",
              COALESCE(NULLIF(TRIM(COALESCE(st.first_name,'')||' '||COALESCE(st.last_name,'')),''), va.first_name||' '||va.last_name) AS "studentName",
@@ -99,7 +107,9 @@ export class ExamenesController {
       JOIN secretaria.students st ON st.id=c.student_id
       LEFT JOIN secretaria.v_alumnos_escuela va ON va.mwpanel_student_id=st.mwpanel_student_id
       LEFT JOIN secretaria.groups g ON g.id=c.group_id
-      WHERE c.session_id=$1 ORDER BY "groupName" NULLS LAST, "studentName"`, [id]);
+      LEFT JOIN secretaria.teachers t ON t.id=g.teacher_id
+      WHERE c.session_id=$1 AND ($2::boolean=false OR t.user_id=$3)
+      ORDER BY "groupName" NULLS LAST, "studentName"`, [id, onlyTeacher, req.user.id]);
   }
 
   // Añadir un alumno manualmente (excepcional)

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, forwardRef, Inject } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException, ForbiddenException, forwardRef, Inject } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, IsNull, Not, In } from 'typeorm';
 import { AttendanceRecord, AttendanceStatus } from './entities/attendance-record.entity';
@@ -14,6 +14,7 @@ import { FamilyAlertsService } from '../families/services/family-alerts.service'
 import { EmailService } from '../communications/services/email.service';
 import { EmailTemplateType } from '../communications/entities/email-template.entity';
 import { EmailPriority } from '../communications/entities/email-notification.entity';
+import { PUBLIC_PLATFORM_URL } from '../../common/utils/platform-url';
 import {
   CreateAttendanceRecordDto,
   UpdateAttendanceRecordDto,
@@ -24,6 +25,8 @@ import {
 
 @Injectable()
 export class AttendanceService {
+  private readonly logger = new Logger(AttendanceService.name);
+
   constructor(
     @InjectRepository(AttendanceRecord)
     private readonly attendanceRecordRepository: Repository<AttendanceRecord>,
@@ -333,8 +336,22 @@ export class AttendanceService {
     today.setHours(0, 0, 0, 0);
     
     const daysDiff = Math.floor((requestDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-    
-    if (daysDiff < -7) {
+
+    // Permitir justificar ausencias YA anotadas aunque sean antiguas (>7 días):
+    // solo si existe un registro ABSENT real para ese alumno+fecha.
+    let isJustifyingExistingAbsence = false;
+    if (createDto.type === AttendanceRequestType.ABSENCE) {
+      const existingAbsence = await this.attendanceRecordRepository.findOne({
+        where: {
+          studentId: createDto.studentId,
+          date: requestDate,
+          status: AttendanceStatus.ABSENT,
+        },
+      });
+      isJustifyingExistingAbsence = !!existingAbsence;
+    }
+
+    if (daysDiff < -7 && !isJustifyingExistingAbsence) {
       throw new BadRequestException('No se pueden crear solicitudes para fechas de más de 7 días atrás');
     }
     
@@ -349,14 +366,10 @@ export class AttendanceService {
     });
 
     const savedRequest = await this.attendanceRequestRepository.save(request);
-
-    // Enviar notificación por email a profesores sobre la nueva solicitud
-    console.log('🔍 DIAGNÓSTICO: Intentando enviar notificación para solicitud:', savedRequest.id);
     try {
       await this.notifyTeachersDirectly(savedRequest.id);
-      console.log('✅ DIAGNÓSTICO: Notificación completada exitosamente');
     } catch (error) {
-      console.warn('❌ DIAGNÓSTICO: Error enviando notificación a profesores:', error);
+      this.logger.warn(`No se pudo crear el mensaje de resolución de asistencia: ${error instanceof Error ? error.message : String(error)}`);
       // No bloqueamos la operación principal si falla la notificación
     }
 
@@ -364,7 +377,6 @@ export class AttendanceService {
     try {
       await this.createAttendanceInAppNotification(savedRequest);
     } catch (error) {
-      console.warn('❌ Error creando notificación in-app de asistencia:', error);
       // No bloqueamos la operación principal si falla la notificación
     }
 
@@ -404,14 +416,9 @@ export class AttendanceService {
 
     // Enviar notificación a la familia sobre el resultado de la revisión
     await this.sendAttendanceReviewNotification(updatedRequest, userId);
-
-    // Enviar notificación por email a la familia sobre la revisión
-    console.log('🔍 DIAGNÓSTICO: Intentando enviar notificación de revisión para solicitud:', updatedRequest.id);
     try {
       await this.notifyFamilyRequestReviewed(updatedRequest.id, userId);
-      console.log('✅ DIAGNÓSTICO: Notificación de revisión completada exitosamente');
     } catch (error) {
-      console.warn('❌ DIAGNÓSTICO: Error enviando notificación por email a la familia:', error);
       // No bloqueamos la operación principal si falla la notificación
     }
 
@@ -788,8 +795,6 @@ export class AttendanceService {
         attendanceRequestId: fullRequest.id,
       });
     } catch (error) {
-      // Log error but don't throw - notification failure shouldn't break the main flow
-      console.error('Error sending attendance review notification:', error);
     }
   }
 
@@ -849,7 +854,6 @@ export class AttendanceService {
 
       return children;
     } catch (error) {
-      console.error('Error getting family children:', error);
       throw new BadRequestException('Error al obtener la lista de hijos');
     }
   }
@@ -875,7 +879,6 @@ export class AttendanceService {
       });
 
       if (familyRelations.length === 0) {
-        console.warn(`No family relations found for student ${studentId}`);
         return;
       }
 
@@ -885,7 +888,6 @@ export class AttendanceService {
         const student = relation.student;
 
         if (!family || !student) {
-          console.warn(`Missing family or student data for relation`);
           continue;
         }
 
@@ -896,8 +898,6 @@ export class AttendanceService {
           // Log de la notificación generada
           const studentName = student.user?.profile?.firstName || 'Estudiante';
           const statusText = status === AttendanceStatus.ABSENT ? 'ausencia' : 'tardanza';
-          
-          console.log(`✅ Notificación automática generada: ${statusText} de ${studentName} para familia ${family.id}`);
 
           // Enviar email inmediato a los contactos de la familia
           try {
@@ -948,20 +948,16 @@ export class AttendanceService {
                 });
               }),
             );
-            console.log(`📧 Email de ${isAbsent ? 'ausencia' : 'retraso'} enviado a ${contacts.length} contacto(s) de la familia ${family.id}`);
           } catch (emailError) {
-            console.error(`Error sending email notification:`, emailError);
             // No fallar todo el proceso si el email falla
           }
 
         } catch (alertError) {
-          console.error(`Error generating family alerts for family ${family.id}:`, alertError);
           // Continuar con otras familias si una falla
         }
       }
 
     } catch (error) {
-      console.error(`Error in triggerFamilyNotifications for student ${studentId}:`, error);
       // No lanzar el error para evitar que falle la creación del registro de asistencia
     }
   }
@@ -972,7 +968,6 @@ export class AttendanceService {
    * Envía notificaciones por email directamente a los profesores sobre una nueva solicitud de asistencia
    */
   private async notifyTeachersDirectly(requestId: string): Promise<void> {
-    console.log(`📧 [NotifyTeachers] Iniciando notificación para solicitud: ${requestId}`);
 
     try {
       // Obtener la solicitud con todas las relaciones necesarias
@@ -990,46 +985,27 @@ export class AttendanceService {
       });
 
       if (!request) {
-        console.error(`❌ [NotifyTeachers] Solicitud no encontrada: ${requestId}`);
         return;
       }
-
-      console.log(`🔍 [NotifyTeachers] Solicitud encontrada:`, {
-        id: request.id,
-        studentId: request.student?.id,
-        requestedById: request.requestedBy?.id,
-        classGroupsCount: request.student?.classGroups?.length || 0
-      });
 
       // Obtener todos los profesores únicos del estudiante (tutores de clase)
       const teachers = new Set<User>();
 
       if (request.student.classGroups) {
         for (const classGroup of request.student.classGroups) {
-          console.log(`🔍 [NotifyTeachers] Verificando clase:`, {
-            classId: classGroup.id,
-            className: classGroup.name,
-            hasTutor: !!classGroup.tutor,
-            hasUser: !!classGroup.tutor?.user
-          });
 
           if (classGroup.tutor?.user) {
             teachers.add(classGroup.tutor.user);
-            console.log(`✅ [NotifyTeachers] Profesor agregado: ${classGroup.tutor.user.email}`);
           }
         }
       }
 
       if (teachers.size === 0) {
-        console.warn(`⚠️ [NotifyTeachers] No se encontraron profesores para el estudiante ${request.student.id}`);
         return;
       }
 
-      console.log(`👥 [NotifyTeachers] Total profesores encontrados: ${teachers.size}`);
-
       // Preparar datos para la plantilla
       const templateData = await this.prepareTeacherNotificationData(request);
-      console.log(`📝 [NotifyTeachers] Datos de plantilla preparados:`, templateData);
 
       // Enviar email a cada profesor
       const emailPromises = Array.from(teachers).map(async (teacher) => {
@@ -1037,11 +1013,8 @@ export class AttendanceService {
           const teacherEmail = teacher.email;
 
           if (!teacherEmail) {
-            console.warn(`⚠️ [NotifyTeachers] Profesor ${teacher.id} no tiene email configurado`);
             return;
           }
-
-          console.log(`📧 [NotifyTeachers] Enviando email a: ${teacherEmail}`);
 
           await this.emailService.sendEmail({
             to: teacherEmail,
@@ -1058,18 +1031,14 @@ export class AttendanceService {
             triggerResourceType: 'attendance_request',
             triggeredBy: request.requestedById,
           });
-
-          console.log(`✅ [NotifyTeachers] Email enviado exitosamente a: ${teacherEmail}`);
         } catch (error) {
-          console.error(`❌ [NotifyTeachers] Error enviando email al profesor ${teacher.id}:`, error);
+          this.logger.warn(`No se pudo enviar un aviso de solicitud de asistencia al profesor: ${error instanceof Error ? error.message : String(error)}`);
         }
       });
 
       await Promise.allSettled(emailPromises);
-      console.log(`🎉 [NotifyTeachers] Proceso de notificación completado para solicitud: ${requestId}`);
 
     } catch (error) {
-      console.error(`💥 [NotifyTeachers] Error crítico en notifyTeachersDirectly para ${requestId}:`, error);
       throw error;
     }
   }
@@ -1078,7 +1047,6 @@ export class AttendanceService {
    * Envía notificación por email a la familia cuando su solicitud es revisada
    */
   private async notifyFamilyRequestReviewed(requestId: string, reviewedById: string): Promise<void> {
-    console.log(`📧 [NotifyFamily] Enviando notificación a familia para solicitud revisada: ${requestId}`);
 
     try {
       // Obtener la solicitud con todas las relaciones necesarias
@@ -1095,14 +1063,12 @@ export class AttendanceService {
       });
 
       if (!request) {
-        console.error(`❌ [NotifyFamily] Solicitud no encontrada: ${requestId}`);
         return;
       }
 
       // Obtener email de la familia
       const familyEmail = request.requestedBy.email;
       if (!familyEmail) {
-        console.warn(`⚠️ [NotifyFamily] Familia ${request.requestedBy.id} no tiene email configurado`);
         return;
       }
 
@@ -1123,10 +1089,7 @@ export class AttendanceService {
         triggeredBy: reviewedById,
       });
 
-      console.log(`✅ [NotifyFamily] Notificación enviada a la familia: ${familyEmail}`);
-
     } catch (error) {
-      console.error(`❌ [NotifyFamily] Error en notifyFamilyRequestReviewed para ${requestId}:`, error);
       throw error;
     }
   }
@@ -1149,7 +1112,6 @@ export class AttendanceService {
     });
 
     if (!fullRequest?.student) {
-      console.warn('❌ [InAppNotification] No se pudo cargar datos del estudiante');
       return;
     }
 
@@ -1171,7 +1133,6 @@ export class AttendanceService {
     }
 
     if (teacherUserIds.size === 0) {
-      console.warn('⚠️ [InAppNotification] No se encontraron tutores para notificar');
       return;
     }
 
@@ -1190,9 +1151,8 @@ export class AttendanceService {
           triggeredById: fullRequest.requestedById,
         });
         await this.notificationRepository.save(notification);
-        console.log(`✅ [InAppNotification] Notificación creada para profesor: ${teacherUserId}`);
       } catch (error) {
-        console.warn(`❌ [InAppNotification] Error creando notificación para profesor ${teacherUserId}:`, error);
+        this.logger.warn(`No se pudo crear la notificación interna de asistencia para ${teacherUserId}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
@@ -1205,14 +1165,6 @@ export class AttendanceService {
     const student = await this.studentRepository.findOne({
       where: { id: request.studentId },
       relations: ['user', 'user.profile', 'classGroups'],
-    });
-
-    console.log('🔍 [prepareTeacherNotificationData] Datos del estudiante:', {
-      studentId: student?.id,
-      hasUser: !!student?.user,
-      hasProfile: !!student?.user?.profile,
-      firstName: student?.user?.profile?.firstName,
-      lastName: student?.user?.profile?.lastName,
     });
 
     const studentName = student?.user?.profile
@@ -1252,7 +1204,7 @@ export class AttendanceService {
       reason: request.reason,
       expectedArrivalTime: request.expectedArrivalTime || null,
       expectedDepartureTime: request.expectedDepartureTime || null,
-      platformUrl: process.env.PLATFORM_URL || 'https://plataforma.mundoworld.school',
+      platformUrl: PUBLIC_PLATFORM_URL,
       schoolName: 'Mundo World School',
     };
   }
@@ -1265,14 +1217,6 @@ export class AttendanceService {
     const student = await this.studentRepository.findOne({
       where: { id: request.studentId },
       relations: ['user', 'user.profile', 'classGroups'],
-    });
-
-    console.log('🔍 [prepareFamilyNotificationData] Datos del estudiante:', {
-      studentId: student?.id,
-      hasUser: !!student?.user,
-      hasProfile: !!student?.user?.profile,
-      firstName: student?.user?.profile?.firstName,
-      lastName: student?.user?.profile?.lastName,
     });
 
     const studentName = student?.user?.profile
@@ -1315,7 +1259,7 @@ export class AttendanceService {
       teacherRole: 'Profesor/a',
       reviewNote: request.reviewNote || null,
       isApproved: request.status === AttendanceRequestStatus.APPROVED,
-      platformUrl: process.env.PLATFORM_URL || 'https://plataforma.mundoworld.school',
+      platformUrl: PUBLIC_PLATFORM_URL,
       schoolName: 'Mundo World School',
     };
   }
@@ -1406,7 +1350,6 @@ export class AttendanceService {
         records,
       };
     } catch (error) {
-      console.error('Error getting records by teacher:', error);
       throw new Error('Error al obtener registros del profesor');
     }
   }
@@ -1485,7 +1428,6 @@ export class AttendanceService {
         teachers: teacherStatsArray,
       };
     } catch (error) {
-      console.error('Error getting teacher stats:', error);
       throw new Error('Error al obtener estadísticas de profesores');
     }
   }
@@ -1606,7 +1548,6 @@ export class AttendanceService {
         teacherAlerts,
       };
     } catch (error) {
-      console.error('Error getting attendance alerts:', error);
       throw new Error('Error al obtener alertas de asistencia');
     }
   }
@@ -1659,7 +1600,6 @@ export class AttendanceService {
         },
       };
     } catch (error) {
-      console.error('Error getting attendance overview:', error);
       throw new Error('Error al obtener vista general de asistencia');
     }
   }
@@ -1692,7 +1632,6 @@ export class AttendanceService {
 
       return !!familyRelation;
     } catch (error) {
-      console.error('Error verifying family-student access:', error);
       return false;
     }
   }

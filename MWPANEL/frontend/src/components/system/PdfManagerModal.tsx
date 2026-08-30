@@ -35,6 +35,7 @@ import {
   ClockCircleOutlined,
   DatabaseOutlined
 } from '@ant-design/icons';
+import { pdfManagerService } from '@/services/pdfManagerService';
 
 const { Title, Text, Paragraph } = Typography;
 const { TabPane } = Tabs;
@@ -122,66 +123,19 @@ const PdfManagerModal: React.FC<PdfManagerModalProps> = ({
   const loadData = async () => {
     setLoading(true);
     try {
-      // Simulate API calls - replace with actual API calls
-      const mockStats: PdfStorageStats = {
-        totalFiles: 245,
-        totalSize: 125 * 1024 * 1024, // 125MB
-        formattedTotalSize: '125 MB',
-        tempFiles: 89,
-        tempSize: 45 * 1024 * 1024, // 45MB
-        formattedTempSize: '45 MB',
-        diskUsage: {
-          total: 100 * 1024 * 1024 * 1024, // 100GB
-          used: 65 * 1024 * 1024 * 1024, // 65GB
-          available: 35 * 1024 * 1024 * 1024, // 35GB
-          usagePercentage: 65
-        },
-        byType: {
-          temp: { count: 89, size: 45 * 1024 * 1024 },
-          report: { count: 78, size: 52 * 1024 * 1024 },
-          certificate: { count: 45, size: 18 * 1024 * 1024 },
-          export: { count: 33, size: 10 * 1024 * 1024 }
-        }
-      };
+      const [storageStats, fileResponse, summary] = await Promise.all([
+        pdfManagerService.getStorageStats(),
+        pdfManagerService.getPdfFiles(undefined, undefined, 100),
+        pdfManagerService.getManagementSummary(),
+      ]);
 
-      const mockFiles: PdfFile[] = [
-        {
-          id: '1',
-          filename: 'temp_report_20250112.pdf',
-          size: 2.5 * 1024 * 1024,
-          formattedSize: '2.5 MB',
-          type: 'temp',
-          category: 'reports',
-          createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-          lastAccessed: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-          accessCount: 3,
-          isTemporary: true,
-          expiresAt: new Date(Date.now() + 22 * 60 * 60 * 1000).toISOString()
-        },
-        {
-          id: '2',
-          filename: 'student_grades_2024.pdf',
-          size: 1.8 * 1024 * 1024,
-          formattedSize: '1.8 MB',
-          type: 'report',
-          category: 'grades',
-          createdAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-          lastAccessed: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-          accessCount: 12,
-          isTemporary: false
-        }
-      ];
-
-      const mockRecommendations = [
-        '📁 89 archivos temporales detectados. Ejecutar limpieza automática.',
-        '🗓️ 23 archivos antiguos (>30 días). Considerar archivado.',
-        '⚡ Sistema con muchos archivos. Considerar optimización automática.'
-      ];
-
-      setStats(mockStats);
-      setFiles(mockFiles);
-      setRecommendations(mockRecommendations);
+      setStats(storageStats);
+      setFiles(fileResponse.pdfs);
+      setRecommendations(summary.recommendations || []);
     } catch (error) {
+      setStats(null);
+      setFiles([]);
+      setRecommendations([]);
       notification.error({
         message: 'Error',
         description: 'No se pudieron cargar los datos del gestor PDF'
@@ -279,7 +233,7 @@ const PdfManagerModal: React.FC<PdfManagerModalProps> = ({
       case 'temp': return <ClockCircleOutlined style={{ color: '#fa8c16' }} />;
       case 'report': return <BarChartOutlined style={{ color: '#1890ff' }} />;
       case 'certificate': return <CheckCircleOutlined style={{ color: '#52c41a' }} />;
-      case 'export': return <DatabaseOutlined style={{ color: '#722ed1' }} />;
+      case 'export': return <DatabaseOutlined style={{ color: '#6D9F83' }} />;
       default: return <FileTextOutlined style={{ color: '#d9d9d9' }} />;
     }
   };

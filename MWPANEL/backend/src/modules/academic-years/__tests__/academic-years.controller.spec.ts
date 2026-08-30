@@ -3,12 +3,20 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { AcademicYearsController } from '../academic-years.controller';
 import { AcademicYear } from '../../students/entities/academic-year.entity';
+import { AcademicYearClosureService } from '../services/academic-year-closure.service';
+import { YearStructureRolloverService } from '../services/year-structure-rollover.service';
+import { CurrentAcademicYearService } from '../current-academic-year.service';
 
 describe('AcademicYearsController (lifecycle)', () => {
-  const build = async (repo: any) => {
+  const build = async (repo: any, readiness = { ready: true, classGroups: 1, subjectAssignments: 1, evaluationPeriods: 1 }) => {
     const mod = await Test.createTestingModule({
       controllers: [AcademicYearsController],
-      providers: [{ provide: getRepositoryToken(AcademicYear), useValue: repo }],
+      providers: [
+        { provide: getRepositoryToken(AcademicYear), useValue: repo },
+        { provide: AcademicYearClosureService, useValue: { closeYear: jest.fn() } },
+        { provide: YearStructureRolloverService, useValue: { cloneStructure: jest.fn(), getReadiness: jest.fn().mockResolvedValue(readiness) } },
+        { provide: CurrentAcademicYearService, useValue: { invalidate: jest.fn() } },
+      ],
     }).compile();
     return mod.get(AcademicYearsController);
   };
@@ -37,8 +45,30 @@ describe('AcademicYearsController (lifecycle)', () => {
     const r = await c.activate('y2');
     expect(repo.manager.transaction).toHaveBeenCalled();
     expect(mgr.update).toHaveBeenCalledWith(AcademicYear, {}, { isCurrent: false });
-    expect(mgr.update).toHaveBeenCalledWith(AcademicYear, { id: 'y2' }, { isCurrent: true });
+    expect(mgr.update).toHaveBeenCalledWith(
+      AcademicYear,
+      { id: 'y2' },
+      { isCurrent: true, isArchived: false, archivedAt: null },
+    );
     expect(r.id).toBe('y2');
+  });
+
+  it('impide cambiar de año actual si el destino no tiene estructura completa', async () => {
+    const repo: any = {
+      findOne: jest.fn()
+        .mockResolvedValueOnce({ id: 'target' })
+        .mockResolvedValueOnce({ id: 'current', isCurrent: true }),
+      manager: { transaction: jest.fn() },
+    };
+    const c = await build(repo, {
+      ready: false,
+      classGroups: 0,
+      subjectAssignments: 0,
+      evaluationPeriods: 1,
+    });
+
+    await expect(c.activate('target')).rejects.toBeInstanceOf(ConflictException);
+    expect(repo.manager.transaction).not.toHaveBeenCalled();
   });
 
   it('archive marca isArchived/archivedAt; lanza Conflict si es el año actual', async () => {
@@ -70,5 +100,47 @@ describe('AcademicYearsController (lifecycle)', () => {
     const repo: any = { findOne: jest.fn().mockResolvedValue(y), remove: jest.fn().mockRejectedValue(err) };
     const c = await build(repo);
     await expect(c.remove('y1')).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('detecta un año homónimo de Secretaría pendiente de enlazar', async () => {
+    const secretariaYear = {
+      id: 'sec-y2',
+      label: '2026-2027',
+      start_date: '2026-07-01',
+      end_date: '2027-06-30',
+      is_active: true,
+      is_enrollment_open: true,
+      mwpanel_academic_year_id: null,
+    };
+    const repo: any = {
+      findOne: jest.fn().mockResolvedValue({ id: 'mw-y2', name: '2026-2027' }),
+      manager: { query: jest.fn().mockResolvedValue([secretariaYear]) },
+    };
+    const c = await build(repo);
+
+    await expect(c.secretariaStatus('mw-y2')).resolves.toEqual({
+      available: true,
+      linked: false,
+      matchedByName: true,
+      secretariaYear,
+    });
+    expect(repo.manager.query).toHaveBeenCalledWith(
+      expect.stringContaining('label = $2'),
+      ['mw-y2', '2026-2027'],
+    );
+  });
+
+  it('no bloquea el panel cuando Secretaría no está disponible', async () => {
+    const repo: any = {
+      findOne: jest.fn().mockResolvedValue({ id: 'mw-y2', name: '2026-2027' }),
+      manager: { query: jest.fn().mockRejectedValue(new Error('schema unavailable')) },
+    };
+    const c = await build(repo);
+
+    await expect(c.secretariaStatus('mw-y2')).resolves.toMatchObject({
+      available: false,
+      linked: false,
+      secretariaYear: null,
+    });
   });
 });

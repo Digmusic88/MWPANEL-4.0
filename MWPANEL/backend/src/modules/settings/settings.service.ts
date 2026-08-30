@@ -1,18 +1,22 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { SystemSetting, SettingType, SettingCategory } from './entities/system-setting.entity';
 import { CreateSystemSettingDto, UpdateSystemSettingDto } from './dto/system-setting.dto';
+import { decryptSecret, encryptSecret, isEncryptedSecret } from './utils/secret-setting.crypto';
 
 @Injectable()
-export class SettingsService {
+export class SettingsService implements OnModuleInit {
   private cache = new Map<string, any>();
 
   constructor(
     @InjectRepository(SystemSetting)
     private settingsRepository: Repository<SystemSetting>,
-  ) {
-    this.initializeCache();
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.encryptLegacySecrets();
+    await this.initializeCache();
   }
 
   // ==================== CRUD SETTINGS ====================
@@ -30,11 +34,20 @@ export class SettingsService {
     // Validar el valor según el tipo
     this.validateValue(createDto.value, createDto.type);
 
-    const setting = this.settingsRepository.create(createDto);
+    const sensitive = this.isSensitiveData(createDto.key, createDto.validationRules);
+    const setting = this.settingsRepository.create({
+      ...createDto,
+      value: sensitive ? encryptSecret(createDto.value) : createDto.value,
+      // A secret must never have a second plaintext copy as its default.
+      ...(sensitive ? { defaultValue: '' } : {}),
+    });
     const saved = await this.settingsRepository.save(setting);
 
     // Actualizar cache
-    this.cache.set(saved.key, saved.parsedValue);
+    this.cache.set(
+      saved.key,
+      this.isSensitiveData(saved.key, saved.validationRules) ? this.getSecretValue(saved) : saved.parsedValue,
+    );
 
     return saved;
   }
@@ -50,6 +63,26 @@ export class SettingsService {
     }
 
     return query.getMany();
+  }
+
+  toSafeSetting(setting: SystemSetting): SystemSetting {
+    const sensitive = this.isSensitiveData(setting.key, setting.validationRules);
+    if (!sensitive) return setting;
+    return {
+      ...setting,
+      value: '',
+      defaultValue: '',
+    } as SystemSetting;
+  }
+
+  toSafeSettings(settings: SystemSetting[]): SystemSetting[] {
+    return settings.map(setting => this.toSafeSetting(setting));
+  }
+
+  getSecretValue(setting: SystemSetting): string {
+    return this.isSensitiveData(setting.key, setting.validationRules)
+      ? decryptSecret(setting.value || '')
+      : setting.value;
   }
 
   async findByKey(key: string): Promise<SystemSetting> {
@@ -71,11 +104,20 @@ export class SettingsService {
     this.validateValue(updateDto.value, setting.type);
 
     // Actualizar
-    Object.assign(setting, updateDto);
+    const safeUpdate = { ...updateDto };
+    if (safeUpdate.value !== undefined && this.isSensitiveData(setting.key, setting.validationRules)) {
+      safeUpdate.value = encryptSecret(safeUpdate.value);
+    }
+    Object.assign(setting, safeUpdate);
     const updated = await this.settingsRepository.save(setting);
 
     // Actualizar cache
-    this.cache.set(updated.key, updated.parsedValue);
+    this.cache.set(
+      updated.key,
+      this.isSensitiveData(updated.key, updated.validationRules)
+        ? this.getSecretValue(updated)
+        : updated.parsedValue,
+    );
 
     return updated;
   }
@@ -97,7 +139,9 @@ export class SettingsService {
     // Si no está en cache, buscar en BD
     try {
       const setting = await this.findByKey(key);
-      const value = setting.parsedValue;
+      const value = this.isSensitiveData(setting.key, setting.validationRules)
+        ? this.getSecretValue(setting)
+        : setting.parsedValue;
       this.cache.set(key, value);
       return value as T;
     } catch {
@@ -161,9 +205,12 @@ export class SettingsService {
   ): Promise<void> {
     const existing = await this.settingsRepository.findOne({ where: { key } });
     if (existing) {
-      existing.value = this.valueToString(value, existing.type);
+      const stringValue = this.valueToString(value, existing.type);
+      const sensitive = this.isSensitiveData(existing.key, existing.validationRules);
+      existing.value = sensitive ? encryptSecret(stringValue) : stringValue;
+      if (sensitive) existing.defaultValue = '';
       const saved = await this.settingsRepository.save(existing);
-      this.cache.set(saved.key, saved.parsedValue);
+      this.cache.set(saved.key, sensitive ? this.getSecretValue(saved) : saved.parsedValue);
       return;
     }
     const partial = SystemSetting.createSystemSetting(
@@ -173,9 +220,14 @@ export class SettingsService {
       value,
       meta?.category || SettingCategory.GENERAL,
     );
+    const sensitive = this.isSensitiveData(key, partial.validationRules);
+    if (sensitive) {
+      partial.value = encryptSecret(partial.value || '');
+      partial.defaultValue = '';
+    }
     const created = this.settingsRepository.create(partial);
     const saved = await this.settingsRepository.save(created);
-    this.cache.set(saved.key, saved.parsedValue);
+    this.cache.set(saved.key, sensitive ? this.getSecretValue(saved) : saved.parsedValue);
   }
 
   // ==================== MÓDULOS ====================
@@ -260,9 +312,10 @@ export class SettingsService {
       'tareas',
       'asistencia',
       'notas',
-      'dua'
+      'dua',
+      'student_extra_data'
     ];
-    
+
     const result: Record<string, {
       globalEnabled: boolean;
       roleSettings: Record<string, boolean>;
@@ -304,7 +357,8 @@ export class SettingsService {
       'notas',
       'dua', // Nuevo módulo DUA
       'student_notes', // Módulo de apuntes de estudiantes
-      'lessons' // Módulo de lecciones
+      'lessons', // Módulo de lecciones
+      'student_extra_data' // Campos personalizados y subgrupos por necesidad
     ];
     
     const roles = ['admin', 'teacher', 'student', 'family'];
@@ -332,7 +386,8 @@ export class SettingsService {
       notas: { admin: true, teacher: true, student: true, family: true },
       dua: { admin: true, teacher: true, student: false, family: false },
       student_notes: { admin: true, teacher: true, student: true, family: false },
-      lessons: { admin: true, teacher: true, student: true, family: false }
+      lessons: { admin: true, teacher: true, student: true, family: false },
+      student_extra_data: { admin: true, teacher: true, student: false, family: false }
     };
     
     let initialized = 0;
@@ -578,7 +633,7 @@ export class SettingsService {
         'system_systemEmail',
         'Email del Sistema',
         'Email de contacto oficial del sistema',
-        'admin@mwpanel.com'
+        process.env.SYSTEM_EMAIL || process.env.ADMIN_EMAIL || ''
       ),
       SystemSetting.createSystemSetting(
         'system_allowRegistrations',
@@ -609,18 +664,6 @@ export class SettingsService {
         'Tiempo de Sesión',
         'Duración de la sesión en minutos antes de expirar',
         480
-      ),
-      SystemSetting.createSystemSetting(
-        'system_academicYearStart',
-        'Inicio Año Académico',
-        'Fecha de inicio del año académico (formato YYYY-MM-DD)',
-        '2024-09-01'
-      ),
-      SystemSetting.createSystemSetting(
-        'system_academicYearEnd',
-        'Fin Año Académico',
-        'Fecha de fin del año académico (formato YYYY-MM-DD)',
-        '2025-06-30'
       ),
       SystemSetting.createSystemSetting(
         'system_enabledModules',
@@ -742,7 +785,12 @@ export class SettingsService {
       const settings = await this.settingsRepository.find();
       this.cache.clear();
       settings.forEach(setting => {
-        this.cache.set(setting.key, setting.parsedValue);
+        this.cache.set(
+          setting.key,
+          this.isSensitiveData(setting.key, setting.validationRules)
+            ? this.getSecretValue(setting)
+            : setting.parsedValue,
+        );
       });
     } catch (error) {
       console.error('Error initializing settings cache:', error);
@@ -784,5 +832,30 @@ export class SettingsService {
       default:
         return String(value);
     }
+  }
+
+  private isSensitiveData(key: string, validationRules?: string | null): boolean {
+    if (key.endsWith('_api_key')) return true;
+    if (!validationRules) return false;
+    try {
+      return JSON.parse(validationRules).sensitive === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async encryptLegacySecrets(): Promise<void> {
+    const settings = await this.settingsRepository.find();
+    const pending = settings.filter(setting => {
+      if (!this.isSensitiveData(setting.key, setting.validationRules)) return false;
+      return (!!setting.value && !isEncryptedSecret(setting.value)) || !!setting.defaultValue;
+    });
+    for (const setting of pending) {
+      if (setting.value && !isEncryptedSecret(setting.value)) {
+        setting.value = encryptSecret(setting.value);
+      }
+      setting.defaultValue = '';
+    }
+    if (pending.length) await this.settingsRepository.save(pending);
   }
 }

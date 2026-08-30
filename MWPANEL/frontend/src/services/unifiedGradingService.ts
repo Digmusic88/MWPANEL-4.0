@@ -45,6 +45,7 @@ export interface UnifiedGrade {
   type: string; // Tarea, Examen, Calificación Final, etc
   description: string;
   createdAt: string;
+  evaluationPeriod?: string;
   // Show all scale representations
   allScales: {
     standard: number;
@@ -78,27 +79,27 @@ export interface UnifiedGrade {
   };
 }
 
+export type BuiltInGradeScale = 'standard' | 'cambridge' | 'rubric' | 'numeric_10';
+
 export interface ConvertGradeRequest {
-  original_value: number;
-  original_scale: string;
-  target_scale?: string;
-  include_alternatives?: boolean;
+  value: number;
+  fromScale: BuiltInGradeScale;
+  toScale: BuiltInGradeScale;
+  studentId?: string;
+  subjectId?: string;
 }
 
 export interface ConvertGradeResponse {
-  original_value: number;
-  original_scale: string;
-  hundred_scale_value: number;
-  letter_grade?: string;
-  emoji_grade?: string;
-  descriptive_grade?: string;
-  conversion_applied: boolean;
-  quality_indicators: {
-    excellent: boolean;
-    good: boolean;
-    passing: boolean;
-    needs_improvement: boolean;
-  };
+  originalValue: number;
+  originalScale: BuiltInGradeScale;
+  convertedValue: number;
+  convertedScale: BuiltInGradeScale;
+  equivalentText: string;
+  conversionNote: string;
+  studentId?: string;
+  subjectId?: string;
+  success?: boolean;
+  error?: string;
 }
 
 export interface StudentUnifiedGrades {
@@ -149,10 +150,10 @@ export interface BatchConvertRequest {
 }
 
 export interface BatchConvertResponse {
-  total: number;
+  totalProcessed: number;
   successful: number;
   failed: number;
-  conversions: ConvertGradeResponse[];
+  results: ConvertGradeResponse[];
 }
 
 export interface MigrationResponse {
@@ -301,6 +302,40 @@ class UnifiedGradingService {
     }
   }
 
+  async updateCustomScale(
+    scaleId: string,
+    scaleData: {
+      name: string;
+      type: 'numeric' | 'letter' | 'rubric' | 'custom';
+      description: string;
+      minValue: number;
+      maxValue: number;
+      steps: Array<{
+        min: number;
+        max: number;
+        label: string;
+        description?: string;
+      }>;
+    },
+  ): Promise<{ success: boolean; scale: any; message: string }> {
+    this.validateCustomScaleData(scaleData);
+    try {
+      const response = await apiClient.patch(`${this.baseUrl}/scales/${scaleId}`, scaleData);
+      return response.data;
+    } catch (error: any) {
+      throw new Error(error?.response?.data?.message || 'Error actualizando escala personalizada');
+    }
+  }
+
+  async deleteCustomScale(scaleId: string): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await apiClient.delete(`${this.baseUrl}/scales/${scaleId}`);
+      return response.data;
+    } catch (error: any) {
+      throw new Error(error?.response?.data?.message || 'Error eliminando escala personalizada');
+    }
+  }
+
   /**
    * Obtener una escala específica por ID
    */
@@ -355,6 +390,13 @@ class UnifiedGradingService {
     status: string;
     message: string;
     endpoints: string[];
+    sources: {
+      taskSubmissions: number;
+      centralizedGrades: number;
+      activityAssessments: number;
+      examGrades: number;
+      customScales: number;
+    };
   }> {
     try {
       const response = await apiClient.get(`${this.baseUrl}/health`);
@@ -418,7 +460,9 @@ class UnifiedGradingService {
    */
   async batchConvertGrades(requests: ConvertGradeRequest[]): Promise<BatchConvertResponse> {
     try {
-      const response = await apiClient.post(`${this.baseUrl}/batch-convert`, requests);
+      const response = await apiClient.post(`${this.baseUrl}/batch-convert`, {
+        conversions: requests,
+      });
       return response.data;
     } catch (error: any) {
       console.error('Error en conversión masiva:', error);
@@ -477,11 +521,15 @@ class UnifiedGradingService {
     originalValue: number,
     originalScale: string = 'numeric_100'
   ): Promise<ConvertGradeResponse> {
-    return await this.convertGrade({
-      original_value: originalValue,
-      original_scale: originalScale,
-      include_alternatives: true
-    });
+    const fromScale: BuiltInGradeScale = originalScale === 'numeric_0_10'
+      || originalScale === 'numeric_10'
+      ? 'numeric_10'
+      : originalScale === 'rubric'
+        ? 'rubric'
+        : originalScale === 'cambridge'
+          ? 'cambridge'
+          : 'standard';
+    return this.convertGrade({ value: originalValue, fromScale, toScale: 'standard' });
   }
 
   /**
@@ -493,18 +541,19 @@ class UnifiedGradingService {
     color: string;
     icon: string;
   } {
-    const color = this.getGradeColor(grade.hundred_scale_value);
-    const quality = this.getQualityLabel(grade.hundred_scale_value);
+    const centerValue = Number(grade.allScales?.standard ?? grade.originalValue ?? 0);
+    const color = this.getGradeColor(centerValue);
+    const quality = this.getQualityLabel(centerValue);
 
     let icon = '📊';
-    if (grade.hundred_scale_value >= 90) icon = '🌟';
-    else if (grade.hundred_scale_value >= 70) icon = '👍';
-    else if (grade.hundred_scale_value >= 50) icon = '📈';
+    if (centerValue >= 90) icon = '🌟';
+    else if (centerValue >= 70) icon = '👍';
+    else if (centerValue >= 50) icon = '📈';
     else icon = '⚠️';
 
     return {
-      main: `${grade.hundred_scale_value.toFixed(1)}`,
-      secondary: `${quality} ${grade.emoji_grade || ''}`,
+      main: `${centerValue.toFixed(1)}`,
+      secondary: quality,
       color,
       icon
     };
@@ -535,7 +584,7 @@ class UnifiedGradingService {
     reason: string;
     urgency: 'high' | 'medium' | 'low';
   } {
-    const value = grade.hundred_scale_value;
+    const value = Number(grade.allScales?.standard ?? grade.originalValue ?? 0);
     
     if (value < 50) {
       return {
@@ -553,7 +602,7 @@ class UnifiedGradingService {
       };
     }
 
-    if (value < 70 && grade.evaluation_period === 'final') {
+    if (value < 70 && grade.evaluationPeriod === 'final') {
       return {
         needs: true,
         reason: 'Calificación final podría mejorarse',

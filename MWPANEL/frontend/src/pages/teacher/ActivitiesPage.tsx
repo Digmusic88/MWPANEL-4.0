@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
+import { isAssessmentPendingGrade } from '../../utils/assessmentValue'
 import {
   Card,
-  Table,
   Button,
   Space,
   Typography,
@@ -33,7 +33,6 @@ import {
 } from 'antd'
 import {
   PlusOutlined,
-  SearchOutlined,
   EditOutlined,
   DeleteOutlined,
   EyeOutlined,
@@ -49,14 +48,17 @@ import {
   BarChartOutlined,
   TeamOutlined,
   CopyOutlined,
+  BulbOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import dayjs from 'dayjs'
 import apiClient from '@services/apiClient'
 import { Rubric, useRubrics } from '../../hooks/useRubrics'
 import RubricAssessment from '../../components/rubrics/RubricAssessment'
+import SaberTaggingPanel from '../../components/teacher/SaberTaggingPanel'
 import SectionInfoBanner from '../../components/common/SectionInfoBanner'
 import AcademicYearSelector from '../../components/common/AcademicYearSelector'
+import { Page, PageHeader, StatCard, DataTable, FilterBar, SectionCard } from '@/components/ui'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -64,6 +66,7 @@ const { TextArea } = Input
 
 interface Activity {
   id: string
+  subjectAssignmentId: string
   name: string
   description?: string
   assignedDate: string
@@ -90,7 +93,7 @@ interface Activity {
 
 interface ActivityAssessment {
   id: string
-  value?: string
+  value?: string | number | null
   comment?: string
   isAssessed: boolean
   assessedAt?: string
@@ -189,6 +192,7 @@ const ActivitiesPage: React.FC = () => {
   const [statisticsModalVisible, setStatisticsModalVisible] = useState(false)
   const [duplicateModalVisible, setDuplicateModalVisible] = useState(false)
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null)
+  const [saberModalVisible, setSaberModalVisible] = useState(false)
   const [statistics, setStatistics] = useState<ActivityStatistics | null>(null)
 
   // Estados de formularios
@@ -468,7 +472,7 @@ const ActivitiesPage: React.FC = () => {
   }
 
   const handleBulkAssessment = async () => {
-    if (!selectedActivity || !bulkValue) return
+    if (!selectedActivity || bulkValue === '') return
 
     try {
       const bulkData: any = {
@@ -537,7 +541,7 @@ const ActivitiesPage: React.FC = () => {
     
     try {
       // Cargar assessments que necesitan calificación (evaluados pero sin puntuación)
-      const assessmentsToGrade = activity.assessments.filter(a => a.isAssessed && !a.value)
+      const assessmentsToGrade = activity.assessments.filter(isAssessmentPendingGrade)
       setGradingSubmissions(assessmentsToGrade)
     } catch (error) {
       console.error('Error loading assessments:', error)
@@ -549,19 +553,20 @@ const ActivitiesPage: React.FC = () => {
   }
 
   // Guardar calificación de actividad
-  const handleSaveActivityGrade = async (assessmentId: string, values: any) => {
+  const handleSaveActivityGrade = async (assessment: ActivityAssessment, values: any) => {
     try {
       setSavingGrade(true)
-      await apiClient.patch(`/activities/${activityToGrade!.id}/assess/${assessmentId}`, {
+      // Backend: POST /activities/:activityId/assess/:studentId (studentId = Student.id, no assessmentId)
+      await apiClient.post(`/activities/${activityToGrade!.id}/assess/${assessment.student.id}`, {
         value: values.score.toString(),
         comment: values.feedback || undefined
       })
-      
+
       message.success('Calificación guardada correctamente')
-      
-      // Actualizar la lista de evaluaciones
-      setGradingSubmissions(prev => 
-        prev.filter(sub => sub.id !== assessmentId)
+
+      // Actualizar la lista de evaluaciones (se filtra por el id del registro de valoración)
+      setGradingSubmissions(prev =>
+        prev.filter(sub => sub.id !== assessment.id)
       )
       
       // Si no quedan más evaluaciones, cerrar el modal
@@ -623,6 +628,11 @@ const ActivitiesPage: React.FC = () => {
     await fetchActivityStatistics(activity.id)
   }
 
+  const openSaberModal = (activity: Activity) => {
+    setSelectedActivity(activity)
+    setSaberModalVisible(true)
+  }
+
   const getEmojiIcon = (value: string) => {
     switch (value) {
       case 'happy': return <SmileOutlined style={{ color: '#52c41a', fontSize: '16px' }} />
@@ -666,7 +676,7 @@ const ActivitiesPage: React.FC = () => {
                `Rúbrica (${record.rubric?.name || 'N/A'})`}
             </Tag>
             {record.rubric && (
-              <Tag color="purple" style={{ fontSize: '10px' }}>
+              <Tag color="green" style={{ fontSize: '10px' }}>
                 {record.rubric.criteriaCount}C × {record.rubric.levelsCount}N
               </Tag>
             )}
@@ -731,6 +741,14 @@ const ActivitiesPage: React.FC = () => {
               disabled={yearIsArchived}
             />
           </Tooltip>
+          <Tooltip title="Saberes">
+            <Button
+              type="text"
+              icon={<BulbOutlined />}
+              aria-label="Saberes"
+              onClick={() => openSaberModal(record)}
+            />
+          </Tooltip>
           <Tooltip title="Duplicar">
             <Button
               type="text"
@@ -761,158 +779,125 @@ const ActivitiesPage: React.FC = () => {
   ]
 
   return (
-    <div className="activities-page">
+    <Page>
+      <PageHeader title="Actividades" />
       <SectionInfoBanner text="Valoración rápida del día a día en clase (emoji, nota o rúbrica)." />
       {/* Estadísticas del profesor */}
       {summary && (
         <Row gutter={16} className="mb-6">
           <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Actividades de Hoy"
-                value={summary.todayActivities}
-                prefix={<CalendarOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              title="Actividades de Hoy"
+              value={summary.todayActivities}
+              icon={<CalendarOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Pendientes de Valorar"
-                value={summary.pendingAssessments}
-                prefix={<ClockCircleOutlined />}
-                valueStyle={{ color: '#faad14' }}
-              />
-            </Card>
+            <StatCard
+              title="Pendientes de Valorar"
+              value={summary.pendingAssessments}
+              icon={<ClockCircleOutlined />}
+              tone="amber"
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Valoraciones esta Semana"
-                value={summary.weekAssessments}
-                prefix={<CheckCircleOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
+            <StatCard
+              title="Valoraciones esta Semana"
+              value={summary.weekAssessments}
+              icon={<CheckCircleOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={6}>
-            <Card>
-              <Statistic
-                title="Ratio Positivo"
-                value={summary.positiveRatio}
-                suffix="%"
-                prefix={<TrophyOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
+            <StatCard
+              title="Ratio Positivo"
+              value={`${summary.positiveRatio}%`}
+              icon={<TrophyOutlined />}
+              tone="green"
+            />
           </Col>
         </Row>
       )}
 
       {/* Selector de vista y controles */}
-      <Card className="mb-4">
-        <Row gutter={16} align="middle">
-          <Col xs={24} md={4}>
-            <Radio.Group 
-              value={viewMode} 
-              onChange={(e) => setViewMode(e.target.value)}
-              buttonStyle="solid"
-              className="w-full"
-            >
-              <Radio.Button value="list" className="w-1/2 text-center">
-                Lista
-              </Radio.Button>
-              <Radio.Button value="subjects" className="w-1/2 text-center">
-                Asignaturas
-              </Radio.Button>
-            </Radio.Group>
-          </Col>
+      <SectionCard className="mb-4">
+        <FilterBar
+          search={viewMode === 'list' ? {
+            value: searchText,
+            onChange: setSearchText,
+            placeholder: 'Buscar actividades...',
+          } : undefined}
+        >
+          <Radio.Group
+            value={viewMode}
+            onChange={(e) => setViewMode(e.target.value)}
+            buttonStyle="solid"
+          >
+            <Radio.Button value="list">Lista</Radio.Button>
+            <Radio.Button value="subjects">Asignaturas</Radio.Button>
+          </Radio.Group>
 
           {viewMode === 'list' && (
-            <Col xs={24} md={5}>
-              <AcademicYearSelector
-                value={selectedYearId}
-                onChange={setSelectedYearId}
-                onYearMetaChange={(m) => setYearIsArchived(m.isArchived)}
-              />
-            </Col>
+            <AcademicYearSelector
+              value={selectedYearId}
+              onChange={setSelectedYearId}
+              onYearMetaChange={(m) => setYearIsArchived(m.isArchived)}
+            />
           )}
 
           {viewMode === 'list' && (
             <>
-              <Col xs={24} md={6}>
-                <Input
-                  placeholder="Buscar actividades..."
-                  prefix={<SearchOutlined />}
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                />
-              </Col>
-              <Col xs={24} md={5}>
-                <Select
-                  placeholder="Filtrar por grupo"
-                  allowClear
-                  value={selectedClassGroup}
-                  onChange={setSelectedClassGroup}
-                  className="w-full"
-                >
-                  {classGroups.map(group => (
-                    <Option key={group.id} value={group.id}>
-                      {group.name}
-                    </Option>
-                  ))}
-                </Select>
-              </Col>
-              <Col xs={24} md={5}>
-                <DatePicker.RangePicker
-                  value={dateRange}
-                  onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
-                  format="DD/MM/YYYY"
-                  placeholder={['Fecha inicio', 'Fecha fin']}
-                  className="w-full"
-                />
-              </Col>
+              <Select
+                placeholder="Filtrar por grupo"
+                allowClear
+                value={selectedClassGroup}
+                onChange={setSelectedClassGroup}
+                style={{ minWidth: 200 }}
+              >
+                {classGroups.map(group => (
+                  <Option key={group.id} value={group.id}>
+                    {group.name}
+                  </Option>
+                ))}
+              </Select>
+              <DatePicker.RangePicker
+                value={dateRange}
+                onChange={(dates) => setDateRange(dates as [dayjs.Dayjs, dayjs.Dayjs] | null)}
+                format="DD/MM/YYYY"
+                placeholder={['Fecha inicio', 'Fecha fin']}
+              />
             </>
           )}
-          
+
           {viewMode === 'subjects' && selectedSubjectId && (
-            <Col xs={24} md={16}>
-              <Button
-                type="default"
-                onClick={() => setSelectedSubjectId(null)}
-              >
-                ← Volver a asignaturas
-              </Button>
-            </Col>
+            <Button
+              type="default"
+              onClick={() => setSelectedSubjectId(null)}
+            >
+              ← Volver a asignaturas
+            </Button>
           )}
-          
+
           {!yearIsArchived && (
-            <Col xs={24} md={4}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => setCreateModalVisible(true)}
-                className="w-full"
-              >
-                Nueva Actividad
-              </Button>
-            </Col>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => setCreateModalVisible(true)}
+            >
+              Nueva Actividad
+            </Button>
           )}
-        </Row>
+        </FilterBar>
         {yearIsArchived && (
-          <Row className="mt-3">
-            <Col span={24}>
-              <Alert type="info" showIcon message="Año archivado — solo consulta" />
-            </Col>
-          </Row>
+          <Alert type="info" showIcon message="Año archivado — solo consulta" className="mt-3" />
         )}
-      </Card>
+      </SectionCard>
 
       {/* Vista por lista */}
       {viewMode === 'list' && (
-        <Card>
-          <Table
+        <SectionCard>
+          <DataTable
             columns={columns}
             dataSource={filteredActivities}
             rowKey="id"
@@ -922,11 +907,11 @@ const ActivitiesPage: React.FC = () => {
               pageSize: 10,
               showSizeChanger: true,
               showQuickJumper: true,
-              showTotal: (total, range) => 
+              showTotal: (total, range) =>
                 `${range[0]}-${range[1]} de ${total} actividades`,
             }}
           />
-        </Card>
+        </SectionCard>
       )}
 
       {/* Vista por asignaturas */}
@@ -985,7 +970,7 @@ const ActivitiesPage: React.FC = () => {
                   {summary.templatesCount > 0 && (
                     <Badge
                       count={`${summary.templatesCount} plantillas`}
-                      style={{ backgroundColor: '#722ed1' }}
+                      style={{ backgroundColor: '#6D9F83' }}
                       className="mt-2"
                     />
                   )}
@@ -998,17 +983,11 @@ const ActivitiesPage: React.FC = () => {
 
       {/* Vista de actividades de una asignatura específica */}
       {viewMode === 'subjects' && selectedSubjectId && (
-        <Card
-          title={
-            <div className="flex items-center gap-3">
-              <BookOutlined />
-              <span>
-                {subjectSummaries.find(s => s.assignment.id === selectedSubjectId)?.assignment.subject.name}
-              </span>
-            </div>
-          }
+        <SectionCard
+          title={subjectSummaries.find(s => s.assignment.id === selectedSubjectId)?.assignment.subject.name}
+          icon={<BookOutlined />}
         >
-          <Table
+          <DataTable
             columns={columns}
             dataSource={subjectActivities}
             rowKey="id"
@@ -1018,11 +997,11 @@ const ActivitiesPage: React.FC = () => {
               pageSize: 10,
               showSizeChanger: true,
               showQuickJumper: true,
-              showTotal: (total, range) => 
+              showTotal: (total, range) =>
                 `${range[0]}-${range[1]} de ${total} actividades`,
             }}
           />
-        </Card>
+        </SectionCard>
       )}
 
       {/* Modal crear actividad */}
@@ -1681,9 +1660,9 @@ const ActivitiesPage: React.FC = () => {
                 setAssessmentDrawerVisible(false);
                 setTimeout(() => openGradingModal(selectedActivity!), 100);
               }}
-              disabled={!selectedActivity || selectedActivity.assessments.filter(a => a.isAssessed && !a.value).length === 0}
+              disabled={!selectedActivity || selectedActivity.assessments.filter(isAssessmentPendingGrade).length === 0}
             >
-              Calificar ({selectedActivity?.assessments.filter(a => a.isAssessed && !a.value).length || 0})
+              Calificar ({selectedActivity?.assessments.filter(isAssessmentPendingGrade).length || 0})
             </Button>
             {selectedActivity?.valuationType !== 'rubric' && (
               <Button
@@ -1694,7 +1673,7 @@ const ActivitiesPage: React.FC = () => {
               </Button>
             )}
             {selectedActivity?.valuationType === 'rubric' && (
-              <Tag color="purple" style={{ padding: '4px 8px' }}>
+              <Tag color="green" style={{ padding: '4px 8px' }}>
                 Evaluación por Rúbrica: {selectedActivity.rubric?.name}
               </Tag>
             )}
@@ -1783,7 +1762,7 @@ const ActivitiesPage: React.FC = () => {
                     </Text>
                     {selectedActivity.rubric && (
                       <Space>
-                        <Tag color="purple">{selectedActivity.rubric.criteriaCount} criterios</Tag>
+                        <Tag color="green">{selectedActivity.rubric.criteriaCount} criterios</Tag>
                         <Tag color="blue">{selectedActivity.rubric.levelsCount} niveles</Tag>
                         <Tag color="orange">Máx: {selectedActivity.rubric.maxScore} pts</Tag>
                       </Space>
@@ -1903,7 +1882,7 @@ const ActivitiesPage: React.FC = () => {
                                 <Space>
                                   <TrophyOutlined style={{ color: '#1890ff' }} />
                                   <span>{assessment.value}/{selectedActivity.maxScore} pts</span>
-                                  <Tag color="purple">Rúbrica</Tag>
+                                  <Tag color="green">Rúbrica</Tag>
                                 </Space>
                               ) : assessment.value}
                             </Text>
@@ -2058,7 +2037,7 @@ const ActivitiesPage: React.FC = () => {
                     <Statistic
                       title="Máximo Posible"
                       value={statistics.scoreStatistics.maxPossible}
-                      valueStyle={{ color: '#722ed1' }}
+                      valueStyle={{ color: '#6D9F83' }}
                     />
                   </Col>
                 </Row>
@@ -2076,7 +2055,7 @@ const ActivitiesPage: React.FC = () => {
       <Modal
         title={
           <Space>
-            <TrophyOutlined style={{ color: '#722ed1' }} />
+            <TrophyOutlined style={{ color: '#6D9F83' }} />
             Evaluación con Rúbrica
             {assessingStudent && (
               <Tag color="blue">
@@ -2190,7 +2169,7 @@ const ActivitiesPage: React.FC = () => {
                   <Form
                     form={gradingForm}
                     layout="vertical"
-                    onFinish={(values) => handleSaveActivityGrade(assessment.id, values)}
+                    onFinish={(values) => handleSaveActivityGrade(assessment, values)}
                     className="mt-4"
                   >
                     <Row gutter={16}>
@@ -2240,7 +2219,37 @@ const ActivitiesPage: React.FC = () => {
           </div>
         )}
       </Modal>
-    </div>
+
+      <Modal
+        title={`Saberes básicos - ${selectedActivity?.name || 'Actividad'}`}
+        open={saberModalVisible}
+        onCancel={() => setSaberModalVisible(false)}
+        footer={null}
+        width={640}
+        destroyOnClose
+      >
+        {selectedActivity && (
+          <SaberTaggingPanel
+            key={selectedActivity.id}
+            workId={selectedActivity.id}
+            workSource="activity"
+            subjectAssignmentId={selectedActivity.subjectAssignmentId}
+            description={selectedActivity.description}
+            valuationType={selectedActivity.valuationType}
+            rubricId={selectedActivity.rubricId}
+            onSaved={() => {
+              message.success('Saberes actualizados')
+              setSaberModalVisible(false)
+              if (viewMode === 'subjects' && selectedSubjectId) {
+                fetchSubjectActivities(selectedSubjectId)
+              } else {
+                fetchActivities()
+              }
+            }}
+          />
+        )}
+      </Modal>
+    </Page>
   )
 }
 

@@ -44,10 +44,10 @@ import {
   BookOutlined,
   TeamOutlined,
   UserAddOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
+import { lomloeNumericGrade } from '@/utils/lomloe';
 import api from '../../services/apiClient';
 import RubricGradingInterface from '../../components/rubrics/RubricGradingInterface';
 import useTaskRubrics, { Rubric, SelectedCell, GradeWithRubricRequest } from '../../hooks/useTaskRubrics';
@@ -56,6 +56,7 @@ import CustomTabsManager from '../../components/teacher/CustomTabsManager';
 import { useRubrics } from '../../hooks/useRubrics';
 import RubricSelectorModal from '../../components/rubrics/RubricSelectorModal';
 import SectionInfoBanner from '../../components/common/SectionInfoBanner';
+import { Page, PageHeader, FilterBar } from '@/components/ui';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -211,15 +212,11 @@ const TestYourselfPage: React.FC = () => {
   const { data: sections = [], isLoading: sectionsLoading } = useQuery({
     queryKey: ['test-yourself-sections'],
     queryFn: async () => {
-      try {
-        console.log('🎯 MAIN PAGE: Fetching Test Yourself sections');
-        const response = await api.get('/tasks/test-yourself-sections');
-        console.log('🎯 MAIN PAGE: Sections response:', response.data);
-        return response.data || [];
-      } catch (error) {
-        console.error('🔴 MAIN PAGE: Error fetching sections:', error);
-        return [];
+      const response = await api.get('/tasks/test-yourself-sections');
+      if (!Array.isArray(response.data)) {
+        throw new Error('La respuesta de secciones no es válida');
       }
+      return response.data;
     },
     enabled: true,
   });
@@ -711,11 +708,6 @@ const TestYourselfPage: React.FC = () => {
   // Crear Test Yourself
   const handleCreateTestYourself = async (values: any) => {
     try {
-      // DEBUG: Ver valores del formulario
-      console.log('📝 Form values received:', values);
-      console.log('📝 valuationType from form:', values.valuationType);
-      console.log('📝 subjectAssignmentIds from form:', values.subjectAssignmentIds);
-
       // Validación: asegurar que valuationType existe
       if (!values.valuationType) {
         message.error('El tipo de evaluación es requerido');
@@ -749,16 +741,13 @@ const TestYourselfPage: React.FC = () => {
         maxPoints: Number(selectedRubric && values.valuationType === 'rubric' ? selectedRubric.maxScore : (values.maxPoints || 100)),
         priority: values.priority || 'medium',
         allowLateSubmission: false, // Test Yourself NUNCA permite entregas tardías
-        notifyFamilies: values.notifyFamilies || true,
+        notifyFamilies: values.notifyFamilies ?? true,
         requiresFile: false, // Test Yourself no requiere archivos
         rubricId: selectedRubric?.id || null,
         isTestYourself: true, // Marcar explícitamente como Test Yourself
         visibleToFamilies: values.visibleToFamilies || false, // Control de visibilidad
         ...(selectedStudentIds.length > 0 && { targetStudentIds: selectedStudentIds }), // Solo si hay estudiantes específicos
       };
-
-      // DEBUG: Ver datos antes de enviar
-      console.log('🚀 Sending testData to API:', testData);
 
       // Crear el Test Yourself
       const taskResponse = await api.post('/tasks', testData);
@@ -842,7 +831,6 @@ const TestYourselfPage: React.FC = () => {
       setLoadingStudents(true);
       const response = await api.get(`/subjects/my-students`);
       setAvailableStudents(response.data || []);
-      console.log('✅ Cargados', response.data?.length || 0, 'estudiantes de todas las asignaturas del profesor');
     } catch (error) {
       console.error('Error loading students:', error);
       message.error('Error al cargar los estudiantes');
@@ -879,13 +867,6 @@ const TestYourselfPage: React.FC = () => {
     if (!editingTask) return;
 
     try {
-      // 🔍 DEBUG: Ver estudiantes seleccionados antes de enviar
-      console.log('=== DEBUG UPDATE TEST YOURSELF ===');
-      console.log('📝 Selected Student IDs:', selectedStudentIds);
-      console.log('📊 Count:', selectedStudentIds.length);
-      console.log('📋 Available Students Count:', availableStudents.length);
-      console.log('📋 subjectAssignmentIds:', values.subjectAssignmentIds);
-
       // Procesar asignaturas múltiples
       const subjectAssignmentIds = values.subjectAssignmentIds || [];
       const primarySubjectAssignmentId = subjectAssignmentIds[0];
@@ -909,9 +890,6 @@ const TestYourselfPage: React.FC = () => {
         // Si está vacío, el backend asignará a todos los estudiantes de la clase
         targetStudentIds: selectedStudentIds,
       };
-
-      console.log('📤 Update Data to send:', updateData);
-      console.log('=================================');
 
       updateTaskMutation.mutate({ taskId: editingTask.id, data: updateData });
     } catch (error: any) {
@@ -1045,7 +1023,7 @@ const TestYourselfPage: React.FC = () => {
       <>
         {/* Indicador visual del máximo de puntos configurado */}
         <div style={{
-          background: 'linear-gradient(135deg, #e6f7ff 0%, #bae7ff 100%)',
+          background: '#EEF5F1',
           border: '1px solid #91d5ff',
           borderRadius: '8px',
           padding: '12px 16px',
@@ -1355,7 +1333,6 @@ const TestYourselfPage: React.FC = () => {
           // Rendering grade for ${student.firstName} ${student.lastName} (${evaluationType})
           
           if (!grade) {
-            console.log('🔍 NO GRADE FOUND - Showing "Sin calificar"');
             return <Tag color="default">Sin calificar</Tag>;
           }
 
@@ -1385,8 +1362,11 @@ const TestYourselfPage: React.FC = () => {
 
           // Evaluación de rúbrica - usar escala 0-100
           if (evaluationType === 'rubric') {
-            // Usar numeric_grade que contiene la nota final calculada correctamente por el backend
-            const finalGrade = grade.numeric_grade || 0;
+            if (grade.numeric_grade === null || grade.numeric_grade === undefined || grade.numeric_grade === '') {
+              return <Tag>Sin calificar</Tag>;
+            }
+            const finalGrade = Number(grade.numeric_grade);
+            if (!Number.isFinite(finalGrade)) return <Tag color="error">Nota no válida</Tag>;
             const rubricColor = getRubricGradeColor(finalGrade);
             return (
               <Tag color={rubricColor.name}>
@@ -1397,13 +1377,11 @@ const TestYourselfPage: React.FC = () => {
 
           // Evaluación numérica tradicional
           if (grade.numeric_grade !== undefined && grade.numeric_grade !== null) {
-            // Obtener maxPoints: primero del metadata del grade, luego del grade_scale, finalmente de la tarea
-            const maxPoints = grade.metadata?.maxPoints ||
-                             (grade.grade_scale && !isNaN(Number(grade.grade_scale)) ? Number(grade.grade_scale) : null) ||
-                             gradingData?.task?.maxPoints || 100;
-
-            // Calcular porcentaje para determinar el color
-            const percentage = maxPoints > 0 ? (grade.numeric_grade / maxPoints) * 100 : 0;
+            const maxPoints = Number(grade.metadata?.maxPoints ?? grade.metadata?.taskMaxPoints)
+              || (grade.grade_scale && !isNaN(Number(grade.grade_scale)) ? Number(grade.grade_scale) : 0)
+              || Number(gradingData?.task?.maxPoints)
+              || 100;
+            const percentage = Math.max(0, Math.min(100, (Number(grade.numeric_grade) / maxPoints) * 100));
 
             // Usar colores basados en porcentaje (no en valor absoluto)
             const getColorByPercentage = (pct: number) => {
@@ -1415,7 +1393,7 @@ const TestYourselfPage: React.FC = () => {
             const colorName = getColorByPercentage(percentage);
             return (
               <Tag color={colorName}>
-                {grade.numeric_grade}/{maxPoints}
+                {grade.numeric_grade}/{maxPoints} · Centro {percentage.toFixed(2)}/100 · LOMLOE {lomloeNumericGrade(percentage)?.toFixed(2)}/10
                 {grade.letter_grade && ` (${grade.letter_grade})`}
               </Tag>
             );
@@ -1520,26 +1498,22 @@ const TestYourselfPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
+    <Page>
+      <PageHeader
+        title="Gestión de Test Yourself"
+        subtitle="Gestiona y califica las evaluaciones tipo Test Yourself de tus asignaturas"
+        actions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            size="large"
+            onClick={() => setCreateModalVisible(true)}
+          >
+            Crear Test Yourself
+          </Button>
+        }
+      />
       <SectionInfoBanner text="Examen presencial sin entrega digital; pones la nota directamente." />
-      <div style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div>
-          <Title level={2}>
-            📝 Gestión de Test Yourself
-          </Title>
-          <Text type="secondary">
-            Gestiona y califica las evaluaciones tipo Test Yourself de tus asignaturas
-          </Text>
-        </div>
-        <Button 
-          type="primary" 
-          icon={<PlusOutlined />} 
-          size="large"
-          onClick={() => setCreateModalVisible(true)}
-        >
-          Crear Test Yourself
-        </Button>
-      </div>
 
       {!selectedTask ? (
         // Vista de lista de tareas organizadas por asignatura
@@ -1624,7 +1598,7 @@ const TestYourselfPage: React.FC = () => {
                                 task.valuationType === 'rubric'
                               ).length}
                               prefix={<BarChartOutlined />}
-                              valueStyle={{ color: '#722ed1' }}
+                              valueStyle={{ color: '#6D9F83' }}
                             />
                           </Card>
                         </Col>
@@ -1809,7 +1783,7 @@ const TestYourselfPage: React.FC = () => {
                                 title="Con Rúbrica"
                                 value={tasks.filter(task => task.valuationType === 'rubric').length}
                                 prefix={<BarChartOutlined />}
-                                valueStyle={{ color: '#722ed1', fontSize: '20px' }}
+                                valueStyle={{ color: '#6D9F83', fontSize: '20px' }}
                               />
                             </Card>
                           </Col>
@@ -1949,7 +1923,7 @@ const TestYourselfPage: React.FC = () => {
 
                     .test-yourself-collapse .ant-collapse-header {
                       padding: 20px 24px !important;
-                      background: linear-gradient(135deg, #f8f9fa 0%, #ffffff 100%);
+                      background: #f8f9fa;
                       border-radius: 12px !important;
                     }
 
@@ -1997,32 +1971,29 @@ const TestYourselfPage: React.FC = () => {
                     <div className="test-yourself-grid-container">
                       {/* Barra de búsqueda y filtros */}
                       <div className="test-yourself-search-bar">
-                        <Row gutter={[16, 16]} align="middle">
-                          <Col xs={24} sm={24} md={12}>
-                            <Input.Search
-                              placeholder="Buscar Test Yourself por título..."
-                              allowClear
-                              size="large"
-                              value={searchText}
-                              onChange={(e) => setSearchText(e.target.value)}
-                              prefix={<SearchOutlined />}
-                              style={{ borderRadius: '8px' }}
-                            />
-                          </Col>
-                          <Col xs={24} sm={24} md={12}>
-                            <Select
-                              size="large"
-                              value={filterType}
-                              onChange={setFilterType}
-                              style={{ width: '100%', borderRadius: '8px' }}
-                            >
-                              <Select.Option value="all">📊 Todos los tipos</Select.Option>
-                              <Select.Option value="rubric">📋 Con Rúbrica</Select.Option>
-                              <Select.Option value="score">🔢 Numéricos</Select.Option>
-                              <Select.Option value="emoji">😊 Con Emojis</Select.Option>
-                            </Select>
-                          </Col>
-                        </Row>
+                        <FilterBar
+                          search={{
+                            value: searchText,
+                            onChange: setSearchText,
+                            placeholder: 'Buscar Test Yourself por título...',
+                          }}
+                          onClear={() => {
+                            setSearchText('');
+                            setFilterType('all');
+                          }}
+                        >
+                          <Select
+                            size="large"
+                            value={filterType}
+                            onChange={setFilterType}
+                            style={{ width: 220, borderRadius: '8px' }}
+                          >
+                            <Select.Option value="all">📊 Todos los tipos</Select.Option>
+                            <Select.Option value="rubric">📋 Con Rúbrica</Select.Option>
+                            <Select.Option value="score">🔢 Numéricos</Select.Option>
+                            <Select.Option value="emoji">😊 Con Emojis</Select.Option>
+                          </Select>
+                        </FilterBar>
                       </div>
 
                       {/* Grid de secciones colapsables */}
@@ -2746,20 +2717,22 @@ const TestYourselfPage: React.FC = () => {
                   key: 'grade',
                   width: 120,
                   render: (record: any) => {
-                    // Obtener maxPoints del metadata o grade_scale
-                    const maxPoints = record.metadata?.maxPoints ||
-                                     (record.grade_scale && !isNaN(Number(record.grade_scale)) ? Number(record.grade_scale) : null) ||
-                                     gradingData?.task?.maxPoints || 100;
-
+                    const isRubric = Array.isArray(record.rubricScores) && record.rubricScores.length > 0;
+                    const maxPoints = Number(record.metadata?.maxPoints ?? record.metadata?.taskMaxPoints)
+                      || (record.gradeScale && !isNaN(Number(record.gradeScale)) ? Number(record.gradeScale) : 0)
+                      || Number(gradingData?.task?.maxPoints)
+                      || 100;
+                    const centerGrade = isRubric
+                      ? Math.max(0, Math.min(100, Number(record.numericGrade)))
+                      : Math.max(0, Math.min(100, (Number(record.numericGrade) / maxPoints) * 100));
                     if (record.emojiGrade) {
                       const emojiIcons = { 'happy': '😊', 'neutral': '😐', 'sad': '😞' };
                       return `${emojiIcons[record.emojiGrade]}`;
                     }
-                    if (record.rubricScores) {
-                      return `${record.numericGrade}/${maxPoints} (Rúbrica)`;
+                    if (isRubric) {
+                      return `Centro ${centerGrade.toFixed(2)}/100 · LOMLOE ${lomloeNumericGrade(centerGrade)?.toFixed(2)}/10 (Rúbrica)`;
                     }
-                    // Mostrar nota original / maxPoints (ej: 35/47)
-                    return `${record.numericGrade}/${maxPoints}${record.letterGrade ? ` (${record.letterGrade})` : ''}`;
+                    return `${record.numericGrade}/${maxPoints} · Centro ${centerGrade.toFixed(2)}/100 · LOMLOE ${lomloeNumericGrade(centerGrade)?.toFixed(2)}/10${record.letterGrade ? ` (${record.letterGrade})` : ''}`;
                   },
                 },
                 {
@@ -3178,7 +3151,7 @@ const TestYourselfPage: React.FC = () => {
           </Text>
         </div>
       </Modal>
-    </div>
+    </Page>
   );
 };
 

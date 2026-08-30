@@ -141,7 +141,6 @@ export class AuthController {
     return this.authService.forgotPassword(forgotPasswordDto);
   }
 
-  @Public()
   @Post('register')
   @AuthRateLimit() // 5 intentos cada 5 minutos
   @ApiOperation({ summary: 'Registrar nuevo usuario' })
@@ -290,45 +289,6 @@ export class AuthController {
     return {
       status: 'ok',
       timestamp: new Date().toISOString(),
-    };
-  }
-
-  @Public()
-  @Post('admin-emergency')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ 
-    summary: 'Login de emergencia para administradores durante mantenimiento',
-    description: 'Permite a los administradores acceder al sistema incluso durante modo mantenimiento'
-  })
-  @ApiBody({ type: LoginDto })
-  @ApiResponse({
-    status: 200,
-    description: 'Login de emergencia exitoso',
-    schema: {
-      type: 'object',
-      properties: {
-        user: { type: 'object' },
-        accessToken: { type: 'string' },
-        refreshToken: { type: 'string' },
-        maintenanceMode: { type: 'boolean' },
-        isEmergencyLogin: { type: 'boolean' },
-      },
-    },
-  })
-  @ApiResponse({ status: 401, description: 'Credenciales inválidas o usuario no es administrador' })
-  @ApiResponse({ status: 403, description: 'Solo administradores pueden usar login de emergencia' })
-  async adminEmergencyLogin(@Body() loginDto: LoginDto): Promise<AuthResult & { maintenanceMode: boolean; isEmergencyLogin: boolean }> {
-    // Verificar que el usuario sea administrador antes de permitir login de emergencia
-    const result = await this.authService.login(loginDto);
-    
-    if (result.user.role !== UserRole.ADMIN) {
-      throw new UnauthorizedException('Solo administradores pueden usar el login de emergencia');
-    }
-
-    return {
-      ...result,
-      maintenanceMode: true,
-      isEmergencyLogin: true,
     };
   }
 

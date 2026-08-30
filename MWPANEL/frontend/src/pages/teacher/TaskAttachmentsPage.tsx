@@ -14,8 +14,10 @@ import {
 } from '@ant-design/icons';
 import { useAuth } from '../../hooks/useAuth';
 import taskAttachmentsApiService from '../../services/taskAttachmentsApiService';
+import { Page, PageHeader, SectionCard, StatCard } from '@/components/ui';
+import { apiUrl } from '../../config/api';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 interface Task {
   id: string;
@@ -76,7 +78,6 @@ const TaskAttachmentsPage: React.FC = () => {
 
   // File management functions
   const handleUploadFiles = (type: 'material' | 'resource' | 'general' = 'general') => {
-    console.log(`🔥 Upload files triggered (${type})`);
     // Trigger file picker
     const input = document.createElement('input');
     input.type = 'file';
@@ -103,7 +104,6 @@ const TaskAttachmentsPage: React.FC = () => {
       general: 'Archivos'
     };
 
-    console.log(`🔥 Uploading ${type} files:`, files.map(f => f.name));
     setUploadingFiles(true);
     
     try {
@@ -112,7 +112,6 @@ const TaskAttachmentsPage: React.FC = () => {
                          type === 'resource' ? 'resource' : 'instruction';
                          
       const result = await taskAttachmentsApiService.uploadTaskAttachments(taskId, files, backendType);
-      console.log('✅ Files uploaded successfully:', result);
       message.success(`${files.length} archivo(s) subido(s) exitosamente como ${typeLabels[type]}`);
       
       // Reload attachments
@@ -126,7 +125,6 @@ const TaskAttachmentsPage: React.FC = () => {
   };
 
   const handleDownloadFile = async (attachmentId: string, fileName: string) => {
-    console.log('🔥 Download file:', fileName);
     try {
       await taskAttachmentsApiService.downloadTaskAttachment(attachmentId);
       message.success(`Descargando: ${fileName}`);
@@ -137,7 +135,6 @@ const TaskAttachmentsPage: React.FC = () => {
   };
 
   const handleDownloadSubmissionFile = async (attachmentId: string, fileName: string) => {
-    console.log('🔥 Download submission file:', fileName);
     try {
       await taskAttachmentsApiService.downloadSubmissionAttachment(attachmentId);
       message.success(`Descargando: ${fileName}`);
@@ -148,13 +145,12 @@ const TaskAttachmentsPage: React.FC = () => {
   };
 
   const handleViewFile = (fileName: string) => {
-    console.log('🔥 View file:', fileName);
-    message.info(`Visualizando: ${fileName}`);
-    // TODO: Implement file viewer modal
+    // No hay endpoint de vista previa/stream en el backend de tasks (solo descarga).
+    // No fingir que se está "visualizando" el archivo: usar Descargar en su lugar.
+    message.info(`Vista previa no disponible todavía para "${fileName}". Usa "Descargar" para abrirlo.`);
   };
 
   const handleDeleteFile = async (attachmentId: string, fileName: string) => {
-    console.log('🔥 Delete file:', fileName);
     try {
       await taskAttachmentsApiService.deleteTaskAttachment(attachmentId);
       message.success(`Archivo eliminado: ${fileName}`);
@@ -168,7 +164,6 @@ const TaskAttachmentsPage: React.FC = () => {
   };
 
   const handleAddMaterial = () => {
-    console.log('🔥 Add MATERIAL (instructor files) triggered');
     // Trigger file picker specifically for teacher materials
     const input = document.createElement('input');
     input.type = 'file';
@@ -184,7 +179,6 @@ const TaskAttachmentsPage: React.FC = () => {
   };
 
   const handleAddResource = () => {
-    console.log('🔥 Add RESOURCE (additional resources) triggered');
     // Trigger file picker specifically for additional resources
     const input = document.createElement('input');
     input.type = 'file';
@@ -200,7 +194,6 @@ const TaskAttachmentsPage: React.FC = () => {
   };
 
   const handleCreateFolder = async () => {
-    console.log('🔥 Create folder triggered');
     const folderName = prompt('Nombre de la nueva carpeta:');
     if (folderName && folderName.trim()) {
       if (!taskId) {
@@ -209,9 +202,7 @@ const TaskAttachmentsPage: React.FC = () => {
       }
       
       try {
-        console.log(`📁 Creating folder: ${folderName}`);
         const result = await taskAttachmentsApiService.createFolder(taskId, folderName.trim());
-        console.log('✅ Folder created:', result);
         
         message.success(`Carpeta "${folderName}" creada exitosamente`);
         
@@ -219,13 +210,12 @@ const TaskAttachmentsPage: React.FC = () => {
         await loadAttachments();
       } catch (error) {
         console.error('❌ Error creating folder:', error);
-        message.error('Error al crear la carpeta. La funcionalidad estará disponible próximamente.');
+        message.error('No se pudo crear la carpeta. Revisa los datos e inténtalo de nuevo.');
       }
     }
   };
 
   const handleDownloadAll = async () => {
-    console.log('🔥 Download all as ZIP triggered');
     
     if (attachments.length === 0) {
       message.warning('No hay archivos para descargar');
@@ -243,7 +233,6 @@ const TaskAttachmentsPage: React.FC = () => {
       for (let i = 0; i < attachments.length; i++) {
         const attachment = attachments[i];
         try {
-          console.log(`📄 Adding file ${i + 1}/${attachments.length}: ${attachment.originalFileName}`);
           
           // Get auth token
           const authData = JSON.parse(localStorage.getItem('mw-panel-auth') || '{}');
@@ -254,13 +243,9 @@ const TaskAttachmentsPage: React.FC = () => {
           }
           
           // Download file as blob
-          const baseUrl = process.env.NODE_ENV === 'production' 
-            ? 'https://plataforma.mundoworld.school/api'
-            : 'http://localhost:3000/api';
-            
           const downloadUrl = attachment.isStudentSubmission 
-            ? `${baseUrl}/tasks/submissions/attachments/${attachment.id}/download`
-            : `${baseUrl}/tasks/attachments/${attachment.id}/download`;
+            ? apiUrl(`/tasks/submissions/attachments/${attachment.id}/download`)
+            : apiUrl(`/tasks/attachments/${attachment.id}/download`);
             
           const response = await fetch(downloadUrl, {
             headers: {
@@ -291,7 +276,6 @@ const TaskAttachmentsPage: React.FC = () => {
       }
 
       // Generate ZIP file
-      console.log('🗜️ Generating ZIP file...');
       message.loading('Generando archivo ZIP...', 0);
       
       const content = await zip.generateAsync({ type: 'blob' });
@@ -314,24 +298,6 @@ const TaskAttachmentsPage: React.FC = () => {
       message.destroy(); // Remove loading message
       message.error('Error al crear archivo ZIP');
     }
-  };
-
-  const handleManagePermissions = () => {
-    console.log('🔥 Manage permissions triggered');
-    
-    message.info('Funcionalidad de gestión de permisos próximamente disponible', 3);
-    
-    // TODO: Implement permissions manager modal
-    // This would open a modal with:
-    // - Student access permissions
-    // - Family visibility settings
-    // - Download restrictions
-    // - Expiration dates
-    console.log('📋 Permissions manager would show:');
-    console.log('- Student access levels');
-    console.log('- Family visibility settings'); 
-    console.log('- Download permissions');
-    console.log('- File expiration dates');
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -360,14 +326,6 @@ const TaskAttachmentsPage: React.FC = () => {
     
     try {
       const taskAttachments = await taskAttachmentsApiService.getTaskAttachments(taskId);
-      console.log('🔍 RAW ATTACHMENTS FROM BACKEND:', taskAttachments);
-      console.log('🔍 ATTACHMENT TYPES DETAIL:', taskAttachments.map(att => ({
-        id: att.id,
-        name: att.originalFileName,
-        type: att.metadata?.type,
-        isStudent: att.isStudentSubmission,
-        fullMetadata: att.metadata
-      })));
       setAttachments(taskAttachments);
     } catch (error) {
       console.error('Error loading attachments:', error);
@@ -381,21 +339,18 @@ const TaskAttachmentsPage: React.FC = () => {
       setLoading(true);
       
       // Check authentication state
-      const tokenInfo = taskAttachmentsApiService.getTokenInfo();
+      const authState = taskAttachmentsApiService.getAuthState();
 
       if (!taskAttachmentsApiService.isAuthenticated()) {
-        const authData = tokenInfo.user ? 
-          `Usuario encontrado: ${tokenInfo.user.email} (${tokenInfo.user.role})` :
-          'No hay datos de usuario en el store';
-        
-        setError(`Problema de autenticación detectado. ${authData}. La sesión puede haber expirado.`);
+        setError(authState.hasToken
+          ? 'La sesión no está activa. Vuelve a iniciar sesión.'
+          : 'No hay una sesión autenticada. Vuelve a iniciar sesión.');
         setLoading(false);
         return;
       }
       
       try {
         if (taskId) {
-          console.log('📋 Loading specific task:', taskId);
           // Load specific task
           const taskData = await taskAttachmentsApiService.getTaskById(taskId);
           setTask(taskData);
@@ -403,10 +358,8 @@ const TaskAttachmentsPage: React.FC = () => {
           // Load attachments for this task
           await loadAttachments();
         } else {
-          console.log('📚 Loading task list for teacher');
           // Load list of tasks for selection
           const tasksData = await taskAttachmentsApiService.getMyTasks();
-          console.log('📚 Tasks loaded:', tasksData.length);
           setTasks(tasksData);
         }
       } catch (err) {
@@ -472,11 +425,6 @@ const TaskAttachmentsPage: React.FC = () => {
       !att.isStudentSubmission && 
       (!att.metadata?.type || att.metadata.type === 'instruction' || att.metadata.type === 'template' || att.metadata.type === 'example')
     );
-    console.log('🔍 TEACHER ATTACHMENTS FILTER:', {
-      total: attachments.length,
-      teacherFiltered: filtered.length,
-      details: filtered.map(att => ({ id: att.id, name: att.originalFileName, type: att.metadata?.type, isStudent: att.isStudentSubmission }))
-    });
     return filtered;
   };
 
@@ -486,11 +434,6 @@ const TaskAttachmentsPage: React.FC = () => {
       !att.isStudentSubmission && 
       att.metadata?.type === 'resource'
     );
-    console.log('🔍 RESOURCE ATTACHMENTS FILTER:', {
-      total: attachments.length,
-      resourceFiltered: filtered.length,
-      details: filtered.map(att => ({ id: att.id, name: att.originalFileName, type: att.metadata?.type, isStudent: att.isStudentSubmission }))
-    });
     return filtered;
   };
 
@@ -554,13 +497,11 @@ const TaskAttachmentsPage: React.FC = () => {
   // If no taskId, show task selection list
   if (!taskId) {
     return (
-      <div className="p-6 max-w-7xl mx-auto">
-        <div className="mb-6">
-          <Title level={2}>Gestión de Archivos Adjuntos</Title>
-          <Text type="secondary">
-            Selecciona una tarea para gestionar sus archivos adjuntos
-          </Text>
-        </div>
+      <Page maxWidth="80rem">
+        <PageHeader
+          title="Gestión de Archivos Adjuntos"
+          subtitle="Selecciona una tarea para gestionar sus archivos adjuntos"
+        />
 
         <div className="grid gap-4">
           {tasks.map((taskItem) => (
@@ -610,7 +551,7 @@ const TaskAttachmentsPage: React.FC = () => {
             </Card>
           ))}
         </div>
-      </div>
+      </Page>
     );
   }
 
@@ -637,14 +578,14 @@ const TaskAttachmentsPage: React.FC = () => {
   const allowDelete = isTeacher;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <Page maxWidth="80rem">
       {/* Header */}
       <div className="mb-6">
         <Breadcrumb className="mb-4">
           <Breadcrumb.Item>
-            <Button 
-              type="link" 
-              icon={<ArrowLeftOutlined />} 
+            <Button
+              type="link"
+              icon={<ArrowLeftOutlined />}
               onClick={handleGoBack}
               className="p-0"
             >
@@ -657,51 +598,39 @@ const TaskAttachmentsPage: React.FC = () => {
           </Breadcrumb.Item>
         </Breadcrumb>
 
+        <PageHeader
+          title={task.title}
+          subtitle={task.description}
+          actions={
+            <StatCard
+              title="Entregas recibidas"
+              value={`${task.submittedCount}/${task.totalStudents}`}
+              tone="blue"
+            />
+          }
+        />
+
         <Card className="mb-6">
-          <div className="flex items-start justify-between">
-            <div className="flex-1">
-              <Title level={2} className="mb-2">
-                {task.title}
-              </Title>
-              
-              <Text className="text-gray-600 block mb-4">
-                {task.description}
-              </Text>
-
-              <Space size="large">
-                <div className="flex items-center">
-                  <CalendarOutlined className="mr-2 text-gray-400" />
-                  <Text strong>Fecha límite:</Text>
-                  <Text className="ml-2">{formatDate(task.dueDate)}</Text>
-                </div>
-                
-                <div className="flex items-center">
-                  <UserOutlined className="mr-2 text-gray-400" />
-                  <Text strong>Clase:</Text>
-                  <Text className="ml-2">{task.classGroup}</Text>
-                </div>
-                
-                <div className="flex items-center">
-                  <Text strong>Estado:</Text>
-                  <span className={`ml-2 px-2 py-1 rounded text-xs font-medium text-${getStatusColor(task.status)}-700 bg-${getStatusColor(task.status)}-100`}>
-                    {getStatusText(task.status)}
-                  </span>
-                </div>
-              </Space>
+          <Space size="large">
+            <div className="flex items-center">
+              <CalendarOutlined className="mr-2 text-gray-400" />
+              <Text strong>Fecha límite:</Text>
+              <Text className="ml-2">{formatDate(task.dueDate)}</Text>
             </div>
 
-            {/* Stats */}
-            <div className="text-right">
-              <div className="bg-blue-50 p-4 rounded-lg">
-                <Text className="text-2xl font-bold text-blue-600 block">
-                  {task.submittedCount}/{task.totalStudents}
-                </Text>
-                <Text className="text-blue-600 text-sm">
-                  Entregas recibidas
-                </Text>
-              </div>
+            <div className="flex items-center">
+              <UserOutlined className="mr-2 text-gray-400" />
+              <Text strong>Clase:</Text>
+              <Text className="ml-2">{task.classGroup}</Text>
             </div>
-          </div>
+
+            <div className="flex items-center">
+              <Text strong>Estado:</Text>
+              <span className={`ml-2 px-2 py-1 rounded text-xs font-medium text-${getStatusColor(task.status)}-700 bg-${getStatusColor(task.status)}-100`}>
+                {getStatusText(task.status)}
+              </span>
+            </div>
+          </Space>
         </Card>
 
         {/* Instructions for teachers */}
@@ -717,13 +646,9 @@ const TaskAttachmentsPage: React.FC = () => {
       </div>
 
       {/* File Explorer - Simple Implementation */}
-      <Card 
-        title={
-          <div className="flex items-center">
-            <FileTextOutlined className="mr-2" />
-            Sistema de Archivos Adjuntos
-          </div>
-        }
+      <SectionCard
+        icon={<FileTextOutlined />}
+        title="Sistema de Archivos Adjuntos"
         className="shadow-lg"
         extra={
           <Space>
@@ -880,8 +805,8 @@ const TaskAttachmentsPage: React.FC = () => {
               </div>
 
               {/* Recursos Adicionales */}
-              <div className="bg-purple-50 rounded-lg p-4">
-                <h4 className="font-medium text-purple-800 mb-3 flex items-center">
+              <div className="bg-emerald-50 rounded-lg p-4">
+                <h4 className="font-medium text-emerald-900 mb-3 flex items-center">
                   <FileTextOutlined className="mr-2" />
                   Recursos Adicionales
                 </h4>
@@ -1049,7 +974,7 @@ const TaskAttachmentsPage: React.FC = () => {
                   {/* Recursos Adicionales - List View */}
                   <div className="p-4">
                     <div className="flex items-center justify-between mb-3">
-                      <h4 className="font-medium text-purple-800 flex items-center">
+                      <h4 className="font-medium text-emerald-900 flex items-center">
                         <FileTextOutlined className="mr-2" />
                         Recursos Adicionales
                       </h4>
@@ -1063,10 +988,10 @@ const TaskAttachmentsPage: React.FC = () => {
                       </Button>
                     </div>
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between p-3 hover:bg-gray-50 rounded border-l-4 border-purple-400">
+                      <div className="flex items-center justify-between p-3 hover:bg-gray-50 rounded border-l-4 border-emerald-400">
                         <div className="flex items-center space-x-4">
-                          <div className="w-8 h-8 bg-purple-100 rounded flex items-center justify-center">
-                            <FileTextOutlined className="text-purple-600 text-sm" />
+                          <div className="w-8 h-8 bg-emerald-100 rounded flex items-center justify-center">
+                            <FileTextOutlined className="text-emerald-700 text-sm" />
                           </div>
                           <div>
                             <div className="font-medium">Referencias.pdf</div>
@@ -1095,7 +1020,6 @@ const TaskAttachmentsPage: React.FC = () => {
               <Button 
                 type={viewMode === 'list' ? 'primary' : 'default'}
                 onClick={() => {
-                  console.log('🔥 Changing to list view');
                   setViewMode('list');
                 }}
               >
@@ -1104,7 +1028,6 @@ const TaskAttachmentsPage: React.FC = () => {
               <Button 
                 type={viewMode === 'grid' ? 'primary' : 'default'}
                 onClick={() => {
-                  console.log('🔥 Changing to grid view');
                   setViewMode('grid');
                 }}
               >
@@ -1118,16 +1041,10 @@ const TaskAttachmentsPage: React.FC = () => {
               <Button onClick={handleDownloadAll}>
                 Descargar Todo
               </Button>
-              <Button 
-                type="primary"
-                onClick={handleManagePermissions}
-              >
-                Gestionar Permisos
-              </Button>
             </div>
           </div>
         </div>
-      </Card>
+      </SectionCard>
 
       {/* Additional Information */}
       <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1136,20 +1053,20 @@ const TaskAttachmentsPage: React.FC = () => {
             Archivos que has compartido con los estudiantes para esta tarea.
           </Text>
         </Card>
-        
+
         <Card size="small" title="Entregas de Estudiantes">
           <Text className="text-gray-600">
             Trabajos subidos por los estudiantes. Puedes descargarlos y evaluarlos.
           </Text>
         </Card>
-        
+
         <Card size="small" title="Recursos Adicionales">
           <Text className="text-gray-600">
             Material de apoyo, referencias y otros recursos relacionados.
           </Text>
         </Card>
       </div>
-    </div>
+    </Page>
   );
 };
 

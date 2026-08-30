@@ -74,33 +74,18 @@ export interface UsageStats {
 }
 
 class SemanticService {
-  private readonly baseUrl = '/semantic-evaluation'; // ✅ FIXED: URL correcta para endpoints de IA
-  private readonly serviceAvailable = true; // ✅ ACTIVADO - Sistema de IA reactivado
+  private readonly baseUrl = '/semantic-evaluation';
 
   /**
    * Solicita sugerencias de competencias para una actividad
    */
   async suggestCompetencies(request: SuggestCompetenciesRequest): Promise<CompetencySuggestion[]> {
-    console.log('🎯 ===== SEMANTIC SERVICE: suggestCompetencies CALLED =====');
-    console.log('📝 Request data:', request);
-    console.log('🔗 Target URL:', `${this.baseUrl}/suggest`);
-    console.log('🔑 Service available:', this.serviceAvailable);
-    
-    if (!this.serviceAvailable) {
-      throw new Error('🤖 El servicio de IA está temporalmente no disponible. Por favor, inténtalo más tarde.');
-    }
-
     try {
-      console.log('🚀 Making API call to backend...');
       const response = await apiClient.post(`${this.baseUrl}/suggest`, request);
-      console.log('✅ Backend response received:', response.data);
       return response.data;
     } catch (error: any) {
-      console.log('❌ API call failed:', error);
-      console.log('🔄 Falling back to mock suggestions');
-      // Graceful fallback for development - simulate AI suggestions
-      console.warn('🤖 API no disponible, generando sugerencias simuladas:', error.message);
-      return this.generateMockSuggestions(request);
+      console.warn('Servicio de sugerencias no disponible:', error.message);
+      throw new Error('No se pudieron obtener sugerencias verificables. Inténtalo más tarde.');
     }
   }
 
@@ -108,10 +93,6 @@ class SemanticService {
    * Guarda las evaluaciones seleccionadas por el docente
    */
   async saveEvaluation(request: SaveEvaluationRequest): Promise<AutoActivityEvaluation[]> {
-    if (!this.serviceAvailable) {
-      throw new Error('🤖 El servicio de IA está temporalmente no disponible. Por favor, inténtalo más tarde.');
-    }
-
     try {
       const response = await apiClient.post(`${this.baseUrl}/save`, request);
       return response.data;
@@ -125,16 +106,12 @@ class SemanticService {
    * Obtiene el historial de evaluaciones del docente
    */
   async getEvaluationHistory(page: number = 1, limit: number = 10): Promise<EvaluationHistoryResponse> {
-    if (!this.serviceAvailable) {
-      return { data: [], total: 0 };
-    }
-
     try {
-      const response = await apiClient.get(`${this.baseUrl}/history`);
+      const response = await apiClient.get(`${this.baseUrl}/history`, { params: { page, limit } });
       return response.data;
     } catch (error: any) {
       console.warn('🤖 API de historial no disponible:', error.message);
-      return { data: [], total: 0 };
+      throw new Error('No se pudo cargar el historial de evaluaciones.');
     }
   }
 
@@ -142,26 +119,12 @@ class SemanticService {
    * Obtiene estadísticas de uso de la funcionalidad
    */
   async getUsageStats(): Promise<UsageStats> {
-    if (!this.serviceAvailable) {
-      return { 
-        totalEvaluations: 0, 
-        acceptanceRate: 0, 
-        avgSimilarity: 0, 
-        uniqueActivities: 0 
-      };
-    }
-
     try {
       const response = await apiClient.get(`${this.baseUrl}/stats`);
       return response.data;
     } catch (error: any) {
       console.warn('🤖 API de estadísticas no disponible:', error.message);
-      return { 
-        totalEvaluations: 0, 
-        acceptanceRate: 0, 
-        avgSimilarity: 0, 
-        uniqueActivities: 0 
-      };
+      throw new Error('No se pudieron cargar las estadísticas de evaluación.');
     }
   }
 
@@ -170,71 +133,11 @@ class SemanticService {
    */
   async checkHealth(): Promise<{ status: string; modelReady: boolean }> {
     try {
-      const response = await apiClient.get(`${this.baseUrl}/test/ai-health`);
+      const response = await apiClient.get(`${this.baseUrl}/health`);
       return { status: response.data.status, modelReady: response.data.modelReady };
     } catch (error: any) {
       return { status: 'unavailable', modelReady: false };
     }
-  }
-
-  /**
-   * Genera sugerencias simuladas cuando la API no está disponible
-   */
-  private generateMockSuggestions(request: SuggestCompetenciesRequest): CompetencySuggestion[] {
-    const mockSuggestions: CompetencySuggestion[] = [
-      {
-        id: '1',
-        type: 'specific',
-        text: `Competencia específica relacionada con "${request.title}"`,
-        code: 'CE.1',
-        score: 0.85,
-        percentage: 85,
-        confidence: 'high',
-        competencyCode: 'CCL',
-        competencyName: 'Competencia en comunicación lingüística',
-        subjectArea: 'Lengua Castellana'
-      },
-      {
-        id: '2', 
-        type: 'criteria',
-        text: `Evaluar la comprensión de conceptos aplicados en "${request.description.substring(0, 30)}..."`,
-        code: 'CRIT.2.1',
-        score: 0.78,
-        percentage: 78,
-        confidence: 'high',
-        competencyCode: 'STEM',
-        competencyName: 'Competencia matemática y en ciencia y tecnología',
-        subjectArea: request.stage === 'PRIMARIA' ? 'Matemáticas' : 'Ciencias'
-      },
-      {
-        id: '3',
-        type: 'knowledge',
-        text: 'Conceptos fundamentales del área de conocimiento aplicable',
-        code: 'SB.3.2',
-        score: 0.72,
-        percentage: 72,
-        confidence: 'medium',
-        competencyCode: 'CPSAA',
-        competencyName: 'Competencia personal, social y de aprender a aprender',
-        subjectArea: 'Transversal'
-      },
-      {
-        id: '4',
-        type: 'operative',
-        text: 'Descriptor operativo para la etapa educativa correspondiente',
-        code: 'DO.4.1', 
-        score: 0.68,
-        percentage: 68,
-        confidence: 'medium',
-        competencyCode: 'CD',
-        competencyName: 'Competencia digital',
-        subjectArea: 'Tecnología'
-      }
-    ];
-
-    // Filtrar por número máximo de sugerencias
-    const maxSuggestions = request.maxSuggestions || 4;
-    return mockSuggestions.slice(0, maxSuggestions);
   }
 
   /**
@@ -281,7 +184,7 @@ class SemanticService {
       case 'criteria':
         return '#faad14'; // Amarillo
       case 'operative':
-        return '#722ed1'; // Morado
+        return '#6D9F83'; // Verde
       default:
         return '#d9d9d9'; // Gris
     }

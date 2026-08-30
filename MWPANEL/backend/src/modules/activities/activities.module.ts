@@ -26,8 +26,10 @@ import { SubjectAssignment } from '../students/entities/subject-assignment.entit
 import { CommunicationsModule } from '../communications/communications.module';
 import { GradesModule } from '../grades/grades.module';
 import { EvaluationCriterion } from '../competencies/entities/evaluation-criterion.entity';
+import { Competency } from '../competencies/entities/competency.entity';
 import { CriterionAssessmentModule } from '../criterion-assessment/criterion-assessment.module';
 import { AcademicYearsModule } from '../academic-years/academic-years.module';
+import { CriterionKnowledgeModule } from '../criterion-knowledge/criterion-knowledge.module';
 
 @Module({
   imports: [
@@ -50,11 +52,13 @@ import { AcademicYearsModule } from '../academic-years/academic-years.module';
       Teacher,
       SubjectAssignment,
       EvaluationCriterion,
+      Competency,
     ]),
     CommunicationsModule,
     forwardRef(() => GradesModule),
     forwardRef(() => CriterionAssessmentModule),
     AcademicYearsModule,
+    forwardRef(() => CriterionKnowledgeModule),
   ],
   controllers: [ActivitiesController, RubricsController, RubricFoldersController],
   providers: [ActivitiesService, RubricsService, RubricFoldersService, RubricUtilsService],

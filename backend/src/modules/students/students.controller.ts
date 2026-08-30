@@ -6,6 +6,7 @@ import { Student, Enrollment } from './entities';
 import { Family } from '../families/entities';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
 import { VersionConflictException } from '../../common/optimistic-lock';
+import { normalizeStudentDocumentNumber } from './student-document-number';
 
 class QuickEnrollDto {
   @IsString() studentName: string;
@@ -110,7 +111,8 @@ export class StudentsController {
       LEFT JOIN secretaria.groups g ON g.id = e.group_id
       WHERE s.is_active = true
         AND ($1::text IS NULL OR
-             (COALESCE(s.first_name,'')||' '||COALESCE(s.last_name,'')) ILIKE '%'||$1||'%')
+             (COALESCE(s.first_name,'')||' '||COALESCE(s.last_name,'')) ILIKE '%'||$1||'%'
+             OR COALESCE(s.document_number,'') ILIKE '%'||$1||'%')
         -- Excluir alumnos cuyas matrículas DEL CURSO ACTIVO están TODAS en baja (aparecen en "Bajas").
         -- IMPORTANTE: se evalúa SOLO el curso activo. Una matrícula no-baja de cursos anteriores
         -- (p. ej. 'matriculado' el curso pasado) NO debe mantener al alumno en el listado de activos
@@ -158,7 +160,8 @@ export class StudentsController {
   @Get(':id/ficha') @Roles('secretaria_admin','secretaria_staff','direccion')
   async ficha(@Param('id') id: string) {
     const student = (await this.ds.query(`
-      SELECT st.id, st.first_name AS "firstName", st.last_name AS "lastName", st.birth_date AS "birthDate",
+      SELECT st.id, st.first_name AS "firstName", st.last_name AS "lastName",
+             st.document_number AS "documentNumber", st.birth_date AS "birthDate",
              st.birth_place AS "birthPlace", st.email, st.phone, st.interests,
              st.school_origin AS "school", st.grade_label AS "grade", st.address, st.postal_code AS "postalCode", st.city,
              st.photo_consent AS "photoConsent", st.exit_consent AS "exitConsent", st.notes,
@@ -320,6 +323,7 @@ export class StudentsController {
 
     const [student] = await this.ds.query(
       `SELECT s.id, s.first_name AS "firstName", s.last_name AS "lastName",
+              s.document_number AS "documentNumber",
               s.birth_date AS "birthDate", s.grade_label AS "gradeLabel",
               s.school_origin AS "schoolOrigin",
               s.birth_place AS "birthPlace", s.email, s.phone, s.interests,
@@ -379,6 +383,7 @@ export class StudentsController {
         const push = (col: string, val: any) => { params.push(val); sets.push(`${col}=$${params.length}`); };
         if (b.student.firstName  !== undefined) push('first_name',    b.student.firstName  ?? null);
         if (b.student.lastName   !== undefined) push('last_name',     b.student.lastName   ?? null);
+        if (b.student.documentNumber !== undefined) push('document_number', normalizeStudentDocumentNumber(b.student.documentNumber));
         if (b.student.birthDate  !== undefined) push('birth_date',    b.student.birthDate  ?? null);
         if (b.student.gradeLabel !== undefined) push('grade_label',   b.student.gradeLabel ?? null);
         if (b.student.schoolOrigin !== undefined) push('school_origin', b.student.schoolOrigin ?? null);
@@ -410,6 +415,27 @@ export class StudentsController {
           // Aplicar el UPDATE (incondicional; el trigger BEFORE UPDATE sube updated_at).
           // `params` ya tiene los valores de columnas + id; idParam apunta al id.
           await m.query(`UPDATE secretaria.students SET ${sets.join(',')} WHERE id=$${idParam}`, params);
+
+          // Secretaría is the authoritative source for birth dates. Keep both
+          // MW Panel fields aligned in the same transaction so age displays
+          // cannot drift again after an edit here.
+          if (b.student.birthDate) {
+            await m.query(
+              `UPDATE public.students mw
+                  SET "birthDate"=$1::date, "updatedAt"=CURRENT_TIMESTAMP
+                 FROM secretaria.students sec
+                WHERE sec.id=$2 AND sec.mwpanel_student_id=mw.id`,
+              [b.student.birthDate, id],
+            );
+            await m.query(
+              `UPDATE public.user_profiles profile
+                  SET "dateOfBirth"=$1::date, "updatedAt"=CURRENT_TIMESTAMP
+                 FROM public.students mw
+                 JOIN secretaria.students sec ON sec.mwpanel_student_id=mw.id
+                WHERE sec.id=$2 AND profile."userId"=mw."userId"`,
+              [b.student.birthDate, id],
+            );
+          }
         }
       }
 
@@ -561,6 +587,7 @@ export class StudentsController {
         familyId: familyId,
         firstName: b.student?.firstName || null,
         lastName:  b.student?.lastName  || null,
+        documentNumber: normalizeStudentDocumentNumber(b.student?.documentNumber),
         birthDate: b.student?.birthDate || null,
         birthPlace: b.student?.birthPlace || null,
         email: b.student?.email || null,

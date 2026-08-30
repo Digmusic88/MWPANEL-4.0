@@ -20,8 +20,8 @@ export enum CampaignStatus {
   ACTIVE = 'ACTIVE',
   PAUSED = 'PAUSED',
   COMPLETED = 'COMPLETED',
+  EXPIRED = 'EXPIRED',
   CANCELLED = 'CANCELLED',
-  ARCHIVED = 'ARCHIVED'
 }
 
 export enum CampaignType {
@@ -157,6 +157,7 @@ export interface AssignmentProgress {
   timeSpent: number; // minutos
   attempts: number;
   currentProgress: number; // 0-100
+  completionPercentage?: number; // Nombre canónico devuelto por backend
   engagementScore: number; // 0-100
   
   // Feedback y comentarios
@@ -180,6 +181,7 @@ export interface AssignmentProgress {
   
   createdAt: Date | string;
   updatedAt: Date | string;
+  dueDate?: Date | string;
 }
 
 export interface ProgressActivity {
@@ -238,7 +240,6 @@ export interface AccessSettings {
 export interface CampaignMetadata {
   difficulty?: 'basic' | 'intermediate' | 'advanced';
   estimatedTime?: number; // minutos totales
-  tags?: string[];
   category?: string;
   prerequisites?: string[];
   objectives?: string[];
@@ -323,12 +324,11 @@ export interface CreateCampaignDto {
 export interface UpdateCampaignDto {
   title?: string;
   description?: string;
+  type?: CampaignType;
   status?: CampaignStatus;
   startDate?: Date | string;
   endDate?: Date | string;
   
-  resources?: CreateResourceDto[];
-  targets?: CreateTargetDto[];
   configuration?: Partial<CampaignConfiguration>;
   metadata?: Partial<CampaignMetadata>;
 }
@@ -425,23 +425,23 @@ export interface CampaignListResponse {
 }
 
 export interface ProgressDashboardResponse {
-  userId: string;
-  activeCampaigns: number;
-  completedCampaigns: number;
-  totalProgress: number;
-  averageEngagement: number;
-  timeSpentToday: number;
-  timeSpentTotal: number;
-  
-  recentActivities: ProgressActivity[];
-  upcomingDeadlines: AssignmentCampaign[];
-  completedRecently: AssignmentProgress[];
-  
-  performanceMetrics: {
-    completionRate: number;
-    averageScore: number;
-    timeEfficiency: number;
-    consistencyScore: number;
+  activeCampaigns: Array<{
+    campaignId: string;
+    name: string;
+    progressPercentage: number;
+    resourcesCompleted: number;
+    resourcesTotal: number;
+  }>;
+  completedCampaigns: Array<{ campaignId: string; name: string }>;
+  upcomingDeadlines: Array<{ campaignId: string; name: string; dueDate: Date | string }>;
+  achievements: Array<Record<string, unknown>>;
+  overallStats: {
+    totalCampaignsAssigned: number;
+    totalCampaignsCompleted: number;
+    averageCompletionTime: number;
+    averageRating: number;
+    totalTimeSpent: number;
+    currentStreak: number;
   };
 }
 

@@ -1,9 +1,9 @@
-export interface MapStudent { firstName: string; lastName: string; birthDate: string | null }
+export interface MapStudent { firstName: string; lastName: string; birthDate: string | null; documentNumber?: string | null }
 export interface MapGuardian { fullName: string; email: string | null; phone: string | null; isPrimary: boolean }
 export interface MapOpts { educationalLevelId: string; enrollmentNumber: string; studentPassword: string; primaryPassword: string; secondaryPassword: string; emailSuffix?: number }
 export interface EnrollmentContact { firstName: string; lastName?: string; email: string; password: string; phone: string }
 export interface EnrollmentDto {
-  student: { firstName: string; lastName: string; email: string; password: string; birthDate?: string; enrollmentNumber: string; educationalLevelId: string };
+  student: { firstName: string; lastName: string; email: string; password: string; birthDate?: string; documentNumber?: string; enrollmentNumber: string; educationalLevelId: string };
   family: { primaryContact: EnrollmentContact; secondaryContact?: EnrollmentContact; relationship: string };
 }
 
@@ -42,6 +42,7 @@ export function buildEnrollmentDto(student: MapStudent, guardians: MapGuardian[]
       email: studentEmail(student.firstName, student.lastName, opts.emailSuffix),
       password: opts.studentPassword,
       birthDate: student.birthDate as string,
+      ...(!empty(student.documentNumber) ? { documentNumber: student.documentNumber as string } : {}),
       enrollmentNumber: opts.enrollmentNumber,
       educationalLevelId: opts.educationalLevelId,
     },

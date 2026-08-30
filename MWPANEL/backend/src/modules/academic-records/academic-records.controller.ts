@@ -11,6 +11,7 @@ import {
   Res,
   NotFoundException,
   ForbiddenException,
+  BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { Response } from 'express';
@@ -18,6 +19,10 @@ import * as path from 'path';
 import { AcademicRecordsService } from './academic-records.service';
 import { ReportGeneratorService, ReportGenerationOptions } from './services/report-generator.service';
 import { LomloeProgressService } from './services/lomloe-progress.service';
+import {
+  FamilyReportVisibilityService,
+  FamilyReportVisibilityConfig,
+} from './services/family-report-visibility.service';
 import {
   CreateAcademicRecordDto,
   UpdateAcademicRecordDto,
@@ -37,6 +42,9 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { TeacherAccessService } from '../../common/teacher-access/teacher-access.service';
 import { FamilyAccessService } from '../../common/family-access/family-access.service';
 import { UserRole } from '../users/entities/user.entity';
+import { OfficialAcademicDocumentsService } from './services/official-academic-documents.service';
+import { AcademicDocumentType } from './entities/academic-document.entity';
+import { AcademicProceduresService } from './services/academic-procedures.service';
 
 @ApiTags('Academic Records')
 @ApiBearerAuth()
@@ -49,6 +57,9 @@ export class AcademicRecordsController {
     private readonly teacherAccess: TeacherAccessService,
     private readonly familyAccess: FamilyAccessService,
     private readonly lomloeProgress: LomloeProgressService,
+    private readonly familyReportVisibility: FamilyReportVisibilityService,
+    private readonly officialDocuments: OfficialAcademicDocumentsService,
+    private readonly academicProcedures: AcademicProceduresService,
   ) {}
 
   /**
@@ -95,6 +106,15 @@ export class AcademicRecordsController {
         throw new ForbiddenException('No tienes acceso a este reporte');
       }
       await this.assertStudentAccess(user, studentId);
+      // Control admin de visibilidad: familia/alumno solo descargan el boletín
+      // si el admin lo ha habilitado (alumno > curso > global). Enforcement real
+      // en backend (no solo en el frontend), ya que esta ruta es de descarga directa.
+      if (user?.role === UserRole.FAMILY || user?.role === UserRole.STUDENT) {
+        const visible = await this.familyReportVisibility.resolveForStudent(studentId);
+        if (!visible) {
+          throw new ForbiddenException('El boletín no está disponible para descarga en este momento');
+        }
+      }
       return;
     }
 
@@ -135,8 +155,94 @@ export class AcademicRecordsController {
     @CurrentUser() user: any,
   ): Promise<{ records: AcademicRecord[]; total: number }> {
     await this.assertStudentAccess(user, studentId);
-    return this.academicRecordsService.findStudentRecords(studentId, query);
+    const requester = user?.id ? { userId: user.id, role: user.role } : undefined;
+    return this.academicRecordsService.findStudentRecords(studentId, query, requester);
   }
+
+  // ⚠️ Declarada ANTES de @Get(':id') para que la ruta literal no sea capturada por el
+  // parámetro genérico :id (si no, GET /family-report-visibility intenta parsearse como UUID → 500).
+  @Get('family-report-visibility')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Obtener configuración de visibilidad del boletín para familias' })
+  @ApiResponse({ status: 200, description: 'Configuración obtenida' })
+  async getFamilyReportVisibility(): Promise<FamilyReportVisibilityConfig> {
+    return this.familyReportVisibility.getConfig();
+  }
+
+  @Get('admin/hub')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Centralita administrativa de expedientes por año académico' })
+  @ApiResponse({ status: 200, description: 'Resumen y listado operativo de expedientes' })
+  async getAdminHub(@Query('academicYear') academicYear?: string) {
+    return this.academicRecordsService.getAdminHub(academicYear);
+  }
+
+  @Get('official-documents/list')
+  @Roles(UserRole.ADMIN)
+  async listOfficialDocuments(@Query('studentId') studentId?: string) { return this.officialDocuments.list(studentId); }
+
+  @Post('official-documents')
+  @Roles(UserRole.ADMIN)
+  async createOfficialDocument(@Body() body: { academicRecordId: string; type: AcademicDocumentType; curricularRegulation: string; templateVersion?: string; transfer?: any }, @CurrentUser() user: any) { return this.officialDocuments.create(body, user); }
+
+  @Post('official-documents/:id/request-signatures')
+  @Roles(UserRole.ADMIN)
+  async requestOfficialDocumentSignatures(@Param('id') id: string, @Body('reason') reason: string, @CurrentUser() user: any) { return this.officialDocuments.requestSignatures(id, user, reason); }
+
+  @Post('official-documents/:id/sign')
+  @Roles(UserRole.ADMIN)
+  async signOfficialDocument(@Param('id') id: string, @Body('signerName') signerName: string, @CurrentUser() user: any) {
+    const document = await this.officialDocuments.get(id); await this.assertStudentAccess(user, document.studentId);
+    return this.officialDocuments.sign(id, user, signerName);
+  }
+
+  @Post('official-documents/:id/finalize')
+  @Roles(UserRole.ADMIN)
+  async finalizeOfficialDocument(@Param('id') id: string, @Body('reason') reason: string, @CurrentUser() user: any) { return this.officialDocuments.finalize(id, user, reason); }
+
+  @Post('official-documents/:id/deliver')
+  @Roles(UserRole.ADMIN)
+  async deliverOfficialDocument(@Param('id') id: string, @Body() body: { deliveredTo: string; acknowledgement: string }, @CurrentUser() user: any) { return this.officialDocuments.deliver(id, user, body); }
+
+  @Post('official-documents/:id/revoke')
+  @Roles(UserRole.ADMIN)
+  async revokeOfficialDocument(@Param('id') id: string, @Body('reason') reason: string, @CurrentUser() user: any) { return this.officialDocuments.revoke(id, user, reason); }
+
+  @Get('official-documents/:id/export.json')
+  @Roles(UserRole.ADMIN)
+  async exportOfficialDocumentJson(@Param('id') id: string) { return this.officialDocuments.get(id); }
+
+  @Get('official-documents/:id/download')
+  @Roles(UserRole.ADMIN)
+  async downloadOfficialDocument(@Param('id') id: string, @Res() res: Response) {
+    const document = await this.officialDocuments.get(id); const filePath = this.officialDocuments.getPdfPath(document);
+    res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `attachment; filename="${document.pdfFileName}"`); res.sendFile(filePath);
+  }
+
+  @Get('official-grade-projections') @Roles(UserRole.ADMIN)
+  listOfficialGradeProjections() { return this.officialDocuments.listProjectionRules(); }
+  @Post('official-grade-projections') @Roles(UserRole.ADMIN)
+  saveOfficialGradeProjection(@Body() body: any, @CurrentUser() user: any) { return this.officialDocuments.saveProjectionRule(body, user); }
+
+  @Get('follow-ups/list') @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  async listFollowUps(@CurrentUser() user: any, @Query('studentId') studentId?: string) { if (user?.role === UserRole.TEACHER && !studentId) throw new BadRequestException('El profesorado debe seleccionar un alumno'); if (studentId) await this.assertStudentAccess(user, studentId); return this.academicProcedures.listFollowUps(studentId); }
+  @Post('follow-ups') @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  async createFollowUp(@Body() body: any, @CurrentUser() user: any) { await this.assertStudentAccess(user, body.studentId); return this.academicProcedures.createFollowUp(body, user); }
+  @Post('follow-ups/:id/assess') @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  async assessFollowUp(@Param('id') id: string, @Body() body: any, @CurrentUser() user: any) { const item = await this.academicProcedures.getFollowUp(id); await this.assertStudentAccess(user, item.studentId); return this.academicProcedures.assessFollowUp(id, body, user); }
+
+  @Get('procedures/list') @Roles(UserRole.ADMIN)
+  async listProcedures(@Query('studentId') studentId?: string) { return this.academicProcedures.listProcedures(studentId); }
+  @Post('procedures') @Roles(UserRole.ADMIN)
+  async createProcedure(@Body() body: any, @CurrentUser() user: any) { return this.academicProcedures.createProcedure(body, user); }
+  @Post('procedures/:id/evidence') @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  async addProcedureEvidence(@Param('id') id: string, @Body() body: any, @CurrentUser() user: any) { const item = await this.academicProcedures.getProcedure(id); await this.assertStudentAccess(user, item.studentId); return this.academicProcedures.addEvidence(id, body, user); }
+  @Post('procedures/:id/reviews') @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  async addProcedureReview(@Param('id') id: string, @Body('body') body: string, @CurrentUser() user: any) { const item = await this.academicProcedures.getProcedure(id); await this.assertStudentAccess(user, item.studentId); return this.academicProcedures.addReview(id, body, user); }
+  @Post('procedures/:id/resolve') @Roles(UserRole.ADMIN)
+  async resolveProcedure(@Param('id') id: string, @Body() body: any, @CurrentUser() user: any) { return this.academicProcedures.resolve(id, body, user); }
+  @Post('procedures/:id/notify') @Roles(UserRole.ADMIN)
+  async notifyProcedure(@Param('id') id: string, @Body('acknowledgement') acknowledgement: string, @CurrentUser() user: any) { return this.academicProcedures.notify(id, acknowledgement, user); }
 
   @Get(':id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY)
@@ -284,6 +390,15 @@ export class AcademicRecordsController {
     @Body() options: Partial<ReportGenerationOptions> = {}
   ): Promise<{ fileName: string; message: string }> {
     await this.assertStudentAccess(user, studentId);
+    // Control admin de visibilidad: familia/alumno solo pueden GENERAR el boletín
+    // si el admin lo ha habilitado (alumno > curso > global). Enforcement real en
+    // backend, no solo ocultando el botón en el frontend.
+    if (user?.role === UserRole.FAMILY || user?.role === UserRole.STUDENT) {
+      const visible = await this.familyReportVisibility.resolveForStudent(studentId);
+      if (!visible) {
+        throw new ForbiddenException('El boletín no está disponible para descarga en este momento');
+      }
+    }
     // Bloqueo RGPD: solo profesor/admin obtienen el boletín CON grupo/etapa/curso;
     // familia/alumno reciben la versión _priv sin esos datos.
     const includeGrouping = user?.role === UserRole.ADMIN || user?.role === UserRole.TEACHER;
@@ -370,9 +485,11 @@ export class AcademicRecordsController {
     @Query('academicYear') academicYear?: string
   ): Promise<any> {
     await this.assertStudentAccess(user, studentId);
+    const requester = user?.id ? { userId: user.id, role: user.role } : undefined;
     return this.academicRecordsService.getStudentStatistics(
       studentId,
-      academicYear as any
+      academicYear as any,
+      requester
     );
   }
 
@@ -429,5 +546,55 @@ export class AcademicRecordsController {
     await this.assertStudentAccess(user, studentId);
     if (!academicYear) return { subjects: [] };
     return this.lomloeProgress.getProgressByYearName(studentId, academicYear);
+  }
+
+  // ==================== VISIBILIDAD BOLETÍN PARA FAMILIA (admin) ====================
+  // (El GET de configuración se declara arriba, antes de @Get(':id'), por orden de rutas.)
+
+  @Put('family-report-visibility/global')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Fijar el valor global de visibilidad del boletín para familias' })
+  @ApiResponse({ status: 200, description: 'Configuración actualizada' })
+  async setFamilyReportVisibilityGlobal(
+    @Body('enabled') enabled: boolean,
+  ): Promise<FamilyReportVisibilityConfig> {
+    return this.familyReportVisibility.setGlobal(!!enabled);
+  }
+
+  @Put('family-report-visibility/course/:courseId')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Fijar (o limpiar con null) el override de curso de visibilidad del boletín' })
+  @ApiResponse({ status: 200, description: 'Configuración actualizada' })
+  async setFamilyReportVisibilityCourse(
+    @Param('courseId') courseId: string,
+    @Body('enabled') enabled: boolean | null,
+  ): Promise<FamilyReportVisibilityConfig> {
+    return this.familyReportVisibility.setCourse(courseId, enabled === undefined ? null : enabled);
+  }
+
+  @Put('family-report-visibility/student/:studentId')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Fijar (o limpiar con null) el override individual de visibilidad del boletín' })
+  @ApiResponse({ status: 200, description: 'Configuración actualizada' })
+  async setFamilyReportVisibilityStudent(
+    @Param('studentId') studentId: string,
+    @Body('enabled') enabled: boolean | null,
+  ): Promise<FamilyReportVisibilityConfig> {
+    return this.familyReportVisibility.setStudent(studentId, enabled === undefined ? null : enabled);
+  }
+
+  @Get('family-report-visibility/resolve/:studentId')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY, UserRole.STUDENT)
+  @ApiOperation({ summary: 'Resolver si el boletín es visible/descargable para un alumno concreto' })
+  @ApiResponse({ status: 200, description: 'Resultado de la resolución' })
+  async resolveFamilyReportVisibility(
+    @Param('studentId') studentId: string,
+    @CurrentUser() user: any,
+  ): Promise<{ enabled: boolean }> {
+    // RGPD: familia/alumno solo pueden resolver la visibilidad de su propio
+    // hijo/de sí mismos; reutiliza el mismo chequeo de acceso que el resto de rutas.
+    await this.assertStudentAccess(user, studentId);
+    const enabled = await this.familyReportVisibility.resolveForStudent(studentId);
+    return { enabled };
   }
 }

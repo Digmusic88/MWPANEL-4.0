@@ -10,6 +10,7 @@ import { CriterionAssessmentService } from './criterion-assessment.service';
 import { STATE_TO_VALUE, rollUpCriterionState, ThreeState } from './saber-rollup.util';
 import { BulkSaberDto } from '../dto/bulk-saber.dto';
 import { CriterionRollupService } from './criterion-rollup.service';
+import { EvaluationGovernanceService } from '../../evaluations/services/evaluation-governance.service';
 
 @Injectable()
 export class BasicKnowledgeAssessmentService {
@@ -21,6 +22,7 @@ export class BasicKnowledgeAssessmentService {
     private readonly applicable: ApplicableCriteriaService,
     private readonly criterionService: CriterionAssessmentService,
     private readonly rollup: CriterionRollupService,
+    private readonly governance: EvaluationGovernanceService,
   ) {}
 
   /** criterioId -> saberIds confirmados */
@@ -105,6 +107,7 @@ export class BasicKnowledgeAssessmentService {
   async bulkUpsert(userId: string, role: string, dto: BulkSaberDto): Promise<{ saved: number; derived: number }> {
     const assignment = await this.criterionService.assertTeacherAssignment(userId, role, dto.subjectAssignmentId);
     const periodId = await this.criterionService.validatePeriodForAssignment(dto.subjectAssignmentId, dto.evaluationPeriodId);
+    await this.governance.assertPeriodWritable(periodId);
     const teacherId = (assignment as any).teacherId;
 
     let saved = 0;
@@ -129,6 +132,7 @@ export class BasicKnowledgeAssessmentService {
 
     const studentIds = [...new Set(dto.items.map((i) => i.studentId))];
     const derived = await this.deriveAndPersist(dto.subjectAssignmentId, periodId, teacherId, studentIds);
+    await this.governance.appendAudit({ entityType: 'basic_knowledge_assessment_batch', entityId: `${dto.subjectAssignmentId}:${periodId}`, action: 'bulk_upsert', actorUserId: userId, evaluationPeriodId: periodId, reason: `Actualización manual de ${saved} valoraciones de saberes`, newValue: { saved, derived, students: studentIds.length } });
     return { saved, derived };
   }
 

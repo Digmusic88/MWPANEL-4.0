@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { parseInscriptionPdf } from './inscription-pdf.parser';
 import { mapFieldsToInscription, InscriptionPreview } from './inscription-field-map';
+import { normalizeStudentDocumentNumber } from '../students/student-document-number';
 
 export interface PlaceholderCandidate { id: string; firstName: string; birthDate: string | null; services: string | null; }
 export type InscriptionPreviewResult = InscriptionPreview & {
@@ -22,8 +23,13 @@ export class InscriptionService {
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
   async preview(buffer: Buffer): Promise<InscriptionPreviewResult> {
-    const { fields, group4 } = await parseInscriptionPdf(buffer);
+    const { fields, group4, mode } = await parseInscriptionPdf(buffer);
     const mapped = mapFieldsToInscription(fields, group4);
+    if (mode === 'flattened') {
+      mapped.warnings.unshift(
+        'PDF digital aplanado: los datos se han recuperado por su posición. Revisa cuidadosamente todos los campos antes de guardar.',
+      );
+    }
     let duplicateCandidateId: string | null = null;
     if (mapped.student.firstName && mapped.student.lastName && mapped.student.birthDate) {
       const rows = await this.ds.query(
@@ -71,7 +77,20 @@ export class InscriptionService {
     mergeIntoStudentId?: string | null,
   ): Promise<{ studentId: string; created: boolean; merged?: boolean }> {
     if (!academicYearId) throw new BadRequestException('Falta el curso académico');
-    if (confirmedDuplicateId) return { studentId: confirmedDuplicateId, created: false };
+    if (confirmedDuplicateId) {
+      // Al vincular un duplicado exacto no se crea otra ficha, pero sí se
+      // aprovecha el documento del PDF si la ficha existente aún no lo tiene.
+      // Nunca se sobrescribe un documento previamente revisado.
+      const rows = await this.ds.query(
+        `UPDATE secretaria.students
+            SET document_number = COALESCE(NULLIF(document_number,''), $2)
+          WHERE id=$1
+          RETURNING id`,
+        [confirmedDuplicateId, normalizeStudentDocumentNumber(payload.student?.documentNumber)],
+      );
+      if (!rows.length) throw new BadRequestException('El alumno duplicado ya no existe');
+      return { studentId: confirmedDuplicateId, created: false };
+    }
     if (mergeIntoStudentId) return this.mergeInto(payload, academicYearId, mergeIntoStudentId);
     const s = payload.student;
     if (!s.firstName || !s.lastName) throw new BadRequestException('Faltan nombre/apellidos del alumno');
@@ -98,13 +117,14 @@ export class InscriptionService {
 
       // 3) Alumno (columnas de la entidad por SQL crudo para incluir médico/consentimientos)
       const stuRows = await m.query(
-        `INSERT INTO secretaria.students(family_id, first_name, last_name, birth_date, birth_place, email, phone, address, city, interests, notes,
+        `INSERT INTO secretaria.students(family_id, first_name, last_name, document_number, birth_date, birth_place, email, phone, address, city, interests, notes,
            medical_notes_encrypted, photo_consent, exit_consent, is_active)
-         VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,$11,
-           CASE WHEN $12 <> '' THEN pgp_sym_encrypt($12,$13) ELSE NULL END,
-           COALESCE($14, false), COALESCE($15, false), true)
+         VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11,$12,
+           CASE WHEN $13 <> '' THEN pgp_sym_encrypt($13,$14) ELSE NULL END,
+           COALESCE($15, false), COALESCE($16, false), true)
          RETURNING id`,
-        [familyId, s.firstName, s.lastName, s.birthDate, s.birthPlace || null, s.email || null, s.phone || null,
+        [familyId, s.firstName, s.lastName, normalizeStudentDocumentNumber(s.documentNumber), s.birthDate,
+         s.birthPlace || null, s.email || null, s.phone || null,
          s.address || null, s.city || null, s.interests || null, s.notes || null,
          s.medicalText || '', CRYPTO_KEY, s.photoConsent, s.exitConsent],
       );
@@ -153,20 +173,22 @@ export class InscriptionService {
         `UPDATE secretaria.students SET
            first_name  = COALESCE(NULLIF(first_name,''),  $2),
            last_name   = COALESCE(NULLIF(last_name,''),   $3),
-           birth_date  = COALESCE(birth_date,             $4::date),
-           birth_place = COALESCE(NULLIF(birth_place,''), $5),
-           email       = COALESCE(NULLIF(email,''),       $6),
-           phone       = COALESCE(NULLIF(phone,''),       $7),
-           address     = COALESCE(NULLIF(address,''),     $8),
-           city        = COALESCE(NULLIF(city,''),        $9),
-           interests   = COALESCE(NULLIF(interests,''),   $10),
-           notes       = COALESCE(NULLIF(notes,''),       $11),
-           medical_notes_encrypted = CASE WHEN medical_notes_encrypted IS NULL AND $12 <> ''
-                                          THEN pgp_sym_encrypt($12,$13) ELSE medical_notes_encrypted END,
-           photo_consent = COALESCE(photo_consent, $14),
-           exit_consent  = COALESCE(exit_consent,  $15)
+           document_number = COALESCE(NULLIF(document_number,''), $4),
+           birth_date  = COALESCE(birth_date,             $5::date),
+           birth_place = COALESCE(NULLIF(birth_place,''), $6),
+           email       = COALESCE(NULLIF(email,''),       $7),
+           phone       = COALESCE(NULLIF(phone,''),       $8),
+           address     = COALESCE(NULLIF(address,''),     $9),
+           city        = COALESCE(NULLIF(city,''),        $10),
+           interests   = COALESCE(NULLIF(interests,''),   $11),
+           notes       = COALESCE(NULLIF(notes,''),       $12),
+           medical_notes_encrypted = CASE WHEN medical_notes_encrypted IS NULL AND $13 <> ''
+                                          THEN pgp_sym_encrypt($13,$14) ELSE medical_notes_encrypted END,
+           photo_consent = COALESCE(photo_consent, $15),
+           exit_consent  = COALESCE(exit_consent,  $16)
          WHERE id=$1`,
-        [targetId, s.firstName || null, s.lastName || null, s.birthDate || null, s.birthPlace || null,
+        [targetId, s.firstName || null, s.lastName || null, normalizeStudentDocumentNumber(s.documentNumber),
+         s.birthDate || null, s.birthPlace || null,
          s.email || null, s.phone || null, s.address || null, s.city || null, s.interests || null, s.notes || null,
          s.medicalText || '', CRYPTO_KEY, s.photoConsent, s.exitConsent],
       );

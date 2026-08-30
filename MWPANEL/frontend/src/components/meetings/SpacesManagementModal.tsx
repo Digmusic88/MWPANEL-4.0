@@ -72,7 +72,7 @@ const DEFAULT_COLORS = [
   '#10B981', // Verde
   '#F59E0B', // Amarillo
   '#EF4444', // Rojo
-  '#8B5CF6', // Púrpura
+  '#72A98F', // Verde salvia
   '#EC4899', // Rosa
   '#06B6D4', // Cyan
   '#F97316', // Naranja

@@ -25,7 +25,6 @@ import {
   Tooltip,
   Row,
   Col,
-  Statistic,
   Alert,
   Tabs,
   Empty,
@@ -50,6 +49,7 @@ import {
   UnlockOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { Page, PageHeader, StatCard, DataTable, FilterBar } from '@/components/ui';
 import teacherAccessService, {
   TeacherStudentAccess,
   CreateAccessDto,
@@ -61,7 +61,7 @@ import teacherAccessService, {
 } from '../../services/teacherAccessService';
 import apiClient from '../../services/apiClient';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { TextArea } = Input;
 const { TabPane } = Tabs;
 
@@ -509,19 +509,13 @@ const TeacherAccessManagementPage: React.FC = () => {
   }
 
   return (
-    <div className="teacher-access-management p-4">
+    <Page>
       {/* Header */}
-      <Card className="mb-4">
-        <div className="flex items-center justify-between flex-wrap gap-4">
-          <div>
-            <Title level={3} className="mb-1">
-              <SafetyOutlined className="mr-2" />
-              Gestión de Accesos Profesor-Estudiante
-            </Title>
-            <Text type="secondary">
-              Controla qué profesores pueden acceder a los reportes de qué estudiantes
-            </Text>
-          </div>
+      <PageHeader
+        title="Gestión de Accesos Profesor-Estudiante"
+        subtitle="Controla qué profesores pueden acceder a los reportes de qué estudiantes"
+        icon={<SafetyOutlined />}
+        actions={
           <Space>
             <Select
               value={selectedYearId}
@@ -558,8 +552,8 @@ const TeacherAccessManagementPage: React.FC = () => {
               Nuevo Acceso
             </Button>
           </Space>
-        </div>
-      </Card>
+        }
+      />
 
       {/* Info Alert */}
       <Alert
@@ -583,60 +577,51 @@ const TeacherAccessManagementPage: React.FC = () => {
       {/* Stats */}
       <Row gutter={16} className="mb-4">
         <Col span={6}>
-          <Card>
-            <Statistic
-              title="Total Accesos"
-              value={stats.total}
-              prefix={<TeamOutlined />}
-            />
-          </Card>
+          <StatCard
+            title="Total Accesos"
+            value={stats.total}
+            icon={<TeamOutlined />}
+            tone="blue"
+          />
         </Col>
         <Col span={6}>
-          <Card>
-            <Statistic
-              title="Activos"
-              value={stats.active}
-              prefix={<CheckCircleOutlined />}
-              valueStyle={{ color: '#52c41a' }}
-            />
-          </Card>
+          <StatCard
+            title="Activos"
+            value={stats.active}
+            icon={<CheckCircleOutlined />}
+            tone="green"
+          />
         </Col>
         <Col span={6}>
-          <Card>
-            <Statistic
-              title="Expirados"
-              value={stats.expired}
-              prefix={<ClockCircleOutlined />}
-              valueStyle={{ color: '#faad14' }}
-            />
-          </Card>
+          <StatCard
+            title="Expirados"
+            value={stats.expired}
+            icon={<ClockCircleOutlined />}
+            tone="amber"
+          />
         </Col>
         <Col span={6}>
-          <Card>
-            <Statistic
-              title="Inactivos"
-              value={stats.inactive}
-              prefix={<StopOutlined />}
-              valueStyle={{ color: '#8c8c8c' }}
-            />
-          </Card>
+          <StatCard
+            title="Inactivos"
+            value={stats.inactive}
+            icon={<StopOutlined />}
+            tone="green"
+          />
         </Col>
       </Row>
 
       {/* Table */}
       <Card>
-        <div className="flex items-center justify-between mb-4">
-          <Space>
-            <Switch
-              checked={showInactive}
-              onChange={setShowInactive}
-              checkedChildren="Mostrar inactivos"
-              unCheckedChildren="Solo activos"
-            />
-          </Space>
-        </div>
+        <FilterBar>
+          <Switch
+            checked={showInactive}
+            onChange={setShowInactive}
+            checkedChildren="Mostrar inactivos"
+            unCheckedChildren="Solo activos"
+          />
+        </FilterBar>
 
-        <Table
+        <DataTable
           dataSource={accesses}
           columns={columns}
           rowKey="id"
@@ -967,7 +952,7 @@ const TeacherAccessManagementPage: React.FC = () => {
           ]}
         />
       </Modal>
-    </div>
+    </Page>
   );
 };
 

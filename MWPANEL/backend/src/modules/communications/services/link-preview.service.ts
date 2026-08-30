@@ -1,5 +1,6 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import axios from 'axios';
+import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
 export interface LinkPreviewData {
   title: string | null;
@@ -49,7 +50,7 @@ export class LinkPreviewService {
         timeout: 5000,
         maxRedirects: 3,
         headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; MWPanelBot/1.0; +https://plataforma.mundoworld.school)',
+          'User-Agent': `Mozilla/5.0 (compatible; MWPanelBot/1.0; +${PUBLIC_PLATFORM_URL})`,
           'Accept': 'text/html,application/xhtml+xml',
         },
         responseType: 'text',

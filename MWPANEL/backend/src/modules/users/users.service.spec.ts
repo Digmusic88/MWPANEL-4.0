@@ -1,324 +1,124 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { UsersService } from './users.service';
-import { User, UserRole } from './entities/user.entity';
-import { UserProfile } from './entities/user-profile.entity';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { UsersService } from './users.service';
+import { UserRole } from './entities/user.entity';
 
 describe('UsersService', () => {
-  let service: UsersService;
-  let userRepository: Repository<User>;
-  let profileRepository: Repository<UserProfile>;
-
-  const mockUserRepository = {
-    create: jest.fn(),
-    save: jest.fn(),
-    findOne: jest.fn(),
-    find: jest.fn(),
-    update: jest.fn(),
-    delete: jest.fn(),
-    createQueryBuilder: jest.fn(),
-  };
-
-  const mockProfileRepository = {
-    create: jest.fn(),
-    save: jest.fn(),
-  };
-
-  const mockUser = {
-    id: 'user-123',
-    email: 'test@example.com',
-    password: 'hashedpassword',
-    role: 'STUDENT',
-    isActive: true,
-    profile: {
-      id: 'profile-123',
-      firstName: 'Test',
-      lastName: 'User',
-      phone: '123456789',
-    },
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        UsersService,
-        {
-          provide: getRepositoryToken(User),
-          useValue: mockUserRepository,
-        },
-        {
-          provide: getRepositoryToken(UserProfile),
-          useValue: mockProfileRepository,
-        },
-      ],
-    }).compile();
-
-    service = module.get<UsersService>(UsersService);
-    userRepository = module.get<Repository<User>>(getRepositoryToken(User));
-    profileRepository = module.get<Repository<UserProfile>>(
-      getRepositoryToken(UserProfile),
-    );
-  });
-
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
-
-  describe('create', () => {
-    const createUserDto = {
-      email: 'new@example.com',
-      password: 'password123',
-      firstName: 'New',
-      lastName: 'User',
-      role: UserRole.STUDENT,
-    } as any;
-
-    it('should create a new user with profile', async () => {
-      const hashedPassword = 'hashedPassword123';
-      jest.spyOn(bcrypt, 'hash').mockImplementation(() => Promise.resolve(hashedPassword));
-
-      mockUserRepository.findOne.mockResolvedValue(null);
-      mockProfileRepository.create.mockReturnValue({ ...createUserDto });
-      mockProfileRepository.save.mockResolvedValue({ id: 'profile-456', ...createUserDto });
-      mockUserRepository.create.mockReturnValue({
-        ...createUserDto,
-        password: hashedPassword,
-      });
-      mockUserRepository.save.mockResolvedValue({
-        id: 'user-456',
-        ...createUserDto,
-        password: hashedPassword,
-        profile: { id: 'profile-456', ...createUserDto },
-      });
-
-      const result = await service.create(createUserDto);
-
-      expect(result).toBeDefined();
-      expect(result.email).toBe(createUserDto.email);
-      expect(result.password).not.toBe(createUserDto.password);
-      expect(bcrypt.hash).toHaveBeenCalledWith(createUserDto.password, 10);
-    });
-
-    it('should throw BadRequestException if email already exists', async () => {
-      mockUserRepository.findOne.mockResolvedValue(mockUser);
-
-      await expect(service.create(createUserDto)).rejects.toThrow(
-        BadRequestException,
-      );
-    });
-  });
-
-  describe('findAll', () => {
-    it('should return array of users', async () => {
-      const users = [mockUser, { ...mockUser, id: 'user-456', email: 'test2@example.com' }];
-      mockUserRepository.find.mockResolvedValue(users);
-
-      const result = await service.findAll();
-
-      expect(result).toEqual(users);
-      expect(mockUserRepository.find).toHaveBeenCalledWith({
-        relations: ['profile'],
-      });
-    });
-
-    it('should return empty array when no users', async () => {
-      mockUserRepository.find.mockResolvedValue([]);
-
-      const result = await service.findAll();
-
-      expect(result).toEqual([]);
-    });
-  });
-
-  describe('findOne', () => {
-    it('should return user by id', async () => {
-      mockUserRepository.findOne.mockResolvedValue(mockUser);
-
-      const result = await service.findOne(mockUser.id);
-
-      expect(result).toEqual(mockUser);
-      expect(mockUserRepository.findOne).toHaveBeenCalledWith({
-        where: { id: mockUser.id },
-        relations: ['profile'],
-      });
-    });
-
-    it('should throw NotFoundException when user not found', async () => {
-      mockUserRepository.findOne.mockResolvedValue(null);
-
-      await expect(service.findOne('nonexistent')).rejects.toThrow(
-        NotFoundException,
-      );
-    });
-  });
-
-  describe('findByEmail', () => {
-    it('should return user by email', async () => {
-      mockUserRepository.findOne.mockResolvedValue(mockUser);
-
-      const result = await service.findByEmail(mockUser.email);
-
-      expect(result).toEqual(mockUser);
-      expect(mockUserRepository.findOne).toHaveBeenCalledWith({
-        where: { email: mockUser.email },
-        relations: ['profile'],
-      });
-    });
-
-    it('should return null when user not found', async () => {
-      mockUserRepository.findOne.mockResolvedValue(null);
-
-      const result = await service.findByEmail('nonexistent@example.com');
-
-      expect(result).toBeNull();
-    });
-  });
-
-  describe('update', () => {
-    const updateUserDto = {
-      firstName: 'Updated',
-      lastName: 'Name',
-      phone: '987654321',
+  const build = () => {
+    const userRepo: any = {
+      create: jest.fn((value) => ({ ...value })),
+      save: jest.fn(async (value) => value),
+      findOne: jest.fn(),
+      find: jest.fn(),
+      count: jest.fn(),
+      createQueryBuilder: jest.fn(),
     };
+    const profileRepo: any = {
+      create: jest.fn((value) => ({ ...value })),
+      save: jest.fn(async (value) => value),
+    };
+    return { service: new UsersService(userRepo, profileRepo), userRepo, profileRepo };
+  };
 
-    it('should update user and profile', async () => {
-      const updatedUser = {
-        ...mockUser,
-        profile: {
-          ...mockUser.profile,
-          ...updateUserDto,
-        },
-      };
+  afterEach(() => jest.restoreAllMocks());
 
-      mockUserRepository.findOne.mockResolvedValue(mockUser);
-      mockUserRepository.save.mockResolvedValue(updatedUser);
+  it('crea usuario y perfil mediante el hook seguro de la entidad', async () => {
+    const { service, userRepo, profileRepo } = build();
+    const dto: any = {
+      email: 'new@example.test', password: 'StrongPass!2026',
+      firstName: 'New', lastName: 'User', role: UserRole.STUDENT,
+    };
+    userRepo.findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'u1', email: dto.email, profile: { firstName: 'New' } });
+    userRepo.save.mockResolvedValue({ id: 'u1', email: dto.email, role: dto.role });
 
-      const result = await service.update(mockUser.id, updateUserDto as any);
-
-      expect(result).toEqual(updatedUser);
-      expect(result.profile.firstName).toBe((updateUserDto as any).firstName);
+    await expect(service.create(dto)).resolves.toMatchObject({ id: 'u1', email: dto.email });
+    expect(userRepo.create).toHaveBeenCalledWith({
+      email: dto.email, password: dto.password, role: dto.role,
     });
-
-    it('should throw NotFoundException when user not found', async () => {
-      mockUserRepository.findOne.mockResolvedValue(null);
-
-      await expect(service.update('nonexistent', updateUserDto as any)).rejects.toThrow(
-        NotFoundException,
-      );
-    });
-
-    it('should update password when provided', async () => {
-      const updateWithPassword = {
-        ...updateUserDto,
-        password: 'newpassword123',
-      };
-      const hashedPassword = 'newhashedpassword';
-
-      jest.spyOn(bcrypt, 'hash').mockImplementation(() => Promise.resolve(hashedPassword));
-      mockUserRepository.findOne.mockResolvedValue(mockUser);
-      mockUserRepository.save.mockResolvedValue({
-        ...mockUser,
-        password: hashedPassword,
-      });
-
-      await service.update(mockUser.id, updateWithPassword as any);
-
-      expect(bcrypt.hash).toHaveBeenCalledWith(updateWithPassword.password, 10);
-    });
+    expect(profileRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      firstName: 'New', lastName: 'User', user: expect.objectContaining({ id: 'u1' }),
+    }));
   });
 
-  describe('remove', () => {
-    it('should soft delete user', async () => {
-      mockUserRepository.findOne.mockResolvedValue(mockUser);
-      mockUserRepository.save.mockResolvedValue({
-        ...mockUser,
-        isActive: false,
-      });
-
-      await service.remove(mockUser.id);
-
-      expect(mockUserRepository.save).toHaveBeenCalledWith({
-        ...mockUser,
-        isActive: false,
-      });
-    });
-
-    it('should throw NotFoundException when user not found', async () => {
-      mockUserRepository.findOne.mockResolvedValue(null);
-
-      await expect(service.remove('nonexistent')).rejects.toThrow(
-        NotFoundException,
-      );
-    });
+  it('rechaza emails duplicados con conflicto', async () => {
+    const { service, userRepo } = build();
+    userRepo.findOne.mockResolvedValue({ id: 'existing' });
+    await expect(service.create({ email: 'used@example.test' } as any))
+      .rejects.toBeInstanceOf(ConflictException);
   });
 
-  describe('findByRole', () => {
-    it('should return users with specific role', async () => {
-      const students = [
-        mockUser,
-        { ...mockUser, id: 'user-456', email: 'student2@example.com' },
-      ];
+  it('pagina y filtra desde una única consulta real', async () => {
+    const { service, userRepo } = build();
+    const qb: any = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(), skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(), getCount: jest.fn().mockResolvedValue(12),
+      getMany: jest.fn().mockResolvedValue([{ id: 'u1' }]),
+    };
+    userRepo.createQueryBuilder.mockReturnValue(qb);
 
-      const queryBuilder = {
-        leftJoinAndSelect: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        getMany: jest.fn().mockResolvedValue(students),
-      };
-
-      mockUserRepository.createQueryBuilder.mockReturnValue(queryBuilder);
-
-      const result = await (service as any).findByRole('STUDENT');
-
-      expect(result).toEqual(students);
-      expect(queryBuilder.where).toHaveBeenCalledWith('user.role = :role', { role: 'STUDENT' });
-      expect(queryBuilder.andWhere).toHaveBeenCalledWith('user.isActive = :isActive', { isActive: true });
+    await expect(service.findAll(2, 5, UserRole.TEACHER, 'ana')).resolves.toEqual({
+      users: [{ id: 'u1' }], total: 12, page: 2, limit: 5, totalPages: 3,
     });
+    expect(qb.skip).toHaveBeenCalledWith(5);
+    expect(qb.take).toHaveBeenCalledWith(5);
+    expect(qb.andWhere).toHaveBeenCalledWith('user.role = :role', { role: UserRole.TEACHER });
   });
 
-  describe('updateLastLogin', () => {
-    it('should update last login timestamp', async () => {
-      await (service as any).updateLastLogin(mockUser.id);
-
-      expect(mockUserRepository.update).toHaveBeenCalledWith(
-        mockUser.id,
-        expect.objectContaining({
-          lastLogin: expect.any(Date),
-        }),
-      );
-    });
+  it('devuelve 404 lógico cuando el usuario no existe', async () => {
+    const { service, userRepo } = build();
+    userRepo.findOne.mockResolvedValue(null);
+    await expect(service.findOne('missing')).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  describe('validatePassword', () => {
-    it('should return true for valid password', async () => {
-      mockUserRepository.findOne.mockResolvedValue(mockUser);
-      jest.spyOn(bcrypt, 'compare').mockImplementation(() => Promise.resolve(true));
+  it('cambia la contraseña administrativa usando newPassword y elimina secretos de la respuesta', async () => {
+    const { service, userRepo } = build();
+    const user: any = { id: 'u1', email: 'u@example.test', password: 'legacy', temporaryPassword: 'temp' };
+    userRepo.findOne.mockResolvedValue(user);
+    userRepo.save.mockImplementation(async (value) => value);
+    jest.spyOn(bcrypt, 'hash').mockResolvedValue('secure-hash' as never);
 
-      const result = await (service as any).validatePassword(mockUser.id, 'correctpassword');
+    const result: any = await service.update('u1', { newPassword: 'NewPass!2026' });
+    expect(user.passwordHash).toBe('secure-hash');
+    expect(user.isPasswordTemporary).toBe(false);
+    expect(result.password).toBeUndefined();
+    expect(result.temporaryPassword).toBeUndefined();
+  });
 
-      expect(result).toBe(true);
+  it('no duplica el hash al cambiar la contraseña de un alumno', async () => {
+    const { service, userRepo } = build();
+    const user: any = { id: 'u1', profile: null, isPasswordTemporary: true };
+    userRepo.findOne
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user);
+    jest.spyOn(bcrypt, 'hash').mockResolvedValue('one-hash' as never);
+
+    await service.updateStudentProfile('u1', { password: 'StudentPass!2026' });
+    expect(user.passwordHash).toBe('one-hash');
+    expect(user.password).toBeUndefined();
+    expect(userRepo.save).toHaveBeenCalledWith(user);
+  });
+
+  it('desactiva usuarios sin borrar sus datos', async () => {
+    const { service, userRepo } = build();
+    const user: any = { id: 'u1', isActive: true };
+    userRepo.findOne.mockResolvedValue(user);
+    await service.remove('u1');
+    expect(userRepo.save).toHaveBeenCalledWith(expect.objectContaining({ isActive: false }));
+  });
+
+  it('elimina la referencia de una foto externa sin tocar archivos ajenos', async () => {
+    const { service, userRepo, profileRepo } = build();
+    const profile: any = { avatarUrl: 'https://images.example.test/avatar.png' };
+    userRepo.findOne.mockResolvedValue({ id: 'u1', profile });
+
+    await expect(service.deleteProfilePhoto('u1')).resolves.toEqual({
+      message: 'Foto de perfil eliminada exitosamente',
+      avatarUrl: null,
     });
-
-    it('should return false for invalid password', async () => {
-      mockUserRepository.findOne.mockResolvedValue(mockUser);
-      jest.spyOn(bcrypt, 'compare').mockImplementation(() => Promise.resolve(false));
-
-      const result = await (service as any).validatePassword(mockUser.id, 'wrongpassword');
-
-      expect(result).toBe(false);
-    });
-
-    it('should throw NotFoundException when user not found', async () => {
-      mockUserRepository.findOne.mockResolvedValue(null);
-
-      await expect(
-        (service as any).validatePassword('nonexistent', 'password'),
-      ).rejects.toThrow(NotFoundException);
-    });
+    expect(profile.avatarUrl).toBeNull();
+    expect(profileRepo.save).toHaveBeenCalledWith(profile);
   });
 });

@@ -3,8 +3,6 @@ import {
   Card,
   Row,
   Col,
-  Statistic,
-  Table,
   Typography,
   Space,
   Button,
@@ -30,8 +28,9 @@ import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import Loading from '../../components/common/Loading';
+import { Page, PageHeader, StatCard, DataTable } from '@/components/ui';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { TextArea } = Input;
 
 interface AdvancedStatistics {
@@ -332,61 +331,47 @@ const TasksDashboard: React.FC = () => {
   }
 
   return (
-    <div className="tasks-dashboard">
-      <div style={{ padding: '24px' }}>
-        {/* Header */}
-        <div className="mb-6">
-          <Title level={2}>
-            <BarChartOutlined className="mr-2" />
-            Dashboard de Tareas
-          </Title>
-          <Text type="secondary">
-            Estadísticas avanzadas y seguimiento detallado de tareas
-          </Text>
-        </div>
+    <Page>
+      <PageHeader
+        title="Dashboard de Tareas"
+        subtitle="Estadísticas avanzadas y seguimiento detallado de tareas"
+        icon={<BarChartOutlined />}
+      />
 
+      <div className="tasks-dashboard">
         {/* Overview Cards */}
         <Row gutter={[16, 16]} className="mb-6">
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Total Tareas"
-                value={statistics.overview.totalTasks}
-                prefix={<FileTextOutlined />}
-                valueStyle={{ color: '#1890ff' }}
-              />
-            </Card>
+            <StatCard
+              title="Total Tareas"
+              value={statistics.overview.totalTasks}
+              icon={<FileTextOutlined />}
+              tone="blue"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Total Entregas"
-                value={statistics.overview.totalSubmissions}
-                prefix={<CheckCircleOutlined />}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
+            <StatCard
+              title="Total Entregas"
+              value={statistics.overview.totalSubmissions}
+              icon={<CheckCircleOutlined />}
+              tone="green"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Pendientes Calificar"
-                value={statistics.overview.pendingGrading}
-                prefix={<ClockCircleOutlined />}
-                valueStyle={{ color: '#faad14' }}
-              />
-            </Card>
+            <StatCard
+              title="Pendientes Calificar"
+              value={statistics.overview.pendingGrading}
+              icon={<ClockCircleOutlined />}
+              tone="amber"
+            />
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Card>
-              <Statistic
-                title="Tasa Finalización"
-                value={statistics.overview.completionRate}
-                suffix="%"
-                prefix={<TrophyOutlined />}
-                valueStyle={{ color: '#722ed1' }}
-              />
-            </Card>
+            <StatCard
+              title="Tasa Finalización"
+              value={`${statistics.overview.completionRate}%`}
+              icon={<TrophyOutlined />}
+              tone="green"
+            />
           </Col>
         </Row>
 
@@ -427,11 +412,9 @@ const TasksDashboard: React.FC = () => {
                     strokeColor="#1890ff"
                   />
                 </div>
-                <Statistic
+                <StatCard
                   title="Promedio Archivos por Entrega"
-                  value={statistics.engagementMetrics.averageAttachmentsPerSubmission}
-                  precision={1}
-                  suffix="archivos"
+                  value={`${statistics.engagementMetrics.averageAttachmentsPerSubmission.toFixed(1)} archivos`}
                 />
               </Space>
             </Card>
@@ -463,20 +446,19 @@ const TasksDashboard: React.FC = () => {
           <Col xs={24} lg={8}>
             <Card title="Actividad Reciente (30 días)">
               <Space direction="vertical" style={{ width: '100%' }}>
-                <Statistic
+                <StatCard
                   title="Tareas Creadas"
                   value={statistics.timeAnalytics.tasksCreatedLast30Days}
-                  prefix={<FileTextOutlined />}
+                  icon={<FileTextOutlined />}
                 />
-                <Statistic
+                <StatCard
                   title="Entregas Recibidas"
                   value={statistics.timeAnalytics.submissionsLast30Days}
-                  prefix={<CheckCircleOutlined />}
+                  icon={<CheckCircleOutlined />}
                 />
-                <Statistic
+                <StatCard
                   title="Promedio Entregas/Tarea"
-                  value={statistics.timeAnalytics.averageSubmissionsPerTask}
-                  precision={1}
+                  value={statistics.timeAnalytics.averageSubmissionsPerTask.toFixed(1)}
                 />
               </Space>
             </Card>
@@ -499,7 +481,7 @@ const TasksDashboard: React.FC = () => {
                 </Button>
               }
             >
-              <Table
+              <DataTable
                 dataSource={pendingGrading}
                 columns={pendingColumns}
                 rowKey="id"
@@ -511,7 +493,7 @@ const TasksDashboard: React.FC = () => {
           </Col>
           <Col xs={24} lg={10}>
             <Card title="Tareas Vencidas" extra={<ExclamationCircleOutlined />}>
-              <Table
+              <DataTable
                 dataSource={overdueTasks}
                 columns={overdueColumns}
                 rowKey="id"
@@ -550,7 +532,7 @@ const TasksDashboard: React.FC = () => {
           </Space>
         </Modal>
       </div>
-    </div>
+    </Page>
   );
 };
 

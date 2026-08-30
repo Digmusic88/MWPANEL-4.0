@@ -84,8 +84,8 @@ export const useStudentCompetencies = (): UseStudentCompetenciesReturn => {
         const periodResponse = await apiClient.get('/evaluations/periods/active');
         activePeriod = periodResponse.data;
       } catch (periodError) {
-        console.warn('No active evaluation period found, using fallback');
-        activePeriod = { id: 'current', name: '1º Trimestre 2024-25' };
+        console.warn('No se encontró un periodo de evaluación activo');
+        activePeriod = { id: 'current', name: 'Periodo actual' };
       }
 
       // Fetch student's evaluations

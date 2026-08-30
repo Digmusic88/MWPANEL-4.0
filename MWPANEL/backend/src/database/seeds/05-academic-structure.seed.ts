@@ -33,14 +33,20 @@ export const seedAcademicStructure = async (dataSource: DataSource): Promise<voi
   });
 
   if (!currentAcademicYear) {
+    const today = new Date();
+    const calendarYear = today.getUTCFullYear();
+    const inferredStartYear = today.getUTCMonth() >= 8 ? calendarYear : calendarYear - 1;
+    const academicYearName = process.env.ACADEMIC_YEAR_NAME || `${inferredStartYear}-${inferredStartYear + 1}`;
+    const configuredStartYear = Number(academicYearName.match(/^(\d{4})[-/]\d{4}$/)?.[1]);
+    const startYear = Number.isInteger(configuredStartYear) ? configuredStartYear : inferredStartYear;
     currentAcademicYear = academicYearRepository.create({
-      name: '2023-2024',
-      startDate: new Date('2023-09-01'),
-      endDate: new Date('2024-06-30'),
+      name: academicYearName,
+      startDate: new Date(`${startYear}-09-01T00:00:00.000Z`),
+      endDate: new Date(`${startYear + 1}-06-30T23:59:59.999Z`),
       isCurrent: true,
     });
     await academicYearRepository.save(currentAcademicYear);
-    console.log('✓ Año académico creado: 2023-2024');
+    console.log(`✓ Año académico creado: ${academicYearName}`);
   }
 
   // Create Cycles and Courses for Infantil

@@ -78,6 +78,16 @@ class UsersService {
     });
     return response.data;
   }
+
+  async deleteMyPhoto(): Promise<{ message: string; avatarUrl: null }> {
+    const response = await api.delete('/users/profile/me/photo');
+    return response.data;
+  }
+
+  async deleteUserPhoto(userId: string): Promise<{ message: string; avatarUrl: null }> {
+    const response = await api.delete(`/users/${userId}/photo`);
+    return response.data;
+  }
 }
 
 export const usersApi = new UsersService();

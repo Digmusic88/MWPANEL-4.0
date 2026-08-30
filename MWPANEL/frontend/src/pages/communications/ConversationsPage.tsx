@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import DOMPurify from 'dompurify';
+import { useLocation } from 'react-router-dom';
 import { formatDateToMadrid, formatDateTimeShort, formatRelativeTime } from '../../utils/dateUtils';
 import dayjs from 'dayjs';
 import {
@@ -56,7 +58,7 @@ import { useNotificationStore } from '../../store/notificationStore';
 import VoiceNotePlayer from '../../components/communications/VoiceNotePlayer';
 import { useResponsive } from '../../hooks/useResponsive';
 import useClassGroups from '../../hooks/useClassGroups';
-import MessagingEditor from '../../components/communications/MessagingEditor';
+import MessagingEditor, { isMeaningfulMessageHtml, sanitizeMessageHtml } from '../../components/communications/MessagingEditor';
 import ImageWithAuth from '../../components/communications/ImageWithAuth';
 import VideoWithAuth from '../../components/communications/VideoWithAuth';
 import MediaGalleryModal from '../../components/communications/MediaGalleryModal';
@@ -64,7 +66,9 @@ import type { GalleryMediaItem } from '../../components/communications/MediaGall
 import LinkPreviewCard, { extractUrls } from '../../components/communications/LinkPreviewCard';
 import YouTubePlayerModal from '../../components/communications/YouTubePlayerModal';
 import apiClient from '../../services/apiClient';
+import { communicationsService } from '../../services/communications.service';
 import VoiceRecorderButton from '../../components/communications/VoiceRecorderButton';
+import '../../styles/chat-experience.css';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -187,10 +191,11 @@ const getUserWithFamilyInfo = (
   return user;
 };
 
-
 const ConversationsPage: React.FC = () => {
+  const location = useLocation();
   const { user } = useAuthStore();
-  const { isMobile } = useResponsive();
+  const { isMobile, width: viewportWidth } = useResponsive();
+  const useSinglePane = viewportWidth < 1200;
   const { classGroups } = useClassGroups();
   const { decrementMessagesBadge, fetchMessagesBadge } = useNotificationStore();
 
@@ -215,9 +220,13 @@ const ConversationsPage: React.FC = () => {
   const [threadHasMore, setThreadHasMore] = useState(false);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadLoadingMore, setThreadLoadingMore] = useState(false);
+  const [threadError, setThreadError] = useState<string | null>(null);
   // Buscador dentro de la conversación
   const [threadSearchInput, setThreadSearchInput] = useState('');
   const [threadSearch, setThreadSearch] = useState('');
+  const [threadSearchVisible, setThreadSearchVisible] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const handledMessageLinkRef = useRef<string | null>(null);
   const restoreScrollRef = React.useRef<{ height: number; top: number } | null>(null);
   const shouldScrollToBottomRef = React.useRef(false);
 
@@ -239,12 +248,14 @@ const ConversationsPage: React.FC = () => {
   const [savingConversationDraft, setSavingConversationDraft] = useState(false);
   const [loadingConversationDraft, setLoadingConversationDraft] = useState(false);
   const [currentEditorContent, setCurrentEditorContent] = useState<string>('');
+  const editorRevisionRef = useRef(0);
 
   // Estados para archivos adjuntos
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [conversationFiles, setConversationFiles] = useState<File[]>([]);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const conversationFileInputRef = React.useRef<HTMLInputElement>(null);
+  const conversationFilesByParticipantRef = React.useRef<Record<string, File[]>>({});
 
   // Estado para grabación de voz en conversaciones
   const [voiceRecordingActive, setVoiceRecordingActive] = useState(false);
@@ -253,6 +264,12 @@ const ConversationsPage: React.FC = () => {
 
   // Ref para scroll automático
   const messagesContainerRef = React.useRef<HTMLDivElement>(null);
+  const threadHeaderRef = React.useRef<HTMLDivElement>(null);
+  const conversationButtonRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+  const returnFocusParticipantRef = React.useRef<string | null>(null);
+  const conversationsRequestRef = React.useRef(0);
+  const threadRequestRef = React.useRef(0);
+  const draftRequestRef = React.useRef(0);
   const [availableUsers, setAvailableUsers] = useState<Array<{
     id: string;
     email: string;
@@ -273,6 +290,7 @@ const ConversationsPage: React.FC = () => {
   // Estados para selección de padres por grupos de clase
   const [selectedClassGroups, setSelectedClassGroups] = useState<string[]>([]);
   const [loadingParentsByGroups, setLoadingParentsByGroups] = useState(false);
+  const handledComposeShortcut = useRef(false);
 
   // Estado para búsqueda de conversaciones
   const [searchText, setSearchText] = useState<string>('');
@@ -301,7 +319,11 @@ const ConversationsPage: React.FC = () => {
   // Autoguardado de la respuesta EN EL SERVIDOR (persiste tras recargar y entre dispositivos)
   const [replyDraftStatus, setReplyDraftStatus] = useState<DraftStatus>('idle');
   const [replyDraftSavedAt, setReplyDraftSavedAt] = useState<Date | null>(null);
-  const replySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const replySaveTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const replySaveChains = useRef<Map<string, Promise<unknown>>>(new Map());
+  const replyDraftVersions = useRef<Map<string, number>>(new Map());
+  const pendingReplyDrafts = useRef<Map<string, string>>(new Map());
+  const draftStatusParticipantRef = useRef<string | null>(null);
   // Participantes cuyas conversaciones tienen un borrador pendiente (para el indicador en la lista)
   const [draftParticipantIds, setDraftParticipantIds] = useState<Set<string>>(new Set());
 
@@ -323,6 +345,138 @@ const ConversationsPage: React.FC = () => {
   const [savingSchedEdit, setSavingSchedEdit] = useState(false);
   const [newMessageContent, setNewMessageContent] = useState<string>('');
 
+  const blockWhileModalVoiceIsActive = () => {
+    if (!modalVoiceRecordingActive) return false;
+    antMessage.warning(
+      'Finaliza o cancela la nota de voz antes de continuar'
+    );
+    return true;
+  };
+
+  const dismissNewMessageModal = () => {
+    if (blockWhileModalVoiceIsActive()) return;
+    setShowNewMessage(false);
+    setSendMethod('individual');
+    setBulkRecipients([]);
+    setSelectedClassGroups([]);
+    form.resetFields();
+  };
+
+  const discardNewMessage = () => {
+    if (blockWhileModalVoiceIsActive()) return;
+    setShowNewMessage(false);
+    setSelectedFiles([]);
+    setSendMethod('individual');
+    setBulkRecipients([]);
+    setSelectedClassGroups([]);
+    setNewMessageContent('');
+    form.resetFields();
+    composeAutosave.clearDraft();
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  useEffect(() => {
+    draftStatusParticipantRef.current = selectedConversation?.participantId || null;
+  }, [selectedConversation?.participantId]);
+
+  useEffect(() => {
+    if (!useSinglePane) return;
+    const frame = requestAnimationFrame(() => {
+      if (selectedConversation) {
+        threadHeaderRef.current?.focus();
+      } else if (returnFocusParticipantRef.current) {
+        conversationButtonRefs.current.get(returnFocusParticipantRef.current)?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedConversation?.participantId, useSinglePane]);
+
+  useEffect(() => () => {
+    pendingReplyDrafts.current.forEach((content, participantId) => {
+      const previousSave = replySaveChains.current.get(participantId) || Promise.resolve();
+      void previousSave.catch(() => {}).then(() => apiClient.post(
+        `/communications/conversations/${participantId}/draft`,
+        { content, contentType: 'html' },
+      )).catch(() => {});
+    });
+    replySaveTimers.current.forEach((timer) => clearTimeout(timer));
+    replySaveTimers.current.clear();
+  }, []);
+
+  // Shortcuts from student/group screens open the existing composer with the
+  // intended family recipients already selected.
+  useEffect(() => {
+    if (handledComposeShortcut.current || loadingUsers) return;
+    const shortcut = location.state as {
+      composeMessage?: { recipientId: string };
+      composeParentsForClassGroupId?: string;
+      composeParentsForStudentId?: string;
+    } | null;
+    if (!shortcut) return;
+
+    const openShortcut = async () => {
+      if (shortcut.composeMessage?.recipientId) {
+        handledComposeShortcut.current = true;
+        setSendMethod('individual');
+        form.setFieldsValue({
+          sendMethod: 'individual',
+          recipientId: shortcut.composeMessage.recipientId,
+        });
+        setShowNewMessage(true);
+        return;
+      }
+
+      if (shortcut.composeParentsForClassGroupId) {
+        handledComposeShortcut.current = true;
+        setLoadingParentsByGroups(true);
+        try {
+          const groupId = shortcut.composeParentsForClassGroupId;
+          const parents = await communicationsService.getParentsByClassGroups([groupId]);
+          const parentIds = Array.from(new Set(parents.map(parent => parent.id)));
+          setSendMethod('bulk');
+          setSelectedClassGroups([groupId]);
+          setBulkRecipients(parentIds);
+          form.setFieldsValue({ sendMethod: 'bulk' });
+          setShowNewMessage(true);
+          if (parentIds.length === 0) {
+            antMessage.warning('No hay familiares con usuario de mensajería en este grupo');
+          }
+        } catch (error) {
+          console.error('Error precargando familiares del grupo:', error);
+          antMessage.error('No se pudieron precargar los familiares del grupo');
+        } finally {
+          setLoadingParentsByGroups(false);
+        }
+      }
+
+
+      if (shortcut.composeParentsForStudentId) {
+        handledComposeShortcut.current = true;
+        setLoadingParentsByGroups(true);
+        try {
+          const parents = await communicationsService.getParentsByStudents([shortcut.composeParentsForStudentId]);
+          const parentIds = Array.from(new Set(parents.map(parent => parent.id)));
+          setSendMethod(parentIds.length > 1 ? 'bulk' : 'individual');
+          if (parentIds.length > 1) {
+            setBulkRecipients(parentIds);
+            form.setFieldsValue({ sendMethod: 'bulk' });
+          } else if (parentIds.length === 1) {
+            form.setFieldsValue({ sendMethod: 'individual', recipientId: parentIds[0] });
+          }
+          setShowNewMessage(true);
+          if (!parentIds.length) antMessage.warning('Este alumno no tiene familiares con usuario de mensajería');
+        } catch (error) {
+          console.error('Error precargando familiares del alumno:', error);
+          antMessage.error('No se pudieron precargar los familiares del alumno');
+        } finally {
+          setLoadingParentsByGroups(false);
+        }
+      }
+    };
+
+    void openShortcut();
+  }, [form, loadingUsers, location.state]);
+
   // Al abrir una conversación: cargar el hilo completo paginado y resetear búsqueda.
   useEffect(() => {
     if (selectedConversation?.participantId) {
@@ -333,6 +487,8 @@ const ConversationsPage: React.FC = () => {
       setThreadHasMore(false);
       loadThreadMessages(selectedConversation.participantId, { page: 1 });
     } else {
+      threadRequestRef.current += 1;
+      draftRequestRef.current += 1;
       setThreadMessages([]);
       setThreadHasMore(false);
       setThreadSearchInput('');
@@ -340,6 +496,72 @@ const ConversationsPage: React.FC = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedConversation?.participantId]);
+
+  // Abrir el hilo correcto cuando se llega desde una notificación (?messageId=...).
+  useEffect(() => {
+    const messageId = new URLSearchParams(location.search).get('messageId');
+    if (!messageId || handledMessageLinkRef.current === messageId || !user?.id) return;
+    if (voiceRecordingActive) {
+      antMessage.warning('Finaliza o cancela la nota de voz antes de abrir otro mensaje');
+      return;
+    }
+    handledMessageLinkRef.current = messageId;
+
+    const openLinkedMessage = async () => {
+      try {
+        const response = await apiClient.get(`/communications/messages/${messageId}`);
+        const linkedMessage = response.data as Message;
+        if (linkedMessage.type === 'group') return;
+        const participant = linkedMessage.sender.id === user.id
+          ? linkedMessage.recipient
+          : linkedMessage.sender;
+        if (!participant) return;
+
+        returnFocusParticipantRef.current = participant.id;
+        if (selectedConversation?.participantId) {
+          conversationFilesByParticipantRef.current[selectedConversation.participantId] = conversationFiles;
+        }
+        editorRevisionRef.current += 1;
+        setCurrentEditorContent('');
+        setConversationDraft('');
+        setConversationFiles(conversationFilesByParticipantRef.current[participant.id] || []);
+        setThreadSearchVisible(false);
+        setMainActiveTab('conversations');
+        setSelectedConversation({
+          participantId: participant.id,
+          participant,
+          messages: [linkedMessage],
+          unreadCount: linkedMessage.isRead ? 0 : 1,
+          lastMessage: linkedMessage,
+          lastMessageAt: linkedMessage.createdAt,
+        });
+        void loadConversationDraft(participant.id);
+        setHighlightedMessageId(messageId);
+        if (!linkedMessage.isRead && linkedMessage.sender.id !== user.id) {
+          void apiClient.patch(`/communications/messages/${messageId}`, { isRead: true });
+        }
+      } catch (error) {
+        handledMessageLinkRef.current = null;
+        console.error('Error opening linked message:', error);
+        antMessage.error('No se pudo abrir el mensaje de la notificación');
+      }
+    };
+
+    void openLinkedMessage();
+  }, [location.search, user?.id, voiceRecordingActive]);
+
+  useEffect(() => {
+    if (!highlightedMessageId || !threadMessages.some((message) => message.id === highlightedMessageId)) return;
+    requestAnimationFrame(() => {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      document.getElementById(`chat-message-${highlightedMessageId}`)?.scrollIntoView({
+        behavior: reduceMotion ? 'auto' : 'smooth',
+        block: 'center',
+      });
+    });
+    const timer = window.setTimeout(() => setHighlightedMessageId(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [highlightedMessageId, threadMessages]);
 
   // Scroll: o bien restaura posición tras prepend (cargar antiguos), o baja al final tras nueva carga/envío.
   useEffect(() => {
@@ -449,6 +671,7 @@ const ConversationsPage: React.FC = () => {
   // Cargar mensajes paginados y organizarlos en conversaciones.
   // append=true acumula con los ya cargados (botón "Cargar mensajes anteriores").
   const loadConversations = async (append: boolean = false, page: number = 1) => {
+    const requestId = ++conversationsRequestRef.current;
     try {
       if (append) {
         setLoadingMore(true);
@@ -472,7 +695,12 @@ const ConversationsPage: React.FC = () => {
         hasMore = response.data.hasMore || false;
       }
 
-      const mergedSource = append ? [...allMessages, ...pageMessages] : pageMessages;
+      if (requestId !== conversationsRequestRef.current) return;
+
+      const source = append ? [...allMessages, ...pageMessages] : pageMessages;
+      const mergedSource = Array.from(
+        new Map(source.map((message) => [message.id, message])).values()
+      );
       setAllMessages(mergedSource);
       setHasMoreMessages(hasMore);
       setMessagesPage(page);
@@ -537,17 +765,20 @@ const ConversationsPage: React.FC = () => {
         setConversations(conversationList);
       }
     } catch (error) {
+      if (requestId !== conversationsRequestRef.current) return;
       console.error('Error loading conversations:', error);
       antMessage.error('Error al cargar las conversaciones');
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (requestId === conversationsRequestRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   };
 
   const loadOlderMessages = () => {
     if (!hasMoreMessages || loadingMore) return;
-    loadConversations(true, messagesPage + 1);
+    void loadConversations(true, messagesPage + 1);
   };
 
   // Carga (o pagina) los mensajes de un hilo 1:1 con un usuario concreto.
@@ -558,6 +789,7 @@ const ConversationsPage: React.FC = () => {
     opts: { page?: number; append?: boolean; search?: string } = {}
   ): Promise<void> => {
     const { page = 1, append = false, search = '' } = opts;
+    const requestId = ++threadRequestRef.current;
     try {
       if (append) {
         setThreadLoadingMore(true);
@@ -569,7 +801,11 @@ const ConversationsPage: React.FC = () => {
           };
         }
       } else {
+        restoreScrollRef.current = null;
+        shouldScrollToBottomRef.current = false;
         setThreadLoading(true);
+        setThreadError(null);
+        setThreadMessages([]);
       }
 
       const params = new URLSearchParams();
@@ -579,6 +815,7 @@ const ConversationsPage: React.FC = () => {
       if (search && search.trim()) params.set('search', search.trim());
 
       const response = await apiClient.get(`/communications/messages?${params.toString()}`);
+      if (requestId !== threadRequestRef.current) return;
       // Excluir borradores: nunca deben aparecer como globos de mensaje enviado en el hilo
       const fetched: Message[] = (response.data?.data || []).filter((m: any) => !m.isDraft);
       const hasMore: boolean = response.data?.hasMore || false;
@@ -589,19 +826,31 @@ const ConversationsPage: React.FC = () => {
       );
 
       if (append) {
-        setThreadMessages(prev => [...sortedAsc, ...prev]);
+        setThreadMessages(prev => {
+          const existingIds = new Set(prev.map(message => message.id));
+          return [
+            ...sortedAsc.filter(message => !existingIds.has(message.id)),
+            ...prev,
+          ];
+        });
       } else {
         setThreadMessages(sortedAsc);
         shouldScrollToBottomRef.current = true;
       }
       setThreadPage(page);
       setThreadHasMore(hasMore);
+      setThreadError(null);
     } catch (error) {
+      if (requestId !== threadRequestRef.current) return;
+      if (append) restoreScrollRef.current = null;
       console.error('Error loading thread messages:', error);
+      setThreadError('No se pudieron cargar los mensajes de esta conversación');
       antMessage.error('Error al cargar los mensajes de la conversación');
     } finally {
-      setThreadLoading(false);
-      setThreadLoadingMore(false);
+      if (requestId === threadRequestRef.current) {
+        setThreadLoading(false);
+        setThreadLoadingMore(false);
+      }
     }
   };
 
@@ -711,18 +960,23 @@ const ConversationsPage: React.FC = () => {
     try {
       setSending(true);
 
-      await apiClient.delete(`/communications/messages/${draft.id}`);
-
       const messageData = {
         type: 'direct' as const,
         priority: draft.priority || 'normal',
         subject: draft.subject || 'Mensaje directo',
-        content: content,
+        content: sanitizeMessageHtml(content),
         recipientId: draft.recipient?.id || draft.recipientId,
         isDraft: false,
       };
 
       await apiClient.post('/communications/messages', messageData);
+
+      try {
+        await apiClient.delete(`/communications/messages/${draft.id}`);
+      } catch (cleanupError) {
+        console.error('Message sent but draft cleanup failed:', cleanupError);
+        antMessage.warning('El mensaje se envió, pero el borrador no pudo eliminarse automáticamente');
+      }
 
       antMessage.success('Mensaje enviado correctamente');
       setSelectedDraft(null);
@@ -740,36 +994,46 @@ const ConversationsPage: React.FC = () => {
   };
 
   // Actualizar contenido de un borrador
-  const updateDraft = async (draftId: string, newContent: string) => {
+  const updateDraft = async (draftId: string, newContent: string): Promise<boolean> => {
     try {
       setSavingDraft(true);
       await apiClient.patch(`/communications/drafts/${draftId}`, {
-        content: newContent,
+        content: sanitizeMessageHtml(newContent),
       });
       antMessage.success('Borrador actualizado');
       await loadDrafts();
+      return true;
     } catch (error) {
       console.error('Error updating draft:', error);
       antMessage.error('Error al actualizar el borrador');
+      return false;
     } finally {
       setSavingDraft(false);
     }
   };
 
   // Enviar nuevo mensaje (individual o bulk)
-  const sendMessage = async (content: string, recipientId?: string) => {
-    if (sendMethod === 'bulk') {
+  const sendMessage = async (content: string, recipientId?: string): Promise<boolean> => {
+    const isModalSend = showNewMessage;
+    if (isModalSend && blockWhileModalVoiceIsActive()) return false;
+    const pendingFiles = isModalSend ? selectedFiles : conversationFiles;
+    if (!isMeaningfulMessageHtml(content) && pendingFiles.length === 0) {
+      antMessage.info('Escribe un mensaje o adjunta al menos un archivo');
+      return false;
+    }
+    const safeContent = sanitizeMessageHtml(content);
+    const contentToSend = isMeaningfulMessageHtml(safeContent) ? safeContent : '📎 Archivo adjunto';
+    if (isModalSend && sendMethod === 'bulk') {
       if (bulkRecipients.length === 0) {
         antMessage.error('Selecciona al menos un destinatario para envío masivo');
-        return;
+        return false;
       }
-      await sendBulkMessage(content);
-      return;
+      return sendBulkMessage(contentToSend);
     }
 
     if (!recipientId && !selectedConversation) {
       antMessage.error('No se ha seleccionado un destinatario');
-      return;
+      return false;
     }
 
     try {
@@ -777,14 +1041,14 @@ const ConversationsPage: React.FC = () => {
 
       const finalRecipientId = recipientId || selectedConversation?.participantId;
 
-      const filesToSend = showNewMessage ? selectedFiles : conversationFiles;
+      const filesToSend = isModalSend ? selectedFiles : conversationFiles;
 
       if (filesToSend.length > 0) {
         const formData = new FormData();
         formData.append('type', 'direct');
         formData.append('priority', 'normal');
         formData.append('subject', 'Mensaje directo');
-        formData.append('content', content);
+        formData.append('content', contentToSend);
         formData.append('recipientId', finalRecipientId);
 
         filesToSend.forEach((file) => {
@@ -799,7 +1063,7 @@ const ConversationsPage: React.FC = () => {
 
         antMessage.success(`Mensaje enviado con ${filesToSend.length} archivo(s) adjunto(s)`);
 
-        if (showNewMessage) {
+        if (isModalSend) {
           setSelectedFiles([]);
           if (fileInputRef.current) fileInputRef.current.value = '';
         } else {
@@ -811,7 +1075,7 @@ const ConversationsPage: React.FC = () => {
           type: 'direct' as const,
           priority: 'normal' as const,
           subject: 'Mensaje directo',
-          content,
+          content: contentToSend,
           recipientId: finalRecipientId,
         };
 
@@ -822,7 +1086,7 @@ const ConversationsPage: React.FC = () => {
       await loadConversations();
       await refreshActiveThread();
 
-      if (showNewMessage) {
+      if (isModalSend) {
         setShowNewMessage(false);
         form.resetFields();
         setSendMethod('individual');
@@ -831,25 +1095,31 @@ const ConversationsPage: React.FC = () => {
         composeAutosave.clearDraft();
       }
 
-      setCurrentEditorContent('');
-      setReplyDraftStatus('idle');
-      setReplyDraftSavedAt(null);
-      // Borrar el borrador del destinatario (vale tanto para el modal como para la respuesta)
       const sentRecipientId = finalRecipientId || selectedConversation?.participantId;
-      if (sentRecipientId) clearReplyDraft(sentRecipientId);
+      if (!isModalSend) {
+        setCurrentEditorContent('');
+        setReplyDraftStatus('idle');
+        setReplyDraftSavedAt(null);
+        if (sentRecipientId) {
+          void clearReplyDraft(sentRecipientId);
+          delete conversationFilesByParticipantRef.current[sentRecipientId];
+        }
+      }
+      return true;
     } catch (error) {
       console.error('Error sending message:', error);
       antMessage.error('Error al enviar el mensaje');
+      return false;
     } finally {
       setSending(false);
     }
   };
 
   // Enviar nota de voz en conversación activa
-  const sendVoiceMessage = async (audioFile: File) => {
+  const sendVoiceMessage = async (audioFile: File): Promise<boolean> => {
     if (!selectedConversation) {
       antMessage.error('No se ha seleccionado una conversación');
-      return;
+      return false;
     }
     try {
       setSending(true);
@@ -868,21 +1138,24 @@ const ConversationsPage: React.FC = () => {
       antMessage.success('Nota de voz enviada');
       await loadConversations();
       await refreshActiveThread();
+      return true;
     } catch (error) {
       console.error('Error sending voice message:', error);
       antMessage.error('Error al enviar la nota de voz');
+      return false;
     } finally {
       setSending(false);
     }
   };
 
   // Enviar mensaje masivo con espaciado para Resend
-  const sendBulkMessage = async (content: string) => {
+  const sendBulkMessage = async (content: string): Promise<boolean> => {
     try {
       setSending(true);
 
       let successCount = 0;
       let errorCount = 0;
+      const failedRecipientIds: string[] = [];
 
       for (let i = 0; i < bulkRecipients.length; i++) {
         const recipientId = bulkRecipients[i];
@@ -926,6 +1199,7 @@ const ConversationsPage: React.FC = () => {
         } catch (error) {
           console.error(`Error sending to ${recipientId}:`, error);
           errorCount++;
+          failedRecipientIds.push(recipientId);
         }
       }
 
@@ -935,25 +1209,39 @@ const ConversationsPage: React.FC = () => {
       }
 
       if (errorCount > 0) {
-        antMessage.warning(`Error enviando a ${errorCount} destinatario${errorCount > 1 ? 's' : ''}`);
+        const failedNames = failedRecipientIds
+          .map((id) => availableUsers.find((candidate) => candidate.id === id))
+          .filter(Boolean)
+          .map((failedUser) => formatUserName(failedUser!))
+          .slice(0, 4);
+        const namesSuffix = failedNames.length > 0 ? `: ${failedNames.join(', ')}` : '';
+        antMessage.warning(
+          `No se pudo enviar a ${errorCount} destinatario${errorCount > 1 ? 's' : ''}${namesSuffix}. Se conserva el mensaje para reintentarlo.`,
+        );
       }
 
-      setSelectedFiles([]);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (successCount > 0) {
+        await loadConversations();
 
-      await loadConversations();
-
-      if (showNewMessage) {
-        setShowNewMessage(false);
-        form.resetFields();
-        setSendMethod('individual');
-        setBulkRecipients([]);
-        setNewMessageContent('');
-        composeAutosave.clearDraft();
+        if (errorCount === 0 && showNewMessage) {
+          setSelectedFiles([]);
+          if (fileInputRef.current) fileInputRef.current.value = '';
+          setShowNewMessage(false);
+          form.resetFields();
+          setSendMethod('individual');
+          setBulkRecipients([]);
+          setNewMessageContent('');
+          composeAutosave.clearDraft();
+        } else if (errorCount > 0) {
+          setBulkRecipients(failedRecipientIds);
+          setSelectedClassGroups([]);
+        }
       }
+      return successCount > 0 && errorCount === 0;
     } catch (error) {
       console.error('Error in bulk messaging:', error);
       antMessage.error('Error en el envío masivo');
+      return false;
     } finally {
       setSending(false);
     }
@@ -968,6 +1256,7 @@ const ConversationsPage: React.FC = () => {
 
   // Programar desde el modal "Nuevo Mensaje"
   const openSchedule = () => {
+    if (blockWhileModalVoiceIsActive()) return;
     const content = form.getFieldValue('content') || newMessageContent;
     const plain = (content || '').replace(/<[^>]*>/g, '').trim();
     if (!plain) {
@@ -1015,7 +1304,7 @@ const ConversationsPage: React.FC = () => {
     }
     let payload: any = {
       subject: 'Mensaje',
-      content: scheduleContent,
+      content: sanitizeMessageHtml(scheduleContent),
       contentType: 'html',
       priority: 'normal',
       scheduledFor: scheduleWhen.toISOString(),
@@ -1126,14 +1415,13 @@ const ConversationsPage: React.FC = () => {
   // Guardar la edición (se aplica a todos los destinatarios en el caso masivo)
   const saveScheduledEdit = async () => {
     if (!editingScheduled) return;
-    const plain = (editSchedContent || '').replace(/<[^>]*>/g, '').trim();
-    if (!plain) { antMessage.error('El mensaje no puede estar vacío'); return; }
+    if (!isMeaningfulMessageHtml(editSchedContent)) { antMessage.error('El mensaje no puede estar vacío'); return; }
     if (!editSchedWhen || editSchedWhen.isBefore(dayjs())) { antMessage.error('Elige una fecha y hora futuras'); return; }
     try {
       setSavingSchedEdit(true);
       await apiClient.patch(`/communications/scheduled-messages/${editingScheduled.id}`, {
         subject: editSchedSubject || 'Mensaje',
-        content: editSchedContent,
+        content: sanitizeMessageHtml(editSchedContent),
         scheduledFor: editSchedWhen.toISOString(),
       });
       antMessage.success(isBulkScheduled(editingScheduled)
@@ -1149,6 +1437,7 @@ const ConversationsPage: React.FC = () => {
   };
 
   const saveAsDraft = async () => {
+    if (blockWhileModalVoiceIsActive()) return;
     try {
       setSavingDraft(true);
       const values = form.getFieldsValue();
@@ -1162,7 +1451,7 @@ const ConversationsPage: React.FC = () => {
         return;
       }
 
-      if (!values.content || values.content.trim() === '') {
+      if (!isMeaningfulMessageHtml(values.content || '')) {
         antMessage.error('Escribe algo en el mensaje');
         return;
       }
@@ -1171,7 +1460,7 @@ const ConversationsPage: React.FC = () => {
         type: 'direct' as const,
         priority: 'normal' as const,
         subject: 'Borrador',
-        content: values.content,
+        content: sanitizeMessageHtml(values.content),
         recipientId,
         isDraft: true,
       };
@@ -1327,6 +1616,10 @@ const ConversationsPage: React.FC = () => {
 
   // Manejar selección de archivos para nuevo mensaje
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (blockWhileModalVoiceIsActive()) {
+      event.target.value = '';
+      return;
+    }
     const files = event.target.files;
     if (files) {
       const fileArray = Array.from(files);
@@ -1464,7 +1757,7 @@ const ConversationsPage: React.FC = () => {
     try {
       setSavingEdit(true);
       await apiClient.patch(`/communications/conversations/${conversationId}/messages/${messageId}/edit`, {
-        content: newContent,
+        content: sanitizeMessageHtml(newContent),
       });
       antMessage.success('Mensaje editado correctamente');
 
@@ -1484,14 +1777,15 @@ const ConversationsPage: React.FC = () => {
 
   // Guardar borrador en conversación activa
   const saveConversationDraftToServer = async (conversationId: string, content: string) => {
+    const safeContent = sanitizeMessageHtml(content);
     try {
       setSavingConversationDraft(true);
       await apiClient.post(`/communications/conversations/${conversationId}/draft`, {
-        content,
+        content: safeContent,
         contentType: 'html',
       });
       antMessage.success('Borrador guardado');
-      setConversationDraft(content);
+      setConversationDraft(safeContent);
     } catch (error) {
       console.error('Error saving conversation draft:', error);
       antMessage.error('Error al guardar el borrador');
@@ -1502,10 +1796,14 @@ const ConversationsPage: React.FC = () => {
 
   // Cargar borrador de conversación Y restaurarlo automáticamente en el editor
   const loadConversationDraft = async (conversationId: string) => {
+    const requestId = ++draftRequestRef.current;
+    const editorRevision = editorRevisionRef.current;
     try {
       setLoadingConversationDraft(true);
       const response = await apiClient.get(`/communications/conversations/${conversationId}/draft`);
+      if (requestId !== draftRequestRef.current) return;
       const content = response.data?.content || '';
+      if (editorRevision !== editorRevisionRef.current) return;
       setConversationDraft(content);
       if (content) {
         // Auto-restaurar: el borrador aparece directamente en el editor al abrir la conversación
@@ -1517,56 +1815,112 @@ const ConversationsPage: React.FC = () => {
         setReplyDraftSavedAt(null);
       }
     } catch (error) {
-      setConversationDraft('');
-      setReplyDraftStatus('idle');
+      if (requestId !== draftRequestRef.current) return;
+      if (editorRevision === editorRevisionRef.current) {
+        setConversationDraft('');
+        setReplyDraftStatus('idle');
+      }
     } finally {
-      setLoadingConversationDraft(false);
+      if (requestId === draftRequestRef.current) {
+        setLoadingConversationDraft(false);
+      }
     }
   };
 
   // Autoguardado silencioso (con debounce) del borrador de respuesta en el servidor.
   // Es lo que hace que el mensaje a medio escribir persista tras recargar la página.
   const autoSaveConversationDraft = (participantId: string, content: string) => {
-    if (replySaveTimer.current) clearTimeout(replySaveTimer.current);
-    const plain = (content || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
-    if (!plain) {
+    const safeContent = sanitizeMessageHtml(content);
+    const existingTimer = replySaveTimers.current.get(participantId);
+    if (existingTimer) clearTimeout(existingTimer);
+    replySaveTimers.current.delete(participantId);
+    draftStatusParticipantRef.current = participantId;
+    const version = (replyDraftVersions.current.get(participantId) || 0) + 1;
+    replyDraftVersions.current.set(participantId, version);
+    if (!isMeaningfulMessageHtml(safeContent)) {
+      pendingReplyDrafts.current.delete(participantId);
       // Si se vacía el editor, eliminamos el borrador guardado
       setReplyDraftStatus('idle');
       setReplyDraftSavedAt(null);
-      clearReplyDraft(participantId);
+      void clearReplyDraft(participantId);
       return;
     }
+    pendingReplyDrafts.current.set(participantId, safeContent);
     setReplyDraftStatus('saving');
-    replySaveTimer.current = setTimeout(async () => {
-      try {
-        await apiClient.post(`/communications/conversations/${participantId}/draft`, {
-          content,
+    const timer = setTimeout(async () => {
+      const previousSave = replySaveChains.current.get(participantId) || Promise.resolve();
+      const saveRequest = previousSave
+        .catch(() => {})
+        .then(() => apiClient.post(`/communications/conversations/${participantId}/draft`, {
+          content: safeContent,
           contentType: 'html',
-        });
-        setReplyDraftStatus('saved');
-        setReplyDraftSavedAt(new Date());
-        setConversationDraft(content);
-        setDraftParticipantIds((prev) => {
-          const next = new Set(prev);
-          next.add(participantId);
-          return next;
-        });
+        }));
+      replySaveChains.current.set(participantId, saveRequest);
+      try {
+        await saveRequest;
+        const isLatest = replyDraftVersions.current.get(participantId) === version;
+        if (isLatest) {
+          pendingReplyDrafts.current.delete(participantId);
+        }
+        if (isLatest && draftStatusParticipantRef.current === participantId) {
+          setReplyDraftStatus('saved');
+          setReplyDraftSavedAt(new Date());
+          setConversationDraft(safeContent);
+        }
+        if (isLatest) {
+          setDraftParticipantIds((prev) => {
+            const next = new Set(prev);
+            next.add(participantId);
+            return next;
+          });
+        }
       } catch (e) {
-        setReplyDraftStatus('idle');
+        if (
+          replyDraftVersions.current.get(participantId) === version &&
+          draftStatusParticipantRef.current === participantId
+        ) {
+          setReplyDraftStatus('idle');
+        }
+      } finally {
+        if (replySaveTimers.current.get(participantId) === timer) {
+          replySaveTimers.current.delete(participantId);
+        }
+        if (replySaveChains.current.get(participantId) === saveRequest) {
+          replySaveChains.current.delete(participantId);
+        }
       }
     }, 1200);
+    replySaveTimers.current.set(participantId, timer);
   };
 
   // Eliminar el borrador (al enviar o al vaciar el editor)
   const clearReplyDraft = async (participantId: string) => {
-    if (replySaveTimer.current) clearTimeout(replySaveTimer.current);
+    replyDraftVersions.current.set(
+      participantId,
+      (replyDraftVersions.current.get(participantId) || 0) + 1,
+    );
+    const pendingTimer = replySaveTimers.current.get(participantId);
+    if (pendingTimer) clearTimeout(pendingTimer);
+    replySaveTimers.current.delete(participantId);
+    pendingReplyDrafts.current.delete(participantId);
     setDraftParticipantIds((prev) => {
       const next = new Set(prev);
       next.delete(participantId);
       return next;
     });
     try {
-      await apiClient.delete(`/communications/conversations/${participantId}/draft`);
+      const previousSave = replySaveChains.current.get(participantId) || Promise.resolve();
+      const deleteRequest = previousSave
+        .catch(() => {})
+        .then(() => apiClient.delete(`/communications/conversations/${participantId}/draft`));
+      replySaveChains.current.set(participantId, deleteRequest);
+      try {
+        await deleteRequest;
+      } finally {
+        if (replySaveChains.current.get(participantId) === deleteRequest) {
+          replySaveChains.current.delete(participantId);
+        }
+      }
     } catch (e) {
       // silencioso
     }
@@ -1655,22 +2009,21 @@ const ConversationsPage: React.FC = () => {
     }
   };
 
-  // Gallery media (images + videos) from all messages in the selected conversation
+  // La galería se deriva del hilo realmente cargado para que el índice coincida con las burbujas visibles.
   const allGalleryMedia: GalleryMediaItem[] = React.useMemo(() => {
     const media: GalleryMediaItem[] = [];
-    const msgs = selectedConversation?.messages || [];
-    msgs.forEach((msg) => {
+    threadMessages.forEach((msg) => {
       const senderName = msg.sender?.profile ? `${msg.sender.profile.firstName} ${msg.sender.profile.lastName}` : 'Usuario';
       msg.attachments?.forEach((att) => {
         if (att.mimeType?.startsWith('image/')) {
-          media.push({ id: att.id, filename: att.originalName || att.filename || 'imagen', sender: senderName, date: '', type: 'image' });
+          media.push({ id: att.id, filename: att.originalName || att.filename || 'imagen', sender: senderName, date: formatDateTimeShort(msg.createdAt), type: 'image' });
         } else if (att.mimeType?.startsWith('video/')) {
-          media.push({ id: att.id, filename: att.originalName || att.filename || 'video', sender: senderName, date: '', type: 'video' });
+          media.push({ id: att.id, filename: att.originalName || att.filename || 'video', sender: senderName, date: formatDateTimeShort(msg.createdAt), type: 'video' });
         }
       });
     });
     return media;
-  }, [selectedConversation?.messages]);
+  }, [threadMessages]);
 
   const openGallery = (attachmentId: string) => {
     const idx = allGalleryMedia.findIndex((item) => item.id === attachmentId);
@@ -1684,7 +2037,7 @@ const ConversationsPage: React.FC = () => {
     setYoutubeVisible(true);
   };
 
-  // Renderizar mensaje individual - updated styling with purple own messages
+  // Renderizar mensaje individual con identidad verde del centro
   const renderMessage = (message: Message, showActions = true) => {
     const isMyMessage = message.sender.id === user?.id;
     const messageFullDate = formatDateTimeShort(message.createdAt);
@@ -1694,17 +2047,19 @@ const ConversationsPage: React.FC = () => {
     return (
       <div
         key={message.id}
-        className={`group flex mb-3 ${isMyMessage ? 'justify-end' : 'justify-start'} relative`}
+        id={`chat-message-${message.id}`}
+        className={`chat-message-row group flex mb-3 ${isMyMessage ? 'justify-end' : 'justify-start'} relative${highlightedMessageId === message.id ? ' chat-message-row--highlighted' : ''}`}
       >
         {/* Action buttons for received messages - hover only */}
         {showActions && !isMyMessage && (
-          <div className="flex flex-col gap-1 mr-2 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="chat-message-actions flex flex-col gap-1 mr-2 opacity-0 group-hover:opacity-100 transition-opacity">
             <Tooltip title="Marcar como no leído">
               <Button
                 type="text"
                 size="small"
                 onClick={() => markAsUnread(message.id)}
-                className="text-gray-400 hover:text-purple-600"
+                className="text-gray-400 hover:text-emerald-700"
+                aria-label="Marcar mensaje como no leído"
               >
                 <ClockCircleOutlined style={{ fontSize: '14px' }} />
               </Button>
@@ -1724,6 +2079,7 @@ const ConversationsPage: React.FC = () => {
                   });
                 }}
                 className="text-gray-400 hover:text-red-500"
+                aria-label="Eliminar mensaje"
               >
                 <DeleteOutlined style={{ fontSize: '14px' }} />
               </Button>
@@ -1732,21 +2088,21 @@ const ConversationsPage: React.FC = () => {
         )}
 
         <div
-          className={`max-w-[65%] px-4 py-2 rounded-2xl ${
+          className={`chat-message-bubble max-w-[65%] px-4 py-2 rounded-2xl ${
             isMyMessage
               ? 'rounded-br-sm message-sender'
               : 'bg-white border border-gray-100 shadow-sm text-gray-800 rounded-bl-sm message-receiver'
           }`}
-          style={isMyMessage ? { backgroundColor: '#579172', color: 'white' } : {}}
+          style={isMyMessage ? { backgroundColor: '#3f7559', color: 'white' } : {}}
         >
           {!isMyMessage && (
-            <div className="text-xs font-medium mb-1" style={{ color: '#579172' }}>
+            <div className="text-xs font-medium mb-1" style={{ color: '#3f7559' }}>
               {message.sender.profile.firstName} {message.sender.profile.lastName}
             </div>
           )}
 
           <div
-            dangerouslySetInnerHTML={{ __html: message.content }}
+            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(sanitizeMessageHtml(message.content)) }}
             className={`${isMyMessage ? 'text-white' : 'text-gray-800'} message-content`}
           />
 
@@ -1780,61 +2136,81 @@ const ConversationsPage: React.FC = () => {
                       </div>
                     ) : isImage ? (
                       <div className="space-y-1">
-                        <div className={`text-xs ${isMyMessage ? 'text-purple-200' : 'text-gray-500'}`}>
+                        <div className={`text-xs ${isMyMessage ? 'text-emerald-100' : 'text-gray-500'}`}>
                           {attachment.originalName} ({formatFileSize(attachment.size)})
                         </div>
-                        <ImageWithAuth
-                          attachmentId={attachment.id}
-                          alt={attachment.originalName}
-                          className="rounded-lg cursor-pointer"
-                          style={{
-                            maxWidth: '100%',
-                            maxHeight: '300px',
-                            border: isMyMessage ? '1px solid rgba(255,255,255,0.3)' : '1px solid #e5e7eb',
-                          }}
+                        <button
+                          type="button"
+                          className="chat-media-open"
+                          aria-label={`Abrir imagen ${attachment.originalName}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             openGallery(attachment.id);
                           }}
-                        />
+                        >
+                          <ImageWithAuth
+                            attachmentId={attachment.id}
+                            alt={attachment.originalName}
+                            className="rounded-lg"
+                            style={{
+                              maxWidth: '100%',
+                              maxHeight: '300px',
+                              border: isMyMessage ? '1px solid rgba(255,255,255,0.3)' : '1px solid #e5e7eb',
+                            }}
+                          />
+                        </button>
                       </div>
                     ) : isVideo ? (
                       <div className="space-y-1">
-                        <div className={`text-xs ${isMyMessage ? 'text-purple-200' : 'text-gray-500'}`}>
+                        <div className={`text-xs ${isMyMessage ? 'text-emerald-100' : 'text-gray-500'}`}>
                           {attachment.originalName} ({formatFileSize(attachment.size)})
                         </div>
-                        <VideoWithAuth
-                          attachmentId={attachment.id}
-                          style={{
-                            border: isMyMessage ? '1px solid rgba(255,255,255,0.3)' : '1px solid #e5e7eb',
+                        <button
+                          type="button"
+                          className="chat-media-open"
+                          aria-label={`Reproducir vídeo ${attachment.originalName}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openGallery(attachment.id);
                           }}
-                        />
-                        <a
-                          href={`/api/communications/attachments/${attachment.id}/download`}
-                          download={attachment.originalName}
-                          className={`inline-flex items-center gap-1 text-xs mt-1 no-underline ${isMyMessage ? 'text-purple-200' : 'text-gray-500'}`}
-                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <VideoWithAuth
+                            attachmentId={attachment.id}
+                            style={{
+                              border: isMyMessage ? '1px solid rgba(255,255,255,0.3)' : '1px solid #e5e7eb',
+                            }}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          className={`chat-inline-download inline-flex items-center gap-1 text-xs mt-1 ${isMyMessage ? 'text-emerald-100' : 'text-gray-600'}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void downloadAttachment(attachment.id, attachment.originalName);
+                          }}
                         >
                           <DownloadOutlined /> Descargar vídeo
-                        </a>
+                        </button>
                       </div>
                     ) : (
-                      <div
-                        className={`flex items-center gap-2 p-2 rounded cursor-pointer hover:opacity-80 transition-opacity`}
+                      <button
+                        type="button"
+                        className="chat-attachment-download flex items-center gap-2 p-2 rounded hover:opacity-80 transition-opacity"
                         style={isMyMessage ? { backgroundColor: 'rgba(255,255,255,0.15)' } : { backgroundColor: '#f3f4f6' }}
-                        onClick={() => downloadAttachment(attachment.id, attachment.originalName)}
+                        onClick={() => { void downloadAttachment(attachment.id, attachment.originalName); }}
+                        aria-label={`Descargar ${attachment.originalName}`}
                       >
                         <FileOutlined className={isMyMessage ? 'text-white' : 'text-gray-700'} />
                         <div className="flex-1 min-w-0">
                           <div className={`text-sm font-medium truncate ${isMyMessage ? 'text-white' : 'text-gray-900'}`}>
                             {attachment.originalName}
                           </div>
-                          <div className={`text-xs ${isMyMessage ? 'text-purple-200' : 'text-gray-500'}`}>
+                          <div className={`text-xs ${isMyMessage ? 'text-emerald-100' : 'text-gray-500'}`}>
                             {formatFileSize(attachment.size)}
                           </div>
                         </div>
                         <DownloadOutlined className={isMyMessage ? 'text-white' : 'text-gray-700'} />
-                      </div>
+                      </button>
                     )}
                   </div>
                 );
@@ -1843,7 +2219,7 @@ const ConversationsPage: React.FC = () => {
           )}
 
           <div className={`flex items-center justify-between mt-1 text-xs ${
-            isMyMessage ? 'text-purple-200' : 'text-gray-400'
+            isMyMessage ? 'text-emerald-100' : 'text-gray-400'
           }`}>
             <Tooltip title="Fecha y hora del mensaje">
               <span>
@@ -1866,7 +2242,7 @@ const ConversationsPage: React.FC = () => {
 
         {/* Action buttons for own messages - hover only */}
         {showActions && isMyMessage && (
-          <div className="flex flex-col gap-1 ml-2 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="chat-message-actions flex flex-col gap-1 ml-2 opacity-0 group-hover:opacity-100 transition-opacity">
             {canEdit && (
               <Tooltip title="Editar mensaje (disponible 24h)">
                 <Button
@@ -1876,7 +2252,8 @@ const ConversationsPage: React.FC = () => {
                     setEditingMessage(message);
                     setEditMessageContent(message.content);
                   }}
-                  className="text-gray-400 hover:text-purple-600"
+                  className="text-gray-400 hover:text-emerald-700"
+                  aria-label="Editar mensaje"
                 >
                   <EditOutlined style={{ fontSize: '14px' }} />
                 </Button>
@@ -1904,6 +2281,7 @@ const ConversationsPage: React.FC = () => {
                     });
                   }}
                   className="text-gray-400 hover:text-orange-500"
+                  aria-label="Eliminar mensaje para todos"
                 >
                   <DeleteOutlined style={{ fontSize: '14px', color: '#f97316' }} />
                 </Button>
@@ -1924,6 +2302,7 @@ const ConversationsPage: React.FC = () => {
                   });
                 }}
                 className="text-gray-400 hover:text-red-500"
+                aria-label="Eliminar mensaje para mí"
               >
                 <DeleteOutlined style={{ fontSize: '14px' }} />
               </Button>
@@ -1984,7 +2363,7 @@ const ConversationsPage: React.FC = () => {
                   <Button
                     type="primary"
                     icon={<SendOutlined />}
-                    style={{ backgroundColor: '#579172', borderColor: '#579172' }}
+                    style={{ backgroundColor: '#3f7559', borderColor: '#3f7559' }}
                     onClick={() => {
                       setSelectedDraft(draft);
                       setDraftEditContent(draft.content || '');
@@ -2036,7 +2415,7 @@ const ConversationsPage: React.FC = () => {
                         color: '#666',
                       }}
                       dangerouslySetInnerHTML={{
-                        __html: draft.content?.substring(0, 200) + (draft.content?.length > 200 ? '...' : ''),
+                        __html: DOMPurify.sanitize(sanitizeMessageHtml(draft.content?.substring(0, 200) + (draft.content?.length > 200 ? '...' : ''))),
                       }}
                     />
                     <div style={{ marginTop: '8px' }}>
@@ -2064,12 +2443,13 @@ const ConversationsPage: React.FC = () => {
       : 'Destinatario desconocido';
 
     const handleSaveOnly = async () => {
-      if (!draftEditContent || draftEditContent.trim() === '') {
+      if (!isMeaningfulMessageHtml(draftEditContent)) {
         antMessage.error('El mensaje no puede estar vacío');
         return;
       }
       if (draftEditContent !== selectedDraft.content) {
-        await updateDraft(selectedDraft.id, draftEditContent);
+        const saved = await updateDraft(selectedDraft.id, draftEditContent);
+        if (!saved) return;
       } else {
         antMessage.info('No hay cambios que guardar');
       }
@@ -2079,7 +2459,7 @@ const ConversationsPage: React.FC = () => {
     };
 
     const handleSendDraft = async () => {
-      if (!draftEditContent || draftEditContent.trim() === '') {
+      if (!isMeaningfulMessageHtml(draftEditContent)) {
         antMessage.error('El mensaje no puede estar vacío');
         return;
       }
@@ -2123,7 +2503,7 @@ const ConversationsPage: React.FC = () => {
           hideSendButton
         />
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
+        <div className="chat-modal-editor-actions">
           <Button
             onClick={() => {
               setEditingDraft(false);
@@ -2145,7 +2525,7 @@ const ConversationsPage: React.FC = () => {
             type="primary"
             icon={<SendOutlined />}
             loading={sending}
-            style={{ backgroundColor: '#579172', borderColor: '#579172' }}
+            style={{ backgroundColor: '#3f7559', borderColor: '#3f7559' }}
             onClick={handleSendDraft}
           >
             Enviar Mensaje
@@ -2160,7 +2540,7 @@ const ConversationsPage: React.FC = () => {
     if (!editingMessage || !selectedConversation) return null;
 
     const handleSaveEdit = async () => {
-      if (!editMessageContent || editMessageContent.trim() === '') {
+      if (!isMeaningfulMessageHtml(editMessageContent)) {
         antMessage.error('El mensaje no puede estar vacío');
         return;
       }
@@ -2173,7 +2553,7 @@ const ConversationsPage: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <EditOutlined style={{ color: '#579172' }} />
             <span>Editar Mensaje</span>
-            <Tag color="purple">Enviado {formatRelativeTime(editingMessage.createdAt)}</Tag>
+            <Tag color="green">Enviado {formatRelativeTime(editingMessage.createdAt)}</Tag>
           </div>
         }
         open={!!editingMessage}
@@ -2203,7 +2583,7 @@ const ConversationsPage: React.FC = () => {
           hideSendButton
         />
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
+        <div className="chat-modal-editor-actions">
           <Button
             onClick={() => {
               setEditingMessage(null);
@@ -2216,7 +2596,7 @@ const ConversationsPage: React.FC = () => {
             type="primary"
             icon={<CheckOutlined />}
             loading={savingEdit}
-            style={{ backgroundColor: '#579172', borderColor: '#579172' }}
+            style={{ backgroundColor: '#3f7559', borderColor: '#3f7559' }}
             onClick={handleSaveEdit}
           >
             Guardar Cambios
@@ -2262,7 +2642,7 @@ const ConversationsPage: React.FC = () => {
         <div style={{ padding: '12px', borderBottom: '1px solid #f0f0f0', flexShrink: 0 }}>
           <Input
             placeholder="Buscar conversaciones..."
-            prefix={<SearchOutlined style={{ color: '#9ca3af' }} />}
+            prefix={<SearchOutlined style={{ color: '#6b7280' }} />}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             allowClear
@@ -2293,7 +2673,7 @@ const ConversationsPage: React.FC = () => {
 
             const sectionLabelStyle: React.CSSProperties = {
               fontSize: '10px',
-              color: '#9ca3af',
+              color: '#6b7280',
               textTransform: 'uppercase',
               letterSpacing: '0.7px',
               fontWeight: 600,
@@ -2310,6 +2690,42 @@ const ConversationsPage: React.FC = () => {
               const lastName = participant.profile.lastName;
               const initials = getInitials(firstName, lastName);
 
+              const openConversation = async () => {
+                if (voiceRecordingActive) {
+                  antMessage.warning('Finaliza o cancela la nota de voz antes de cambiar de conversación');
+                  return;
+                }
+                if (selectedConversation?.participantId) {
+                  conversationFilesByParticipantRef.current[selectedConversation.participantId] = conversationFiles;
+                }
+                editorRevisionRef.current += 1;
+                setSelectedConversation(conversation);
+                setCurrentEditorContent('');
+                setConversationDraft('');
+                setReplyDraftStatus('idle');
+                setReplyDraftSavedAt(null);
+                setConversationFiles(conversationFilesByParticipantRef.current[conversation.participantId] || []);
+                setThreadSearchVisible(false);
+                loadConversationDraft(conversation.participantId);
+                const unreadMsgs = conversation.messages
+                  .filter(msg => !msg.isRead && msg.sender.id !== user?.id);
+                if (unreadMsgs.length > 0) {
+                  decrementMessagesBadge(unreadMsgs.length);
+                }
+                await Promise.all(unreadMsgs.map(async (msg) => {
+                  try {
+                    await apiClient.patch(`/communications/messages/${msg.id}`, { isRead: true });
+                  } catch (e) {
+                    // Un fallo aislado no debe impedir que se abra el hilo.
+                  }
+                }));
+                if (unreadMsgs.length > 0) {
+                  fetchMessagesBadge();
+                  loadConversations();
+                  loadAdminUnreadCounts();
+                }
+              };
+
               return (
                 <div
                   key={conversation.participantId}
@@ -2317,9 +2733,6 @@ const ConversationsPage: React.FC = () => {
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '12px',
-                    padding: '12px 16px',
-                    cursor: 'pointer',
                     borderBottom: '1px solid #f5f5f5',
                     backgroundColor: isActive
                       ? '#EDF6F1'
@@ -2333,45 +2746,35 @@ const ConversationsPage: React.FC = () => {
                         : '3px solid transparent',
                     transition: 'background-color 0.15s ease',
                   }}
-                  onClick={async () => {
-                    setSelectedConversation(conversation);
-                    setCurrentEditorContent('');
-                    loadConversationDraft(conversation.participantId);
-                    const unreadMsgs = conversation.messages
-                      .filter(msg => !msg.isRead && msg.sender.id !== user?.id);
-                    // Actualizar badge optimistamente antes de las llamadas API
-                    if (unreadMsgs.length > 0) {
-                      decrementMessagesBadge(unreadMsgs.length);
-                    }
-                    await Promise.all(unreadMsgs.map(async (msg) => {
-                      try {
-                        await apiClient.patch(`/communications/messages/${msg.id}`, { isRead: true });
-                      } catch (e) {
-                        // silenciar errores individuales
-                      }
-                    }));
-                    if (unreadMsgs.length > 0) {
-                      // Sincronizar con el servidor para corregir posibles desfases
-                      fetchMessagesBadge();
-                      loadConversations();
-                      loadAdminUnreadCounts();
-                    }
-                  }}
                 >
-                  <Badge count={conversation.unreadCount} size="small" offset={[-4, 4]}>
-                    <Avatar
-                      style={{
-                        backgroundColor: isActive ? '#579172' : '#6EA88A',
-                        flexShrink: 0,
-                        fontSize: '13px',
-                        fontWeight: 600,
-                      }}
-                      size={40}
-                    >
-                      {initials}
-                    </Avatar>
-                  </Badge>
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  <button
+                    type="button"
+                    className="conversation-list-open"
+                    ref={(element) => {
+                      if (element) conversationButtonRefs.current.set(conversation.participantId, element);
+                      else conversationButtonRefs.current.delete(conversation.participantId);
+                    }}
+                    onClick={() => {
+                      returnFocusParticipantRef.current = conversation.participantId;
+                      void openConversation();
+                    }}
+                    aria-current={isActive ? 'true' : undefined}
+                    aria-label={`Abrir conversación con ${formatUserName(participant)}${conversation.unreadCount > 0 ? `, ${conversation.unreadCount} sin leer` : ''}`}
+                  >
+                    <Badge count={conversation.unreadCount} size="small" offset={[-4, 4]}>
+                      <Avatar
+                        style={{
+                          backgroundColor: '#3f7559',
+                          flexShrink: 0,
+                          fontSize: '13px',
+                          fontWeight: 600,
+                        }}
+                        size={40}
+                      >
+                        {initials}
+                      </Avatar>
+                    </Badge>
+                    <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
                       <span style={{
                         fontSize: '14px',
@@ -2385,7 +2788,7 @@ const ConversationsPage: React.FC = () => {
                       }}>
                         {formatUserName(participant)}
                       </span>
-                      <span style={{ fontSize: '11px', color: '#9ca3af', flexShrink: 0 }}>
+                      <span style={{ fontSize: '11px', color: '#6b7280', flexShrink: 0 }}>
                         {formatDateTimeShort(conversation.lastMessageAt)}
                       </span>
                     </div>
@@ -2414,54 +2817,49 @@ const ConversationsPage: React.FC = () => {
                           ? 'Mensaje sin terminar…'
                           : `${conversation.lastMessage?.content?.replace(/<[^>]*>/g, '').substring(0, 50) || ''}${(conversation.lastMessage?.content?.length || 0) > 50 ? '...' : ''}`}
                       </span>
-                      <Dropdown
-                        menu={{
-                          items: [
-                            {
-                              key: 'mark-unread',
-                              label: 'Marcar como no vista',
-                              icon: <EyeInvisibleOutlined />,
-                              onClick: (e) => {
-                                e.domEvent.stopPropagation();
-                                markConversationAsUnread(conversation);
-                              },
-                            },
-                            {
-                              key: 'delete-conversation',
-                              label: 'Eliminar conversación',
-                              icon: <DeleteOutlined />,
-                              danger: true,
-                              onClick: (e) => {
-                                e.domEvent.stopPropagation();
-                                Modal.confirm({
-                                  title: '¿Eliminar conversación?',
-                                  content: `¿Estás seguro de que quieres eliminar toda la conversación con ${formatUserName(conversation.participant)}?`,
-                                  onOk: () => deleteConversation(
-                                    conversation.participantId,
-                                    formatUserName(conversation.participant)
-                                  ),
-                                  okText: 'Eliminar',
-                                  cancelText: 'Cancelar',
-                                  okType: 'danger',
-                                });
-                              },
-                            },
-                          ],
-                        }}
-                        trigger={['click']}
-                      >
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<MoreOutlined />}
-                          onClick={(e) => e.stopPropagation()}
-                          style={{ flexShrink: 0, opacity: 0.6 }}
-                          className="conversation-more-btn"
-                        />
-                      </Dropdown>
                     </div>
                     <FamilyChildrenTags user={participant} size="small" maxTags={2} />
                   </div>
+                  </button>
+                  <Dropdown
+                    menu={{
+                      items: [
+                        {
+                          key: 'mark-unread',
+                          label: 'Marcar como no vista',
+                          icon: <EyeInvisibleOutlined />,
+                          onClick: () => { void markConversationAsUnread(conversation); },
+                        },
+                        {
+                          key: 'delete-conversation',
+                          label: 'Eliminar conversación',
+                          icon: <DeleteOutlined />,
+                          danger: true,
+                          onClick: () => {
+                            Modal.confirm({
+                              title: '¿Eliminar conversación?',
+                              content: `¿Estás seguro de que quieres eliminar toda la conversación con ${formatUserName(conversation.participant)}?`,
+                              onOk: () => deleteConversation(
+                                conversation.participantId,
+                                formatUserName(conversation.participant)
+                              ),
+                              okText: 'Eliminar',
+                              cancelText: 'Cancelar',
+                              okType: 'danger',
+                            });
+                          },
+                        },
+                      ],
+                    }}
+                    trigger={['click']}
+                  >
+                    <Button
+                      type="text"
+                      icon={<MoreOutlined />}
+                      className="conversation-more-btn"
+                      aria-label={`Opciones de la conversación con ${formatUserName(participant)}`}
+                    />
+                  </Dropdown>
                 </div>
               );
             };
@@ -2527,13 +2925,13 @@ const ConversationsPage: React.FC = () => {
           alignItems: 'center',
           justifyContent: 'center',
           backgroundColor: '#f9fafb',
-          color: '#9ca3af',
+          color: '#6b7280',
         }}>
           <MessageOutlined style={{ fontSize: 64, color: '#d1d5db' }} />
           <div style={{ fontSize: '18px', fontWeight: 500, marginTop: '16px', color: '#6b7280' }}>
             Selecciona una conversación
           </div>
-          <div style={{ fontSize: '13px', marginTop: '4px', color: '#9ca3af' }}>
+          <div style={{ fontSize: '13px', marginTop: '4px', color: '#6b7280' }}>
             Elige una conversación de la lista para empezar
           </div>
         </div>
@@ -2551,78 +2949,116 @@ const ConversationsPage: React.FC = () => {
           : participant.role === 'admin' ? 'Administrador'
             : participant.role || '';
 
-    // ¿Hay un mensaje escrito en el editor pero todavía SIN ENVIAR?
-    const draftPlain = (currentEditorContent || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
-    const hasUnsentDraft = draftPlain.length > 0;
-
     return (
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', backgroundColor: '#ffffff' }}>
+      <div className="chat-thread direct-chat-thread">
         {/* Conversation header */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px',
-          padding: '12px 16px',
-          borderBottom: '1px solid #f0f0f0',
-          backgroundColor: '#ffffff',
-          flexShrink: 0,
-        }}>
-          {isMobile && (
+        <div
+          ref={threadHeaderRef}
+          className="chat-thread-header direct-chat-thread-header"
+          tabIndex={-1}
+        >
+          {useSinglePane && (
             <Button
               type="text"
               icon={<ArrowLeftOutlined />}
               onClick={() => {
+                if (voiceRecordingActive) {
+                  antMessage.warning('Finaliza o cancela la nota de voz antes de volver');
+                  return;
+                }
+                conversationFilesByParticipantRef.current[selectedConversation.participantId] = conversationFiles;
+                returnFocusParticipantRef.current = selectedConversation.participantId;
+                editorRevisionRef.current += 1;
                 setSelectedConversation(null);
                 setConversationFiles([]);
                 setConversationDraft('');
                 setCurrentEditorContent('');
+                setThreadSearchVisible(false);
                 if (conversationFileInputRef.current) conversationFileInputRef.current.value = '';
               }}
+              aria-label="Volver a la lista de conversaciones"
             />
           )}
           <Avatar
-            style={{ backgroundColor: '#579172', flexShrink: 0, fontSize: '14px', fontWeight: 600 }}
+            style={{ backgroundColor: '#3f7559', flexShrink: 0, fontSize: '14px', fontWeight: 600 }}
             size={40}
           >
             {initials}
           </Avatar>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600, fontSize: '15px', color: '#111827' }}>{participantName}</div>
+          <div className="chat-thread-header__identity">
+            <div className="chat-thread-header__title">{participantName}</div>
             {roleLabel && (
-              <div style={{ fontSize: '12px', color: '#6b7280' }}>{roleLabel}</div>
+              <div className="chat-thread-header__subtitle">{roleLabel}</div>
             )}
           </div>
           {/* Buscador dentro de la conversación */}
-          <Input
-            size="small"
-            allowClear
-            prefix={<SearchOutlined style={{ color: '#9ca3af' }} />}
-            placeholder="Buscar en esta conversación"
-            value={threadSearchInput}
-            onChange={(e) => {
-              const v = e.target.value;
-              setThreadSearchInput(v);
-              if (v === '' && threadSearch !== '') {
-                // Si limpia el input, recargar todos los mensajes del hilo
-                setThreadSearch('');
-                loadThreadMessages(selectedConversation.participantId, { page: 1, search: '' });
-              }
-            }}
-            onPressEnter={() => {
-              const term = threadSearchInput.trim();
-              setThreadSearch(term);
-              loadThreadMessages(selectedConversation.participantId, { page: 1, search: term });
-            }}
-            style={{ width: isMobile ? 140 : 220, marginRight: 8 }}
-          />
-          <div style={{ color: '#9ca3af', fontSize: '12px', whiteSpace: 'nowrap' }}>
-            {threadMessages.length} mensaje{threadMessages.length !== 1 ? 's' : ''}
-            {threadHasMore && '+'}
-          </div>
+          {!useSinglePane && (
+            <Input
+              size="small"
+              allowClear
+              prefix={<SearchOutlined style={{ color: '#6b7280' }} />}
+              placeholder="Buscar en esta conversación"
+              value={threadSearchInput}
+              onChange={(e) => {
+                const v = e.target.value;
+                setThreadSearchInput(v);
+                if (v === '' && threadSearch !== '') {
+                  setThreadSearch('');
+                  loadThreadMessages(selectedConversation.participantId, { page: 1, search: '' });
+                }
+              }}
+              onPressEnter={() => {
+                const term = threadSearchInput.trim();
+                setThreadSearch(term);
+                loadThreadMessages(selectedConversation.participantId, { page: 1, search: term });
+              }}
+              style={{ width: 220 }}
+            />
+          )}
+          {useSinglePane && (
+            <Button
+              type={threadSearchVisible ? 'primary' : 'text'}
+              icon={<SearchOutlined />}
+              onClick={() => setThreadSearchVisible((visible) => !visible)}
+              aria-label={threadSearchVisible ? 'Cerrar búsqueda en la conversación' : 'Buscar en la conversación'}
+              aria-expanded={threadSearchVisible}
+            />
+          )}
+          {!useSinglePane && (
+            <div className="chat-thread-header__count">
+              {threadMessages.length} mensaje{threadMessages.length !== 1 ? 's' : ''}{threadHasMore && '+'}
+            </div>
+          )}
         </div>
 
+        {useSinglePane && threadSearchVisible && (
+          <div className="chat-thread-search">
+            <Input
+              autoFocus
+              allowClear
+              prefix={<SearchOutlined style={{ color: '#6b7280' }} />}
+              placeholder="Buscar en esta conversación"
+              value={threadSearchInput}
+              onChange={(event) => {
+                const value = event.target.value;
+                setThreadSearchInput(value);
+                if (!value && threadSearch) {
+                  setThreadSearch('');
+                  loadThreadMessages(selectedConversation.participantId, { page: 1, search: '' });
+                }
+              }}
+              onPressEnter={() => {
+                const term = threadSearchInput.trim();
+                setThreadSearch(term);
+                loadThreadMessages(selectedConversation.participantId, { page: 1, search: term });
+              }}
+              suffix={<span className="chat-thread-search__count">{threadMessages.length}{threadHasMore ? '+' : ''}</span>}
+            />
+          </div>
+        )}
+
         {/* Indicador de búsqueda activa */}
-        {threadSearch && (
+        {threadSearch && !threadError && (
           <div style={{
             padding: '8px 16px',
             backgroundColor: '#fef9c3',
@@ -2657,6 +3093,11 @@ const ConversationsPage: React.FC = () => {
         <div
           ref={messagesContainerRef}
           onScroll={handleMessagesScroll}
+          className="chat-message-list direct-chat-message-list"
+          role="log"
+          aria-live="off"
+          aria-busy={threadLoading || threadLoadingMore}
+          aria-label={`Mensajes con ${participantName}`}
           style={{
             flex: 1,
             overflowY: 'auto',
@@ -2665,6 +3106,11 @@ const ConversationsPage: React.FC = () => {
             backgroundColor: '#f9fafb',
           }}
         >
+          <div className="chat-sr-only" aria-live="polite" aria-atomic="true">
+            {!threadLoading && threadMessages.length > 0
+              ? `Último mensaje de ${threadMessages[threadMessages.length - 1].sender.profile.firstName}: ${sanitizeMessageHtml(threadMessages[threadMessages.length - 1].content || '').replace(/<[^>]*>/g, ' ').trim() || 'archivo adjunto'}`
+              : ''}
+          </div>
           {/* Loader / botón para mensajes anteriores */}
           {threadHasMore && (
             <div style={{ textAlign: 'center', padding: '8px 0 16px' }}>
@@ -2685,12 +3131,27 @@ const ConversationsPage: React.FC = () => {
             </div>
           )}
 
+          {threadError && (
+            <div className="chat-load-error" role="alert">
+              <span>{threadError}</span>
+              <Button
+                size="small"
+                onClick={() => loadThreadMessages(selectedConversation.participantId, {
+                  page: 1,
+                  search: threadSearch,
+                })}
+              >
+                Reintentar
+              </Button>
+            </div>
+          )}
+
           {threadLoading && threadMessages.length === 0 ? (
             <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
               <Spin />
             </div>
-          ) : threadMessages.length === 0 ? (
-            <div style={{ textAlign: 'center', color: '#9ca3af', padding: '32px 16px', fontSize: '13px' }}>
+          ) : threadMessages.length === 0 && !threadError ? (
+            <div style={{ textAlign: 'center', color: '#6b7280', padding: '32px 16px', fontSize: '13px' }}>
               {threadSearch
                 ? `No hay mensajes que coincidan con "${threadSearch}"`
                 : 'No hay mensajes en esta conversación todavía'}
@@ -2728,7 +3189,7 @@ const ConversationsPage: React.FC = () => {
                     </Button>
                   </div>
                   <div style={{ fontSize: 13, color: '#333', wordBreak: 'break-word' }}
-                    dangerouslySetInnerHTML={{ __html: s.content }} />
+                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(sanitizeMessageHtml(s.content)) }} />
                   <div style={{ fontSize: 10, color: '#0958d9', marginTop: 2, fontStyle: 'italic' }}>
                     Se enviará automáticamente. Aún no se ha enviado.
                   </div>
@@ -2736,53 +3197,9 @@ const ConversationsPage: React.FC = () => {
               </div>
             ))}
 
-          {/* Globo de BORRADOR (sin enviar): se muestra como un mensaje propio pero
-              claramente distinto — gris, con borde discontinuo y etiqueta. */}
-          {hasUnsentDraft && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-              <div style={{
-                maxWidth: '78%',
-                backgroundColor: '#f5f5f5',
-                border: '1px dashed #b0b0b0',
-                borderRadius: '14px',
-                padding: '8px 12px',
-                color: '#595959',
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
-                  <Tag color="default" style={{ margin: 0, fontWeight: 600, fontSize: 10 }}>
-                    <EditOutlined style={{ marginRight: 4 }} /> Borrador · sin enviar
-                  </Tag>
-                  <Button
-                    type="link"
-                    size="small"
-                    danger
-                    onClick={() => {
-                      setCurrentEditorContent('');
-                      setConversationDraft('');
-                      setReplyDraftStatus('idle');
-                      setReplyDraftSavedAt(null);
-                      if (selectedConversation?.participantId) clearReplyDraft(selectedConversation.participantId);
-                    }}
-                    style={{ fontSize: '11px', padding: 0, height: 'auto' }}
-                  >
-                    Descartar
-                  </Button>
-                </div>
-                <div style={{ fontSize: 13, fontStyle: 'italic', wordBreak: 'break-word' }}
-                  dangerouslySetInnerHTML={{ __html: currentEditorContent }} />
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Input area — más aire abajo (y respeta el área segura del móvil) para que
-            los botones no queden pegados al borde inferior */}
-        <div style={{
-          borderTop: '1px solid #f0f0f0',
-          backgroundColor: '#ffffff',
-          padding: isMobile ? '12px 12px calc(20px + env(safe-area-inset-bottom))' : '14px 16px 20px',
-          flexShrink: 0,
-        }}>
+        <div className="chat-composer-zone">
           {/* Hidden file input */}
           <input
             type="file"
@@ -2795,88 +3212,76 @@ const ConversationsPage: React.FC = () => {
 
           {/* Attached files list */}
           {conversationFiles.length > 0 && (
-            <div style={{ marginBottom: '8px' }} className="space-y-1">
+            <div className="chat-attachment-tray" aria-label="Archivos preparados para enviar">
+              <div className="chat-attachment-tray__header">
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  <PaperClipOutlined style={{ marginRight: 5 }} />
+                  {conversationFiles.length} archivo{conversationFiles.length !== 1 ? 's' : ''}
+                </Text>
+                <Button type="text" size="small" danger onClick={() => setConversationFiles([])}>
+                  Quitar todos
+                </Button>
+              </div>
+              <div className="chat-attachment-tray__items">
               {conversationFiles.map((file, index) => (
                 <div
-                  key={index}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    padding: '6px 10px',
-                    backgroundColor: '#f9fafb',
-                    borderRadius: '6px',
-                    border: '1px solid #e5e7eb',
-                  }}
+                  key={`${file.name}-${file.lastModified}-${index}`}
+                  className="chat-attachment-chip"
                 >
                   <FileOutlined style={{ color: '#6b7280' }} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: '13px', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.name}</div>
-                    <div style={{ fontSize: '11px', color: '#9ca3af' }}>{formatFileSize(file.size)}</div>
-                  </div>
+                  <span className="chat-attachment-chip__name" title={file.name}>{file.name}</span>
+                  <span className="chat-attachment-chip__size">{formatFileSize(file.size)}</span>
                   <Button
                     type="text"
                     size="small"
-                    danger
                     icon={<CloseOutlined />}
                     onClick={() => removeConversationFile(index)}
+                    className="chat-attachment-chip__remove"
+                    aria-label={`Quitar ${file.name}`}
                   />
                 </div>
               ))}
+              </div>
             </div>
           )}
 
-          {/* Editor row */}
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px', width: '100%', minWidth: 0 }}>
-            {/* Paperclip — hide during voice recording */}
-            {!voiceRecordingActive && (
-              <Tooltip title={`Adjuntar archivos (${conversationFiles.length}/10)`}>
-                <Button
-                  type="text"
-                  icon={<PaperClipOutlined />}
-                  onClick={() => conversationFileInputRef.current?.click()}
-                  disabled={conversationFiles.length >= 10}
-                  style={{ flexShrink: 0, color: '#6b7280' }}
+          <div id="conversation-editor-container" className="chat-composer-zone__inner">
+            <MessagingEditor
+              value={currentEditorContent}
+              onChange={(content) => {
+                editorRevisionRef.current += 1;
+                setCurrentEditorContent(content);
+                if (selectedConversation?.participantId) {
+                  autoSaveConversationDraft(selectedConversation.participantId, content);
+                }
+              }}
+              onSend={(content) => sendMessage(content)}
+              sending={sending}
+              placeholder={`Escribe a ${firstName}…`}
+              ariaLabel={`Mensaje para ${participantName}`}
+              minHeight={isMobile ? 48 : 52}
+              maxHeight={isMobile ? 160 : 220}
+              allowSendWhenEmpty={conversationFiles.length > 0}
+              recordingActive={voiceRecordingActive}
+              attachmentAction={(
+                <Tooltip title={`Adjuntar archivos (${conversationFiles.length}/10)`}>
+                  <Button
+                    type="text"
+                    icon={<PaperClipOutlined />}
+                    onClick={() => conversationFileInputRef.current?.click()}
+                    disabled={conversationFiles.length >= 10 || sending}
+                    aria-label={`Adjuntar archivos. ${conversationFiles.length} de 10 seleccionados`}
+                  />
+                </Tooltip>
+              )}
+              voiceAction={(user?.role === 'teacher' || user?.role === 'admin') ? (
+                <VoiceRecorderButton
+                  onSend={(file) => sendVoiceMessage(file)}
+                  onStateChange={setVoiceRecordingActive}
+                  disabled={sending}
                 />
-              </Tooltip>
-            )}
-
-            {/* Text editor — hide while voice recorder is in recording/locked state */}
-            {!voiceRecordingActive && (
-              <div id="conversation-editor-container" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-                <MessagingEditor
-                  value={currentEditorContent}
-                  onChange={(content) => {
-                    setCurrentEditorContent(content);
-                    // Autoguardado en el servidor (persiste tras recargar)
-                    if (selectedConversation?.participantId) {
-                      autoSaveConversationDraft(selectedConversation.participantId, content);
-                    }
-                  }}
-                  onSend={(content) => {
-                    const pid = selectedConversation?.participantId;
-                    sendMessage(content);
-                    setCurrentEditorContent('');
-                    setReplyDraftStatus('idle');
-                    setReplyDraftSavedAt(null);
-                    if (pid) clearReplyDraft(pid);
-                  }}
-                  sending={sending}
-                  placeholder="Escribe tu respuesta…"
-                  minHeight={isMobile ? 88 : 72}
-                  maxHeight={isMobile ? 200 : 280}
-                />
-              </div>
-            )}
-
-            {/* Voice recorder — only for teacher/admin */}
-            {(user?.role === 'teacher' || user?.role === 'admin') && (
-              <VoiceRecorderButton
-                onSend={(file, _duration) => sendVoiceMessage(file)}
-                onStateChange={setVoiceRecordingActive}
-                disabled={sending}
-              />
-            )}
+              ) : undefined}
+            />
           </div>
 
           {/* Indicador de autoguardado + programar + guardar borrador */}
@@ -2893,26 +3298,33 @@ const ConversationsPage: React.FC = () => {
               lastSavedAt={replyDraftSavedAt}
               idleText={isMobile ? 'Autoguardado activado' : 'La respuesta se guarda automáticamente mientras escribes'}
             />
-            <Space size={4}>
-            <Tooltip title="Programar el envío de esta respuesta">
-              <Button
-                type="text"
-                icon={<ClockCircleOutlined />}
-                size="small"
-                onClick={openScheduleReply}
-                style={{ color: '#9ca3af', fontSize: '12px' }}
-              >
-                Programar
-              </Button>
-            </Tooltip>
-            <Tooltip title="Guardar el mensaje actual como borrador">
-              <Button
-                type="text"
-                icon={<SaveOutlined />}
-                size="small"
-                loading={savingConversationDraft}
-                style={{ color: '#9ca3af', fontSize: '12px' }}
-                onClick={async () => {
+            <Space size={4} wrap>
+            {(user?.role === 'teacher' || user?.role === 'admin') && (
+              <Tooltip title={conversationFiles.length > 0 ? 'La programación con adjuntos todavía no está disponible' : 'Programar el envío de esta respuesta'}>
+                <span>
+                  <Button
+                    type="text"
+                    icon={<ClockCircleOutlined />}
+                    size="small"
+                    onClick={openScheduleReply}
+                    disabled={conversationFiles.length > 0}
+                    style={{ color: '#6b7280', fontSize: '12px' }}
+                  >
+                    Programar
+                  </Button>
+                </span>
+              </Tooltip>
+            )}
+            <Tooltip title={conversationFiles.length > 0 ? 'Los borradores con adjuntos todavía no están disponibles' : 'Guardar el mensaje actual como borrador'}>
+              <span>
+                <Button
+                  type="text"
+                  icon={<SaveOutlined />}
+                  size="small"
+                  loading={savingConversationDraft}
+                  disabled={conversationFiles.length > 0}
+                  style={{ color: '#6b7280', fontSize: '12px' }}
+                  onClick={async () => {
                   const editorContainer = document.getElementById('conversation-editor-container');
                   const editorElement = editorContainer?.querySelector('[contenteditable="true"]') as HTMLElement;
                   const editorContent = editorElement?.innerHTML || '';
@@ -2930,10 +3342,11 @@ const ConversationsPage: React.FC = () => {
                   } else {
                     antMessage.info('Escribe algo para guardar como borrador');
                   }
-                }}
-              >
-                Guardar borrador
-              </Button>
+                  }}
+                >
+                  Guardar borrador
+                </Button>
+              </span>
             </Tooltip>
             </Space>
           </div>
@@ -2944,9 +3357,9 @@ const ConversationsPage: React.FC = () => {
 
   // Render the conversations tab content (split panel)
   const renderConversationsTabContent = () => {
-    const listWidth = isMobile ? '100%' : 320;
-    const showList = !isMobile || !selectedConversation;
-    const showPanel = !isMobile || !!selectedConversation;
+    const listWidth = useSinglePane ? '100%' : 320;
+    const showList = !useSinglePane || !selectedConversation;
+    const showPanel = !useSinglePane || !!selectedConversation;
 
     return (
       <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
@@ -2954,7 +3367,7 @@ const ConversationsPage: React.FC = () => {
         {showList && (
           <div style={{
             width: listWidth,
-            borderRight: isMobile ? 'none' : '1px solid #f0f0f0',
+            borderRight: useSinglePane ? 'none' : '1px solid #f0f0f0',
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
@@ -2975,9 +3388,9 @@ const ConversationsPage: React.FC = () => {
   };
 
   return (
-    <div style={{ height: 'calc(100vh - 64px)', display: 'flex', flexDirection: 'column', backgroundColor: '#f0f2f5' }}>
+    <div className={`chat-page-shell direct-messages-page${selectedConversation ? ' direct-messages-page--thread-open' : ''}`}>
       {/* Header bar */}
-      <div style={{
+      <div className="direct-messages-page__header" style={{
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
@@ -2999,7 +3412,7 @@ const ConversationsPage: React.FC = () => {
                 size="small"
                 icon={<MailOutlined />}
                 onClick={() => setAdminMode('direct')}
-                style={adminMode === 'direct' ? { backgroundColor: '#579172', borderColor: '#579172' } : {}}
+                style={adminMode === 'direct' ? { backgroundColor: '#3f7559', borderColor: '#3f7559' } : {}}
               >
                 <Badge count={directUnreadCount} size="small" offset={[6, -4]}>
                   Mis Mensajes
@@ -3010,7 +3423,7 @@ const ConversationsPage: React.FC = () => {
                 size="small"
                 icon={<ControlOutlined />}
                 onClick={() => setAdminMode('supervision')}
-                style={adminMode === 'supervision' ? { backgroundColor: '#579172', borderColor: '#579172' } : {}}
+                style={adminMode === 'supervision' ? { backgroundColor: '#3f7559', borderColor: '#3f7559' } : {}}
               >
                 <Badge count={supervisionUnreadCount} size="small" offset={[6, -4]}>
                   Supervisión
@@ -3040,7 +3453,9 @@ const ConversationsPage: React.FC = () => {
                 antMessage.info('Se ha recuperado el mensaje que estabas escribiendo');
               }
             }}
-            style={{ backgroundColor: '#579172', borderColor: '#579172' }}
+            aria-label="Crear un nuevo mensaje"
+            title="Crear un nuevo mensaje"
+            style={{ backgroundColor: '#3f7559', borderColor: '#3f7559' }}
           >
             {!isMobile && 'Nuevo Mensaje'}
           </Button>
@@ -3048,6 +3463,7 @@ const ConversationsPage: React.FC = () => {
             <Button
               icon={<ClockCircleOutlined />}
               onClick={() => { setScheduledListOpen(true); loadScheduled(); }}
+              aria-label="Ver envíos programados"
               title="Envíos programados"
             >
               {!isMobile && 'Programados'}
@@ -3057,8 +3473,9 @@ const ConversationsPage: React.FC = () => {
       </div>
 
       {/* Main tabs */}
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      <div className="direct-messages-page__main" style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         <Tabs
+          className="direct-messages-tabs"
           activeKey={mainActiveTab}
           onChange={(key) => {
             setMainActiveTab(key as 'conversations' | 'drafts');
@@ -3118,16 +3535,14 @@ const ConversationsPage: React.FC = () => {
       <Modal
         title="Nuevo Mensaje"
         open={showNewMessage}
-        onCancel={() => {
-          setShowNewMessage(false);
-          setSendMethod('individual');
-          setBulkRecipients([]);
-          form.resetFields();
-        }}
+        onCancel={dismissNewMessageModal}
+        closable={!modalVoiceRecordingActive}
+        keyboard={!modalVoiceRecordingActive}
+        maskClosable={!modalVoiceRecordingActive}
         footer={null}
         width={isMobile ? '100vw' : 1200}
         style={isMobile ? { top: 0, maxWidth: '100vw', margin: 0, paddingBottom: 0 } : undefined}
-        styles={isMobile ? { body: { maxHeight: 'calc(100vh - 110px)', overflowY: 'auto' } } : undefined}
+        styles={isMobile ? { body: { maxHeight: 'calc(100dvh - 110px)', overflowY: 'auto', overscrollBehavior: 'contain' } } : undefined}
       >
         <Form
           form={form}
@@ -3139,10 +3554,6 @@ const ConversationsPage: React.FC = () => {
               if (changedValues.sendMethod === 'individual') {
                 setBulkRecipients([]);
               }
-            }
-            // Si se elige/cambia el destinatario y ya hay texto, guardar el borrador para él en servidor
-            if (changedValues.recipientId && sendMethod === 'individual' && newMessageContent) {
-              autoSaveConversationDraft(changedValues.recipientId, newMessageContent);
             }
           }}
         >
@@ -3195,7 +3606,7 @@ const ConversationsPage: React.FC = () => {
                     loading={loadingParentsByGroups}
                     disabled={selectedClassGroups.length === 0}
                     block
-                    style={{ backgroundColor: '#579172', borderColor: '#579172' }}
+                    style={{ backgroundColor: '#3f7559', borderColor: '#3f7559' }}
                   >
                     Añadir Padres
                   </Button>
@@ -3346,23 +3757,33 @@ const ConversationsPage: React.FC = () => {
                 type="default"
                 icon={<PaperClipOutlined />}
                 onClick={() => fileInputRef.current?.click()}
-                disabled={selectedFiles.length >= 10}
+                disabled={
+                  selectedFiles.length >= 10 || modalVoiceRecordingActive
+                }
               >
                 Adjuntar archivos ({selectedFiles.length}/10)
               </Button>
               {(user?.role === 'teacher' || user?.role === 'admin') && (
                 <VoiceRecorderButton
                   onSend={(audioFile, _duration) => {
+                    if (selectedFiles.length >= 10) {
+                      antMessage.warning(
+                        'Quita un archivo antes de añadir la nota de voz'
+                      );
+                      return false;
+                    }
                     setSelectedFiles(prev => [...prev, audioFile]);
                     // Pre-fill message content if empty
                     const current = form.getFieldValue('content');
                     if (!current || current === '<p></p>' || current === '<p><br></p>') {
-                      form.setFieldsValues({ content: '🎤 Nota de voz' });
+                      form.setFieldsValue({ content: '🎤 Nota de voz' });
+                      setNewMessageContent('🎤 Nota de voz');
                     }
                     antMessage.success('Nota de voz lista. Pulsa Enviar para mandarla.');
+                    return true;
                   }}
                   onStateChange={setModalVoiceRecordingActive}
-                  disabled={sending}
+                  disabled={sending || selectedFiles.length >= 10}
                 />
               )}
             </div>
@@ -3373,26 +3794,37 @@ const ConversationsPage: React.FC = () => {
 
           {selectedFiles.length > 0 && (
             <Form.Item>
-              <div className="space-y-1">
+              <div className="chat-attachment-tray" aria-label="Archivos preparados para enviar">
+                <div className="chat-attachment-tray__header">
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    <PaperClipOutlined style={{ marginRight: 5 }} />
+                    {selectedFiles.length} archivo{selectedFiles.length !== 1 ? 's' : ''}
+                  </Text>
+                  <Button type="text" size="small" danger onClick={() => setSelectedFiles([])}>
+                    Quitar todos
+                  </Button>
+                </div>
+                <div className="chat-attachment-tray__items">
                 {selectedFiles.map((file, index) => (
                   <div
-                    key={index}
-                    className="flex items-center gap-2 p-2 bg-gray-50 rounded border"
+                    key={`${file.name}-${file.lastModified}-${index}`}
+                    className="chat-attachment-chip"
                   >
                     <FileOutlined className="text-gray-600" />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium truncate">{file.name}</div>
-                      <div className="text-xs text-gray-500">{formatFileSize(file.size)}</div>
-                    </div>
+                    <span className="chat-attachment-chip__name" title={file.name}>{file.name}</span>
+                    <span className="chat-attachment-chip__size">{formatFileSize(file.size)}</span>
                     <Button
                       type="text"
                       size="small"
                       danger
                       icon={<CloseOutlined />}
                       onClick={() => removeSelectedFile(index)}
+                      className="chat-attachment-chip__remove"
+                      aria-label={`Quitar ${file.name}`}
                     />
                   </div>
                 ))}
+                </div>
               </div>
             </Form.Item>
           )}
@@ -3400,7 +3832,6 @@ const ConversationsPage: React.FC = () => {
           <Form.Item
             name="content"
             label="Mensaje"
-            rules={[{ required: true, message: 'Escribe tu mensaje' }]}
             style={{ marginBottom: 4 }}
           >
             <MessagingEditor
@@ -3411,11 +3842,6 @@ const ConversationsPage: React.FC = () => {
                 const rid = form.getFieldValue('recipientId');
                 // Copia local (para restaurar el propio modal)
                 composeAutosave.saveDraft({ content, recipientId: rid });
-                // Autoguardado EN SERVIDOR si hay destinatario individual:
-                // el borrador persiste, aparece en la lista y se restaura al abrir la conversación
-                if (sendMethod === 'individual' && rid) {
-                  autoSaveConversationDraft(rid, content);
-                }
               }}
               onSend={(content) => form.setFieldsValue({ content })}
               sending={sending}
@@ -3425,48 +3851,67 @@ const ConversationsPage: React.FC = () => {
               maxHeight={400}
             />
           </Form.Item>
-          <Form.Item>
+          <Form.Item className="chat-compose-modal-actions">
             <Space wrap={isMobile} size={isMobile ? 'small' : 'middle'}>
               <Button
                 type="primary"
                 htmlType="submit"
                 loading={sending}
-                style={{ backgroundColor: '#579172', borderColor: '#579172' }}
+                disabled={
+                  sending ||
+                  modalVoiceRecordingActive ||
+                  (!isMeaningfulMessageHtml(newMessageContent) &&
+                    selectedFiles.length === 0)
+                }
+                style={{ backgroundColor: '#3f7559', borderColor: '#3f7559' }}
               >
                 Enviar
                 {selectedFiles.length > 0 && ` con ${selectedFiles.length} archivo(s)`}
               </Button>
+              {(user?.role === 'admin' || user?.role === 'teacher') && (
+                <Tooltip title={selectedFiles.length > 0 ? 'La programación con adjuntos todavía no está disponible' : 'Programar este mensaje'}>
+                  <span>
+                    <Button
+                      icon={<ClockCircleOutlined />}
+                      onClick={openSchedule}
+                      disabled={
+                        sending ||
+                        modalVoiceRecordingActive ||
+                        selectedFiles.length > 0
+                      }
+                    >
+                      Programar envío
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+              <Tooltip title={selectedFiles.length > 0 ? 'Los borradores con adjuntos todavía no están disponibles' : 'Guardar para continuar después'}>
+                <span>
+                  <Button
+                    icon={<SaveOutlined />}
+                    onClick={saveAsDraft}
+                    loading={savingDraft}
+                    disabled={
+                      sending ||
+                      modalVoiceRecordingActive ||
+                      selectedFiles.length > 0
+                    }
+                  >
+                    Guardar borrador
+                  </Button>
+                </span>
+              </Tooltip>
               <Button
-                icon={<ClockCircleOutlined />}
-                onClick={openSchedule}
-                disabled={sending}
+                onClick={discardNewMessage}
+                disabled={modalVoiceRecordingActive}
               >
-                Programar envío
-              </Button>
-              <Button
-                icon={<SaveOutlined />}
-                onClick={saveAsDraft}
-                loading={savingDraft}
-                disabled={sending}
-              >
-                Guardar borrador
-              </Button>
-              <Button onClick={() => {
-                setShowNewMessage(false);
-                setSelectedFiles([]);
-                if (fileInputRef.current) fileInputRef.current.value = '';
-              }}>
                 Cancelar
               </Button>
             </Space>
           </Form.Item>
           {/* Indicador de autoguardado estilo Gmail — debajo de los botones */}
           <div style={{ marginBottom: 4, minHeight: 18 }}>
-            {sendMethod === 'individual' && form.getFieldValue('recipientId') ? (
-              <DraftSaveIndicator status={replyDraftStatus} lastSavedAt={replyDraftSavedAt} />
-            ) : (
-              <DraftSaveIndicator status={composeAutosave.status} lastSavedAt={composeAutosave.lastSavedAt} />
-            )}
+            <DraftSaveIndicator status={composeAutosave.status} lastSavedAt={composeAutosave.lastSavedAt} />
           </div>
         </Form>
       </Modal>
@@ -3526,20 +3971,20 @@ const ConversationsPage: React.FC = () => {
               const statusColor = s.status === 'pending' ? 'processing' : s.status === 'sent' ? 'success' : s.status === 'cancelled' ? 'default' : 'error';
               const statusLabel = s.status === 'pending' ? 'Pendiente' : s.status === 'sent' ? 'Enviado' : s.status === 'cancelled' ? 'Cancelado' : 'Error';
               return (
-                <div key={s.id} style={{ border: bulk ? '1px solid #d3adf7' : '1px solid #f0f0f0', background: bulk ? '#faf5ff' : '#fff', borderRadius: 8, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div key={s.id} style={{ border: bulk ? '1px solid #DCE7D9' : '1px solid #f0f0f0', background: bulk ? '#F6F9F5' : '#fff', borderRadius: 8, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {bulk && <Tag color="purple" style={{ margin: 0 }}><TeamOutlined /> Mensaje masivo</Tag>}
+                      {bulk && <Tag color="green" style={{ margin: 0 }}><TeamOutlined /> Mensaje masivo</Tag>}
                       {s.subject || 'Mensaje'}
                     </div>
                     <div style={{ fontSize: 12, color: '#6b7280' }}>
                       {dayjs(s.scheduledFor).format('DD/MM/YYYY HH:mm')}
                     </div>
-                    <div style={{ fontSize: 12, color: bulk ? '#722ed1' : '#9ca3af', maxWidth: 380, whiteSpace: 'normal' }}>
+                    <div style={{ fontSize: 12, color: bulk ? '#3f7559' : '#6b7280', maxWidth: 380, whiteSpace: 'normal' }}>
                       <strong>Destinatarios:</strong> {scheduledRecipients(s)}
                     </div>
-                    <div style={{ fontSize: 12, color: '#9ca3af', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 380 }}
-                      dangerouslySetInnerHTML={{ __html: (s.content || '').replace(/<[^>]*>/g, ' ').slice(0, 80) }} />
+                    <div style={{ fontSize: 12, color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 380 }}
+                      dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(sanitizeMessageHtml((s.content || '').replace(/<[^>]*>/g, ' ').slice(0, 80))) }} />
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     <Tag color={statusColor}>{statusLabel}</Tag>
@@ -3568,7 +4013,7 @@ const ConversationsPage: React.FC = () => {
             <EditOutlined style={{ color: '#579172' }} />
             <span>Editar envío programado</span>
             {editingScheduled && isBulkScheduled(editingScheduled) && (
-              <Tag color="purple" style={{ margin: 0 }}><TeamOutlined /> Masivo</Tag>
+              <Tag color="green" style={{ margin: 0 }}><TeamOutlined /> Masivo</Tag>
             )}
           </div>
         }
@@ -3585,10 +4030,10 @@ const ConversationsPage: React.FC = () => {
             <div style={{
               marginBottom: 16, padding: 12, borderRadius: 8,
               background: isBulkScheduled(editingScheduled) ? '#faf5ff' : '#fafafa',
-              border: isBulkScheduled(editingScheduled) ? '1px solid #d3adf7' : '1px solid #f0f0f0',
+              border: isBulkScheduled(editingScheduled) ? '1px solid #DCE7D9' : '1px solid #f0f0f0',
             }}>
               {isBulkScheduled(editingScheduled) ? (
-                <Text style={{ color: '#722ed1', fontSize: 13 }}>
+                <Text style={{ color: '#6D9F83', fontSize: 13 }}>
                   <TeamOutlined style={{ marginRight: 6 }} />
                   <strong>Mensaje masivo.</strong> Los cambios se aplicarán a <strong>todos</strong> los destinatarios.
                   <br /><strong>Destinatarios:</strong> {scheduledRecipients(editingScheduled)}
@@ -3633,51 +4078,27 @@ const ConversationsPage: React.FC = () => {
 
       {/* CSS styles */}
       <style jsx global>{`
-        /* Own messages - white text on purple background */
-        .message-sender .message-content,
-        .message-sender .message-content *,
-        .message-sender .message-content p,
-        .message-sender .message-content span,
-        .message-sender .message-content div,
-        .message-sender .message-content strong,
-        .message-sender .message-content em,
-        .message-sender .message-content b,
-        .message-sender .message-content i,
-        .message-sender .message-content ul,
-        .message-sender .message-content ol,
-        .message-sender .message-content li {
-          color: white !important;
+        .message-sender .message-content {
+          color: white;
         }
 
         .message-sender .message-content a {
-          color: rgba(255, 255, 255, 0.9) !important;
-          text-decoration: underline !important;
+          color: rgba(255, 255, 255, 0.94);
+          text-decoration: underline;
         }
 
-        /* Received messages - dark text */
-        .message-receiver .message-content,
-        .message-receiver .message-content *,
-        .message-receiver .message-content p,
-        .message-receiver .message-content span,
-        .message-receiver .message-content div,
-        .message-receiver .message-content strong,
-        .message-receiver .message-content em,
-        .message-receiver .message-content b,
-        .message-receiver .message-content i,
-        .message-receiver .message-content ul,
-        .message-receiver .message-content ol,
-        .message-receiver .message-content li {
-          color: #374151 !important;
+        .message-receiver .message-content {
+          color: #26352d;
         }
 
         .message-receiver .message-content a {
-          color: #1f2937 !important;
-          text-decoration: underline !important;
+          color: #255f43;
+          text-decoration: underline;
         }
 
         /* Hover effect for conversation list items */
         .conversation-list-item:hover {
-          background-color: #f5f3ff !important;
+          background-color: #f4f8f5 !important;
         }
 
         /* Show more button on hover */
@@ -3686,19 +4107,19 @@ const ConversationsPage: React.FC = () => {
         }
 
         /* Fix tabs height to fill container */
-        .ant-tabs-content-holder {
+        .direct-messages-tabs > .ant-tabs-content-holder {
           overflow: hidden !important;
         }
 
-        .ant-tabs-content {
+        .direct-messages-tabs .ant-tabs-content {
           height: 100% !important;
         }
 
-        .ant-tabs-tabpane {
+        .direct-messages-tabs .ant-tabs-tabpane {
           height: 100% !important;
         }
 
-        .ant-tabs.ant-tabs-top {
+        .direct-messages-tabs.ant-tabs.ant-tabs-top {
           height: 100% !important;
           display: flex !important;
           flex-direction: column !important;

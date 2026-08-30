@@ -77,31 +77,25 @@ export class TeacherReportController {
     @Query('academicYearId') academicYearId?: string,
   ) {
     try {
-      console.log('🔍 [my-assignments] User:', user?.id, user?.email);
 
       const teacher = await this.teacherRepo.findOne({
         where: { user: { id: user.id } },
       });
 
-      console.log('🔍 [my-assignments] Teacher found:', teacher?.id);
 
       if (!teacher) {
         return { success: true, data: [], message: 'No tienes perfil de profesor' };
       }
 
-      console.log('🔍 [my-assignments] Getting permissions for teacher:', teacher.id);
       const permissions = await this.permissionService.getAssignedStudentsForTeacher(
         teacher.id,
         academicYearId,
       );
-      console.log('🔍 [my-assignments] Permissions found:', permissions.length);
 
       // Para cada permiso, verificar si ya hay un informe escrito
-      console.log('🔍 [my-assignments] Getting my reports for user:', user.id);
       let myReports: any[] = [];
       try {
         myReports = await this.reportService.getMyReports(user.id, academicYearId);
-        console.log('🔍 [my-assignments] Reports found:', myReports.length);
       } catch (reportError) {
         console.error('❌ [my-assignments] Error getting reports:', reportError);
         // Si no hay reportes, continuamos con array vacío
@@ -115,7 +109,6 @@ export class TeacherReportController {
         reportsByStudent.get(report.studentId)!.push(report);
       }
 
-      console.log('🔍 [my-assignments] Mapping', permissions.length, 'permissions');
       return {
         success: true,
         data: permissions.map(p => ({
@@ -327,7 +320,6 @@ export class TeacherReportController {
     @Query('academicYearId') academicYearId: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
-    console.log('📄 [tutor-pdf/student] Generating PDF for student:', studentId);
 
     // Get tutor info (the current user)
     const teacher = await this.teacherRepo.findOne({
@@ -412,7 +404,6 @@ export class TeacherReportController {
       'Content-Disposition': `attachment; filename="${fileName}"`,
     });
 
-    console.log('📄 [tutor-pdf/student] PDF generated successfully for:', firstName, lastName);
     return new StreamableFile(pdfBuffer);
   }
 
@@ -432,7 +423,6 @@ export class TeacherReportController {
     @Query('academicYearId') academicYearId: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
-    console.log('📄 [tutor-pdf/all] Generating PDF for all tutored students, user:', user?.id);
 
     // Get tutor dashboard data
     const result = await this.reportService.getTutoredStudentsWithReports(
@@ -496,7 +486,6 @@ export class TeacherReportController {
       'Content-Disposition': `attachment; filename="${fileName}"`,
     });
 
-    console.log('📄 [tutor-pdf/all] PDF generated successfully with', result.summary.totalStudents, 'students');
     return new StreamableFile(pdfBuffer);
   }
 

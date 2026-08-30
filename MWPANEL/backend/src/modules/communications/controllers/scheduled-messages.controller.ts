@@ -6,6 +6,7 @@ import { Roles } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../users/entities/user.entity';
 import { ScheduledMessagesService } from '../services/scheduled-messages.service';
 import { ScheduledTargetType } from '../entities/scheduled-message.entity';
+import { MessagePriority } from '../entities/message.entity';
 
 @ApiTags('scheduled-messages')
 @ApiBearerAuth()
@@ -23,7 +24,7 @@ export class ScheduledMessagesController {
       subject?: string;
       content: string;
       contentType?: string;
-      priority?: string;
+      priority?: MessagePriority;
       targetType: ScheduledTargetType;
       recipientId?: string;
       classGroupIds?: string[];
@@ -50,7 +51,7 @@ export class ScheduledMessagesController {
       subject?: string;
       content?: string;
       contentType?: string;
-      priority?: string;
+      priority?: MessagePriority;
       targetType?: ScheduledTargetType;
       recipientId?: string;
       classGroupIds?: string[];

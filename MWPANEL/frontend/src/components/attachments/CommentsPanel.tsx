@@ -210,14 +210,14 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
     error,
   } = useQuery({
     queryKey: ['comments', attachmentId],
-    queryFn: () => Promise.resolve([]),
+    queryFn: () => taskAttachmentsApiService.getComments(attachmentId),
     enabled: !!attachmentId && visible,
   });
 
   // Mutations
   const addCommentMutation = useMutation({
     mutationFn: (data: CreateCommentDto) =>
-      Promise.resolve({ id: Date.now().toString(), content: data.content, createdAt: new Date().toISOString() }),
+      taskAttachmentsApiService.addComment(attachmentId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['comments', attachmentId] });
       setNewComment('');
@@ -238,7 +238,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
 
   const updateCommentMutation = useMutation({
     mutationFn: ({ commentId, data }: { commentId: string; data: UpdateCommentDto }) =>
-      Promise.resolve({ id: commentId, content: data.content, updatedAt: new Date().toISOString() }),
+      taskAttachmentsApiService.updateComment(commentId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['comments', attachmentId] });
       setEditingComment(null);
@@ -257,7 +257,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
   });
 
   const deleteCommentMutation = useMutation({
-    mutationFn: (commentId: string) => Promise.resolve({ message: 'Comment deleted' }),
+    mutationFn: (commentId: string) => taskAttachmentsApiService.deleteComment(commentId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['comments', attachmentId] });
       setDeleteCommentId(null);

@@ -38,7 +38,7 @@ const RedirectingMessage: React.FC<RedirectingMessageProps> = ({
   const defaultMessage = `Accediendo al ${targetPath}`
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 flex items-center justify-center">
+    <div className="min-h-screen bg-[#F4F8F5] flex items-center justify-center">
       <motion.div
         initial={{ opacity: 0, scale: 0.9 }}
         animate={{ opacity: 1, scale: 1 }}
@@ -77,7 +77,7 @@ const RedirectingMessage: React.FC<RedirectingMessageProps> = ({
         >
           <div className="flex items-center justify-center gap-2 text-sm">
             <span>Usuario:</span>
-            <span className="font-medium text-purple-600 capitalize">{userRole}</span>
+            <span className="font-medium text-[#47735C] capitalize">{userRole}</span>
           </div>
         </motion.div>
 
@@ -93,7 +93,7 @@ const RedirectingMessage: React.FC<RedirectingMessageProps> = ({
               initial={{ width: '0%' }}
               animate={{ width: '100%' }}
               transition={{ delay: 0.6, duration: 1.2, ease: "easeInOut" }}
-              className="bg-gradient-to-r from-purple-500 to-blue-500 h-full rounded-full"
+              className="bg-[#6D9F83] h-full rounded-full"
             />
           </div>
         </motion.div>
@@ -106,7 +106,7 @@ const RedirectingMessage: React.FC<RedirectingMessageProps> = ({
           className="text-xs text-gray-500 mt-4 flex items-center justify-center gap-1"
         >
           <span>Redirigiendo</span>
-          <ArrowRightOutlined className="text-purple-500" />
+          <ArrowRightOutlined className="text-[#6D9F83]" />
           <span className="font-medium">{targetPath}</span>
         </motion.p>
       </motion.div>

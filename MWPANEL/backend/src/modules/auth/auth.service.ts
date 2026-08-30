@@ -40,12 +40,14 @@ import {
   BadRequestException,
   NotFoundException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import { generateSecureTemporaryPassword } from '../../common/utils/secure-password';
 import { User, UserRole } from '../users/entities/user.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { UsersService } from '../users/users.service';
@@ -55,6 +57,7 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { EmailService } from '../communications/services/email.service';
 import { EmailPriority } from '../communications/entities/email-notification.entity';
+import { PUBLIC_PLATFORM_URL } from '../../common/utils/platform-url';
 
 // CRÍTICO: JwtPayload - Estructura de datos en tokens JWT
 // USADO POR: JwtStrategy, AuthGuard, @CurrentUser decorator
@@ -78,6 +81,7 @@ export interface JwtPayload {
   sub: string;      // User ID (UUID)
   email: string;    // Email del usuario
   role: string;     // UserRole del usuario
+  impBy?: string;   // Admin que inició la impersonación; nunca se elimina al refrescar
   iat?: number;     // Issued At timestamp
   exp?: number;
 }
@@ -92,6 +96,7 @@ export interface AuthResult {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   constructor(
     @InjectRepository(User)
     private usersRepository: Repository<User>,
@@ -198,11 +203,21 @@ export class AuthService {
       throw new UnauthorizedException('Usuario inactivo');
     }
 
+    let refreshPayload: { impBy?: string } | undefined;
+    try {
+      refreshPayload = this.jwtService.verify(refreshToken, {
+        secret: this.configService.get<string>('app.jwt.refreshSecret'),
+      }) as { impBy?: string };
+    } catch {
+      throw new UnauthorizedException('Token de actualización inválido');
+    }
+
     // Generate new access token
     const payload: JwtPayload = {
       sub: tokenEntity.user.id,
       email: tokenEntity.user.email,
       role: tokenEntity.user.role,
+      ...(refreshPayload?.impBy ? { impBy: refreshPayload.impBy } : {}),
     };
 
     const accessToken = this.jwtService.sign(payload);
@@ -261,7 +276,7 @@ export class AuthService {
     await this.logoutAll(userId);
   }
 
-  private async generateTokens(user: User): Promise<{
+  private async generateTokens(user: User, impersonatedBy?: string): Promise<{
     accessToken: string;
     refreshToken: string;
   }> {
@@ -269,6 +284,7 @@ export class AuthService {
       sub: user.id,
       email: user.email,
       role: user.role,
+      ...(impersonatedBy ? { impBy: impersonatedBy } : {}),
     };
 
     // Generate access token
@@ -276,7 +292,7 @@ export class AuthService {
 
     // Generate refresh token
     const refreshTokenValue = this.jwtService.sign(
-      { sub: user.id },
+      { sub: user.id, ...(impersonatedBy ? { impBy: impersonatedBy } : {}) },
       {
         secret: this.configService.get<string>('app.jwt.refreshSecret'),
         expiresIn: this.configService.get<string>('app.jwt.refreshExpiresIn'),
@@ -327,10 +343,10 @@ export class AuthService {
     }
 
     // Generar tokens para el usuario objetivo
-    const tokens = await this.generateTokens(targetUser);
+    const tokens = await this.generateTokens(targetUser, adminId);
 
     // Log de auditoría
-    console.log(`Admin ${admin.email} impersonating user ${targetUser.email} at ${new Date().toISOString()}`);
+    this.logger.log(`Impersonation started: adminId=${adminId} targetUserId=${targetUser.id}`);
 
     // Actualizar último login del usuario objetivo
     await this.usersRepository.update(targetUser.id, {
@@ -354,8 +370,6 @@ export class AuthService {
    */
   async enrichUserWithRoleReferences(user: User): Promise<User> {
     try {
-      console.log(`🔍 Enriching user ${user.email} with role ${user.role}`);
-      
       // fullName is already available as a getter in UserProfile
       
       // Si es un profesor, obtener también el teacherId
@@ -367,13 +381,8 @@ export class AuthService {
           .where('user.id = :userId', { userId: user.id })
           .getRawOne();
         
-        console.log(`👨‍🏫 Teacher query result:`, teacher);
-        
         if (teacher?.teacherId) {
           (user as any).teacherId = teacher.teacherId;
-          console.log(`✅ Added teacherId ${teacher.teacherId} to user`);
-        } else {
-          console.log(`❌ No teacherId found for user ${user.email}`);
         }
       }
 
@@ -407,7 +416,7 @@ export class AuthService {
 
       return user;
     } catch (error) {
-      console.warn('Error enriching user with role references:', error.message);
+      this.logger.warn(`No se pudieron enriquecer las referencias de rol: ${error.message}`);
       return user; // Return original user if enrichment fails
     }
   }
@@ -446,7 +455,7 @@ export class AuthService {
     }
 
     // Generar contraseña temporal aleatoria (8 caracteres alfanuméricos)
-    const tempPassword = this.generateTemporaryPassword();
+    const tempPassword = generateSecureTemporaryPassword();
 
     // Hashear la contraseña temporal
     const tempPasswordHash = await bcrypt.hash(tempPassword, 10);
@@ -483,18 +492,6 @@ export class AuthService {
   }
 
   /**
-   * Genera una contraseña temporal aleatoria
-   */
-  private generateTemporaryPassword(): string {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-    let password = '';
-    for (let i = 0; i < 8; i++) {
-      password += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return password;
-  }
-
-  /**
    * Genera el HTML del correo de recuperación de contraseña
    */
   private generatePasswordRecoveryEmailHtml(userName: string, tempPassword: string): string {
@@ -513,7 +510,7 @@ export class AuthService {
               <table role="presentation" style="width: 100%; max-width: 600px; margin: 40px auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
                 <!-- Header -->
                 <tr>
-                  <td style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 40px 30px; text-align: center; border-radius: 8px 8px 0 0;">
+                  <td style="background: #6D9F83; padding: 40px 30px; text-align: center; border-radius: 8px 8px 0 0;">
                     <h1 style="margin: 0; color: #ffffff; font-size: 28px; font-weight: 600;">Recuperación de Contraseña</h1>
                   </td>
                 </tr>
@@ -547,8 +544,8 @@ export class AuthService {
 
                     <table role="presentation" style="margin: 0 auto;">
                       <tr>
-                        <td style="border-radius: 4px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">
-                          <a href="https://plataforma.mundoworld.school" style="display: inline-block; padding: 14px 30px; color: #ffffff; text-decoration: none; font-size: 16px; font-weight: 600; border-radius: 4px;">
+                        <td style="border-radius: 4px; background: #6D9F83;">
+                          <a href="${PUBLIC_PLATFORM_URL}" style="display: inline-block; padding: 14px 30px; color: #ffffff; text-decoration: none; font-size: 16px; font-weight: 600; border-radius: 4px;">
                             Iniciar Sesión
                           </a>
                         </td>

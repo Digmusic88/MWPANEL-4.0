@@ -9,7 +9,7 @@
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { GradeConfiguration, GradingScale, RoundingPolicy } from '../entities/grade-configuration.entity';
+import { GradeComponent, GradeConfiguration, GradingScale, RoundingPolicy } from '../entities/grade-configuration.entity';
 import { Teacher } from '../../teachers/entities/teacher.entity';
 import { Subject } from '../../students/entities/subject.entity';
 import { Course } from '../../students/entities/course.entity';
@@ -154,26 +154,10 @@ export class GradeConfigurationService {
    * Actualizar configuración existente
    */
   async update(id: string, updateDto: UpdateGradeConfigurationDto): Promise<GradeConfiguration> {
-    // DEBUG: Log incoming data
-    console.log('🔧 [GradeConfigService] UPDATE Request:', {
-      id,
-      updateDto: JSON.stringify(updateDto, null, 2)
-    });
-    
-    // 🚨 DEBUG: Check weightConfiguration before any processing
-    if (updateDto.weightConfiguration) {
-      console.log('🚨 [GradeConfigService] RAW Weight Config received:', JSON.stringify(updateDto.weightConfiguration, null, 2));
-      Object.entries(updateDto.weightConfiguration).forEach(([key, config]) => {
-        console.log(`🚨 RAW ${key}:`, config, 'hasScale:', !!config.scale, 'scale value:', config.scale);
-      });
-    }
-
     const config = await this.findOne(id);
 
     // Validar configuración de pesos si se proporciona
     if (updateDto.weightConfiguration) {
-      console.log('🔧 [GradeConfigService] Validating weight configuration:', 
-        JSON.stringify(updateDto.weightConfiguration, null, 2));
       this.validateWeightConfiguration(updateDto.weightConfiguration);
     }
 
@@ -193,26 +177,12 @@ export class GradeConfigurationService {
 
     // Validar que los valores de calificación sean lógicos
     if (config.passingGrade < config.minimumGrade || config.passingGrade > config.maximumGrade) {
-      console.log('⚠️ [GradeConfigService] Invalid grade ranges detected, using safe defaults');
       config.minimumGrade = 0.0;
       config.maximumGrade = 100.0;
       config.passingGrade = 50.0;
     }
 
-    console.log('🔧 [GradeConfigService] Final config before save:', {
-      passingGrade: config.passingGrade,
-      minimumGrade: config.minimumGrade,
-      maximumGrade: config.maximumGrade
-    });
-
-    try {
-      const saved = await this.gradeConfigRepository.save(config);
-      console.log('✅ [GradeConfigService] Configuration updated successfully');
-      return saved;
-    } catch (error) {
-      console.error('❌ [GradeConfigService] Save error:', error);
-      throw error;
-    }
+    return this.gradeConfigRepository.save(config);
   }
 
   /**
@@ -265,29 +235,11 @@ export class GradeConfigurationService {
     }
 
     const defaultWeights = {
-      tasks: {
-        weight: 40,
-        enabled: true,
-        minimumItems: 3,
-        scale: 'numeric_0_100',
-      },
-      activities: {
-        weight: 30,
-        enabled: true,
-        minimumItems: 5,
-        scale: 'numeric_0_100',
-      },
-      evaluations: {
-        weight: 20,
+      cuaderno: {
+        weight: 100,
         enabled: true,
         minimumItems: 1,
-        scale: 'competency_1_5',
-      },
-      rubrics: {
-        weight: 10,
-        enabled: true,
-        minimumItems: 1,
-        scale: 'rubric_based',
+        scale: 'numeric_0_100',
       },
     };
 
@@ -307,55 +259,52 @@ export class GradeConfigurationService {
    * Validar configuración de ponderaciones
    */
   private validateWeightConfiguration(weightConfig: any): void {
-    console.log('🔍 [GradeConfigService] Starting weight validation');
-    console.log('🔍 [GradeConfigService] WeightConfig type:', typeof weightConfig);
-    console.log('🔍 [GradeConfigService] WeightConfig value:', weightConfig);
-
     if (!weightConfig || typeof weightConfig !== 'object') {
-      console.error('❌ [GradeConfigService] Invalid weight config object');
       throw new BadRequestException('Weight configuration must be a valid object');
     }
 
     const enabledComponents = Object.entries(weightConfig)
       .filter(([, config]: [string, any]) => config.enabled);
 
-    console.log('🔍 [GradeConfigService] Enabled components:', enabledComponents.length);
-    console.log('🔍 [GradeConfigService] Enabled components list:', enabledComponents);
+    const supportedComponents = new Set([
+      GradeComponent.CUADERNO,
+      GradeComponent.CRITERIA,
+      GradeComponent.TASKS,
+      GradeComponent.EXAMS,
+      GradeComponent.ACTIVITIES,
+      GradeComponent.EVALUATIONS,
+      GradeComponent.RUBRICS,
+    ]);
+    const unsupported = enabledComponents
+      .map(([componentKey]) => componentKey)
+      .filter((componentKey) => !supportedComponents.has(componentKey as GradeComponent));
+    if (unsupported.length > 0) {
+      throw new BadRequestException(`Componentes sin fuente de cálculo: ${unsupported.join(', ')}`);
+    }
 
     if (enabledComponents.length === 0) {
-      console.error('❌ [GradeConfigService] No enabled components');
       throw new BadRequestException('At least one grade component must be enabled');
     }
 
     const totalWeight = enabledComponents.reduce((sum, [componentKey, config]: [string, any]) => {
-      console.log(`🔍 [GradeConfigService] Checking component ${componentKey}:`, config);
       if (!config.weight || config.weight < 0 || config.weight > 100) {
-        console.error(`❌ [GradeConfigService] Invalid weight for ${componentKey}:`, config.weight);
         throw new BadRequestException(`All component weights must be between 0 and 100. Component ${componentKey} has weight: ${config.weight}`);
       }
       return sum + config.weight;
     }, 0);
 
-    console.log('🔍 [GradeConfigService] Total weight calculated:', totalWeight);
-
     if (Math.abs(totalWeight - 100) > 0.1) {
-      console.error('❌ [GradeConfigService] Total weight not 100:', totalWeight);
       throw new BadRequestException(`Total weight must equal 100%. Current total: ${totalWeight}%`);
     }
 
     // Validar estructura de cada componente
     enabledComponents.forEach(([componentKey, config]: [string, any]) => {
-      console.log(`🔍 [GradeConfigService] Validating structure for ${componentKey}`);
       if (!config.minimumItems || config.minimumItems < 1) {
-        console.error(`❌ [GradeConfigService] Invalid minimumItems for ${componentKey}:`, config.minimumItems);
         throw new BadRequestException(`Minimum items for ${componentKey} must be at least 1`);
       }
       if (!config.scale) {
-        console.error(`❌ [GradeConfigService] Missing scale for ${componentKey}`);
         throw new BadRequestException(`Scale is required for ${componentKey}`);
       }
     });
-
-    console.log('✅ [GradeConfigService] Weight configuration validation passed');
   }
 }

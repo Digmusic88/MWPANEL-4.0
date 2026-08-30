@@ -74,9 +74,6 @@ interface BlogFeedPreviewProps {
 
 // Helper to get proxied media URL
 const getProxiedMediaUrl = (media: BlogMedia): string => {
-  if (media.driveFileId) {
-    return `/api/blog-media/proxy-drive/${media.driveFileId}`;
-  }
   if (media.id) {
     return `/api/blog-media/proxy/${media.id}`;
   }
@@ -92,9 +89,7 @@ const getProxiedMediaUrl = (media: BlogMedia): string => {
       const match = media.url.match(/[?&]id=([^&]+)/);
       fileId = match ? match[1] : null;
     }
-    if (fileId) {
-      return `/api/blog-media/proxy-drive/${fileId}`;
-    }
+    if (fileId) return media.url;
   }
   return media.url;
 };

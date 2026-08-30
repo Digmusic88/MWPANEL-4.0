@@ -40,11 +40,11 @@ const LomloeCompetencyRadar: React.FC<Props> = ({ data, title = 'Perfil competen
             <Radar
               name="Competencia (0-100)"
               dataKey="score"
-              stroke="#722ed1"
-              fill="#722ed1"
+              stroke="#6D9F83"
+              fill="#6D9F83"
               fillOpacity={0.2}
               strokeWidth={2}
-              dot={{ fill: '#722ed1', strokeWidth: 1, r: 4 }}
+              dot={{ fill: '#6D9F83', strokeWidth: 1, r: 4 }}
             />
             <Tooltip
               formatter={(value: any, _n: any, entry: any) => [`${value} / 100`, entry?.payload?.name || 'Competencia']}

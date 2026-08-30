@@ -29,6 +29,7 @@ import {
 } from '../../services/curriculumGenerationService';
 import { criterionKnowledgeService } from '../../services/criterionKnowledgeService';
 import { GradingPageHelp } from '../../components/grading/GradingPageHelp';
+import { Page, PageHeader } from '@/components/ui';
 
 const { Text } = Typography;
 
@@ -327,7 +328,12 @@ const CurriculumGenerationPage: React.FC<Props> = ({ initialDraft }) => {
   };
 
   return (
-    <div style={{ padding: '16px 0' }}>
+    <Page>
+      <PageHeader
+        title="Generación de currículo con IA"
+        subtitle="Genera automáticamente competencias específicas, criterios de evaluación y saberes básicos para una asignatura y ámbito."
+      />
+
       <GradingPageHelp
         title="Generación de currículo con IA"
         whatIs="Esta página genera automáticamente competencias específicas, criterios de evaluación y saberes básicos para una asignatura y ámbito (curso o ciclo) usando un modelo de IA entrenado con el decreto curricular de Navarra."
@@ -583,7 +589,7 @@ const CurriculumGenerationPage: React.FC<Props> = ({ initialDraft }) => {
           </Card>
         </>
       )}
-    </div>
+    </Page>
   );
 };
 

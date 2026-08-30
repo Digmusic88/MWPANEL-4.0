@@ -8,7 +8,7 @@ export default registerAs('database', () => {
     host: process.env.DB_HOST || 'postgres',
     port: parseInt(process.env.DB_PORT, 10) || 5432,
     username: process.env.DB_USER || 'mwpanel',
-    password: process.env.DB_PASSWORD || 'mwpanel123',
+    password: process.env.DB_PASSWORD,
     name: process.env.DB_NAME || 'mwpanel',
   };
 });

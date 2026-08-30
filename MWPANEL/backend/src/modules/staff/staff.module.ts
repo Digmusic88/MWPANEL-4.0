@@ -6,7 +6,6 @@
 
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ScheduleModule } from '@nestjs/schedule';
 
 // Entities
 import {
@@ -52,7 +51,6 @@ import { StaffDashboardController } from './controllers/staff-dashboard.controll
       StaffTag,
       User,
     ]),
-    ScheduleModule.forRoot(),
     forwardRef(() => CommunicationsModule),
   ],
   controllers: [

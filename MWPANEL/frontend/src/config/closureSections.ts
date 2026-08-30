@@ -13,7 +13,7 @@ export const CLOSURE_SECTIONS_FE: ClosureSectionFE[] = [
   { key: 'evaluaciones', label: 'Evaluaciones', menuKeys: ['evaluation-system', 'evaluations'], routePrefixes: ['/evaluations'] },
   { key: 'competencias', label: 'Competencias', menuKeys: ['competencies'], routePrefixes: ['/competencies'] },
   { key: 'tareas', label: 'Tareas', menuKeys: ['tasks'], routePrefixes: ['/tasks'] },
-  { key: 'notas', label: 'Notas / Calificaciones', menuKeys: ['grades'], routePrefixes: ['/grades'] },
+  { key: 'notas', label: 'Notas / Calificaciones', menuKeys: ['grades', 'gradebook'], routePrefixes: ['/grades', '/cuaderno'] },
   { key: 'asistencia', label: 'Asistencia', menuKeys: ['attendance'], routePrefixes: ['/attendance'] },
   { key: 'actividades', label: 'Actividades', menuKeys: ['activities'], routePrefixes: ['/activities'] },
   { key: 'recursos', label: 'Recursos educativos', menuKeys: ['educational-resources', 'resources'], routePrefixes: ['/educational-resources', '/resources'] },

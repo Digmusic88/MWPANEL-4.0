@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import DOMPurify from 'dompurify';
 import {
   Dropdown,
   Button,
@@ -180,7 +181,7 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
     }
     switch (type) {
       case 'group':
-        return <MailOutlined style={{ color: '#722ed1' }} />;
+        return <MailOutlined style={{ color: '#6D9F83' }} />;
       default:
         return <MailOutlined style={{ color: '#1890ff' }} />;
     }
@@ -220,15 +221,8 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
 
   // Handle message click
   const handleMessageClick = async (message: Message) => {
-    console.log('🖱️ Message clicked:', {
-      messageId: message.id,
-      isRead: message.isRead,
-      subject: message.subject
-    });
-    
     // Mark as read immediately when clicked
     if (!message.isRead) {
-      console.log('🔄 Marking clicked message as read...');
       await markAsRead(message.id);
     }
     
@@ -259,7 +253,6 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
 
   // Handle dropdown open/close
   const handleOpenChange = (open: boolean) => {
-    console.log('🔔 Messages dropdown opened:', open);
     setDropdownVisible(open);
 
     // Recargar mensajes al abrir el dropdown para sincronizar con lecturas hechas en otras partes
@@ -295,7 +288,7 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
                 fontSize: '12px',
                 height: '28px',
                 borderRadius: '14px',
-                background: 'linear-gradient(135deg, #1890ff 0%, #096dd9 100%)',
+                background: '#579172',
                 border: 'none',
                 boxShadow: '0 2px 4px rgba(24, 144, 255, 0.3)'
               }}
@@ -309,7 +302,7 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
             {messages.length} mensajes, {unreadCount} sin leer
           </Text>
           {groupUnreadCount > 0 && (
-            <Tag color="purple" style={{ fontSize: '11px', margin: 0 }}>
+            <Tag color="green" style={{ fontSize: '11px', margin: 0 }}>
               <TeamOutlined /> {groupUnreadCount} en grupos
             </Tag>
           )}
@@ -319,7 +312,7 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
       {/* Groups with unread messages */}
       {unreadGroups.length > 0 && (
         <div style={{ padding: '8px 16px', borderBottom: '1px solid #f0f0f0', backgroundColor: '#faf0ff' }}>
-          <Text strong style={{ fontSize: '12px', color: '#722ed1' }}>
+          <Text strong style={{ fontSize: '12px', color: '#6D9F83' }}>
             <TeamOutlined style={{ marginRight: 4 }} />
             Grupos con mensajes nuevos
           </Text>
@@ -351,7 +344,7 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
                 <Badge
                   count={group.unreadCount}
                   size="small"
-                  style={{ backgroundColor: '#722ed1' }}
+                  style={{ backgroundColor: '#6D9F83' }}
                 />
               </div>
             ))}
@@ -448,9 +441,9 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
                       color: '#999',
                     }}
                     dangerouslySetInnerHTML={{
-                      __html: message.content 
+                      __html: DOMPurify.sanitize(message.content
                         ? message.content.replace(/<[^>]*>/g, '').substring(0, 120) + '...'
-                        : 'Sin contenido'
+                        : 'Sin contenido')
                     }}
                   />
                 </div>
@@ -558,9 +551,7 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
                 position: 'absolute',
                 top: '4px',
                 right: '4px',
-                background: groupUnreadCount > 0
-                  ? 'linear-gradient(135deg, #1890ff 0%, #722ed1 100%)' // Gradiente azul-púrpura si hay grupos
-                  : 'linear-gradient(135deg, #1890ff 0%, #096dd9 100%)', // Gradiente azul solo mensajes
+                background: groupUnreadCount > 0 ? '#6D9F83' : '#579172',
                 color: 'white',
                 borderRadius: '50%',
                 minWidth: size === 'small' ? '16px' : '18px',
@@ -573,8 +564,8 @@ const MessagesBell: React.FC<MessagesBellProps> = ({
                 padding: '0 2px',
                 border: '2px solid white',
                 boxShadow: groupUnreadCount > 0
-                  ? '0 2px 4px rgba(114, 46, 209, 0.3)'
-                  : '0 2px 4px rgba(24, 144, 255, 0.3)',
+                  ? '0 2px 4px rgba(71, 115, 92, 0.28)'
+                  : '0 2px 4px rgba(87, 145, 114, 0.24)',
                 zIndex: 10,
                 animation: totalUnreadCount > 0 ? 'message-pulse 2s infinite' : 'none',
               }}

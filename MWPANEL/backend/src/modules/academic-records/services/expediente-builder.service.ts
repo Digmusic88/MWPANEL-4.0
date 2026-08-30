@@ -157,7 +157,8 @@ export class ExpedienteBuilderService {
       rows.push({ subjectAssignmentId: sa.id, subjectName: sa.subject?.name, percentage: (grade / maxPoints) * 100, date: new Date(s.submittedAt) });
     }
 
-    // exam_grades: %=numericGrade/(maxPoints||100)*100; academicYearId directo en examGrade
+    // exam_grades: normalización proporcional mediante la semántica persistida
+    // del propio examen; academicYearId es directo en ExamGrade.
     const exams = await this.egRepo.createQueryBuilder('eg')
       .leftJoinAndSelect('eg.task', 'task')
       .leftJoinAndSelect('task.subjectAssignment', 'sa')
@@ -168,10 +169,15 @@ export class ExpedienteBuilderService {
     for (const e of exams as any[]) {
       const sa = e.task?.subjectAssignment;
       if (!sa?.id) continue;
-      const grade = Number(e.numericGrade);
-      if (e.numericGrade === null || e.numericGrade === undefined || isNaN(grade)) continue;
-      const maxPoints = Number(e.task?.maxPoints) || 100;
-      rows.push({ subjectAssignmentId: sa.id, subjectName: sa.subject?.name, percentage: (grade / maxPoints) * 100, date: new Date(e.gradedAt) });
+      const hasGrade = !!e.emojiGrade || (e.rubricScores?.length ?? 0) > 0 ||
+        (e.numericGrade !== null && e.numericGrade !== undefined && Number.isFinite(Number(e.numericGrade)));
+      if (!hasGrade) continue;
+      rows.push({
+        subjectAssignmentId: sa.id,
+        subjectName: sa.subject?.name,
+        percentage: e.getGradePercentage(),
+        date: new Date(e.gradedAt),
+      });
     }
 
     return rows;

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import DOMPurify from 'dompurify';
 import { useLocation } from 'react-router-dom';
 import {
   Card,
@@ -330,7 +331,6 @@ const MessagesPage: React.FC = () => {
 
     // Cargar configuración de timezone para formateo correcto de fechas
     getTimezoneConfig().then(config => {
-      console.log('🌍 Configuración de timezone cargada para mensajes:', config);
     }).catch(err => {
       console.warn('⚠️ Error cargando configuración de timezone, usando defaults:', err);
     });
@@ -339,16 +339,12 @@ const MessagesPage: React.FC = () => {
   // Efecto para actualizar el rol cuando cambie el usuario
   useEffect(() => {
     if (user?.role) {
-      console.log('🔍 User role from store:', user.role);
-      console.log('🔍 User object:', user);
       setUserRole(user.role);
-      console.log('🔍 UserRole state after setting:', user.role);
     }
   }, [user]);
 
   // Debug effect
   useEffect(() => {
-    console.log('Current userRole state:', userRole);
   }, [userRole]);
 
   // Handle messageId from URL (notifications)
@@ -359,7 +355,6 @@ const MessagesPage: React.FC = () => {
     if (messageId && messages.length > 0) {
       const targetMessage = messages.find(msg => msg.id === messageId);
       if (targetMessage) {
-        console.log('🔔 NOTIFICATION NAV: Opening message from notification:', messageId);
         handleViewMessage(targetMessage);
         // Mark as read when opened from notification
         if (!isMessageReadForUser(targetMessage)) {
@@ -458,16 +453,6 @@ const MessagesPage: React.FC = () => {
   const fetchAvailableRecipients = async () => {
     try {
       const response = await apiClient.get('/communications/available-recipients');
-      console.log('📩 MessagesPage DEBUG: API response for available-recipients:', response.data);
-      console.log('📩 MessagesPage DEBUG: Family users in response:', 
-        response.data.filter((user: any) => user.role === 'family')
-          .map((user: any) => ({ 
-            id: user.id, 
-            role: user.role, 
-            name: `${user.profile?.firstName} ${user.profile?.lastName}`,
-            familyInfo: user.familyInfo 
-          }))
-      );
       setAvailableRecipients(response.data);
     } catch (error) {
       console.error('Error fetching available recipients:', error);
@@ -669,12 +654,10 @@ const MessagesPage: React.FC = () => {
 
   const fetchSpecificMessage = async (messageId: string) => {
     try {
-      console.log('🔔 NOTIFICATION NAV: Fetching specific message:', messageId);
       const response = await apiClient.get(`/communications/messages/${messageId}`);
       const specificMessage = response.data;
       
       if (specificMessage) {
-        console.log('🔔 NOTIFICATION NAV: Found specific message, opening modal');
         setSelectedMessage(specificMessage);
         setConversationModalVisible(true);
         
@@ -704,11 +687,9 @@ const MessagesPage: React.FC = () => {
 
   const handleCreateMessage = async (values: any) => {
     try {
-      console.log('📤 Enviando mensaje con valores:', values);
 
       // Si se seleccionó un grupo de mensajes, usar el método de envío por grupo
       if (values.messageGroupId) {
-        console.log('📤 Enviando mensaje a grupo:', values.messageGroupId);
         const group = messageGroups.find(g => g.id === values.messageGroupId);
         await sendMessageToGroup(values.messageGroupId, {
           subject: values.subject,
@@ -736,12 +717,10 @@ const MessagesPage: React.FC = () => {
       if (values.recipientIds && values.recipientIds.length > 1) {
         endpoint = '/communications/messages/bulk';
         successMessage = `Mensaje enviado exitosamente a ${values.recipientIds.length} destinatarios`;
-        console.log(`📤 Usando endpoint bulk para ${values.recipientIds.length} destinatarios`);
       } else if (values.recipientIds && values.recipientIds.length === 1) {
         // Convertir recipientIds a recipientId para un solo destinatario
         values.recipientId = values.recipientIds[0];
         delete values.recipientIds;
-        console.log('📤 Usando endpoint normal para un solo destinatario');
       }
 
       // Si hay archivos adjuntos, usar el endpoint especial con FormData
@@ -775,11 +754,9 @@ const MessagesPage: React.FC = () => {
             'Content-Type': 'multipart/form-data',
           },
         });
-        console.log('📤 Respuesta del servidor (con archivos):', response.data);
       } else {
         // Sin archivos, usar el endpoint normal
         const response = await apiClient.post(endpoint, values);
-        console.log('📤 Respuesta del servidor:', response.data);
       }
 
       message.success(successMessage + (hasAttachments ? ` con ${fileList.length} archivo(s) adjunto(s)` : ''));
@@ -891,16 +868,12 @@ const MessagesPage: React.FC = () => {
 
   const handleMarkAsUnread = async (messageId: string) => {
     try {
-      console.log(`🔄 Marking message ${messageId} as unread...`);
       const response = await apiClient.post(`/communications/messages/${messageId}/mark-unread`);
-      console.log(`✅ Mark as unread response:`, response.data);
       // Actualización inmediata del badge de mensajes no leídos
       incrementMessagesBadge(1);
       message.success('Mensaje marcado como no leído');
-      console.log(`🔄 Refreshing messages and stats...`);
       await fetchMessages();
       await fetchStats();
-      console.log(`✅ Messages and stats refreshed`);
     } catch (error) {
       console.error('Error marking message as unread:', error);
       message.error('Error al marcar como no leído');
@@ -979,13 +952,6 @@ const MessagesPage: React.FC = () => {
   const handleViewMessage = async (messageRecord: Message) => {
     try {
       const response = await apiClient.get(`/communications/messages/${messageRecord.id}`);
-
-      // 🔍 DEBUG: Ver qué devuelve la API COMPLETO
-      console.log('🚨 API RESPONSE COMPLETO:', response.data);
-      console.log('🚨 ATTACHMENTS EN API?', response.data.attachments);
-      console.log('🚨 ATTACHMENTS ES ARRAY?', Array.isArray(response.data.attachments));
-      console.log('🚨 ATTACHMENTS LENGTH:', response.data.attachments?.length);
-      console.log('🚨 PRIMER ATTACHMENT:', response.data.attachments?.[0]);
 
       setSelectedMessage(response.data);
       setConversationModalVisible(true);
@@ -1785,7 +1751,6 @@ const MessagesPage: React.FC = () => {
 
           {/* Opción de envío por grupo - para admins y profesores */}
           {(() => {
-            console.log('🔍 Rendering bulk messaging condition check:', { userRole, isAdmin: userRole === 'admin', isTeacher: userRole === 'teacher' });
             return (userRole === 'admin' || userRole === 'teacher');
           })() && (
             <Form.Item
@@ -1810,16 +1775,6 @@ const MessagesPage: React.FC = () => {
             {({ getFieldValue }) => {
               const type = getFieldValue('type');
               const sendMethod = getFieldValue('sendMethod');
-
-              // Debug logs para verificar funcionamiento
-              if (type) {
-                console.log('🐛 DEBUG FormItem - Tipo seleccionado:', type, {
-                  userRole,
-                  availableRecipientsCount: availableRecipients.length,
-                  isDirectType: type === 'direct',
-                  sendMethod
-                });
-              }
 
               // Si se seleccionó envío por grupo, mostrar selección de grupo
               if (sendMethod === 'group' && (userRole === 'admin' || userRole === 'teacher')) {
@@ -1971,16 +1926,6 @@ const MessagesPage: React.FC = () => {
                               .toLowerCase();
 
                             const matches = searchText.indexOf(input.toLowerCase()) >= 0;
-
-                            // Debug logging para troubleshooting (temporal)
-                            console.log(`🔍 Filter debug: "${input}" in "${searchText}" = ${matches}`);
-                            console.log(`🔍 User data:`, {
-                              id: user.id,
-                              firstName: user.profile?.firstName,
-                              lastName: user.profile?.lastName,
-                              role: user.role,
-                              email: (user as any).email
-                            });
 
                             return matches;
                           }}
@@ -2152,16 +2097,6 @@ const MessagesPage: React.FC = () => {
                               .toLowerCase();
 
                             const matches = searchText.indexOf(input.toLowerCase()) >= 0;
-
-                            // Debug logging para troubleshooting (temporal)
-                            console.log(`🔍 Filter debug SEGUNDO: "${input}" in "${searchText}" = ${matches}`);
-                            console.log(`🔍 User data SEGUNDO:`, {
-                              id: user.id,
-                              firstName: user.profile?.firstName,
-                              lastName: user.profile?.lastName,
-                              role: user.role,
-                              email: (user as any).email
-                            });
 
                             return matches;
                           }}
@@ -2526,20 +2461,13 @@ const MessagesPage: React.FC = () => {
                 <Card size="small">
                   <div
                     className="prose prose-sm max-w-none message-content"
-                    dangerouslySetInnerHTML={{ __html: selectedMessage.content }}
+                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedMessage.content) }}
                   />
 
                   {/* Link previews & YouTube embeds */}
                   {selectedMessage.content && extractUrls(selectedMessage.content).map((url, i) => (
                     <LinkPreviewCard key={`lp-main-${i}`} url={url} onYouTubeClick={openYoutube} />
                   ))}
-
-                  {/* 🔍 DEBUG: Ver selectedMessage antes del condicional */}
-                  {console.log('🎯 RENDERING MODAL - selectedMessage:', selectedMessage)}
-                  {console.log('🎯 selectedMessage.attachments EXISTE?', selectedMessage.attachments)}
-                  {console.log('🎯 selectedMessage.attachments ES ARRAY?', Array.isArray(selectedMessage.attachments))}
-                  {console.log('🎯 selectedMessage.attachments.length:', selectedMessage.attachments?.length)}
-                  {console.log('🎯 CONDICION COMPLETA:', selectedMessage.attachments && selectedMessage.attachments.length > 0)}
 
                   {/* Archivos Adjuntos */}
                   {selectedMessage.attachments && selectedMessage.attachments.length > 0 && (
@@ -2549,16 +2477,6 @@ const MessagesPage: React.FC = () => {
                       </Text>
                       <div style={{ marginTop: '8px' }}>
                         {selectedMessage.attachments.map((attachment) => {
-                          // DEBUG: Ver qué datos tiene el attachment
-                          console.log('🔍 ATTACHMENT DATA:', {
-                            id: attachment.id,
-                            originalName: attachment.originalName,
-                            mimeType: attachment.mimeType,
-                            hasMimeType: !!attachment.mimeType,
-                            mimeTypeType: typeof attachment.mimeType,
-                            allFields: Object.keys(attachment)
-                          });
-
                           // Detectar tipo de archivo por el mimeType
                           const isImage = attachment.mimeType?.startsWith('image/');
                           const isVideo = attachment.mimeType?.startsWith('video/');
@@ -2679,7 +2597,7 @@ const MessagesPage: React.FC = () => {
                         <Text strong>Asunto:</Text> {reply.subject}
                         <div
                           className="prose prose-sm max-w-none mt-2 message-content"
-                          dangerouslySetInnerHTML={{ __html: reply.content }}
+                          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(reply.content) }}
                         />
 
                         {/* Link previews & YouTube embeds for replies */}

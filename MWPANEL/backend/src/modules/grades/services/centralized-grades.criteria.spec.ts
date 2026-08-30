@@ -2,7 +2,10 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CentralizedGradesService } from './centralized-grades.service';
-import { CentralizedGrade, GradePeriod } from '../entities/centralized-grade.entity';
+import {
+  CentralizedGrade,
+  GradePeriod,
+} from '../entities/centralized-grade.entity';
 import { GradeConfiguration } from '../entities/grade-configuration.entity';
 import { TaskSubmission } from '../../tasks/entities/task-submission.entity';
 import { ActivityAssessment } from '../../activities/entities/activity-assessment.entity';
@@ -19,6 +22,7 @@ import { GradeReportsService } from './grade-reports.service';
 import { AIInsightsService } from './ai-insights.service';
 import { LomloeGradeModeService } from '../../criterion-assessment/services/lomloe-grade-mode.service';
 import { GradebookRollupService } from './gradebook-rollup.service';
+import { EvaluationGovernanceService } from '../../evaluations/services/evaluation-governance.service';
 
 const makeRepo = () => ({
   find: jest.fn(),
@@ -45,23 +49,51 @@ describe('CentralizedGradesService – processCriteria', () => {
       providers: [
         CentralizedGradesService,
         { provide: getRepositoryToken(CentralizedGrade), useValue: makeRepo() },
-        { provide: getRepositoryToken(GradeConfiguration), useValue: makeRepo() },
+        {
+          provide: getRepositoryToken(GradeConfiguration),
+          useValue: makeRepo(),
+        },
         { provide: getRepositoryToken(TaskSubmission), useValue: makeRepo() },
-        { provide: getRepositoryToken(ActivityAssessment), useValue: makeRepo() },
-        { provide: getRepositoryToken(CompetencyEvaluation), useValue: competencyRepo },
+        {
+          provide: getRepositoryToken(ActivityAssessment),
+          useValue: makeRepo(),
+        },
+        {
+          provide: getRepositoryToken(CompetencyEvaluation),
+          useValue: competencyRepo,
+        },
         { provide: getRepositoryToken(RubricAssessment), useValue: makeRepo() },
-        { provide: getRepositoryToken(CriterionAssessment), useValue: makeRepo() },
+        {
+          provide: getRepositoryToken(CriterionAssessment),
+          useValue: makeRepo(),
+        },
         { provide: getRepositoryToken(EvaluationPeriod), useValue: makeRepo() },
         { provide: getRepositoryToken(Student), useValue: makeRepo() },
-        { provide: getRepositoryToken(SubjectAssignment), useValue: subjectAssignmentRepo },
+        {
+          provide: getRepositoryToken(SubjectAssignment),
+          useValue: subjectAssignmentRepo,
+        },
         { provide: getRepositoryToken(Teacher), useValue: makeRepo() },
         { provide: getRepositoryToken(ExamGrade), useValue: makeRepo() },
-        { provide: HuggingFaceMCPService, useValue: { generateInsights: jest.fn() } },
+        {
+          provide: HuggingFaceMCPService,
+          useValue: { generateInsights: jest.fn() },
+        },
         { provide: GradeReportsService, useValue: {} },
         { provide: AIInsightsService, useValue: {} },
         { provide: DataSource, useValue: {} },
-        { provide: LomloeGradeModeService, useValue: { getMode: jest.fn().mockResolvedValue('parallel') } },
+        {
+          provide: LomloeGradeModeService,
+          useValue: { getMode: jest.fn().mockResolvedValue('parallel') },
+        },
         { provide: GradebookRollupService, useValue: {} },
+        {
+          provide: EvaluationGovernanceService,
+          useValue: {
+            assertGradeWritable: jest.fn().mockResolvedValue(undefined),
+            appendAudit: jest.fn().mockResolvedValue(undefined),
+          },
+        },
       ],
     }).compile();
     svc = mod.get(CentralizedGradesService);
@@ -113,20 +145,22 @@ describe('CentralizedGradesService – processCriteria', () => {
     await (svc as any).getCompetencyEvaluations(
       'student-1',
       'assignment-1',
-      GradePeriod.SECOND_TRIMESTER,
+      GradePeriod.SECOND_TRIMESTER
     );
 
-    expect(competencyRepo.find).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        evaluation: {
-          student: { id: 'student-1' },
-          subject: { id: 'subject-1' },
-          teacher: { id: 'teacher-1' },
-          period: { type: expect.anything() },
-          academicYearId: 'year-1',
+    expect(competencyRepo.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          evaluation: {
+            student: { id: 'student-1' },
+            subject: { id: 'subject-1' },
+            teacher: { id: 'teacher-1' },
+            period: { type: expect.anything() },
+            academicYearId: 'year-1',
+          },
+          isActive: true,
         },
-        isActive: true,
-      },
-    }));
+      })
+    );
   });
 });

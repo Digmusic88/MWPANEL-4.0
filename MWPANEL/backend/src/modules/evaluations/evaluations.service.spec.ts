@@ -12,12 +12,13 @@ import { EvaluationPeriod } from './entities/evaluation-period.entity';
 import { Evaluation, EvaluationStatus } from './entities/evaluation.entity';
 import { RadarEvaluation } from './entities/radar-evaluation.entity';
 import { EvaluationsService } from './evaluations.service';
+import { EvaluationGovernanceService } from './services/evaluation-governance.service';
 
 const repository = () => ({
   find: jest.fn(),
   findOne: jest.fn(),
-  create: jest.fn((value) => value),
-  save: jest.fn(async (value) => value),
+  create: jest.fn(value => value),
+  save: jest.fn(async value => value),
   delete: jest.fn(),
   manager: { transaction: jest.fn(), query: jest.fn() },
 });
@@ -51,7 +52,10 @@ describe('EvaluationsService', () => {
       providers: [
         EvaluationsService,
         { provide: getRepositoryToken(Evaluation), useValue: evaluations },
-        { provide: getRepositoryToken(CompetencyEvaluation), useValue: competencyEvaluations },
+        {
+          provide: getRepositoryToken(CompetencyEvaluation),
+          useValue: competencyEvaluations,
+        },
         { provide: getRepositoryToken(EvaluationPeriod), useValue: periods },
         { provide: getRepositoryToken(RadarEvaluation), useValue: radars },
         { provide: getRepositoryToken(Student), useValue: students },
@@ -60,6 +64,13 @@ describe('EvaluationsService', () => {
         { provide: getRepositoryToken(AcademicYear), useValue: years },
         { provide: getRepositoryToken(Competency), useValue: competencies },
         { provide: AcademicRecordsSyncService, useValue: sync },
+        {
+          provide: EvaluationGovernanceService,
+          useValue: {
+            assertPeriodWritable: jest.fn().mockResolvedValue(undefined),
+            appendAudit: jest.fn().mockResolvedValue(undefined),
+          },
+        },
       ],
     }).compile();
     service = module.get(EvaluationsService);
@@ -68,9 +79,11 @@ describe('EvaluationsService', () => {
   it('devuelve las evaluaciones del alumno sin exigir una consulta previa redundante', async () => {
     evaluations.find.mockResolvedValue([{ id: 'e1' }]);
     await expect(service.findByStudent('s1')).resolves.toEqual([{ id: 'e1' }]);
-    expect(evaluations.find).toHaveBeenCalledWith(expect.objectContaining({
-      where: { student: { id: 's1' } },
-    }));
+    expect(evaluations.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { student: { id: 's1' } },
+      })
+    );
   });
 
   it('crea una evaluación ligada al curso del periodo y promedia solo competencias activas', async () => {
@@ -85,11 +98,17 @@ describe('EvaluationsService', () => {
     competencies.findOne
       .mockResolvedValueOnce({ id: 'c1' })
       .mockResolvedValueOnce({ id: 'c2' });
-    evaluations.save.mockImplementation(async (value: any) => ({ id: 'e1', ...value }));
+    evaluations.save.mockImplementation(async (value: any) => ({
+      id: 'e1',
+      ...value,
+    }));
     evaluations.findOne.mockResolvedValue({ id: 'e1', overallScore: 4 });
 
     const result = await service.create({
-      studentId: 's1', teacherId: 't1', subjectId: 'su1', periodId: 'p1',
+      studentId: 's1',
+      teacherId: 't1',
+      subjectId: 'su1',
+      periodId: 'p1',
       competencyEvaluations: [
         { competencyId: 'c1', score: 4 },
         { competencyId: 'c2', score: 1, isActive: false },
@@ -97,26 +116,41 @@ describe('EvaluationsService', () => {
     });
 
     expect(result.overallScore).toBe(4);
-    expect(periods.findOne).toHaveBeenCalledWith({ where: { id: 'p1' }, relations: ['academicYear'] });
-    expect(evaluations.create).toHaveBeenCalledWith(expect.objectContaining({ academicYearId: 'ay-2026' }));
+    expect(periods.findOne).toHaveBeenCalledWith({
+      where: { id: 'p1' },
+      relations: ['academicYear'],
+    });
+    expect(evaluations.create).toHaveBeenCalledWith(
+      expect.objectContaining({ academicYearId: 'ay-2026' })
+    );
   });
 
   it('no persiste nada si alguna competencia no existe', async () => {
     students.findOne.mockResolvedValue({ id: 's1' });
     teachers.findOne.mockResolvedValue({ id: 't1' });
     subjects.findOne.mockResolvedValue({ id: 'su1' });
-    periods.findOne.mockResolvedValue({ id: 'p1', academicYear: { id: 'ay1' } });
+    periods.findOne.mockResolvedValue({
+      id: 'p1',
+      academicYear: { id: 'ay1' },
+    });
     competencies.findOne.mockResolvedValue(null);
 
-    await expect(service.create({
-      studentId: 's1', teacherId: 't1', subjectId: 'su1', periodId: 'p1',
-      competencyEvaluations: [{ competencyId: 'missing', score: 3 }],
-    })).rejects.toThrow(NotFoundException);
+    await expect(
+      service.create({
+        studentId: 's1',
+        teacherId: 't1',
+        subjectId: 'su1',
+        periodId: 'p1',
+        competencyEvaluations: [{ competencyId: 'missing', score: 3 }],
+      })
+    ).rejects.toThrow(NotFoundException);
     expect(evaluations.save).not.toHaveBeenCalled();
   });
 
   it('genera un radar con cero estable cuando no hay competencias activas', async () => {
-    evaluations.find.mockResolvedValue([{ competencyEvaluations: [{ isActive: false }] }]);
+    evaluations.find.mockResolvedValue([
+      { competencyEvaluations: [{ isActive: false }] },
+    ]);
     students.findOne.mockResolvedValue({ id: 's1' });
     periods.findOne.mockResolvedValue({ id: 'p1' });
     radars.save.mockImplementation(async (value: any) => value);
@@ -130,24 +164,43 @@ describe('EvaluationsService', () => {
     const period = { id: 'p1', isActive: true };
     periods.findOne.mockResolvedValue(period);
     periods.save.mockImplementation(async (value: any) => value);
-    await service.updatePeriod('p1', { isActive: false });
+    await service.updatePeriod('p1', {
+      isActive: false,
+      reason: 'Cierre de prueba',
+    });
     await Promise.resolve();
-    expect(sync.syncByPeriodClose).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1', isActive: false }));
+    expect(sync.syncByPeriodClose).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'p1', isActive: false })
+    );
   });
 
   it('el cierre sigue funcionando aunque falle la sincronización del expediente', async () => {
     periods.findOne.mockResolvedValue({ id: 'p1', isActive: true });
     periods.save.mockImplementation(async (value: any) => value);
-    sync.syncByPeriodClose.mockRejectedValue(new Error('expediente no disponible'));
-    await expect(service.updatePeriod('p1', { isActive: false })).resolves.toEqual(
-      expect.objectContaining({ isActive: false }),
+    sync.syncByPeriodClose.mockRejectedValue(
+      new Error('expediente no disponible')
     );
+    await expect(
+      service.updatePeriod('p1', {
+        isActive: false,
+        reason: 'Cierre de prueba',
+      })
+    ).resolves.toEqual(expect.objectContaining({ isActive: false }));
   });
 
   it('impide que un profesor borre evaluaciones ajenas', async () => {
-    evaluations.findOne.mockResolvedValue({ id: 'e1', teacher: { id: 't1' } });
-    await expect(service.remove('e1', { role: 'teacher', teacherId: 't2' }))
-      .rejects.toThrow(BadRequestException);
+    evaluations.findOne.mockResolvedValue({
+      id: 'e1',
+      teacher: { id: 't1' },
+      period: { id: 'p1' },
+    });
+    await expect(
+      service.remove('e1', {
+        role: 'teacher',
+        teacherId: 't2',
+        changeReason: 'Intento de borrado de prueba',
+      })
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('informa cuando no existe un periodo activo', async () => {

@@ -19,6 +19,7 @@ import { GradeReportsService } from '../services/grade-reports.service';
 import { AIInsightsService } from '../services/ai-insights.service';
 import { LomloeGradeModeService } from '../../criterion-assessment/services/lomloe-grade-mode.service';
 import { GradebookRollupService } from '../services/gradebook-rollup.service';
+import { EvaluationGovernanceService } from '../../evaluations/services/evaluation-governance.service';
 
 describe('CentralizedGradesService.getStudentCentralizedGrades (year + visibility)', () => {
   let service: CentralizedGradesService;
@@ -56,8 +57,18 @@ describe('CentralizedGradesService.getStudentCentralizedGrades (year + visibilit
         { provide: HuggingFaceMCPService, useValue: noop },
         { provide: GradeReportsService, useValue: noop },
         { provide: AIInsightsService, useValue: noop },
-        { provide: LomloeGradeModeService, useValue: { getMode: jest.fn().mockResolvedValue('parallel') } },
+        {
+          provide: LomloeGradeModeService,
+          useValue: { getMode: jest.fn().mockResolvedValue('parallel') },
+        },
         { provide: GradebookRollupService, useValue: noop },
+        {
+          provide: EvaluationGovernanceService,
+          useValue: {
+            assertGradeWritable: jest.fn().mockResolvedValue(undefined),
+            appendAudit: jest.fn().mockResolvedValue(undefined),
+          },
+        },
       ],
     }).compile();
 
@@ -65,22 +76,40 @@ describe('CentralizedGradesService.getStudentCentralizedGrades (year + visibilit
   });
 
   it('filtra por academicYearId cuando se pasa', async () => {
-    await service.getStudentCentralizedGrades('s1', undefined, false, 'year-X', false);
+    await service.getStudentCentralizedGrades(
+      's1',
+      undefined,
+      false,
+      'year-X',
+      false
+    );
     expect(qb.andWhere).toHaveBeenCalledWith(
       'grade.academicYearId = :academicYearId',
-      { academicYearId: 'year-X' },
+      { academicYearId: 'year-X' }
     );
   });
 
   it('oculta no visibles (visibleToFamily) para familia/alumno', async () => {
-    await service.getStudentCentralizedGrades('s1', undefined, false, 'year-X', true);
+    await service.getStudentCentralizedGrades(
+      's1',
+      undefined,
+      false,
+      'year-X',
+      true
+    );
     expect(qb.andWhere).toHaveBeenCalledWith('grade.visibleToFamily = true');
   });
 
   it('NO aplica el guard de visibilidad para profesor/admin', async () => {
-    await service.getStudentCentralizedGrades('s1', undefined, true, 'year-X', false);
+    await service.getStudentCentralizedGrades(
+      's1',
+      undefined,
+      true,
+      'year-X',
+      false
+    );
     const visibilityCalls = qb.andWhere.mock.calls.filter(
-      (c: any[]) => c[0] === 'grade.visibleToFamily = true',
+      (c: any[]) => c[0] === 'grade.visibleToFamily = true'
     );
     expect(visibilityCalls.length).toBe(0);
   });
@@ -88,7 +117,7 @@ describe('CentralizedGradesService.getStudentCentralizedGrades (year + visibilit
   it('sin academicYearId no añade el filtro de año (no rompe)', async () => {
     await service.getStudentCentralizedGrades('s1');
     const yearCalls = qb.andWhere.mock.calls.filter(
-      (c: any[]) => c[0] === 'grade.academicYearId = :academicYearId',
+      (c: any[]) => c[0] === 'grade.academicYearId = :academicYearId'
     );
     expect(yearCalls.length).toBe(0);
   });

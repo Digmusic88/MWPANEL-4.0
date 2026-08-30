@@ -16,11 +16,20 @@ describe('HTML procedente de otros usuarios', () => {
     'src/components/layout/MobileMessagesList.tsx',
     'src/components/lessons/LessonsResourceViewer.tsx',
     'src/components/student-reports/StudentReportsDashboard.tsx',
-  ])('%s sanea todo el HTML antes de renderizarlo', relativePath => {
-    const source = readFileSync(resolve(process.cwd(), relativePath), 'utf8');
-    const htmlAssignments = source.match(/__html:\s*[^}\n]+/g) ?? [];
+  ])(
+    '%s no renderiza HTML crudo o lo sanea antes de insertarlo',
+    relativePath => {
+      const source = readFileSync(resolve(process.cwd(), relativePath), 'utf8');
+      const dangerousHtmlRenders =
+        source.match(/dangerouslySetInnerHTML\s*=/g) ?? [];
+      const sanitizedHtmlRenders =
+        source.match(
+          /dangerouslySetInnerHTML\s*=\s*\{\{\s*__html:\s*DOMPurify\.sanitize\(/g
+        ) ?? [];
 
-    expect(htmlAssignments.length).toBeGreaterThan(0);
-    expect(htmlAssignments.every(assignment => assignment.includes('DOMPurify.sanitize('))).toBe(true);
-  });
+      // El texto renderizado normalmente queda escapado por React. Si un componente
+      // necesita HTML crudo, cada uso debe declarar y sanear su asignación inline.
+      expect(sanitizedHtmlRenders).toHaveLength(dangerousHtmlRenders.length);
+    }
+  );
 });

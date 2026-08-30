@@ -5,7 +5,7 @@ describe('FamilyEmailNotificationsService quiet hours', () => {
   afterEach(() => jest.useRealTimers());
 
   it('programa una alerta crítica para cada contacto en vez de descartarla', async () => {
-    jest.useFakeTimers().setSystemTime(new Date('2026-07-29T23:00:00+02:00'));
+    jest.useFakeTimers().setSystemTime(new Date(2026, 6, 29, 23, 0, 0));
     const service = Object.create(FamilyEmailNotificationsService.prototype) as any;
     service.logger = { log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() };
     service.alertsRepository = {
@@ -36,6 +36,8 @@ describe('FamilyEmailNotificationsService quiet hours', () => {
     await service.sendImmediateAlert('alert-1');
 
     expect(service.scheduleImmediateAlert).toHaveBeenCalledTimes(2);
-    expect(service.scheduleImmediateAlert.mock.calls[0][2]).toEqual(new Date('2026-07-30T08:00:00+02:00'));
+    expect(service.scheduleImmediateAlert.mock.calls[0][2]).toEqual(
+      new Date(2026, 6, 30, 8, 0, 0)
+    );
   });
 });

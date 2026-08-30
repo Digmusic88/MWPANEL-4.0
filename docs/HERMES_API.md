@@ -206,9 +206,8 @@ X-API-Key: <api-key>
 ```
 
 Se recomienda `Authorization: Bearer`. No se debe enviar la clave en la URL, en
-el cuerpo ni en las dos cabeceras a la vez. Secretaría rechaza expresamente dos
-valores diferentes; el comportamiento de precedencia de MW Panel no debe
-utilizarse como parte del contrato.
+el cuerpo ni en las dos cabeceras a la vez. Ambos paneles rechazan expresamente
+dos valores diferentes con `401 Unauthorized`.
 
 Ejemplo con la variable `HERMES_API_KEY`:
 

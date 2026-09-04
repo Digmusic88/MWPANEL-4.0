@@ -549,10 +549,18 @@ export class CommunicationsService {
       }
     }
 
-    if (filters?.search) {
+    const normalizedSearch = String(filters?.search || '').trim().slice(0, 120);
+    if (normalizedSearch) {
       queryBuilder.andWhere(
-        '(message.subject ILIKE :search OR message.content ILIKE :search)',
-        { search: `%${filters.search}%` }
+        `(
+          message.subject ILIKE :search
+          OR message.content ILIKE :search
+          OR CONCAT_WS(' ', senderProfile."firstName", senderProfile."lastName") ILIKE :search
+          OR CONCAT_WS(' ', recipientProfile."firstName", recipientProfile."lastName") ILIKE :search
+          OR targetGroup.name ILIKE :search
+          OR CONCAT_WS(' ', studentProfile."firstName", studentProfile."lastName") ILIKE :search
+        )`,
+        { search: `%${normalizedSearch}%` }
       );
     }
 
@@ -656,10 +664,18 @@ export class CommunicationsService {
         queryBuilder.andWhere('message.isRead = :isRead', { isRead: true });
       }
     }
-    if (filters?.search) {
+    const normalizedSearch = String(filters?.search || '').trim().slice(0, 120);
+    if (normalizedSearch) {
       queryBuilder.andWhere(
-        '(message.subject ILIKE :search OR message.content ILIKE :search)',
-        { search: `%${filters.search}%` }
+        `(
+          message.subject ILIKE :search
+          OR message.content ILIKE :search
+          OR CONCAT_WS(' ', senderProfile."firstName", senderProfile."lastName") ILIKE :search
+          OR CONCAT_WS(' ', recipientProfile."firstName", recipientProfile."lastName") ILIKE :search
+          OR targetGroup.name ILIKE :search
+          OR CONCAT_WS(' ', studentProfile."firstName", studentProfile."lastName") ILIKE :search
+        )`,
+        { search: `%${normalizedSearch}%` }
       );
     }
 

@@ -1628,6 +1628,27 @@ de otro menor es un fallo crítico aunque visualmente parezca terminada.
   el total resulte ambiguo. La utilidad compartida deduplica sesiones antes de
   contar y sumar.
 
+## 39. Release 2026-09-04: búsqueda histórica de mensajes
+
+- El buscador principal de conversaciones ya no filtra solo los 50 mensajes
+  presentes en memoria. Envía el término al backend y la base de datos busca
+  primero sobre todo el histórico autorizado; la paginación se aplica después.
+- La búsqueda cubre asunto, contenido, emisor, destinatario, grupo y alumno
+  relacionado. Abrir un resultado carga después el hilo completo con su propia
+  paginación.
+- Se mantienen las restricciones de profesor, familia, alumno y administración,
+  además de las eliminaciones individuales: buscar no amplía el ámbito de
+  lectura del usuario.
+- El término se normaliza y limita a 120 caracteres. Las peticiones sucesivas
+  están protegidas frente a respuestas fuera de orden y el campo utiliza una
+  espera breve de 350 ms para no consultar por cada pulsación.
+- Pruebas backend específicas: 2/2 superadas; compilaciones Nest y Vite
+  correctas. Backend activo:
+  `mw-panel-backend:message-search-20260904-1040`, saludable y sin reinicios.
+  Rollbacks:
+  `mw-panel-backend-prod-rollback-20260904-1040-before-message-search` y
+  `/opt/mw-panel/frontend-dist.rollback-20260904-1156-global-message-search`.
+
 ---
 
 ### Mantenimiento de este handoff

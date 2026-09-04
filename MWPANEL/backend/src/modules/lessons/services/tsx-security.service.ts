@@ -255,181 +255,28 @@ export class TsxSecurityService {
 
   private async validateTypeScript(code: string, result: TsxValidationResult): Promise<void> {
     try {
-      const compilerOptions: typescript.CompilerOptions = {
+      const transpiled = typescript.transpileModule(code, {
+        compilerOptions: {
         target: typescript.ScriptTarget.ES2020,
         module: typescript.ModuleKind.ESNext,
         jsx: typescript.JsxEmit.React,
-        strict: false, // Relajado para Claude Artifacts
+        strict: false,
         esModuleInterop: true,
-        skipLibCheck: true,
-        forceConsistentCasingInFileNames: true,
-        noEmit: true,
-        noLib: true,
-        moduleResolution: typescript.ModuleResolutionKind.NodeJs,
         allowSyntheticDefaultImports: true,
-        noImplicitAny: false,
-      };
-
-      const sourceFile = typescript.createSourceFile(
-        'component.tsx',
-        code,
-        typescript.ScriptTarget.ES2020,
-        true,
-        typescript.ScriptKind.TSX
-      );
-
-      // Crear host TypeScript más completo para resolver tipos
-      const host: typescript.CompilerHost = {
-        getSourceFile: (fileName) => {
-          if (fileName === 'component.tsx') return sourceFile;
-          
-          // Proporcionar definiciones básicas para módulos comunes
-          if (fileName.includes('react/index.d.ts') || fileName === 'react') {
-            const reactTypes = `
-              declare module 'react' {
-                export interface ReactElement<P = any, T extends string | JSXElementConstructor<any> = string | JSXElementConstructor<any>> {
-                  type: T;
-                  props: P;
-                  key: Key | null;
-                }
-                export type JSXElementConstructor<P> = ((props: P) => ReactElement<any, any> | null) | (new (props: P) => Component<any, any>);
-                export type Key = string | number;
-                export class Component<P = {}, S = {}> {}
-                export function createElement<P>(type: any, props?: P | null, ...children: any[]): ReactElement<P>;
-                export const Fragment: any;
-                export function useState<S>(initialState: S | (() => S)): [S, (value: S | ((prev: S) => S)) => void];
-                export function useEffect(effect: () => void | (() => void), deps?: any[]): void;
-                export function useCallback<T extends (...args: any[]) => any>(callback: T, deps: any[]): T;
-                export function useMemo<T>(factory: () => T, deps: any[]): T;
-                export function useRef<T>(initialValue: T): { current: T };
-                export function useContext<T>(context: any): T;
-              }
-              declare global {
-                namespace JSX {
-                  interface IntrinsicElements {
-                    [elemName: string]: any;
-                  }
-                  interface Element extends React.ReactElement<any, any> {}
-                  interface ElementClass extends React.Component<any> {}
-                  interface ElementAttributesProperty { props: {}; }
-                  interface ElementChildrenAttribute { children: {}; }
-                }
-              }
-            `;
-            return typescript.createSourceFile(fileName, reactTypes, typescript.ScriptTarget.ES2020, true);
-          }
-          
-          if (fileName.includes('lucide-react') || fileName === 'lucide-react') {
-            const lucideTypes = `
-              declare module 'lucide-react' {
-                export interface IconProps {
-                  size?: number | string;
-                  color?: string;
-                  strokeWidth?: number | string;
-                  className?: string;
-                  style?: any;
-                }
-                export const Icon: (props: IconProps) => any;
-                export const Heart: (props: IconProps) => any;
-                export const Star: (props: IconProps) => any;
-                export const User: (props: IconProps) => any;
-                export const Calendar: (props: IconProps) => any;
-                export const Clock: (props: IconProps) => any;
-                export const Mail: (props: IconProps) => any;
-                export const Phone: (props: IconProps) => any;
-                export const MapPin: (props: IconProps) => any;
-                export const Settings: (props: IconProps) => any;
-                export const Search: (props: IconProps) => any;
-                export const Plus: (props: IconProps) => any;
-                export const Minus: (props: IconProps) => any;
-                export const Edit: (props: IconProps) => any;
-                export const Trash: (props: IconProps) => any;
-                export const Download: (props: IconProps) => any;
-                export const Upload: (props: IconProps) => any;
-                export const ArrowLeft: (props: IconProps) => any;
-                export const ArrowRight: (props: IconProps) => any;
-                export const ArrowUp: (props: IconProps) => any;
-                export const ArrowDown: (props: IconProps) => any;
-                export const ChevronLeft: (props: IconProps) => any;
-                export const ChevronRight: (props: IconProps) => any;
-                export const ChevronUp: (props: IconProps) => any;
-                export const ChevronDown: (props: IconProps) => any;
-                export const X: (props: IconProps) => any;
-                export const Check: (props: IconProps) => any;
-                export const AlertCircle: (props: IconProps) => any;
-                export const Info: (props: IconProps) => any;
-                export const HelpCircle: (props: IconProps) => any;
-                export const Eye: (props: IconProps) => any;
-                export const EyeOff: (props: IconProps) => any;
-              }
-            `;
-            return typescript.createSourceFile(fileName, lucideTypes, typescript.ScriptTarget.ES2020, true);
-          }
-          
-          return undefined;
         },
-        writeFile: () => {},
-        getCurrentDirectory: () => '',
-        getDirectories: () => [],
-        fileExists: (fileName) => {
-          return fileName === 'component.tsx' || 
-                 fileName.includes('react') || 
-                 fileName.includes('lucide-react') ||
-                 fileName.includes('lib.d.ts');
-        },
-        readFile: () => '',
-        getCanonicalFileName: (fileName) => fileName,
-        useCaseSensitiveFileNames: () => true,
-        getNewLine: () => '\n',
-        getDefaultLibFileName: () => 'lib.es2020.d.ts'
-      };
+        fileName: 'component.tsx',
+        reportDiagnostics: true,
+      });
 
-      const program = typescript.createProgram(['component.tsx'], compilerOptions, host);
-
-      const diagnostics = typescript.getPreEmitDiagnostics(program);
-
-      for (const diagnostic of diagnostics) {
+      // La validación de seguridad e imports se hace por separado. Aquí se
+      // comprueba exclusivamente que el archivo pueda transpilarse: intentar
+      // resolver semánticamente React con `noLib` producía falsos errores para
+      // APIs estándar como Math, Array.map o String.normalize.
+      for (const diagnostic of transpiled.diagnostics || []) {
         const message = typescript.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
-        
-        // Filtrar errores que son falsos positivos para Claude Artifacts
-        const ignoredErrorPatterns = [
-          /Cannot find global type 'Array'/,
-          /Cannot find global type 'Object'/,
-          /Cannot find global type 'Function'/,
-          /Cannot find global type 'String'/,
-          /Cannot find global type 'Number'/,
-          /Cannot find global type 'Boolean'/,
-          /Cannot find global type 'CallableFunction'/,
-          /Cannot find global type 'IArguments'/,
-          /Cannot find global type 'NewableFunction'/,
-          /Cannot find global type 'Promise'/,
-          /Cannot find global type 'RegExp'/,
-          /Cannot find module 'react'/,
-          /Cannot find module 'lucide-react'/,
-          /JSX element implicitly has type 'any'/,
-          /Parameter '\w+' implicitly has an 'any' type/,
-          /Variable '\w+' implicitly has an 'any' type/,
-          /Element implicitly has an 'any' type/,
-          /File 'lib\.d\.ts' not found/,
-          /Cannot find name 'navigator'/,
-          /Cannot find name 'Object'/,
-          /Cannot find name 'window'/,
-          /Cannot find name 'JSON'/,
-          /Cannot find name 'console'/,
-          /Cannot find name 'alert'/,
-          /Cannot find name 'setTimeout'/,
-          /Cannot find name 'document'/,
-          /An async function or method must return a 'Promise'/,
-          /Do you need to change your target library/,
-          /Try changing the 'lib' compiler option/,
-          /Did you mean to set the 'moduleResolution' option/
-        ];
-        
-        const isIgnoredError = ignoredErrorPatterns.some(pattern => pattern.test(message));
-        
-        if (diagnostic.category === typescript.DiagnosticCategory.Error && !isIgnoredError) {
+        if (diagnostic.category === typescript.DiagnosticCategory.Error) {
           result.errors.push(`Error de TypeScript: ${message}`);
-        } else if (diagnostic.category === typescript.DiagnosticCategory.Warning && !isIgnoredError) {
+        } else if (diagnostic.category === typescript.DiagnosticCategory.Warning) {
           result.warnings.push(`Advertencia de TypeScript: ${message}`);
         }
       }

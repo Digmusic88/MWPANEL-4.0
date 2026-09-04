@@ -8,6 +8,14 @@ export class CreateAttendanceRequestDto {
   @IsUUID()
   studentId: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Grupo base exacto. Solo es necesario cuando el alumno pertenece a más de un grupo en esa fecha.',
+  })
+  @IsOptional()
+  @IsUUID()
+  classGroupId?: string;
+
   @ApiProperty({ enum: AttendanceRequestType, description: 'Tipo de solicitud' })
   @IsNotEmpty()
   @IsEnum(AttendanceRequestType)

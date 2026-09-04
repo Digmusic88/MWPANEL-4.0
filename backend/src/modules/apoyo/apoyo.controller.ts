@@ -1,5 +1,6 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
-import { IsUUID, IsOptional, IsNumber, IsIn, IsBoolean, Min } from 'class-validator';
+import { BadRequestException, Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
+import { Type } from 'class-transformer';
+import { IsUUID, IsOptional, IsNumber, IsIn, IsBoolean, IsArray, IsInt, IsString, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
@@ -15,6 +16,19 @@ class UpdateFeeTierDto {
   @IsOptional() @IsNumber() @Min(0) amount?: number;
   @IsOptional() @IsNumber() hours?: number | null;
   @IsOptional() @IsBoolean() isActive?: boolean;
+}
+class ApoyoSlotSelectionDto {
+  @IsInt() @Min(1) @Max(7) weekday: number;
+  @IsString() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/) slotTime: string;
+  @IsNumber() @Min(0.5) @Max(24) hours: number;
+  @IsOptional() @IsString() room?: string;
+}
+class ReplaceApoyoAssignmentsDto {
+  @IsUUID() enrollmentId: string;
+  @IsUUID() groupId: string;
+  @IsOptional() @IsUUID() originGroupId?: string | null;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => ApoyoSlotSelectionDto)
+  slots: ApoyoSlotSelectionDto[];
 }
 
 @Controller('secretaria/apoyo')
@@ -80,6 +94,67 @@ export class ApoyoController {
       [b.enrollmentId, b.groupId, b.weekday, b.slotTime, b.room || null, b.hours ?? null]);
     await this.ds.query(`UPDATE secretaria.enrollments SET group_id=$2 WHERE id=$1 AND group_id IS NULL`, [b.enrollmentId, b.groupId]);
     return { ok: true };
+  }
+
+  /** Sustituye de forma atómica todas las franjas elegidas en un grupo. */
+  @Post('assignments/replace') @Roles('secretaria_admin','secretaria_staff','direccion')
+  async replaceAssignments(@Body() b: ReplaceApoyoAssignmentsDto) {
+    return this.ds.transaction(async manager => {
+      const [scope] = await manager.query(`
+        SELECT se.code AS "enrollmentService", sg.code AS "groupService"
+        FROM secretaria.enrollments e
+        JOIN secretaria.services se ON se.id=e.service_id
+        JOIN secretaria.groups g ON g.id=$2
+        JOIN secretaria.programs p ON p.id=g.program_id
+        JOIN secretaria.services sg ON sg.id=p.service_id
+        WHERE e.id=$1 AND e.academic_year_id=g.academic_year_id`,
+        [b.enrollmentId, b.groupId]);
+      if (!scope || scope.enrollmentService !== 'APOYO' || scope.groupService !== 'APOYO') {
+        throw new BadRequestException('La matrícula y el grupo deben pertenecer a Apoyo y al mismo curso');
+      }
+
+      const schedule: Array<{ weekday: number; slotTime: string; room?: string | null }> = await manager.query(`
+        SELECT weekday, to_char(start_time,'HH24:MI') AS "slotTime", room
+        FROM secretaria.schedule_slots WHERE group_id=$1`, [b.groupId]);
+      const allowed = new Map(schedule.map(slot => [`${Number(slot.weekday)}|${slot.slotTime}`, slot]));
+      const unique = new Set<string>();
+      for (const slot of b.slots || []) {
+        const key = `${Number(slot.weekday)}|${slot.slotTime}`;
+        if (!allowed.has(key)) {
+          throw new BadRequestException(`La franja ${slot.weekday} ${slot.slotTime} no pertenece al horario del grupo`);
+        }
+        if (unique.has(key)) throw new BadRequestException('No se puede repetir la misma franja');
+        unique.add(key);
+      }
+
+      await manager.query(
+        `DELETE FROM secretaria.apoyo_assignments WHERE enrollment_id=$1 AND group_id=$2`,
+        [b.enrollmentId, b.groupId],
+      );
+      for (const slot of b.slots || []) {
+        const scheduled = allowed.get(`${Number(slot.weekday)}|${slot.slotTime}`)!;
+        await manager.query(`
+          INSERT INTO secretaria.apoyo_assignments(enrollment_id, group_id, weekday, slot_time, room, hours)
+          VALUES ($1,$2,$3,$4,$5,$6)`,
+          [b.enrollmentId, b.groupId, slot.weekday, slot.slotTime, slot.room || scheduled.room || null, slot.hours]);
+      }
+      if (b.originGroupId && b.originGroupId !== b.groupId) {
+        await manager.query(
+          `DELETE FROM secretaria.apoyo_assignments WHERE enrollment_id=$1 AND group_id=$2`,
+          [b.enrollmentId, b.originGroupId],
+        );
+      }
+      await manager.query(`
+        UPDATE secretaria.enrollments e
+        SET group_id=(
+          SELECT a.group_id FROM secretaria.apoyo_assignments a
+          WHERE a.enrollment_id=e.id
+          ORDER BY CASE WHEN a.group_id=$2 THEN 0 ELSE 1 END, a.created_at, a.id
+          LIMIT 1
+        )
+        WHERE e.id=$1`, [b.enrollmentId, b.groupId]);
+      return { ok: true, assignedSlots: (b.slots || []).length };
+    });
   }
 
   @Patch('assignment/:id/hours') @Roles('secretaria_admin','secretaria_staff','direccion')

@@ -4,9 +4,8 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { TeacherStudentAccess, AccessType, AccessReason } from './entities/teacher-student-access.entity';
-import { Student } from '../students/entities/student.entity';
+import { EntityManager, Repository } from 'typeorm';
+import { TeacherStudentAccess } from './entities/teacher-student-access.entity';
 import {
   CreateAccessDto,
   UpdateAccessDto,
@@ -37,9 +36,91 @@ export class TeacherStudentAccessService {
   constructor(
     @InjectRepository(TeacherStudentAccess)
     private readonly repo: Repository<TeacherStudentAccess>,
-    @InjectRepository(Student)
-    private readonly studentRepo: Repository<Student>,
   ) {}
+
+  private async assertAssignableContext(
+    manager: EntityManager,
+    teacherId: string,
+    academicYearId: string,
+    studentIds: string[],
+  ): Promise<void> {
+    const teacherRows = await manager.query(
+      `SELECT t.id
+       FROM teachers t
+       JOIN users u ON u.id = t."userId"
+       WHERE t.id = $1 AND u."isActive" = true
+       FOR SHARE`,
+      [teacherId],
+    );
+    if (!teacherRows[0]) throw new NotFoundException('El profesor no existe o no está activo');
+
+    const yearRows = await manager.query(
+      `SELECT id FROM academic_years
+       WHERE id = $1 AND "isArchived" = false
+       FOR SHARE`,
+      [academicYearId],
+    );
+    if (!yearRows[0]) throw new ConflictException('El curso académico no existe o está archivado');
+
+    const uniqueStudentIds = [...new Set(studentIds)];
+    const activeStudentRows = uniqueStudentIds.length
+      ? await manager.query(
+          `SELECT st.id
+           FROM students st
+           JOIN users u ON u.id = st."userId"
+           WHERE st.id = ANY($1::uuid[]) AND u."isActive" = true
+           FOR SHARE`,
+          [uniqueStudentIds],
+        )
+      : [];
+    if (activeStudentRows.length !== uniqueStudentIds.length) {
+      throw new NotFoundException('Uno o más alumnos no existen o no están activos');
+    }
+  }
+
+  private async assignStudentIds(
+    manager: EntityManager,
+    dto: Pick<BulkAssignDto, 'teacherId' | 'academicYearId' | 'accessType' | 'reason' | 'notes'>,
+    studentIds: string[],
+    grantedById: string,
+  ): Promise<{ created: number; skipped: number; total: number; ids: string[] }> {
+    const uniqueStudentIds = [...new Set(studentIds)];
+    await this.assertAssignableContext(manager, dto.teacherId, dto.academicYearId, uniqueStudentIds);
+    if (!uniqueStudentIds.length) return { created: 0, skipped: 0, total: 0, ids: [] };
+
+    const rows: Array<{ id: string }> = await manager.query(
+      `INSERT INTO teacher_student_access
+         ("teacherId", "studentId", "academicYearId", "accessType", reason, notes,
+          "isActive", "expiresAt", "grantedById", "createdAt", "updatedAt")
+       SELECT $1, student_id, $3, $4, $5, $6, true, NULL, $7, now(), now()
+       FROM unnest($2::uuid[]) AS requested(student_id)
+       ON CONFLICT ("teacherId", "studentId", "academicYearId") DO UPDATE
+         SET "isActive" = true,
+             "accessType" = EXCLUDED."accessType",
+             reason = EXCLUDED.reason,
+             notes = EXCLUDED.notes,
+             "expiresAt" = NULL,
+             "grantedById" = EXCLUDED."grantedById",
+             "updatedAt" = now()
+       WHERE teacher_student_access."isActive" = false
+       RETURNING id`,
+      [
+        dto.teacherId,
+        uniqueStudentIds,
+        dto.academicYearId,
+        dto.accessType ?? 'read',
+        dto.reason ?? 'admin_override',
+        dto.notes ?? null,
+        grantedById,
+      ],
+    );
+    return {
+      created: rows.length,
+      skipped: uniqueStudentIds.length - rows.length,
+      total: uniqueStudentIds.length,
+      ids: rows.map((row) => row.id),
+    };
+  }
 
   private formatAccess(access: TeacherStudentAccess) {
     const now = new Date();
@@ -98,25 +179,40 @@ export class TeacherStudentAccessService {
   }
 
   async create(dto: CreateAccessDto, grantedById: string): Promise<any> {
-    // Check for duplicate
-    const existing = await this.repo.findOne({
-      where: {
-        teacherId: dto.teacherId,
-        studentId: dto.studentId,
-        academicYearId: dto.academicYearId,
-      },
+    const result = await this.repo.manager.transaction(async (manager) => {
+      await this.assertAssignableContext(manager, dto.teacherId, dto.academicYearId, [dto.studentId]);
+      const rows: Array<{ id: string }> = await manager.query(
+        `INSERT INTO teacher_student_access
+           ("teacherId", "studentId", "academicYearId", "accessType", reason, notes,
+            "isActive", "expiresAt", "grantedById", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, now(), now())
+         ON CONFLICT ("teacherId", "studentId", "academicYearId") DO UPDATE
+           SET "isActive" = true,
+               "accessType" = EXCLUDED."accessType",
+               reason = EXCLUDED.reason,
+               notes = EXCLUDED.notes,
+               "expiresAt" = EXCLUDED."expiresAt",
+               "grantedById" = EXCLUDED."grantedById",
+               "updatedAt" = now()
+         WHERE teacher_student_access."isActive" = false
+         RETURNING id`,
+        [
+          dto.teacherId,
+          dto.studentId,
+          dto.academicYearId,
+          dto.accessType,
+          dto.reason,
+          dto.notes ?? null,
+          dto.expiresAt ? new Date(dto.expiresAt) : null,
+          grantedById,
+        ],
+      );
+      return rows[0];
     });
-    if (existing) {
-      throw new ConflictException('Ya existe un acceso para este profesor y estudiante en este año académico');
+    if (!result) {
+      throw new ConflictException('Ya existe un acceso activo para este profesor, alumno y curso académico');
     }
-
-    const access = this.repo.create({
-      ...dto,
-      expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
-      grantedById,
-    });
-    const saved = await this.repo.save(access);
-    const full = await this.baseQuery().where('access.id = :id', { id: saved.id }).getOne();
+    const full = await this.baseQuery().where('access.id = :id', { id: result.id }).getOne();
     return this.formatAccess(full!);
   }
 
@@ -140,9 +236,8 @@ export class TeacherStudentAccessService {
   }
 
   async delete(id: string): Promise<void> {
-    const access = await this.repo.findOne({ where: { id } });
-    if (!access) throw new NotFoundException('Acceso no encontrado');
-    await this.repo.remove(access);
+    const result = await this.repo.update({ id }, { isActive: false });
+    if (!result.affected) throw new NotFoundException('Acceso no encontrado');
   }
 
   async findOne(id: string): Promise<any> {
@@ -183,34 +278,42 @@ export class TeacherStudentAccessService {
   }
 
   async copyToNewYear(fromAcademicYearId: string, toAcademicYearId: string): Promise<{ copiedCount: number; message: string }> {
-    const existing = await this.repo.find({
-      where: { academicYearId: fromAcademicYearId, isActive: true },
-    });
-
-    let copiedCount = 0;
-    for (const access of existing) {
-      const alreadyExists = await this.repo.findOne({
-        where: {
-          teacherId: access.teacherId,
-          studentId: access.studentId,
-          academicYearId: toAcademicYearId,
-        },
-      });
-      if (!alreadyExists) {
-        await this.repo.save(
-          this.repo.create({
-            teacherId: access.teacherId,
-            studentId: access.studentId,
-            academicYearId: toAcademicYearId,
-            accessType: access.accessType,
-            reason: access.reason,
-            notes: access.notes,
-            grantedById: access.grantedById,
-          }),
-        );
-        copiedCount++;
-      }
+    if (fromAcademicYearId === toAcademicYearId) {
+      throw new ConflictException('El curso de origen y el de destino deben ser diferentes');
     }
+    const copiedCount = await this.repo.manager.transaction(async (manager) => {
+      const years = await manager.query(
+        `SELECT id, "isArchived" FROM academic_years
+         WHERE id = ANY($1::uuid[])
+         FOR SHARE`,
+        [[fromAcademicYearId, toAcademicYearId]],
+      );
+      if (!years.some((year) => year.id === fromAcademicYearId)) {
+        throw new NotFoundException('El curso académico de origen no existe');
+      }
+      const target = years.find((year) => year.id === toAcademicYearId);
+      if (!target || target.isArchived) {
+        throw new ConflictException('El curso académico de destino no existe o está archivado');
+      }
+
+      const inserted: Array<{ id: string }> = await manager.query(
+        `INSERT INTO teacher_student_access
+           ("teacherId", "studentId", "academicYearId", "accessType", reason, notes,
+            "isActive", "expiresAt", "grantedById", "createdAt", "updatedAt")
+         SELECT source."teacherId", source."studentId", $2, source."accessType",
+                source.reason, source.notes, true, NULL, source."grantedById", now(), now()
+         FROM teacher_student_access source
+         JOIN teachers t ON t.id = source."teacherId"
+         JOIN users teacher_user ON teacher_user.id = t."userId" AND teacher_user."isActive" = true
+         JOIN students st ON st.id = source."studentId"
+         JOIN users student_user ON student_user.id = st."userId" AND student_user."isActive" = true
+         WHERE source."academicYearId" = $1 AND source."isActive" = true
+         ON CONFLICT ("teacherId", "studentId", "academicYearId") DO NOTHING
+         RETURNING id`,
+        [fromAcademicYearId, toAcademicYearId],
+      );
+      return inserted.length;
+    });
     return { copiedCount, message: `Se copiaron ${copiedCount} accesos al nuevo año académico` };
   }
 
@@ -218,78 +321,33 @@ export class TeacherStudentAccessService {
     dto: BulkAssignDto,
     grantedById: string,
   ): Promise<{ created: number; skipped: number; total: number }> {
-    const accessType: AccessType = dto.accessType ?? 'read';
-    const reason: AccessReason = dto.reason ?? 'admin_override';
-
-    const existingAccesses = await this.repo.find({
-      where: { teacherId: dto.teacherId, academicYearId: dto.academicYearId },
-      select: ['studentId'],
-    });
-    const existingStudentIds = new Set(existingAccesses.map((a) => a.studentId));
-
-    let created = 0;
-    let skipped = 0;
-
-    for (const studentId of dto.studentIds) {
-      if (existingStudentIds.has(studentId)) {
-        skipped++;
-        continue;
-      }
-      await this.repo.save(
-        this.repo.create({
-          teacherId: dto.teacherId,
-          studentId,
-          academicYearId: dto.academicYearId,
-          accessType,
-          reason,
-          notes: dto.notes ?? null,
-          grantedById,
-        }),
-      );
-      created++;
-    }
-
-    return { created, skipped, total: dto.studentIds.length };
+    const { ids: _ids, ...result } = await this.repo.manager.transaction((manager) =>
+      this.assignStudentIds(manager, dto, dto.studentIds, grantedById),
+    );
+    return result;
   }
 
   async bulkAssignToAll(
     dto: BulkAssignAllDto,
     grantedById: string,
   ): Promise<{ created: number; skipped: number; total: number }> {
-    const students = await this.studentRepo.find({ relations: ['user'] });
-    const accessType: AccessType = dto.accessType ?? 'read';
-    const reason: AccessReason = dto.reason ?? 'admin_override';
-
-    // Fetch all existing accesses for this teacher+year in one query
-    const existingAccesses = await this.repo.find({
-      where: { teacherId: dto.teacherId, academicYearId: dto.academicYearId },
-      select: ['studentId'],
-    });
-    const existingStudentIds = new Set(existingAccesses.map((a) => a.studentId));
-
-    let created = 0;
-    let skipped = 0;
-
-    for (const student of students) {
-      if (existingStudentIds.has(student.id)) {
-        skipped++;
-        continue;
-      }
-      await this.repo.save(
-        this.repo.create({
-          teacherId: dto.teacherId,
-          studentId: student.id,
-          academicYearId: dto.academicYearId,
-          accessType,
-          reason,
-          notes: dto.notes ?? null,
-          grantedById,
-        }),
+    return this.repo.manager.transaction(async (manager) => {
+      const students: Array<{ id: string }> = await manager.query(
+        `SELECT st.id
+         FROM students st
+         JOIN users u ON u.id = st."userId"
+         WHERE u."isActive" = true
+         ORDER BY st.id
+         FOR SHARE`,
       );
-      created++;
-    }
-
-    return { created, skipped, total: students.length };
+      const { ids: _ids, ...result } = await this.assignStudentIds(
+        manager,
+        dto,
+        students.map((student) => student.id),
+        grantedById,
+      );
+      return result;
+    });
   }
 
   getAccessTypes() {

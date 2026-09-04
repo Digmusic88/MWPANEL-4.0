@@ -10,9 +10,11 @@ import { Subject } from '../students/entities/subject.entity';
 import { ClassGroup } from '../students/entities/class-group.entity';
 import { Message } from '../communications/entities/message.entity';
 import { Activity } from '../activities/entities/activity.entity';
+import { DashboardModule } from '../dashboard/dashboard.module';
 
 @Module({
   imports: [
+    DashboardModule,
     TypeOrmModule.forFeature([
       User,
       Student,

@@ -54,7 +54,7 @@ export class EventosController {
       FROM secretaria.events e
       LEFT JOIN secretaria.groups g ON g.id=e.group_id
       WHERE e.event_date BETWEEN $1 AND $2
-        AND ($3::uuid IS NULL OR e.group_id IS NULL OR g.teacher_id=$3)`, [f, t, teacherId]);
+        AND ($3::uuid IS NULL OR e.group_id IS NULL OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$3))`, [f, t, teacherId]);
 
     // 2) Clases (franjas del horario) expandidas por día según el día de la semana.
     //    Sólo dentro de los trimestres del curso (si hay alguno definido) y excluyendo los días sin clase.
@@ -67,7 +67,7 @@ export class EventosController {
       JOIN secretaria.groups g ON g.id=ss.group_id
       CROSS JOIN generate_series($1::date, $2::date, '1 day') d
       WHERE extract(isodow from d) = ss.weekday
-        AND ($3::uuid IS NULL OR g.teacher_id=$3)
+        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$3))
         AND (NOT EXISTS (SELECT 1 FROM secretaria.academic_terms at2 WHERE at2.academic_year_id=g.academic_year_id)
              OR EXISTS (SELECT 1 FROM secretaria.academic_terms at2
                         LEFT JOIN secretaria.group_term_dates gtd ON gtd.academic_term_id=at2.id AND gtd.group_id=g.id

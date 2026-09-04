@@ -6,6 +6,7 @@ import {
   CLOSURE_ROLES,
   DEFAULT_ALLOWED_SECTIONS,
   CLOSURE_SAFETY_FLOOR_SECTIONS,
+  CLOSURE_ROLE_SAFETY_FLOOR_SECTIONS,
 } from './closure-sections';
 
 const KEY_ENABLED = 'closure_mode_enabled';
@@ -32,7 +33,14 @@ export class ClosureService {
       DEFAULT_ALLOWED_SECTIONS,
     );
     const base = Array.isArray(stored) && stored.length ? stored : DEFAULT_ALLOWED_SECTIONS;
-    return Array.from(new Set([...base, ...CLOSURE_SAFETY_FLOOR_SECTIONS]));
+    const roleSafetyFloor = CLOSURE_ROLE_SAFETY_FLOOR_SECTIONS[role] || [];
+    return Array.from(
+      new Set([
+        ...base,
+        ...CLOSURE_SAFETY_FLOOR_SECTIONS,
+        ...roleSafetyFloor,
+      ])
+    );
   }
 
   async getStatusForRole(role: string): Promise<{ enabled: boolean; allowedSections: string[]; message: string }> {

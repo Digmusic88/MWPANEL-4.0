@@ -29,6 +29,7 @@ const MeetingsPage = React.lazy(() => import('./MeetingsPage'))
 const StudentNotesPage = React.lazy(() => import('./StudentNotesPage'))
 const FamilyExpedientePage = React.lazy(() => import('./FamilyExpedientePage'))
 const FamilySeguimientoPage = React.lazy(() => import('./FamilySeguimientoPage'))
+const FamilySchedulePage = React.lazy(() => import('./FamilySchedulePage'))
 
 const PageFallback = () => (
   <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 300 }}>
@@ -55,6 +56,7 @@ const FamilyRoutes: React.FC = () => (
       <Route path="expediente" element={<FamilyExpedientePage />} />
       <Route path="blog" element={<BlogPage />} />
       <Route path="calendar" element={<FamilyCalendarPageSimple />} />
+      <Route path="schedule" element={<FamilySchedulePage />} />
       <Route path="profile" element={<FamilyProfilePage />} />
       <Route path="settings" element={<FamilySettingsPage />} />
     </Routes>

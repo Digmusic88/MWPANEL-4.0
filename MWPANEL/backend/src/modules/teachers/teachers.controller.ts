@@ -11,7 +11,8 @@ import {
   HttpStatus,
   Request,
   Res,
-  Query
+  Query,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Response } from 'express';
@@ -52,7 +53,7 @@ export class TeachersController {
     @Query('includeInactive') includeInactive?: string
   ) {
     try {
-      const includeInactiveUsers = includeInactive === 'true';
+      const includeInactiveUsers = false;
       
       const result = await this.credentialsPDFService.generateCredentialsPDF({
         role: UserRole.TEACHER,
@@ -120,21 +121,13 @@ export class TeachersController {
   @ApiResponse({ status: 404, description: 'Profesor no encontrado' })
   async getMe(@Request() req: any) {
     const userId = req.user?.sub || req.user?.userId || req.user?.id;
-    const teacher = await this.teachersService.findByUserId(userId);
-    
-    // Calcular estadísticas reales basadas en los datos del profesor
-    const totalClasses = teacher.tutoredClasses?.length || 0;
-    const totalStudents = teacher.tutoredClasses?.reduce((sum, classGroup) => 
-      sum + (classGroup.students?.length || 0), 0) || 0;
-    const totalSubjects = teacher.subjectAssignments?.length || teacher.subjects?.length || 0;
-    const weeklyHours = teacher.subjectAssignments?.reduce((sum, assignment) => 
-      sum + (assignment.weeklyHours || 0), 0) || 0;
-    
+    const [teacher, overview] = await Promise.all([
+      this.teachersService.findByUserId(userId),
+      this.teachersService.getTeacherOverview(userId),
+    ]);
+
     const statistics = {
-      totalClasses,
-      totalStudents,
-      totalSubjects,
-      weeklyHours,
+      ...overview.kpis,
       specialties: teacher.specialties || [],
       employeeNumber: teacher.employeeNumber,
       department: teacher.user?.profile?.department || null,
@@ -145,6 +138,7 @@ export class TeachersController {
     
     return {
       ...teacher,
+      academicYear: overview.academicYear,
       statistics,
     };
   }
@@ -185,9 +179,12 @@ export class TeachersController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Obtener todos los profesores' })
   @ApiResponse({ status: 200, description: 'Lista de profesores' })
-  findAll(@Query('includeInactive') includeInactive?: string) {
-    const shouldIncludeInactive = includeInactive === 'true';
-    return this.teachersService.findAll(shouldIncludeInactive);
+  async findAll(@Request() req: any, @Query('includeInactive') includeInactive?: string) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const userId = req.user?.sub || req.user?.userId || req.user?.id;
+      return [await this.teachersService.findByUserId(userId)];
+    }
+    return this.teachersService.findAll(false);
   }
 
   @Patch(':id')
@@ -215,7 +212,11 @@ export class TeachersController {
   @ApiOperation({ summary: 'Obtener un profesor por ID de usuario' })
   @ApiResponse({ status: 200, description: 'Datos del profesor' })
   @ApiResponse({ status: 404, description: 'Profesor no encontrado' })
-  findByUserId(@Param('userId') userId: string) {
+  findByUserId(@Param('userId') userId: string, @Request() req: any) {
+    const currentUserId = req.user?.sub || req.user?.userId || req.user?.id;
+    if (req.user?.role === UserRole.TEACHER && userId !== currentUserId) {
+      throw new ForbiddenException('No tienes acceso a este profesor');
+    }
     return this.teachersService.findByUserId(userId);
   }
 
@@ -226,7 +227,15 @@ export class TeachersController {
   @ApiOperation({ summary: 'Obtener un profesor por ID' })
   @ApiResponse({ status: 200, description: 'Datos del profesor' })
   @ApiResponse({ status: 404, description: 'Profesor no encontrado' })
-  findOne(@Param('id') id: string) {
+  async findOne(@Param('id') id: string, @Request() req: any) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const currentUserId = req.user?.sub || req.user?.userId || req.user?.id;
+      const currentTeacher = await this.teachersService.findByUserId(currentUserId);
+      if (currentTeacher.id !== id) {
+        throw new ForbiddenException('No tienes acceso a este profesor');
+      }
+      return currentTeacher;
+    }
     return this.teachersService.findOne(id);
   }
 }

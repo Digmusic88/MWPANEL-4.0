@@ -146,14 +146,14 @@ export class CalendarController {
 
   @Get(':id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
-  async findOne(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+  async findOne(@Param('id') id: string, @Request() req: any) {
     return this.calendarService.findOne(id, req.user.id);
   }
 
   @Patch(':id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
   async update(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
     @Body() updateEventDto: UpdateCalendarEventDto,
     @Request() req: any,
   ) {
@@ -162,7 +162,7 @@ export class CalendarController {
 
   @Delete(':id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
-  async remove(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+  async remove(@Param('id') id: string, @Request() req: any) {
     await this.calendarService.remove(id, req.user.id);
     return { message: 'Evento eliminado exitosamente' };
   }

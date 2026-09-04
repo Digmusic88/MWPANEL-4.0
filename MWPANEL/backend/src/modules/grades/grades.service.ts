@@ -66,7 +66,7 @@ export class GradesService {
     if (!effectiveYearId) {
       const currentYear = await this.subjectAssignmentRepository.manager.findOne(
         AcademicYear,
-        { where: { isCurrent: true } },
+        { where: { isCurrent: true, isArchived: false } },
       );
       effectiveYearId = currentYear?.id;
     }
@@ -1231,7 +1231,7 @@ export class GradesService {
    */
   private async getCurrentAcademicYear() {
     const currentYear = await this.subjectAssignmentRepository.manager.findOne(AcademicYear, {
-      where: { isCurrent: true }
+      where: { isCurrent: true, isArchived: false }
     });
     return currentYear;
   }
@@ -1240,18 +1240,42 @@ export class GradesService {
    * Get school-wide grades overview
    */
   async getSchoolGradesOverview(filters: {
+    academicYearId?: string;
     levelId?: string;
     courseId?: string;
     classGroupId?: string;
   }, adminUserId: string) {
+    const academicYear = filters.academicYearId
+      ? await this.subjectAssignmentRepository.manager.findOne(AcademicYear, {
+          where: { id: filters.academicYearId },
+        })
+      : await this.getCurrentAcademicYear();
+
+    if (filters.academicYearId && !academicYear) {
+      throw new NotFoundException('Curso académico no encontrado');
+    }
     let query = this.classGroupRepository
       .createQueryBuilder('classGroup')
+      .leftJoinAndSelect('classGroup.academicYear', 'academicYear')
       .leftJoinAndSelect('classGroup.students', 'students')
+      .leftJoinAndSelect('students.user', 'studentUser')
       .leftJoinAndSelect('students.educationalLevel', 'level')
-      .leftJoinAndSelect('students.course', 'course');
+      .leftJoinAndSelect('students.course', 'course')
+      .andWhere('(studentUser.id IS NULL OR studentUser.isActive = true)');
+
+    // Una sola cohorte por consulta. Por defecto se muestra el curso operativo,
+    // pero administración también puede consultar cursos cerrados sin mezclar
+    // sus datos con los del curso actual.
+    if (academicYear) {
+      query = query.andWhere('academicYear.id = :academicYearId', {
+        academicYearId: academicYear.id,
+      });
+    } else {
+      query = query.andWhere('1 = 0');
+    }
 
     if (filters.levelId) {
-      query = query.where('level.id = :levelId', { levelId: filters.levelId });
+      query = query.andWhere('level.id = :levelId', { levelId: filters.levelId });
     }
     if (filters.courseId) {
       query = query.andWhere('course.id = :courseId', { courseId: filters.courseId });
@@ -1265,7 +1289,12 @@ export class GradesService {
     const getOverallAverage = (student: Student): Promise<number | null> => {
       let pending = gradeByStudent.get(student.id);
       if (!pending) {
-        pending = this.getStudentGrades(student.id, adminUserId, UserRole.ADMIN)
+        pending = this.getStudentGrades(
+          student.id,
+          adminUserId,
+          UserRole.ADMIN,
+          academicYear?.id,
+        )
           .then(summary => {
             const value = summary.summary.overallAverage;
             return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
@@ -1310,6 +1339,14 @@ export class GradesService {
       .filter((grade): grade is number => grade !== null);
 
     return {
+      academicYear: academicYear
+        ? {
+            id: academicYear.id,
+            name: academicYear.name,
+            isCurrent: academicYear.isCurrent,
+            isArchived: academicYear.isArchived,
+          }
+        : null,
       overview,
       totals: {
         totalClasses: overview.length,

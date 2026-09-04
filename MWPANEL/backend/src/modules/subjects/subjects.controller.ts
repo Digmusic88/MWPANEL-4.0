@@ -10,8 +10,16 @@ import {
   Query,
   Request,
   ParseUUIDPipe,
+  ForbiddenException,
+  GoneException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { SubjectsService } from './subjects.service';
 import { CreateSubjectDto } from './dto/create-subject.dto';
 import { UpdateSubjectDto } from './dto/update-subject.dto';
@@ -23,13 +31,138 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
+import { TeacherAccessService } from '../../common/teacher-access/teacher-access.service';
+import { FamilyAccessService } from '../../common/family-access/family-access.service';
+import { Subject } from '../students/entities/subject.entity';
 
 @ApiTags('subjects')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('subjects')
 export class SubjectsController {
-  constructor(private readonly subjectsService: SubjectsService) {}
+  constructor(
+    private readonly subjectsService: SubjectsService,
+    private readonly teacherAccess: TeacherAccessService,
+    private readonly familyAccess: FamilyAccessService,
+  ) {}
+
+  private retiredAcademicWriter(canonicalRoute: string, message: string): never {
+    throw new GoneException({
+      statusCode: 410,
+      code: 'LEGACY_ACADEMIC_WRITER_RETIRED',
+      message,
+      canonicalRoute,
+    });
+  }
+
+  private userId(user: any): string {
+    return user?.sub || user?.userId || user?.id;
+  }
+
+  private async teacherId(user: any): Promise<string | null> {
+    return user?.teacherId || this.teacherAccess.getTeacherIdForUser(this.userId(user));
+  }
+
+  private filterAssignmentRosters(assignment: any, allowedStudentIds: Set<string>) {
+    const filterStudents = (students?: any[]) =>
+      students?.filter((student) => allowedStudentIds.has(student.id));
+    return {
+      ...assignment,
+      ...(assignment.students ? { students: filterStudents(assignment.students) } : {}),
+      ...(assignment.classGroup
+        ? {
+            classGroup: {
+              ...assignment.classGroup,
+              ...(assignment.classGroup.students
+                ? { students: filterStudents(assignment.classGroup.students) }
+                : {}),
+            },
+          }
+        : {}),
+      ...(assignment.classGroups
+        ? {
+            classGroups: assignment.classGroups.map((group: any) => ({
+              ...group,
+              ...(group.students ? { students: filterStudents(group.students) } : {}),
+            })),
+          }
+        : {}),
+    };
+  }
+
+  private async filterTeacherAssignmentRosters(user: any, assignments: any[]) {
+    if (user?.role !== UserRole.TEACHER) return assignments;
+    const allowedStudentIds = new Set(
+      await this.teacherAccess.getAccessibleStudentIds(this.userId(user)),
+    );
+    return assignments.map((assignment) =>
+      this.filterAssignmentRosters(assignment, allowedStudentIds),
+    );
+  }
+
+  private async subjectsForUser(user: any): Promise<Subject[]> {
+    if (user?.role === UserRole.ADMIN) return this.subjectsService.findAllSubjects();
+    if (user?.role === UserRole.TEACHER) {
+      const teacherId = user?.teacherId || await this.teacherAccess.getTeacherIdForUser(this.userId(user));
+      return teacherId ? this.subjectsService.findSubjectsByTeacher(teacherId) : [];
+    }
+    if (user?.role === UserRole.STUDENT) {
+      return user?.studentId ? this.subjectsService.findSubjectsByStudent(user.studentId) : [];
+    }
+    if (user?.role === UserRole.FAMILY) {
+      const studentIds = await this.familyAccess.getAccessibleStudentIds(this.userId(user));
+      const lists = await Promise.all(studentIds.map((id) => this.subjectsService.findSubjectsByStudent(id)));
+      return Array.from(new Map(lists.flat().map((subject) => [subject.id, subject])).values());
+    }
+    return [];
+  }
+
+  private async assertStudentAccess(user: any, studentId: string): Promise<void> {
+    if (user?.role === UserRole.ADMIN) return;
+    let allowed = false;
+    if (user?.role === UserRole.TEACHER) {
+      allowed = await this.teacherAccess.canTeacherAccessStudent(this.userId(user), studentId);
+    } else if (user?.role === UserRole.STUDENT) {
+      allowed = user?.studentId === studentId;
+    } else if (user?.role === UserRole.FAMILY) {
+      allowed = await this.familyAccess.canFamilyAccessStudent(this.userId(user), studentId);
+    }
+    if (!allowed) throw new ForbiddenException('No tienes acceso a este alumno');
+  }
+
+  private async assertTeacherOwnsAssignment(user: any, assignmentId: string): Promise<void> {
+    if (user?.role === UserRole.ADMIN) return;
+    if (
+      user?.role !== UserRole.TEACHER ||
+      !(await this.teacherAccess.canTeacherAccessSubjectAssignment(this.userId(user), assignmentId))
+    ) {
+      throw new ForbiddenException('No tienes acceso a esta asignación');
+    }
+  }
+
+  private async assertTeacherOwnsGroup(user: any, groupId: string): Promise<void> {
+    if (user?.role === UserRole.ADMIN) return;
+    if (
+      user?.role !== UserRole.TEACHER ||
+      !(await this.teacherAccess.canTeacherAccessClassGroup(this.userId(user), groupId))
+    ) {
+      throw new ForbiddenException('No tienes acceso a este grupo');
+    }
+  }
+
+  private async assertTeacherOwnsRequestedGroups(
+    user: any,
+    body: { classGroupId?: string; classGroupIds?: string[] },
+  ): Promise<void> {
+    if (user?.role === UserRole.ADMIN) return;
+    const groupIds = Array.from(new Set([
+      ...(body.classGroupIds || []),
+      ...(body.classGroupId ? [body.classGroupId] : []),
+    ]));
+    for (const groupId of groupIds) {
+      await this.assertTeacherOwnsGroup(user, groupId);
+    }
+  }
 
   // ==================== SUBJECTS ====================
 
@@ -37,8 +170,8 @@ export class SubjectsController {
   @ApiOperation({ summary: 'Obtener todas las asignaturas' })
   @ApiResponse({ status: 200, description: 'Lista de asignaturas obtenida exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
-  findAllSubjects() {
-    return this.subjectsService.findAllSubjects();
+  findAllSubjects(@Request() req: any) {
+    return this.subjectsForUser(req.user);
   }
 
   @Post()
@@ -55,54 +188,82 @@ export class SubjectsController {
   @ApiOperation({ summary: 'El profesor crea una asignatura (catálogo) él mismo' })
   @Roles(UserRole.TEACHER, UserRole.ADMIN)
   createSubjectAsTeacher(@Body() createSubjectDto: CreateSubjectDto, @Request() req) {
-    return this.subjectsService.createSubjectAsTeacher(createSubjectDto, req.user.id);
+    return this.retiredAcademicWriter(
+      '/teacher/groups',
+      'El profesorado ya no puede crear asignaturas del catálogo. Solicite la asignación a administración y cree el grupo desde Mis grupos docentes.',
+    );
   }
 
   @Post('teacher/assignment')
   @ApiOperation({ summary: 'El profesor se asigna a sí mismo una asignatura+grupo en el año académico activo' })
   @Roles(UserRole.TEACHER, UserRole.ADMIN)
-  createAssignmentAsTeacher(
+  async createAssignmentAsTeacher(
     @Body() body: { subjectId: string; classGroupId?: string; classGroupIds?: string[]; weeklyHours?: number; notes?: string },
     @Request() req,
   ) {
-    return this.subjectsService.createAssignmentAsTeacher(req.user.id, body);
+    return this.retiredAcademicWriter(
+      '/teacher/groups',
+      'La autoasignación docente se ha retirado. Abra Mis grupos docentes y utilice una asignación autorizada.',
+    );
   }
 
   @Post('teacher/quick-setup')
   @ApiOperation({ summary: 'Flujo unificado: el profesor crea/elige asignatura y obtiene la asignación lista para calificar (año activo)' })
   @Roles(UserRole.TEACHER, UserRole.ADMIN)
-  quickSetupForTeacher(
+  async quickSetupForTeacher(
     @Body() body: { subjectId?: string; newSubject?: CreateSubjectDto; classGroupId?: string; classGroupIds?: string[]; weeklyHours?: number },
     @Request() req,
   ) {
-    return this.subjectsService.quickSetupForTeacher(req.user.id, body);
+    return this.retiredAcademicWriter(
+      '/teacher/groups',
+      'La configuración rápida se ha retirado porque omitía la autorización docente. Continúe desde Mis grupos docentes.',
+    );
   }
 
   @Get('my-assignments')
   @ApiOperation({ summary: 'Obtener asignaciones del profesor logueado' })
   @ApiResponse({ status: 200, description: 'Asignaciones del profesor obtenidas exitosamente' })
+  @ApiQuery({
+    name: 'academicYearId',
+    required: false,
+    description: 'Año histórico explícito; por defecto se usa el curso actual no archivado',
+  })
   @Roles(UserRole.TEACHER)
-  getMyAssignments(@Request() req) {
-    // findAssignmentsByTeacher busca por id de PROFESOR (teacher.id), no por id de usuario.
-    // El JWT enriquece req.user.teacherId; usar sub (id de usuario) devolvía siempre [].
-    return this.subjectsService.findAssignmentsByTeacher(req.user.teacherId);
+  async getMyAssignments(
+    @Request() req,
+    @Query('academicYearId') academicYearId?: string,
+  ) {
+    const teacherId = await this.teacherId(req.user);
+    if (!teacherId) return [];
+    const assignments = await this.subjectsService.findAssignmentsByTeacher(
+      teacherId,
+      academicYearId,
+    );
+    return this.filterTeacherAssignmentRosters(req.user, assignments);
   }
 
   @Get('my-students')
   @ApiOperation({ summary: 'Obtener TODOS los estudiantes únicos de TODAS las asignaturas del profesor logueado' })
   @ApiResponse({ status: 200, description: 'Lista completa de estudiantes obtenida exitosamente' })
   @Roles(UserRole.TEACHER)
-  getMyStudents(@Request() req) {
-    // req.user.teacherId viene del JWT Strategy que enriquece el user con teacherId
-    return this.subjectsService.getAllStudentsByTeacher(req.user.teacherId);
+  async getMyStudents(@Request() req) {
+    const teacherId = await this.teacherId(req.user);
+    if (!teacherId) return [];
+    const [students, allowedStudentIds] = await Promise.all([
+      this.subjectsService.getAllStudentsByTeacher(teacherId),
+      this.teacherAccess.getAccessibleStudentIds(this.userId(req.user)),
+    ]);
+    const allowed = new Set(allowedStudentIds);
+    return students.filter((student) => allowed.has(student.id));
   }
 
   @Get('by-course/:courseId')
   @ApiOperation({ summary: 'Obtener asignaturas por curso' })
   @ApiResponse({ status: 200, description: 'Asignaturas del curso obtenidas exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findSubjectsByCourse(@Param('courseId') courseId: string) {
-    return this.subjectsService.findSubjectsByCourse(courseId);
+  async findSubjectsByCourse(@Param('courseId') courseId: string, @Request() req: any) {
+    if (req.user?.role === UserRole.ADMIN) return this.subjectsService.findSubjectsByCourse(courseId);
+    return (await this.subjectsForUser(req.user)).filter((subject) => subject.course?.id === courseId);
   }
 
   // ==================== B1: AGRUPACIONES FLEXIBLES (kanban) ====================
@@ -124,7 +285,10 @@ export class SubjectsController {
     @Param('subjectId') subjectId: string,
     @Body() dto: CreateSubjectGroupDto,
   ) {
-    return this.subjectsService.createSubjectGroup(subjectId, dto);
+    return this.retiredAcademicWriter(
+      '/admin/academic-organization',
+      'Las agrupaciones se crean ahora desde Organización académica para conservar autorizaciones, auditoría e historial.',
+    );
   }
 
   @Patch('groups/:assignmentId')
@@ -134,14 +298,20 @@ export class SubjectsController {
     @Param('assignmentId') assignmentId: string,
     @Body() dto: UpdateSubjectGroupDto,
   ) {
-    return this.subjectsService.updateSubjectGroup(assignmentId, dto);
+    return this.retiredAcademicWriter(
+      '/admin/academic-organization',
+      'La edición legacy de agrupaciones se ha retirado. Edite el grupo desde Organización académica.',
+    );
   }
 
   @Delete('groups/:assignmentId')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Borrar agrupación (admin)' })
   deleteSubjectGroup(@Param('assignmentId') assignmentId: string) {
-    return this.subjectsService.deleteSubjectGroup(assignmentId);
+    return this.retiredAcademicWriter(
+      '/admin/academic-organization',
+      'Los grupos con contexto académico no se borran físicamente. Finalice o archive el grupo desde Organización académica.',
+    );
   }
 
   @Patch('groups/:assignmentId/students')
@@ -151,7 +321,10 @@ export class SubjectsController {
     @Param('assignmentId') assignmentId: string,
     @Body() dto: SetGroupStudentsDto,
   ) {
-    return this.subjectsService.setSubjectGroupStudents(assignmentId, dto);
+    return this.retiredAcademicWriter(
+      '/admin/academic-organization',
+      'La composición del grupo debe modificarse mediante altas o transferencias históricas en Organización académica.',
+    );
   }
 
   @Get('statistics')
@@ -160,15 +333,6 @@ export class SubjectsController {
   @Roles(UserRole.ADMIN)
   getSubjectStatistics() {
     return this.subjectsService.getSubjectStatistics();
-  }
-
-  @Get(':id')
-  @ApiOperation({ summary: 'Obtener asignatura por ID' })
-  @ApiResponse({ status: 200, description: 'Asignatura obtenida exitosamente' })
-  @ApiResponse({ status: 404, description: 'Asignatura no encontrada' })
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findOneSubject(@Param('id') id: string) {
-    return this.subjectsService.findOneSubject(id);
   }
 
   @Patch(':id')
@@ -206,9 +370,26 @@ export class SubjectsController {
   @Get('assignments/all')
   @ApiOperation({ summary: 'Obtener todas las asignaciones de asignaturas' })
   @ApiResponse({ status: 200, description: 'Lista de asignaciones obtenida exitosamente' })
+  @ApiQuery({
+    name: 'academicYearId',
+    required: false,
+    description: 'Año histórico explícito; por defecto se usa el curso actual no archivado',
+  })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findAllAssignments() {
-    return this.subjectsService.findAllAssignments();
+  async findAllAssignments(
+    @Request() req: any,
+    @Query('academicYearId') academicYearId?: string,
+  ) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const teacherId = await this.teacherId(req.user);
+      if (!teacherId) return [];
+      const assignments = await this.subjectsService.findAssignmentsByTeacher(
+        teacherId,
+        academicYearId,
+      );
+      return this.filterTeacherAssignmentRosters(req.user, assignments);
+    }
+    return this.subjectsService.findAllAssignments(academicYearId);
   }
 
   @Post('assignments')
@@ -216,7 +397,10 @@ export class SubjectsController {
   @ApiResponse({ status: 201, description: 'Asignación creada exitosamente' })
   @Roles(UserRole.ADMIN)
   createAssignment(@Body() createAssignmentDto: CreateSubjectAssignmentDto) {
-    return this.subjectsService.createAssignment(createAssignmentDto);
+    return this.retiredAcademicWriter(
+      '/admin/academic-organization',
+      'La creación directa de asignaciones se ha retirado. Cree primero una autorización docente y después el grupo.',
+    );
   }
 
   @Post('assignments/multiple')
@@ -224,30 +408,69 @@ export class SubjectsController {
   @ApiResponse({ status: 201, description: 'Asignaciones múltiples creadas exitosamente' })
   @Roles(UserRole.ADMIN)
   createMultipleAssignments(@Body() createMultipleAssignmentDto: CreateMultipleAssignmentDto) {
-    return this.subjectsService.createMultipleAssignments(createMultipleAssignmentDto);
+    return this.retiredAcademicWriter(
+      '/admin/academic-organization',
+      'La creación múltiple legacy se ha retirado porque no era atómica ni auditable. Utilice Organización académica.',
+    );
   }
 
   @Get('assignments/teacher/:teacherId')
   @ApiOperation({ summary: 'Obtener asignaciones por profesor' })
   @ApiResponse({ status: 200, description: 'Asignaciones del profesor obtenidas exitosamente' })
+  @ApiQuery({
+    name: 'academicYearId',
+    required: false,
+    description: 'Año histórico explícito; por defecto se usa el curso actual no archivado',
+  })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findAssignmentsByTeacher(@Param('teacherId') teacherId: string) {
-    return this.subjectsService.findAssignmentsByTeacher(teacherId);
+  async findAssignmentsByTeacher(
+    @Param('teacherId') teacherId: string,
+    @Request() req: any,
+    @Query('academicYearId') academicYearId?: string,
+  ) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const actorTeacherId = await this.teacherId(req.user);
+      if (!actorTeacherId || teacherId !== actorTeacherId) {
+        throw new ForbiddenException('No tienes acceso a las asignaciones de este profesor');
+      }
+    }
+    const assignments = await this.subjectsService.findAssignmentsByTeacher(
+      teacherId,
+      academicYearId,
+    );
+    return this.filterTeacherAssignmentRosters(req.user, assignments);
   }
 
   @Get('assignments/class-group/:classGroupId')
   @ApiOperation({ summary: 'Obtener asignaciones por grupo de clase' })
   @ApiResponse({ status: 200, description: 'Asignaciones del grupo obtenidas exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findAssignmentsByClassGroup(@Param('classGroupId') classGroupId: string) {
-    return this.subjectsService.findAssignmentsByClassGroup(classGroupId);
+  async findAssignmentsByClassGroup(@Param('classGroupId') classGroupId: string, @Request() req: any) {
+    await this.assertTeacherOwnsGroup(req.user, classGroupId);
+    const assignments = await this.subjectsService.findAssignmentsByClassGroup(classGroupId);
+    if (req.user?.role !== UserRole.TEACHER) return assignments;
+    const teacherId = await this.teacherId(req.user);
+    return teacherId
+      ? assignments.filter(
+          (assignment) => assignment.teacherId === teacherId || assignment.teacher?.id === teacherId,
+        )
+      : [];
   }
 
   @Get('assignments/academic-year/:academicYearId')
   @ApiOperation({ summary: 'Obtener asignaciones por año académico' })
   @ApiResponse({ status: 200, description: 'Asignaciones del año académico obtenidas exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findAssignmentsByAcademicYear(@Param('academicYearId') academicYearId: string) {
+  async findAssignmentsByAcademicYear(@Param('academicYearId') academicYearId: string, @Request() req: any) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const teacherId = await this.teacherId(req.user);
+      if (!teacherId) return [];
+      const assignments = await this.subjectsService.findAssignmentsByTeacher(teacherId);
+      const filtered = assignments.filter(
+        (assignment) => assignment.academicYearId === academicYearId || assignment.academicYear?.id === academicYearId,
+      );
+      return this.filterTeacherAssignmentRosters(req.user, filtered);
+    }
     return this.subjectsService.findAssignmentsByAcademicYear(academicYearId);
   }
 
@@ -255,9 +478,25 @@ export class SubjectsController {
   @ApiOperation({ summary: 'Obtener estudiantes agrupados por grupos de clase' })
   @ApiResponse({ status: 200, description: 'Estudiantes obtenidos exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  getStudentsByClassGroups(@Query('classGroupIds') classGroupIds: string) {
-    const groupIds = classGroupIds.split(',');
-    return this.subjectsService.getStudentsByClassGroups(groupIds);
+  async getStudentsByClassGroups(@Query('classGroupIds') classGroupIds: string, @Request() req: any) {
+    const groupIds = classGroupIds.split(',').map((id) => id.trim()).filter(Boolean);
+    if (req.user?.role === UserRole.TEACHER) {
+      const allowed = new Set(await this.teacherAccess.getAccessibleClassGroupIds(this.userId(req.user)));
+      if (groupIds.some((id) => !allowed.has(id))) {
+        throw new ForbiddenException('No tienes acceso a uno o más grupos');
+      }
+    }
+    const result = await this.subjectsService.getStudentsByClassGroups(groupIds);
+    if (req.user?.role !== UserRole.TEACHER) return result;
+    const allowedStudentIds = new Set(
+      await this.teacherAccess.getAccessibleStudentIds(this.userId(req.user)),
+    );
+    return Object.fromEntries(
+      Object.entries(result).map(([groupId, students]) => [
+        groupId,
+        students.filter((student) => allowedStudentIds.has(student.id)),
+      ]),
+    );
   }
 
   @Get('assignments/:id/students')
@@ -265,8 +504,14 @@ export class SubjectsController {
   @ApiResponse({ status: 200, description: 'Estudiantes obtenidos exitosamente' })
   @ApiResponse({ status: 404, description: 'Asignación no encontrada' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  async getStudentsByAssignment(@Param('id') assignmentId: string) {
-    return this.subjectsService.getStudentsByAssignment(assignmentId);
+  async getStudentsByAssignment(@Param('id') assignmentId: string, @Request() req: any) {
+    await this.assertTeacherOwnsAssignment(req.user, assignmentId);
+    const students = await this.subjectsService.getStudentsByAssignment(assignmentId);
+    if (req.user?.role !== UserRole.TEACHER) return students;
+    const allowedStudentIds = new Set(
+      await this.teacherAccess.getAccessibleStudentIds(this.userId(req.user)),
+    );
+    return students.filter((student) => allowedStudentIds.has(student.id));
   }
 
   @Get('assignments/:id')
@@ -274,8 +519,11 @@ export class SubjectsController {
   @ApiResponse({ status: 200, description: 'Asignación obtenida exitosamente' })
   @ApiResponse({ status: 404, description: 'Asignación no encontrada' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findOneAssignment(@Param('id') id: string) {
-    return this.subjectsService.findOneAssignment(id);
+  async findOneAssignment(@Param('id') id: string, @Request() req: any) {
+    await this.assertTeacherOwnsAssignment(req.user, id);
+    const assignment = await this.subjectsService.findOneAssignment(id);
+    const [scoped] = await this.filterTeacherAssignmentRosters(req.user, [assignment]);
+    return scoped;
   }
 
   @Patch('assignments/:id')
@@ -284,7 +532,10 @@ export class SubjectsController {
   @ApiResponse({ status: 404, description: 'Asignación no encontrada' })
   @Roles(UserRole.ADMIN)
   updateAssignment(@Param('id') id: string, @Body() updateAssignmentDto: UpdateSubjectAssignmentDto) {
-    return this.subjectsService.updateAssignment(id, updateAssignmentDto);
+    return this.retiredAcademicWriter(
+      '/admin/academic-organization',
+      'La edición directa de asignaciones se ha retirado. Use el flujo con control de versión de Organización académica.',
+    );
   }
 
   @Delete('assignments/:id')
@@ -293,7 +544,10 @@ export class SubjectsController {
   @ApiResponse({ status: 404, description: 'Asignación no encontrada' })
   @Roles(UserRole.ADMIN)
   removeAssignment(@Param('id') id: string) {
-    return this.subjectsService.removeAssignment(id);
+    return this.retiredAcademicWriter(
+      '/admin/academic-organization',
+      'Las asignaciones con datos académicos no se eliminan. Finalice o archive el grupo desde Organización académica.',
+    );
   }
 
   // === ENDPOINTS FOR EVALUATIONS INTEGRATION ===
@@ -301,16 +555,28 @@ export class SubjectsController {
   @Get('student/:studentId')
   @ApiOperation({ summary: 'Obtener asignaturas de un estudiante' })
   @ApiResponse({ status: 200, description: 'Asignaturas del estudiante obtenidas exitosamente' })
-  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY)
-  findSubjectsByStudent(@Param('studentId') studentId: string) {
-    return this.subjectsService.findSubjectsByStudent(studentId);
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
+  async findSubjectsByStudent(@Param('studentId') studentId: string, @Request() req: any) {
+    await this.assertStudentAccess(req.user, studentId);
+    const subjects = await this.subjectsService.findSubjectsByStudent(studentId);
+    if (req.user?.role !== UserRole.TEACHER) return subjects;
+    const allowedSubjectIds = new Set(
+      await this.teacherAccess.getAccessibleSubjectIds(this.userId(req.user)),
+    );
+    return subjects.filter((subject) => allowedSubjectIds.has(subject.id));
   }
 
   @Get('teacher/:teacherId')
   @ApiOperation({ summary: 'Obtener asignaturas que imparte un profesor' })
   @ApiResponse({ status: 200, description: 'Asignaturas del profesor obtenidas exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findSubjectsByTeacher(@Param('teacherId') teacherId: string) {
+  async findSubjectsByTeacher(@Param('teacherId') teacherId: string, @Request() req: any) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const actorTeacherId = await this.teacherId(req.user);
+      if (!actorTeacherId || teacherId !== actorTeacherId) {
+        throw new ForbiddenException('No tienes acceso a este profesor');
+      }
+    }
     return this.subjectsService.findSubjectsByTeacher(teacherId);
   }
 
@@ -318,10 +584,18 @@ export class SubjectsController {
   @ApiOperation({ summary: 'Obtener asignaturas que un profesor imparte a un grupo específico' })
   @ApiResponse({ status: 200, description: 'Asignaturas obtenidas exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findSubjectsByTeacherAndGroup(
+  async findSubjectsByTeacherAndGroup(
     @Param('teacherId') teacherId: string,
-    @Param('groupId') groupId: string
+    @Param('groupId') groupId: string,
+    @Request() req: any,
   ) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const actorTeacherId = await this.teacherId(req.user);
+      if (!actorTeacherId || teacherId !== actorTeacherId) {
+        throw new ForbiddenException('No tienes acceso a este profesor');
+      }
+    }
+    await this.assertTeacherOwnsGroup(req.user, groupId);
     return this.subjectsService.findSubjectsByTeacherAndGroup(teacherId, groupId);
   }
 
@@ -329,11 +603,19 @@ export class SubjectsController {
   @ApiOperation({ summary: 'Obtener detalles de asignación específica' })
   @ApiResponse({ status: 200, description: 'Detalles de asignación obtenidos exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  findAssignmentDetails(
+  async findAssignmentDetails(
     @Query('teacherId') teacherId: string,
     @Query('subjectId') subjectId: string,
-    @Query('classGroupId') classGroupId: string
+    @Query('classGroupId') classGroupId: string,
+    @Request() req: any,
   ) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const actorTeacherId = await this.teacherId(req.user);
+      if (!actorTeacherId || teacherId !== actorTeacherId) {
+        throw new ForbiddenException('No tienes acceso a este profesor');
+      }
+    }
+    await this.assertTeacherOwnsGroup(req.user, classGroupId);
     return this.subjectsService.findAssignmentDetails(teacherId, subjectId, classGroupId);
   }
 
@@ -341,11 +623,34 @@ export class SubjectsController {
   @ApiOperation({ summary: 'Verificar si un profesor puede evaluar una asignatura para un estudiante' })
   @ApiResponse({ status: 200, description: 'Verificación completada' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  canTeacherEvaluateSubject(
+  async canTeacherEvaluateSubject(
     @Query('teacherId') teacherId: string,
     @Query('subjectId') subjectId: string,
-    @Query('studentId') studentId: string
+    @Query('studentId') studentId: string,
+    @Request() req: any,
   ) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const actorTeacherId = await this.teacherId(req.user);
+      if (!actorTeacherId || teacherId !== actorTeacherId) {
+        throw new ForbiddenException('No tienes acceso a este profesor');
+      }
+    }
+    await this.assertStudentAccess(req.user, studentId);
     return this.subjectsService.canTeacherEvaluateSubject(teacherId, subjectId, studentId);
+  }
+
+  // Keep this catch-all route last so it cannot shadow static GET routes such as
+  // /assignment-details and /can-evaluate.
+  @Get(':id')
+  @ApiOperation({ summary: 'Obtener asignatura por ID' })
+  @ApiResponse({ status: 200, description: 'Asignatura obtenida exitosamente' })
+  @ApiResponse({ status: 404, description: 'Asignatura no encontrada' })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
+  async findOneSubject(@Param('id') id: string, @Request() req: any) {
+    if (req.user?.role !== UserRole.ADMIN) {
+      const allowed = (await this.subjectsForUser(req.user)).some((subject) => subject.id === id);
+      if (!allowed) throw new ForbiddenException('No tienes acceso a esta asignatura');
+    }
+    return this.subjectsService.findOneSubject(id);
   }
 }

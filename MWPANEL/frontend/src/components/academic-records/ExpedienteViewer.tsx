@@ -5,6 +5,7 @@ import apiClient from '@services/apiClient';
 import AcademicYearSelector from '@components/common/AcademicYearSelector';
 import { useAcademicYear } from '@/contexts/AcademicYearContext';
 import { lomloeConversion, lomloeColor } from '@/utils/lomloe';
+import { teachingGroupOptionLabel } from '@/pages/shared/academicOrganizationPresentation';
 
 export interface ExpedienteViewerProps {
   studentId: string;
@@ -49,10 +50,43 @@ interface SubjectRow {
   annual?: Entry;
 }
 
+interface TrajectoryTeacher {
+  teacherId: string;
+  displayName: string;
+  role: 'primary' | 'co_teacher' | 'substitute' | 'support';
+  effectiveFrom: string;
+  effectiveTo: string | null;
+}
+
+interface TrajectoryItem {
+  membershipId: string;
+  subjectAssignmentId: string;
+  subjectName: string;
+  courseName: string | null;
+  groupName: string | null;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  status: 'active' | 'ended';
+  teachers: TrajectoryTeacher[];
+}
+
 const ADAPTATION_LABEL: Record<string, string> = {
   SIGNIFICANT: 'ACS',
   NON_SIGNIFICANT: 'No signif.',
   ACCESS: 'Acceso',
+};
+
+const TEACHER_ROLE_LABEL: Record<TrajectoryTeacher['role'], string> = {
+  primary: 'Responsable',
+  co_teacher: 'Codocencia',
+  substitute: 'Sustitución',
+  support: 'Apoyo',
+};
+
+const formatAcademicDate = (value?: string | null): string => {
+  if (!value) return 'Actualidad';
+  const [year, month, day] = value.slice(0, 10).split('-');
+  return year && month && day ? `${day}/${month}/${year}` : value;
 };
 
 const num = (v: number | string | null | undefined): number | null => {
@@ -89,6 +123,7 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, initialA
   const { allAcademicYears } = useAcademicYear();
   const [yearId, setYearId] = useState<string | undefined>(undefined);
   const [record, setRecord] = useState<RecordDto | null>(null);
+  const [trajectory, setTrajectory] = useState<TrajectoryItem[]>([]);
   const [gpa, setGpa] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -113,9 +148,11 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, initialA
       ]);
       const records: RecordDto[] = recRes.data?.records || [];
       setRecord(records.length > 0 ? records[0] : null);
+      setTrajectory(Array.isArray(recRes.data?.trajectory) ? recRes.data.trajectory : []);
       setGpa(num(statsRes.data?.averageGPA));
     } catch {
       setRecord(null);
+      setTrajectory([]);
       setGpa(null);
     } finally {
       setLoading(false);
@@ -131,6 +168,7 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, initialA
       : undefined;
     setYearId(requested?.id);
     setRecord(null);
+    setTrajectory([]);
     // `allAcademicYears` se resuelve en el efecto anterior. No se incluye aquí:
     // algunos proveedores reconstruyen el array y borrarían una selección manual.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -239,6 +277,62 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, initialA
     },
   ], [etapa, adaptations]);
 
+  const trajectoryColumns = React.useMemo(() => [
+    {
+      title: 'Asignatura',
+      key: 'subject',
+      render: (_: unknown, item: TrajectoryItem) => (
+        <Space size={6} wrap>
+          <span style={{ fontWeight: 600 }}>{item.subjectName}</span>
+          {item.courseName && <Tag>{item.courseName}</Tag>}
+        </Space>
+      ),
+    },
+    {
+      title: 'Grupo docente',
+      key: 'group',
+      render: (_: unknown, item: TrajectoryItem) =>
+        teachingGroupOptionLabel({
+          name: item.groupName,
+          subjectName: item.subjectName,
+          courseName: item.courseName,
+        }),
+    },
+    {
+      title: 'Profesorado durante el periodo',
+      key: 'teachers',
+      render: (_: unknown, item: TrajectoryItem) => item.teachers.length > 0 ? (
+        <Space direction="vertical" size={3}>
+          {item.teachers.map((teacher, index) => (
+            <div key={`${teacher.teacherId}-${teacher.effectiveFrom}-${index}`}>
+              <span>{teacher.displayName}</span>
+              <Tag style={{ marginInlineStart: 6 }}>{TEACHER_ROLE_LABEL[teacher.role] || teacher.role}</Tag>
+              <div style={{ color: '#8c8c8c', fontSize: 12 }}>
+                {formatAcademicDate(teacher.effectiveFrom)} — {formatAcademicDate(teacher.effectiveTo)}
+              </div>
+            </div>
+          ))}
+        </Space>
+      ) : <span style={{ color: '#8c8c8c' }}>Profesorado no disponible</span>,
+    },
+    {
+      title: 'Pertenencia',
+      key: 'membershipPeriod',
+      render: (_: unknown, item: TrajectoryItem) => (
+        <span>{formatAcademicDate(item.effectiveFrom)} — {formatAcademicDate(item.effectiveTo)}</span>
+      ),
+    },
+    {
+      title: 'Estado',
+      key: 'status',
+      render: (_: unknown, item: TrajectoryItem) => (
+        <Tag color={item.status === 'active' ? 'blue' : 'default'}>
+          {item.status === 'active' ? 'Actual' : 'Finalizado'}
+        </Tag>
+      ),
+    },
+  ], []);
+
   return (
     <Card title="Expediente académico">
       <Space style={{ marginBottom: 16 }} wrap>
@@ -254,11 +348,13 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, initialA
         <Spin />
       ) : !yearName ? (
         <Empty description="Selecciona un año académico" />
-      ) : !record ? (
+      ) : !record && trajectory.length === 0 ? (
         <Empty description="Sin expediente para este año" />
       ) : (
         <>
-          <Row gutter={16} style={{ marginBottom: 16 }}>
+          {record ? (
+            <>
+              <Row gutter={16} style={{ marginBottom: 16 }}>
             <Col>
               <Statistic title="Nota media (GPA)" value={gpa !== null ? gpa.toFixed(2) : '—'} suffix={gpa !== null ? '/100' : undefined} />
               {gpa !== null && (
@@ -277,8 +373,8 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, initialA
                 </Space>
               </div>
             </Col>
-          </Row>
-          {(() => {
+              </Row>
+              {(() => {
             // Agrupar por curso escolar solo cuando hay dato de curso (profesor/admin).
             // Para familia/alumno el RGPD lo elimina en el backend → tabla plana sin nivel.
             const hasCourse = !hideGrouping && rows.some((r) => r.course);
@@ -298,7 +394,34 @@ const ExpedienteViewer: React.FC<ExpedienteViewerProps> = ({ studentId, initialA
                 <Table rowKey="key" columns={columns} dataSource={groups.get(c)} pagination={false} size="middle" />
               </div>
             ));
-          })()}
+              })()}
+            </>
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="Todavía no hay calificaciones registradas para este curso"
+            />
+          )}
+
+          {trajectory.length > 0 && (
+            <Card
+              size="small"
+              title="Trayectoria de asignaturas y grupos"
+              style={{ marginTop: 16 }}
+            >
+              <div style={{ color: '#595959', marginBottom: 12 }}>
+                Historial de pertenencia conservado aunque todavía no existan calificaciones.
+              </div>
+              <Table
+                rowKey="membershipId"
+                columns={trajectoryColumns}
+                dataSource={trajectory}
+                pagination={false}
+                size="small"
+                scroll={{ x: 900 }}
+              />
+            </Card>
+          )}
 
           {showLomloeProgress && lomloe.length > 0 && (
             <Card size="small" title="Progreso LOMLOE (criterios y saberes)" style={{ marginTop: 16 }}>

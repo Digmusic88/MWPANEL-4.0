@@ -5,17 +5,23 @@ import {
   Logger,
   NotFoundException,
   UnauthorizedException,
-} from '@nestjs/common';
-import { InjectDataSource } from '@nestjs/typeorm';
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { DataSource, EntityManager } from 'typeorm';
+} from "@nestjs/common";
+import { InjectDataSource } from "@nestjs/typeorm";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
+import { DataSource, EntityManager } from "typeorm";
 
-export const HERMES_PURPOSE = 'hermes';
-export const TEACHER_PANEL_READ_SCOPE = 'teacher_panel:read';
-export const SECRETARIA_PLATFORM = 'secretaria';
+export const HERMES_PURPOSE = "hermes";
+export const TEACHER_PANEL_READ_SCOPE = "teacher_panel:read";
+export const SECRETARIA_PLATFORM = "secretaria";
 export const MAX_ACTIVE_HERMES_KEYS = 10;
 
-const KEY_PATTERN = /^mwpk_v1_([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})_([A-Za-z0-9_-]{43})$/i;
+const KEY_PATTERN =
+  /^mwpk_v1_([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})_([A-Za-z0-9_-]{43})$/i;
 
 export interface ParsedIntegrationApiKey {
   id: string;
@@ -50,14 +56,16 @@ export interface CreatedIntegrationApiKey extends IntegrationApiKeyMetadata {
   key: string;
 }
 
-export function parseIntegrationApiKey(raw: string): ParsedIntegrationApiKey | null {
+export function parseIntegrationApiKey(
+  raw: string,
+): ParsedIntegrationApiKey | null {
   const match = KEY_PATTERN.exec(raw);
   if (!match) return null;
   return { id: match[1].toLowerCase(), secret: match[2] };
 }
 
 export function hashIntegrationApiKey(raw: string): string {
-  return createHash('sha256').update(raw, 'utf8').digest('hex');
+  return createHash("sha256").update(raw, "utf8").digest("hex");
 }
 
 export function generateIntegrationApiKey(): {
@@ -67,15 +75,22 @@ export function generateIntegrationApiKey(): {
   keyPrefix: string;
 } {
   const id = randomUUID();
-  const secret = randomBytes(32).toString('base64url');
+  const secret = randomBytes(32).toString("base64url");
   const keyPrefix = `mwpk_v1_${id}_`;
   const raw = `${keyPrefix}${secret}`;
   return { id, raw, secretHash: hashIntegrationApiKey(raw), keyPrefix };
 }
 
 function hashesMatch(actualHex: string, expectedHex: string): boolean {
-  if (!/^[0-9a-f]{64}$/i.test(actualHex) || !/^[0-9a-f]{64}$/i.test(expectedHex)) return false;
-  return timingSafeEqual(Buffer.from(actualHex, 'hex'), Buffer.from(expectedHex, 'hex'));
+  if (
+    !/^[0-9a-f]{64}$/i.test(actualHex) ||
+    !/^[0-9a-f]{64}$/i.test(expectedHex)
+  )
+    return false;
+  return timingSafeEqual(
+    Buffer.from(actualHex, "hex"),
+    Buffer.from(expectedHex, "hex"),
+  );
 }
 
 @Injectable()
@@ -84,7 +99,10 @@ export class IntegrationApiKeyService {
 
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
-  private async requireActiveTeacher(userId: string, manager: DataSource | EntityManager = this.ds): Promise<void> {
+  private async requireActiveTeacher(
+    userId: string,
+    manager: DataSource | EntityManager = this.ds,
+  ): Promise<void> {
     const rows = await manager.query(
       `SELECT 1
          FROM public.users u
@@ -92,7 +110,10 @@ export class IntegrationApiKeyService {
         LIMIT 1`,
       [userId],
     );
-    if (!rows[0]) throw new ForbiddenException('Solo un profesor activo puede gestionar claves de integración');
+    if (!rows[0])
+      throw new ForbiddenException(
+        "Solo un profesor activo puede gestionar claves de integración",
+      );
   }
 
   async listForTeacher(userId: string): Promise<IntegrationApiKeyMetadata[]> {
@@ -111,8 +132,11 @@ export class IntegrationApiKeyService {
     );
   }
 
-  async createForTeacher(userId: string, requestedName?: string): Promise<CreatedIntegrationApiKey> {
-    const name = (requestedName || 'Hermes').trim() || 'Hermes';
+  async createForTeacher(
+    userId: string,
+    requestedName?: string,
+  ): Promise<CreatedIntegrationApiKey> {
+    const name = (requestedName || "Hermes").trim() || "Hermes";
     const generated = generateIntegrationApiKey();
 
     const metadata = await this.ds.transaction(async (manager) => {
@@ -125,7 +149,10 @@ export class IntegrationApiKeyService {
           FOR UPDATE`,
         [userId],
       );
-      if (!users[0]) throw new ForbiddenException('Solo un profesor activo puede gestionar claves de integración');
+      if (!users[0])
+        throw new ForbiddenException(
+          "Solo un profesor activo puede gestionar claves de integración",
+        );
 
       const countRows = await manager.query(
         `SELECT count(*)::int AS n
@@ -135,7 +162,9 @@ export class IntegrationApiKeyService {
         [userId, HERMES_PURPOSE],
       );
       if (Number(countRows[0]?.n || 0) >= MAX_ACTIVE_HERMES_KEYS) {
-        throw new ConflictException(`Ya tienes ${MAX_ACTIVE_HERMES_KEYS} claves activas; revoca una antes de crear otra`);
+        throw new ConflictException(
+          `Ya tienes ${MAX_ACTIVE_HERMES_KEYS} claves activas; revoca una antes de crear otra`,
+        );
       }
 
       const rows = await manager.query(
@@ -163,7 +192,10 @@ export class IntegrationApiKeyService {
     return { ...metadata, key: generated.raw };
   }
 
-  async revokeForTeacher(userId: string, keyId: string): Promise<{ ok: true; id: string }> {
+  async revokeForTeacher(
+    userId: string,
+    keyId: string,
+  ): Promise<{ ok: true; id: string }> {
     await this.requireActiveTeacher(userId);
     const rows = await this.ds.query(
       `UPDATE public.integration_api_keys
@@ -172,13 +204,14 @@ export class IntegrationApiKeyService {
         RETURNING id`,
       [keyId, userId, HERMES_PURPOSE],
     );
-    if (!rows[0]) throw new NotFoundException('Clave de integración no encontrada');
+    if (!rows[0])
+      throw new NotFoundException("Clave de integración no encontrada");
     return { ok: true, id: rows[0].id };
   }
 
   async authenticate(raw: string): Promise<IntegrationPrincipal> {
     const parsed = parseIntegrationApiKey(raw);
-    if (!parsed) throw new UnauthorizedException('Clave API inválida');
+    if (!parsed) throw new UnauthorizedException("Clave API inválida");
 
     const rows = await this.ds.query(
       `SELECT k.id, k.owner_user_id AS "ownerUserId", k.secret_hash AS "secretHash", k.scopes,
@@ -193,12 +226,14 @@ export class IntegrationApiKeyService {
     );
     const row = rows[0];
     const calculatedHash = hashIntegrationApiKey(raw);
-    if (!row || !hashesMatch(String(row.secretHash || ''), calculatedHash)) {
-      throw new UnauthorizedException('Clave API inválida');
+    if (!row || !hashesMatch(String(row.secretHash || ""), calculatedHash)) {
+      throw new UnauthorizedException("Clave API inválida");
     }
     const scopes: string[] = Array.isArray(row.scopes) ? row.scopes : [];
     if (!scopes.includes(TEACHER_PANEL_READ_SCOPE)) {
-      throw new ForbiddenException('La clave no permite leer el panel de profesor');
+      throw new ForbiddenException(
+        "La clave no permite leer el panel de profesor",
+      );
     }
 
     const teachers = await this.ds.query(
@@ -223,7 +258,9 @@ export class IntegrationApiKeyService {
         [row.id, SECRETARIA_PLATFORM],
       );
     } catch (error: any) {
-      this.logger.warn(`No se pudo actualizar last_used_at de la clave ${row.id}: ${error?.message || 'error'}`);
+      this.logger.warn(
+        `No se pudo actualizar last_used_at de la clave ${row.id}: ${error?.message || "error"}`,
+      );
     }
 
     return {

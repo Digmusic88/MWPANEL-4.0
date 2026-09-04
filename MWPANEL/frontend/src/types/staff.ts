@@ -106,6 +106,19 @@ export interface StaffMeetingAgenda {
   updatedAt: string;
 }
 
+export interface StaffMeetingAgendaComment {
+  id: string;
+  content: string;
+  agendaId: string;
+  authorId?: string | null;
+  author?: StaffUserRef | null;
+  parentCommentId?: string | null;
+  replies: StaffMeetingAgendaComment[];
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+}
+
 // Meeting
 export interface StaffMeeting {
   id: string;
@@ -209,6 +222,7 @@ export interface UpdateAgendaItemDto {
   durationMinutes?: number;
   isCompleted?: boolean;
   notes?: string;
+  targetMeetingId?: string;
 }
 
 export interface CreateStaffTagDto {
@@ -217,6 +231,15 @@ export interface CreateStaffTagDto {
 }
 
 export interface CreateStaffTaskCommentDto {
+  content: string;
+}
+
+export interface CreateAgendaCommentDto {
+  content: string;
+  parentCommentId?: string;
+}
+
+export interface UpdateAgendaCommentDto {
   content: string;
 }
 

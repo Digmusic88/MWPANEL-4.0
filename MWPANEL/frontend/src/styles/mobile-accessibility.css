@@ -1,0 +1,314 @@
+/*
+ * Mobile accessibility safety net.
+ *
+ * Many older screens still instantiate Ant Design overlays directly with
+ * desktop widths. These rules keep every modal/drawer inside the visual
+ * viewport while those screens are progressively migrated to shared wrappers.
+ */
+
+@media (max-width: 767px) {
+  html,
+  body,
+  #root,
+  .ant-layout,
+  .ant-layout-content {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  .ant-modal-root .ant-modal-wrap {
+    overflow: hidden;
+    padding: max(8px, env(safe-area-inset-top)) 8px
+      max(8px, env(safe-area-inset-bottom));
+  }
+
+  .ant-modal-root .ant-modal {
+    top: 0 !important;
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    margin: 0 auto !important;
+    padding-bottom: 0 !important;
+  }
+
+  .ant-modal-root .ant-modal-content {
+    display: flex;
+    max-height: calc(100dvh - 16px);
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 12px;
+  }
+
+  .ant-modal-root .ant-modal-header {
+    flex: 0 0 auto;
+    min-width: 0;
+    padding: 14px 48px 12px 16px !important;
+    margin: 0;
+    border-bottom: 1px solid var(--mw-border, #e2ddd8);
+  }
+
+  .ant-modal-root .ant-modal-title,
+  .ant-modal-root .ant-modal-title > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .ant-modal-root .ant-modal-close {
+    inset-block-start: 7px;
+    inset-inline-end: 7px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .ant-modal-root .ant-modal-body {
+    min-height: 0;
+    max-height: none !important;
+    flex: 1 1 auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ant-modal-root .ant-modal-footer {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 12px 16px
+      max(12px, env(safe-area-inset-bottom)) !important;
+    background: #fff;
+    border-top: 1px solid var(--mw-border, #e2ddd8);
+  }
+
+  .ant-modal-root .ant-modal-footer .ant-btn,
+  .ant-drawer .ant-drawer-footer .ant-btn {
+    min-height: 44px !important;
+  }
+
+  /* Legacy forms often use desktop-only spans. One field per row is safer on
+     a narrow touch screen and prevents labels/validation text from clipping. */
+  .ant-modal-root .ant-modal-body .ant-row > [class*='ant-col-'],
+  .ant-drawer .ant-drawer-body .ant-row > [class*='ant-col-'] {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
+
+  .ant-modal-root .ant-modal-body .ant-picker,
+  .ant-modal-root .ant-modal-body .ant-input-number,
+  .ant-modal-root .ant-modal-body .ant-select,
+  .ant-drawer .ant-drawer-body .ant-picker,
+  .ant-drawer .ant-drawer-body .ant-input-number,
+  .ant-drawer .ant-drawer-body .ant-select {
+    width: 100% !important;
+    max-width: 100%;
+  }
+
+  .ant-modal-root .ant-modal-body .ant-table-wrapper,
+  .ant-modal-root .ant-modal-body .ant-descriptions,
+  .ant-drawer .ant-drawer-body .ant-table-wrapper,
+  .ant-drawer .ant-drawer-body .ant-descriptions {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Alerts with an action are unreadable if Ant Design keeps the action on the
+     same line as a long educational explanation. */
+  .ant-modal-root .ant-alert-with-description,
+  .ant-drawer .ant-alert-with-description {
+    align-items: flex-start;
+  }
+
+  .ant-modal-root .ant-alert-action,
+  .ant-drawer .ant-alert-action {
+    margin-inline-start: 8px;
+  }
+
+  .test-yourself-student-alert {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .test-yourself-student-alert .ant-alert-action {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin: 12px 0 0;
+  }
+
+  .test-yourself-student-alert .ant-alert-action .ant-btn {
+    width: 100%;
+    min-height: 44px !important;
+    height: auto;
+    white-space: normal;
+  }
+
+  /* Ant Transfer is horizontal by default. On phones the two 350px lists used
+     throughout the application are stacked and their arrows become up/down. */
+  .ant-modal-root .ant-transfer,
+  .ant-drawer .ant-transfer {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .ant-modal-root .ant-transfer-list,
+  .ant-drawer .ant-transfer-list {
+    width: 100% !important;
+    max-width: 100%;
+    min-height: 180px;
+  }
+
+  .ant-modal-root .ant-transfer-operation,
+  .ant-drawer .ant-transfer-operation {
+    display: flex;
+    min-width: 0;
+    flex-direction: row;
+    justify-content: center;
+    gap: 12px;
+    margin: 0;
+  }
+
+  .ant-modal-root .ant-transfer-operation .ant-btn,
+  .ant-drawer .ant-transfer-operation .ant-btn {
+    width: 52px;
+    min-width: 52px;
+    height: 44px;
+    margin: 0;
+  }
+
+  .ant-modal-root .ant-transfer-operation .ant-btn .anticon,
+  .ant-drawer .ant-transfer-operation .ant-btn .anticon {
+    transform: rotate(90deg);
+  }
+
+  .ant-modal-root .ant-transfer-list-content-item,
+  .ant-drawer .ant-transfer-list-content-item {
+    min-height: 44px;
+    padding-block: 9px;
+  }
+
+  .ant-drawer .ant-drawer-content-wrapper {
+    max-width: 100vw;
+    max-height: 100dvh;
+  }
+
+  .ant-drawer .ant-drawer-header {
+    padding: 14px 16px;
+  }
+
+  .ant-drawer .ant-drawer-body {
+    min-width: 0;
+    overflow-x: hidden;
+    padding: 16px;
+    overscroll-behavior: contain;
+  }
+
+  /* Portaled overlays are outside modal/drawer markup, so they need their own
+     viewport guard. This covers date pickers, selects, cascaders and help cards. */
+  .ant-select-dropdown,
+  .ant-picker-dropdown,
+  .ant-cascader-dropdown,
+  .ant-dropdown,
+  .ant-popover,
+  .ant-tooltip {
+    max-width: calc(100vw - 16px) !important;
+  }
+
+  .ant-picker-dropdown .ant-picker-panels {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .ant-notification {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px);
+    margin-inline: 12px !important;
+  }
+
+  .ant-message {
+    inset-inline: 12px;
+    width: auto;
+  }
+
+  .ant-message-notice-content {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.test-yourself-student-modal__title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.test-yourself-student-modal__icon {
+  flex: 0 0 auto;
+  color: var(--mw-primary, #55784c);
+  font-size: 24px;
+}
+
+.test-yourself-student-modal__title-copy {
+  min-width: 0;
+}
+
+.test-yourself-student-modal__heading {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.test-yourself-student-modal__subtitle {
+  color: var(--mw-text-secondary, #6b6b7b);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.test-yourself-student-modal__tip {
+  padding: 12px;
+  margin-top: 16px;
+  background: #f3f8f5;
+  border: 1px solid #cfe0d6;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 380px) {
+  .ant-modal-root .ant-modal-footer {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .ant-modal-root .ant-modal-footer .ant-btn + .ant-btn {
+    margin-inline-start: 0;
+  }
+
+  .test-yourself-student-modal__heading {
+    font-size: 16px;
+  }
+
+  .test-yourself-student-modal__subtitle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ant-modal,
+  .ant-modal-mask,
+  .ant-drawer,
+  .ant-drawer-mask {
+    transition: none !important;
+    animation: none !important;
+  }
+}

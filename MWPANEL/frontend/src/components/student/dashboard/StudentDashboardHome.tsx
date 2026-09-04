@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Row, Col, Skeleton, Button } from 'antd';
 import { ExclamationCircleOutlined } from '@ant-design/icons';
-import dayjs from 'dayjs';
-import 'dayjs/locale/es';
-import { Page, PageHeader, EmptyState } from '@/components/ui';
-import DynamicGreeting from '@/components/common/DynamicGreeting';
+import { Page, EmptyState } from '@/components/ui';
+import DashboardHero from '@/components/dashboard/DashboardHero';
 import BlogFeedPreview from '@/components/blog/BlogFeedPreview';
 import { studentDashboardService, StudentOverview, StudentClass } from '../../../services/studentDashboardService';
 import StudentKpiStrip from './StudentKpiStrip';
@@ -13,8 +11,6 @@ import AttentionList from './AttentionList';
 import ToolsLaunchpad from './ToolsLaunchpad';
 import SubjectsOverview from './SubjectsOverview';
 import UpcomingEvents from './UpcomingEvents';
-
-dayjs.locale('es');
 
 export default function StudentDashboardHome() {
   const [overview, setOverview] = useState<StudentOverview | null>(null);
@@ -48,13 +44,9 @@ export default function StudentDashboardHome() {
     return () => { cancelled = true; };
   }, [reloadKey]);
 
-  const rawLongDate = dayjs().format('dddd, D [de] MMMM [de] YYYY');
-  const subtitle = rawLongDate.charAt(0).toUpperCase() + rawLongDate.slice(1);
-
   if (loading) {
     return (
-      <Page>
-        <PageHeader title="Mi Panel" subtitle={subtitle} />
+      <Page maxWidth={1440} className="mw-dashboard mw-dashboard--student">
         <Skeleton active paragraph={{ rows: 2 }} />
         <Skeleton active paragraph={{ rows: 4 }} />
         <Skeleton active paragraph={{ rows: 4 }} />
@@ -64,8 +56,7 @@ export default function StudentDashboardHome() {
 
   if (error || !overview) {
     return (
-      <Page>
-        <PageHeader title="Mi Panel" subtitle={subtitle} />
+      <Page maxWidth={1440} className="mw-dashboard mw-dashboard--student">
         <EmptyState
           icon={<ExclamationCircleOutlined />}
           title="No se pudo cargar el panel"
@@ -77,15 +68,20 @@ export default function StudentDashboardHome() {
   }
 
   return (
-    <Page>
-      <PageHeader title="Mi Panel" subtitle={subtitle} />
-      <DynamicGreeting firstName={overview.student.firstName} lastName={overview.student.lastName} fallbackText="Estudiante" />
-      <StudentKpiStrip kpis={overview.kpis} />
+    <Page maxWidth={1440} className="mw-dashboard mw-dashboard--student">
+      <DashboardHero
+        variant="student"
+        name={overview.student.firstName || 'estudiante'}
+        roleLabel="Mi aprendizaje"
+        description="Consulta qué tienes hoy, qué necesita tu atención y cómo avanza tu aprendizaje."
+        context={overview.student.enrollmentNumber ? `Matrícula ${overview.student.enrollmentNumber}` : undefined}
+      />
       <TodayClasses classes={todayClasses} />
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}><AttentionList attention={overview.attention} /></Col>
         <Col xs={24} lg={12}><ToolsLaunchpad /></Col>
       </Row>
+      <StudentKpiStrip kpis={overview.kpis} />
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={8}><SubjectsOverview subjects={overview.subjects} /></Col>
         <Col xs={24} lg={8}><UpcomingEvents /></Col>

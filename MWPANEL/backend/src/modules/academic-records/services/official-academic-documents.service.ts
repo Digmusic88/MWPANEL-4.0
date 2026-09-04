@@ -32,6 +32,7 @@ export class OfficialAcademicDocumentsService {
 
   async create(input: { academicRecordId: string; type: AcademicDocumentType; curricularRegulation: string; templateVersion?: string; transfer?: { originCenter?: string; destinationCenter?: string; transferDate?: string; receiptReference?: string } }, actor: any) {
     if (!input.curricularRegulation?.trim()) throw new BadRequestException('Debe indicar la norma curricular aplicable');
+    if (input.type === AcademicDocumentType.EVALUATION_MINUTES) throw new BadRequestException('Las actas de evaluación son documentos colegiados de grupo y deben generarse desde Sesiones de evaluación');
     if (input.type === AcademicDocumentType.TRANSFER_REPORT && (!input.transfer?.destinationCenter?.trim() || !input.transfer?.transferDate)) throw new BadRequestException('El informe de traslado requiere centro de destino y fecha');
     const record = await this.records.findOne({ where: { id: input.academicRecordId }, relations: ['student', 'student.user', 'student.user.profile', 'student.course', 'student.educationalLevel', 'entries', 'entries.subjectAssignment', 'entries.subjectAssignment.subject', 'entries.grades'] });
     if (!record) throw new NotFoundException('Expediente académico no encontrado');

@@ -237,6 +237,7 @@ const useGrades = () => {
 
   // Get school overview (admin)
   const getSchoolGradesOverview = async (filters?: {
+    academicYearId?: string;
     levelId?: string;
     courseId?: string;
     classGroupId?: string;
@@ -246,6 +247,7 @@ const useGrades = () => {
       setError(null);
       
       const params = new URLSearchParams();
+      if (filters?.academicYearId) params.append('academicYearId', filters.academicYearId);
       if (filters?.levelId) params.append('levelId', filters.levelId);
       if (filters?.courseId) params.append('courseId', filters.courseId);
       if (filters?.classGroupId) params.append('classGroupId', filters.classGroupId);

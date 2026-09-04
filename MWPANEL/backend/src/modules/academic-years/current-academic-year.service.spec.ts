@@ -30,4 +30,17 @@ describe('CurrentAcademicYearService.getArchivedIds', () => {
     await service.getArchivedIds();
     expect(repo.find).toHaveBeenCalledTimes(2);
   });
+
+  it('considera actual únicamente un año isCurrent que no esté archivado', async () => {
+    const repo = {
+      findOne: jest.fn().mockResolvedValue({ id: 'current-year' }),
+      find: jest.fn(),
+    };
+    const service = new CurrentAcademicYearService(repo as any);
+
+    await expect(service.getCurrentId()).resolves.toBe('current-year');
+    expect(repo.findOne).toHaveBeenCalledWith({
+      where: { isCurrent: true, isArchived: false },
+    });
+  });
 });

@@ -16,7 +16,9 @@ export class IntegrationApiKeyGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const method = String(request.method || 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') {
-      throw new ForbiddenException('Las API keys de Hermes son de solo lectura');
+      throw new ForbiddenException(
+        'Las API keys de Hermes son de solo lectura'
+      );
     }
 
     const raw = extractIntegrationApiKey(request.headers || {});

@@ -1,8 +1,23 @@
-import { IsNotEmpty, IsUUID, IsEnum, IsOptional, IsString, IsDateString } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsUUID,
+  IsEnum,
+  IsOptional,
+  IsString,
+  IsDateString,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AttendanceStatus } from '../entities/attendance-record.entity';
 
 export class CreateAttendanceRecordDto {
+  @ApiPropertyOptional({
+    description:
+      'Grupo base desde el que se registra. Obligatorio para profesores y validado en el servidor contra su tutoría real',
+  })
+  @IsOptional()
+  @IsUUID()
+  classGroupId?: string;
+
   @ApiProperty({ description: 'ID del estudiante' })
   @IsNotEmpty()
   @IsUUID()
@@ -28,7 +43,9 @@ export class CreateAttendanceRecordDto {
   @IsString()
   arrivalTime?: string;
 
-  @ApiPropertyOptional({ description: 'Hora de salida (HH:MM) para salidas anticipadas' })
+  @ApiPropertyOptional({
+    description: 'Hora de salida (HH:MM) para salidas anticipadas',
+  })
   @IsOptional()
   @IsString()
   departureTime?: string;

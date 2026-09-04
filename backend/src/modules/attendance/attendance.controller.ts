@@ -111,7 +111,7 @@ export class AttendanceController {
     let teacherWhere = '';
     if (onlyTeacher) {
       const tid = (await teacherIdOf(this.ds, req.user.id)) || '00000000-0000-0000-0000-000000000000';
-      params.push(tid); teacherWhere = ` AND g.teacher_id = $${params.length}`;
+      params.push(tid); teacherWhere = ` AND EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$${params.length})`;
     }
     return this.ds.query(`
       WITH att AS (
@@ -175,7 +175,7 @@ export class AttendanceController {
     let where = 'a.date BETWEEN $1 AND $2';
     if (onlyTeacher) {
       const tid = (await teacherIdOf(this.ds, req.user.id)) || '00000000-0000-0000-0000-000000000000';
-      params.push(tid); where += ` AND g.teacher_id = $${params.length}`;
+      params.push(tid); where += ` AND EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$${params.length})`;
     }
     if (groupId) { params.push(groupId); where += ` AND e.group_id = $${params.length}`; }
     if (serviceId) { params.push(serviceId); where += ` AND e.service_id = $${params.length}`; }

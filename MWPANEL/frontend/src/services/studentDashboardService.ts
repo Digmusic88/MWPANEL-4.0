@@ -1,5 +1,10 @@
 import dayjs from 'dayjs';
 import apiClient from '@services/apiClient';
+import {
+  scheduleDisplayTime,
+  scheduleSessionEnd,
+  scheduleSessionStart,
+} from '@/utils/scheduleTime';
 
 export interface StudentOverview {
   student: { firstName: string; lastName: string; enrollmentNumber: string };
@@ -44,8 +49,8 @@ export const studentDashboardService = {
         const p = s.subjectAssignment?.teacher?.user?.profile;
         return {
           id: s.id,
-          startTime: (s.timeSlot?.startTime || '').slice(0, 5),
-          endTime: (s.timeSlot?.endTime || '').slice(0, 5),
+          startTime: scheduleDisplayTime(scheduleSessionStart(s)),
+          endTime: scheduleDisplayTime(scheduleSessionEnd(s)),
           subjectName: s.subjectAssignment?.subject?.name || 'Clase',
           teacherName: [p?.firstName, p?.lastName].filter(Boolean).join(' ').trim(),
           room: s.classroom?.name || '',

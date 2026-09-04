@@ -4,7 +4,6 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
 import * as fs from 'fs';
-import { computeMockMetrics, RawCall } from './mock-metrics';
 
 // Lectura SOLO LECTURA de la BD SQLite de Cambridge Mocks (regla: nunca modificar Mocks).
 const MOCKS_DB = process.env.MOCKS_DB_PATH || '/mocks/database.db';
@@ -31,35 +30,6 @@ class LinkDto { @IsUUID() studentId: string; @IsInt() mockUserId: number; }
 @UseGuards(SecretariaAuthGuard)
 export class MocksController {
   constructor(@InjectDataSource() private ds: DataSource) {}
-
-  private readonly EXAM_LABELS: Record<string, string> = {
-    A2_KEY: 'A2 Key',
-    B1_PET: 'B1 Preliminary (PET)',
-    B2_FIRST: 'B2 First (FCE)',
-    C1_CAE: 'C1 Advanced (CAE)',
-    C2_CPE: 'C2 Proficiency (CPE)',
-  };
-
-  private async resolveTargetLevel(mockUserId: number): Promise<{ code: string; label: string } | null> {
-    try {
-      const rows = await this.ds.query(
-        `SELECT p.mock_exam_type AS code
-       FROM secretaria.students s
-       JOIN secretaria.enrollments e ON e.student_id = s.id AND e.status = 'matriculado'
-       JOIN secretaria.groups g ON g.id = e.group_id
-       JOIN secretaria.programs p ON p.id = g.program_id
-       JOIN secretaria.academic_years ay ON ay.id = g.academic_year_id AND ay.is_active = true
-       WHERE s.mock_user_id = $1 AND p.mock_exam_type IS NOT NULL
-       LIMIT 1`,
-        [mockUserId],
-      );
-      if (!rows.length) return null;
-      const code = rows[0].code as string;
-      return { code, label: this.EXAM_LABELS[code] || code };
-    } catch {
-      return null; // degrada con elegancia si la migración 035 aún no está aplicada
-    }
-  }
 
   // Lista de alumnos de Cambridge Mocks (con nº de resultados) + a qué alumno de secretaría están enlazados
   @Get('students') @Roles('secretaria_admin','secretaria_staff','direccion')
@@ -88,38 +58,22 @@ export class MocksController {
       const u = queryAll(db, `SELECT fullName FROM User WHERE id=?`, [id])[0];
       const rows = queryAll(db, `
         SELECT ec.id AS examCallId, ec.name AS examName, ec.date AS examDate,
-               ay.name AS academicYear,
                ep.name AS part, sr.partScore AS score, sr.submissionStatus AS status
         FROM StudentResult sr
         JOIN ExamCall ec ON ec.id=sr.examCallId
         JOIN ExamPart ep ON ep.id=sr.partId
-        LEFT JOIN AcademicYear ay ON ay.id=ec.academicYearId
         WHERE sr.studentId=? ORDER BY ec.date DESC, ep.name`, [id]);
       const byCall: any = {};
       for (const r of rows) {
-        byCall[r.examCallId] = byCall[r.examCallId] || { examName: r.examName, examDate: r.examDate, academicYear: r.academicYear || null, parts: [] };
+        byCall[r.examCallId] = byCall[r.examCallId] || { examName: r.examName, examDate: r.examDate, parts: [] };
         byCall[r.examCallId].parts.push({ part: r.part, score: r.score, status: r.status });
       }
-      const isNP = (p: any) => p.status === 'NOT_PRESENTED' || p.status === 'ABSENT';
       const calls = Object.values(byCall).map((c: any) => {
-        // Excluir partes NP del overall aunque tengan score=0 en la BD (no se cuentan como 0)
-        const scored = c.parts.filter((p: any) => typeof p.score === 'number' && !isNP(p));
+        const scored = c.parts.filter((p: any) => typeof p.score === 'number');
         const overall = scored.length ? Math.round((scored.reduce((a: number, p: any) => a + p.score, 0) / scored.length) * 10) / 10 : null;
         return { ...c, overall };
       });
-      const metrics = computeMockMetrics(calls as RawCall[]);
-      // Organización por curso escolar (más reciente primero) para historiales con muchos cursos
-      const yearsMap = new Map<string, any[]>();
-      for (const c of calls as any[]) {
-        const y = c.academicYear || 'Sin curso';
-        if (!yearsMap.has(y)) yearsMap.set(y, []);
-        yearsMap.get(y)!.push(c);
-      }
-      const byYear = [...yearsMap.entries()]
-        .sort((a, b) => b[0].localeCompare(a[0]))
-        .map(([year, yearCalls]) => ({ year, metrics: computeMockMetrics(yearCalls as RawCall[]) }));
-      const targetLevel = await this.resolveTargetLevel(id);
-      return { fullName: u?.fullName || '', calls, targetLevel, metrics, byYear };
+      return { fullName: u?.fullName || '', calls };
     } finally { db.close(); }
   }
 

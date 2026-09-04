@@ -12,6 +12,7 @@ export interface MobileNavItem {
 export interface MobileBottomNavProps {
   items: MobileNavItem[];
   onNavigate: (path: string) => void;
+  showLabels?: boolean;
 }
 
 const getAccessibleLabel = (item: MobileNavItem) => {
@@ -19,8 +20,15 @@ const getAccessibleLabel = (item: MobileNavItem) => {
   return `${item.label}: ${item.badge} ${item.badgeAriaLabel ?? 'pendientes'}`;
 };
 
-const MobileBottomNav = ({ items, onNavigate }: MobileBottomNavProps) => (
-  <nav className='mw-mobile-bottom-nav' aria-label='Navegación principal móvil'>
+const MobileBottomNav = ({
+  items,
+  onNavigate,
+  showLabels = false,
+}: MobileBottomNavProps) => (
+  <nav
+    className={`mw-mobile-bottom-nav${showLabels ? ' mw-mobile-bottom-nav--labels' : ''}`}
+    aria-label='Navegación principal móvil'
+  >
     {items.map(item => (
       <button
         key={item.key}

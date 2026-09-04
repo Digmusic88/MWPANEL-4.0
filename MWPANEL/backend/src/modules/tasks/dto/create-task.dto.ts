@@ -214,6 +214,15 @@ export class CreateTaskDto {
   @IsUUID('4', { each: true })
   criterionIds?: string[];
 
+  @ApiPropertyOptional({
+    description: 'Materiales del espacio de trabajo vinculados a esta tarea',
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  lessonResourceIds?: string[];
+
   @ApiPropertyOptional({ description: 'Peso de la columna dentro de su categoría (null = reparto equitativo)' })
   @IsOptional()
   @IsNumber()

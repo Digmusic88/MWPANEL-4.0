@@ -7,7 +7,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-mwpanel}
       POSTGRES_USER: ${DB_USER:-mwpanel}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=es_ES.UTF-8"
     volumes:
       - pgdata_prod:/var/lib/postgresql/data
@@ -89,62 +89,34 @@ services:
         NODE_ENV: production
     container_name: mw-panel-backend-prod
     restart: unless-stopped
-
-    # SEGURIDAD: Filesystem read-only (previene escritura de malware)
-    read_only: true
-
-    # Directorios temporales en memoria
-    tmpfs:
-      - /tmp:size=200M,mode=1777
-      - /app/.npm:size=50M,mode=1777
-      - /app/reports:size=100M,mode=1777
-
-    # Límites de seguridad adicionales
-    security_opt:
-      - no-new-privileges:true
-
+    env_file:
+      - ./backend/.env
     environment:
       NODE_ENV: production
       PORT: 3000
-      TZ: Europe/Madrid
-      DATABASE_URL: postgresql://${DB_USER:-mwpanel}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-mwpanel}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: ${DB_USER:-mwpanel}
-      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME:-mwpanel}
+      DATABASE_URL: postgresql://${DB_USER:-mwpanel}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-mwpanel}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
-      SECRETARIA_API_URL: ${SECRETARIA_API_URL:-http://mw-secretaria-api:3010/api}
-      SECRETARIA_SERVICE_USER_ID: ${SECRETARIA_SERVICE_USER_ID:-}
       CORS_ORIGIN: https://${DOMAIN}
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
       RATE_LIMIT_WINDOW: ${RATE_LIMIT_WINDOW:-15}
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-100}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
-      # Email Provider Configuration (Resend)
-      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-resend}
-      RESEND_API_KEY: ${RESEND_API_KEY:-}
-      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-no-reply@mundoworld.school}
-      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Mundo World School}
-      # Google Drive Configuration
-      GOOGLE_SHARED_DRIVE_NAME: ${GOOGLE_SHARED_DRIVE_NAME:-}
-      GOOGLE_SHARED_DRIVE_ID: ${GOOGLE_SHARED_DRIVE_ID:-}
     volumes:
       - ./backend/uploads:/app/uploads
-      - backend_logs:/app/logs
-      - ./time-machine-backups:/app/time-machine-backups
-      - ./local-backups:/app/backups
+      - ./backend/manuals:/app/manuals
       - ./backend/google-credentials.json:/app/google-credentials.json:ro
+      - ./backend/.env:/app/.env:ro
+      - backend_logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -155,7 +127,7 @@ services:
     networks:
       - mw-network
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:3000/api/health/status"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/health/status"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -179,23 +151,8 @@ services:
       dockerfile: Dockerfile.prod
       args:
         VITE_API_URL: https://${DOMAIN}/api
-        VITE_SECRETARIA_URL: ${VITE_SECRETARIA_URL:-https://secretaria.mundoworld.school}
     container_name: mw-panel-frontend-prod
     restart: unless-stopped
-
-    # SEGURIDAD: Filesystem read-only (previene escritura de malware)
-    read_only: true
-
-    # Directorios temporales en memoria (necesarios para nginx)
-    tmpfs:
-      - /tmp:size=50M,mode=1777
-      - /var/cache/nginx:size=50M,mode=1777
-      - /var/run:size=10M,mode=1777
-
-    # Límites de seguridad adicionales
-    security_opt:
-      - no-new-privileges:true
-
     networks:
       - mw-network
     depends_on:
@@ -259,7 +216,7 @@ services:
         trap exit TERM;
         while :; do
           certbot renew --webroot --webroot-path=/usr/share/nginx/html --quiet;
-          sleep 12h & wait $$!;
+          sleep 12h & wait \$\$;
         done
       "
     restart: unless-stopped
@@ -270,10 +227,7 @@ services:
   watchtower:
     image: containrrr/watchtower:latest
     container_name: mw-panel-watchtower
-    # Desactivado por defecto: el proyecto usa imágenes locales que Watchtower
-    # no puede actualizar y montar docker.sock le daría privilegios de root.
-    profiles: [manual-updates]
-    restart: "no"
+    restart: unless-stopped
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:

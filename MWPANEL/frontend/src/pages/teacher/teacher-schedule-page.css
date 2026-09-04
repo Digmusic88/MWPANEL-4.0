@@ -1,0 +1,70 @@
+.mw-schedule-page .mw-schedule-identity {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  overflow: hidden;
+  padding: 20px 24px;
+  border: 1px solid rgba(71, 115, 92, 0.16);
+  border-radius: var(--mw-radius-xl, 14px);
+  background: linear-gradient(135deg, #f7fbf8 0%, #eef6f1 62%, #f7f4ed 100%);
+  box-shadow: var(--mw-shadow-xs);
+}
+
+.mw-schedule-identity__eyebrow {
+  color: var(--mw-primary-dark);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.mw-schedule-identity h2 {
+  margin: 4px 0 2px;
+  color: var(--mw-text);
+  font-family: var(--mw-font-display);
+  font-size: clamp(20px, 3vw, 28px);
+  font-weight: 600;
+}
+
+.mw-schedule-identity p {
+  margin: 0;
+  color: var(--mw-text-secondary);
+  font-size: 13px;
+}
+
+.mw-schedule-identity__tags {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mw-schedule-identity__tags .ant-tag {
+  margin: 0;
+  border-color: rgba(71, 115, 92, 0.18);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--mw-primary-dark);
+}
+
+.mw-schedule-page .mw-personal-schedule-session {
+  box-shadow: 0 3px 10px rgba(30, 30, 48, 0.08) !important;
+}
+
+@media (max-width: 767px) {
+  .mw-schedule-page .mw-schedule-identity {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+  }
+
+  .mw-schedule-identity__tags {
+    justify-content: flex-start;
+  }
+
+  .mw-schedule-page .mw-stat-card {
+    min-height: 92px;
+  }
+}

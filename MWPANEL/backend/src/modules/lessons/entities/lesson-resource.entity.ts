@@ -91,7 +91,7 @@ export class LessonResource {
   @Column({ name: 'tsx_component_props', type: 'jsonb', nullable: true })
   tsxProps?: Record<string, any>;
 
-  @Column({ name: 'tsx_dependencies', type: 'simple-array', nullable: true })
+  @Column({ name: 'tsx_dependencies', type: 'text', array: true, nullable: true })
   tsxDependencies?: string[];
 
   @Column({ name: 'tsx_styles', type: 'text', nullable: true })
@@ -111,12 +111,18 @@ export class LessonResource {
   })
   visibility: LessonResourceVisibility;
 
+  @Column({ type: 'text', array: true, nullable: true })
+  tags?: string[];
+
   // Usage statistics
   @Column({ name: 'view_count', default: 0 })
   viewCount: number;
 
   @Column({ name: 'download_count', default: 0 })
   downloadCount: number;
+
+  @Column({ name: 'legacy_resource_id', type: 'uuid', nullable: true })
+  legacyResourceId?: string;
 
   // Auditoría
   @Column({ name: 'created_by_id' })

@@ -40,13 +40,14 @@ export class ExamenesController {
     const onlyTeacher = isOnlyTeacher(req.user);
     return this.ds.query(`
       SELECT s.id, s.name, s.level, s.exam_date AS "examDate", s.notes,
-             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id LEFT JOIN secretaria.teachers ct ON ct.id=cg.teacher_id WHERE c.session_id=s.id AND ($1::boolean=false OR ct.user_id=$2)) AS "total",
-             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id LEFT JOIN secretaria.teachers ct ON ct.id=cg.teacher_id WHERE c.session_id=s.id AND c.status='asiste' AND ($1::boolean=false OR ct.user_id=$2)) AS "asisten",
-             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id LEFT JOIN secretaria.teachers ct ON ct.id=cg.teacher_id WHERE c.session_id=s.id AND c.status='sin_confirmar' AND ($1::boolean=false OR ct.user_id=$2)) AS "sinConfirmar"
+             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id WHERE c.session_id=s.id AND ($1::boolean=false OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt JOIN secretaria.teachers ct ON ct.id=vgt.teacher_id WHERE vgt.group_id=cg.id AND ct.user_id=$2))) AS "total",
+             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id WHERE c.session_id=s.id AND c.status='asiste' AND ($1::boolean=false OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt JOIN secretaria.teachers ct ON ct.id=vgt.teacher_id WHERE vgt.group_id=cg.id AND ct.user_id=$2))) AS "asisten",
+             (SELECT count(*) FROM secretaria.exam_candidates c LEFT JOIN secretaria.groups cg ON cg.id=c.group_id WHERE c.session_id=s.id AND c.status='sin_confirmar' AND ($1::boolean=false OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt JOIN secretaria.teachers ct ON ct.id=vgt.teacher_id WHERE vgt.group_id=cg.id AND ct.user_id=$2))) AS "sinConfirmar"
       FROM secretaria.exam_sessions s
       WHERE $1::boolean=false OR EXISTS (
         SELECT 1 FROM secretaria.exam_candidates c
-        JOIN secretaria.groups g ON g.id=c.group_id JOIN secretaria.teachers t ON t.id=g.teacher_id
+        JOIN secretaria.v_group_all_teachers vgt ON vgt.group_id=c.group_id
+        JOIN secretaria.teachers t ON t.id=vgt.teacher_id
         WHERE c.session_id=s.id AND t.user_id=$2
       )
       ORDER BY s.exam_date DESC NULLS LAST, s.created_at DESC`, [onlyTeacher, req.user.id]);
@@ -107,8 +108,11 @@ export class ExamenesController {
       JOIN secretaria.students st ON st.id=c.student_id
       LEFT JOIN secretaria.v_alumnos_escuela va ON va.mwpanel_student_id=st.mwpanel_student_id
       LEFT JOIN secretaria.groups g ON g.id=c.group_id
-      LEFT JOIN secretaria.teachers t ON t.id=g.teacher_id
-      WHERE c.session_id=$1 AND ($2::boolean=false OR t.user_id=$3)
+      WHERE c.session_id=$1 AND ($2::boolean=false OR EXISTS (
+        SELECT 1 FROM secretaria.v_group_all_teachers vgt
+        JOIN secretaria.teachers t ON t.id=vgt.teacher_id
+        WHERE vgt.group_id=g.id AND t.user_id=$3
+      ))
       ORDER BY "groupName" NULLS LAST, "studentName"`, [id, onlyTeacher, req.user.id]);
   }
 
@@ -128,8 +132,9 @@ export class ExamenesController {
   async mark(@Req() req: any, @Param('cid') cid: string, @Body() b: MarkDto) {
     if (isOnlyTeacher(req.user)) {
       const own = await this.ds.query(`
-        SELECT 1 FROM secretaria.exam_candidates c JOIN secretaria.groups g ON g.id=c.group_id
-        JOIN secretaria.teachers t ON t.id=g.teacher_id WHERE c.id=$1 AND t.user_id=$2`, [cid, req.user.id]);
+        SELECT 1 FROM secretaria.exam_candidates c
+        JOIN secretaria.v_group_all_teachers vgt ON vgt.group_id=c.group_id
+        JOIN secretaria.teachers t ON t.id=vgt.teacher_id WHERE c.id=$1 AND t.user_id=$2`, [cid, req.user.id]);
       if (!own[0]) throw new ForbiddenException('Solo puedes marcar candidatos de tus grupos');
     }
     await this.ds.query(`UPDATE secretaria.exam_candidates SET status=$2::secretaria.exam_attend WHERE id=$1`, [cid, b.status]);

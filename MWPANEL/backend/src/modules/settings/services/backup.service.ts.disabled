@@ -1,0 +1,194 @@
+import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { google } from 'googleapis';
+import { ConfigService } from '@nestjs/config';
+import * as fs from 'fs';
+
+@Injectable()
+export class BackupService {
+  private readonly logger = new Logger(BackupService.name);
+  private drive: any;
+  private auth: any;
+  private sharedDriveId: string;
+
+  constructor(private configService: ConfigService) {
+    this.logger.log('🚀 BACKUP SERVICE: Initializing independent backup service');
+    this.initializeGoogleDrive();
+  }
+
+  private async initializeGoogleDrive() {
+    try {
+      const sharedDriveId = this.configService.get<string>('GOOGLE_SHARED_DRIVE_ID');
+      this.logger.log(`🔄 BACKUP SERVICE: Using shared drive ID: ${sharedDriveId}`);
+
+      // Use the correct credentials file
+      const correctCredentialsPath = '/home/typequest-user/mw-panel-educativo-aac854585bb9.json';
+      let credentials;
+
+      // First try the mounted volume path
+      if (fs.existsSync(correctCredentialsPath)) {
+        credentials = JSON.parse(fs.readFileSync(correctCredentialsPath, 'utf8'));
+        this.logger.log(`✅ BACKUP SERVICE: Using credentials from: ${correctCredentialsPath}`);
+      } else {
+        // Try container path
+        const containerPath = '/app/google-credentials.json';
+        if (fs.existsSync(containerPath)) {
+          credentials = JSON.parse(fs.readFileSync(containerPath, 'utf8'));
+          this.logger.log(`✅ BACKUP SERVICE: Using credentials from: ${containerPath}`);
+        } else {
+          this.logger.error('❌ BACKUP SERVICE: No credentials file found');
+          return;
+        }
+      }
+
+      // Initialize Google Auth
+      this.auth = new google.auth.GoogleAuth({
+        credentials: credentials,
+        scopes: ['https://www.googleapis.com/auth/drive'],
+      });
+
+      this.drive = google.drive({ version: 'v3', auth: this.auth });
+      this.sharedDriveId = sharedDriveId;
+
+      // Verify access to shared drive
+      if (sharedDriveId) {
+        try {
+          const driveInfo = await this.drive.drives.get({ 
+            driveId: sharedDriveId,
+            fields: 'name,id'
+          });
+          this.logger.log(`✅ BACKUP SERVICE: Connected to shared drive: ${driveInfo.data.name}`);
+        } catch (error) {
+          this.logger.error(`❌ BACKUP SERVICE: Failed to access shared drive: ${error.message}`);
+        }
+      }
+    } catch (error) {
+      this.logger.error('❌ BACKUP SERVICE: Failed to initialize:', error.message);
+    }
+  }
+
+  /**
+   * Upload backup to Google Drive with simplified folder structure
+   */
+  async uploadToGoogleDrive(fileBuffer: Buffer, fileName: string, mimeType: string): Promise<{ fileId: string; webViewLink: string; downloadLink: string; folderId: string }> {
+    try {
+      if (!this.drive || !this.sharedDriveId) {
+        throw new Error('BACKUP SERVICE: Google Drive not configured');
+      }
+
+      this.logger.log(`📦 BACKUP SERVICE: Uploading ${fileName} to shared drive...`);
+
+      // Create simplified folder structure: Administración/Backups
+      const adminFolderId = await this.findOrCreateFolder('Administración', this.sharedDriveId);
+      const backupFolderId = await this.findOrCreateFolder('Backups', adminFolderId);
+
+      this.logger.log(`📂 BACKUP SERVICE: Using path /Administración/Backups/`);
+
+      // Upload file
+      const fileMetadata = {
+        name: fileName,
+        parents: [backupFolderId],
+      };
+
+      const { Readable } = require('stream');
+      const media = {
+        mimeType: mimeType,
+        body: Readable.from(fileBuffer),
+      };
+
+      const response = await this.drive.files.create({
+        requestBody: fileMetadata,
+        media: media,
+        supportsAllDrives: true,
+        supportsTeamDrives: true,
+        fields: 'id,webViewLink',
+      });
+
+      const fileId = response.data.id;
+      const webViewLink = response.data.webViewLink;
+      const downloadLink = `https://drive.google.com/file/d/${fileId}/view?usp=drivesdk`;
+
+      // Set public permissions
+      try {
+        await this.drive.permissions.create({
+          fileId: fileId,
+          requestBody: {
+            role: 'reader',
+            type: 'anyone'
+          },
+          supportsAllDrives: true,
+          supportsTeamDrives: true
+        });
+        this.logger.log(`✅ BACKUP SERVICE: Permissions set for ${fileName}`);
+      } catch (permError) {
+        this.logger.warn(`⚠️ BACKUP SERVICE: Failed to set permissions: ${permError.message}`);
+      }
+
+      this.logger.log(`✅ BACKUP SERVICE: Upload successful: ${fileName} (${fileId})`);
+
+      return {
+        fileId,
+        webViewLink,
+        downloadLink,
+        folderId: backupFolderId,
+      };
+    } catch (error) {
+      this.logger.error(`❌ BACKUP SERVICE: Upload failed:`, error.message);
+      throw new BadRequestException(`BACKUP SERVICE: ${error.message}`);
+    }
+  }
+
+  private async findOrCreateFolder(folderName: string, parentId: string): Promise<string> {
+    try {
+      // Search for existing folder
+      const searchResponse = await this.drive.files.list({
+        q: `name='${folderName}' and '${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+        supportsAllDrives: true,
+        supportsTeamDrives: true,
+        includeItemsFromAllDrives: true,
+        fields: 'files(id, name)',
+      });
+
+      if (searchResponse.data.files && searchResponse.data.files.length > 0) {
+        return searchResponse.data.files[0].id;
+      }
+
+      // Create new folder
+      const folderMetadata = {
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [parentId],
+      };
+
+      const createResponse = await this.drive.files.create({
+        requestBody: folderMetadata,
+        supportsAllDrives: true,
+        supportsTeamDrives: true,
+        driveId: this.sharedDriveId,
+        fields: 'id',
+      });
+
+      const newFolderId = createResponse.data.id;
+      
+      // Set permissions for folder
+      try {
+        await this.drive.permissions.create({
+          fileId: newFolderId,
+          requestBody: {
+            role: 'reader',
+            type: 'anyone'
+          },
+          supportsAllDrives: true,
+          supportsTeamDrives: true
+        });
+      } catch (permError) {
+        this.logger.warn(`Failed to set folder permissions: ${permError.message}`);
+      }
+
+      this.logger.log(`✅ BACKUP SERVICE: Created folder: ${folderName}`);
+      return newFolderId;
+    } catch (error) {
+      this.logger.error(`Failed to find/create folder ${folderName}:`, error.message);
+      throw error;
+    }
+  }
+}

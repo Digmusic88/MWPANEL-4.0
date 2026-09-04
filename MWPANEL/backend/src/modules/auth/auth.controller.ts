@@ -177,6 +177,7 @@ export class AuthController {
     return this.authService.refreshTokens(refreshTokenDto.refreshToken);
   }
 
+  @Public()
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
@@ -190,7 +191,7 @@ export class AuthController {
     },
   })
   @ApiResponse({ status: 200, description: 'Sesión cerrada exitosamente' })
-  async logout(@Body() body: { refreshToken: string }): Promise<void> {
+  async logout(@Body() body: RefreshTokenDto): Promise<void> {
     return this.authService.logout(body.refreshToken);
   }
 

@@ -65,7 +65,7 @@ const CenterStatisticsPage: React.FC = () => {
         <Col xs={24} lg={12}>
           <Card title="Evaluación académica">
             <Row gutter={[12, 12]}>
-              <Col span={8}><Statistic title="Nota media" value={data.grades.averageGrade} precision={1} suffix="/ 10" /></Col>
+              <Col span={8}><Statistic title="Nota media" value={data.grades.averageGrade === null ? '—' : data.grades.averageGrade} precision={data.grades.averageGrade === null ? undefined : 1} suffix={data.grades.averageGrade === null ? undefined : '/ 100'} /></Col>
               <Col span={8}><Statistic title="Publicadas" value={data.grades.published} /></Col>
               <Col span={8}><Statistic title="Pendientes" value={data.grades.pending} /></Col>
             </Row>

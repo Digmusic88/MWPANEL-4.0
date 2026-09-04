@@ -5,9 +5,6 @@ import {
 } from 'antd';
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import { api } from '../api';
-import { useRoomPresence } from '../realtime/useRoomPresence';
-import { PresenceBar } from './PresenceBar';
-import { EditingBadge } from './EditingBadge';
 
 const { Text } = Typography;
 
@@ -54,16 +51,6 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
   const [families, setFamilies] = useState<any[]>([]);
   const [enrollments, setEnrollments] = useState<any[]>([]);   // servicios inscritos (modo edición)
   const [addSvc, setAddSvc] = useState<string | undefined>();  // servicio a añadir (modo edición)
-  const [editUpdatedAt, setEditUpdatedAt] = useState<string | null>(null);
-
-  const { present, startEditing } = useRoomPresence(open && editingStudentId ? `student:${editingStudentId}` : null);
-
-  // Marcar como editando mientras el drawer está abierto en modo edición
-  useEffect(() => {
-    if (open && editingStudentId) {
-      startEditing('ficha');
-    }
-  }, [open, editingStudentId, startEditing]);
 
   const enrollmentsWatch: any[] = Form.useWatch('enrollments', form) || [];
   const matriculaAmountWatch = Form.useWatch('matriculaAmount', form);
@@ -91,11 +78,10 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
 
   // Cargar alumno en modo edición
   useEffect(() => {
-    if (!open) { setEditUpdatedAt(null); return; }
+    if (!open) return;
     if (editingStudentId) {
       api.get(`/students/${editingStudentId}/full`).then(r => {
         const d = r.data;
-        setEditUpdatedAt(d.updatedAt || null);
         setIsMwPanel(!!d.mwpanelStudentId);
         setPendingItems(d.pendingItems || []);
         setEnrollments(d.enrollments || []);
@@ -106,18 +92,12 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
         form.setFieldsValue({
           firstName: d.firstName,
           lastName: d.lastName,
-          studentDocumentNumber: d.documentNumber,
           birthDate: d.birthDate ? String(d.birthDate).slice(0, 10) : undefined,
-          birthPlace: d.birthPlace,
-          studentEmail: d.email,
-          studentPhone: d.phone,
           gradeLabel: d.gradeLabel,
           schoolOrigin: d.schoolOrigin,
           address: d.address,
           postalCode: d.postalCode,
           city: d.city,
-          interests: d.interests,
-          siblings: d.siblings,
           notes: d.notes,
           g1FullName: g1?.fullName,
           g1Relationship: g1?.relationship,
@@ -125,14 +105,12 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           g1PhoneAlt: g1?.phoneAlt,
           g1Email: g1?.email,
           g1Nif: g1?.nif,
-          g1Profession: g1?.profession,
           g2FullName: g2?.fullName,
           g2Relationship: g2?.relationship,
           g2Phone: g2?.phone,
           g2PhoneAlt: g2?.phoneAlt,
           g2Email: g2?.email,
           g2Nif: g2?.nif,
-          g2Profession: g2?.profession,
         });
       });
     } else {
@@ -146,7 +124,7 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
       setFamilyId(null);
       // Restaura el borrador de una inscripción nueva sin terminar (autoguardado)
       try {
-        const draft = sessionStorage.getItem('inscripcion_draft');
+        const draft = localStorage.getItem('inscripcion_draft');
         if (draft) {
           const v = JSON.parse(draft);
           form.setFieldsValue(v);
@@ -181,7 +159,6 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
     if (!editingStudentId) return;
     try {
       const { data } = await api.get(`/students/${editingStudentId}/full`);
-      setEditUpdatedAt(data.updatedAt || null);
       setEnrollments(data.enrollments || []);
       setPendingItems(data.pendingItems || []);
       onSaved(); // refresca el listado de Alumnos del fondo
@@ -235,33 +212,26 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
       if (editingStudentId) {
         // Modo edición: actualizar alumno + tutores
         await api.patch(`/students/${editingStudentId}/full`, {
-          expectedUpdatedAt: editUpdatedAt ?? undefined,
           student: {
             firstName: values.firstName,
             lastName: values.lastName,
-            documentNumber: values.studentDocumentNumber || null,
             birthDate: values.birthDate || null,
-            birthPlace: values.birthPlace || null,
-            email: values.studentEmail || null,
-            phone: values.studentPhone || null,
             gradeLabel: values.gradeLabel || null,
             schoolOrigin: values.schoolOrigin || null,
             address: values.address || null,
             postalCode: values.postalCode || null,
             city: values.city || null,
-            interests: values.interests || null,
             notes: values.notes || null,
           },
-          family: { siblings: values.siblings || null },
           guardian1: values.g1FullName ? {
             fullName: values.g1FullName, relationship: values.g1Relationship,
             phone: values.g1Phone, phoneAlt: values.g1PhoneAlt,
-            email: values.g1Email, nif: values.g1Nif, profession: values.g1Profession,
+            email: values.g1Email, nif: values.g1Nif,
           } : undefined,
           guardian2: showG2 && values.g2FullName ? {
             fullName: values.g2FullName, relationship: values.g2Relationship,
             phone: values.g2Phone, phoneAlt: values.g2PhoneAlt,
-            email: values.g2Email, nif: values.g2Nif, profession: values.g2Profession,
+            email: values.g2Email, nif: values.g2Nif,
           } : undefined,
         });
         await saveIban(familyId, values);
@@ -279,29 +249,23 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           student: {
             firstName: values.firstName,
             lastName: values.lastName || null,
-            documentNumber: values.studentDocumentNumber || null,
             birthDate: values.birthDate || null,
-            birthPlace: values.birthPlace || null,
-            email: values.studentEmail || null,
-            phone: values.studentPhone || null,
             gradeLabel: values.gradeLabel || null,
             schoolOrigin: values.schoolOrigin || null,
             address: values.address || null,
             postalCode: values.postalCode || null,
             city: values.city || null,
-            interests: values.interests || null,
             notes: values.notes || null,
           },
-          family: { siblings: values.siblings || null },
           guardian1: values.g1FullName ? {
             fullName: values.g1FullName, relationship: values.g1Relationship || 'tutor',
             phone: values.g1Phone || null, phoneAlt: values.g1PhoneAlt || null,
-            email: values.g1Email || null, nif: values.g1Nif || null, profession: values.g1Profession || null,
+            email: values.g1Email || null, nif: values.g1Nif || null,
           } : undefined,
           guardian2: showG2 && values.g2FullName ? {
             fullName: values.g2FullName, relationship: values.g2Relationship || 'tutor',
             phone: values.g2Phone || null, phoneAlt: values.g2PhoneAlt || null,
-            email: values.g2Email || null, nif: values.g2Nif || null, profession: values.g2Profession || null,
+            email: values.g2Email || null, nif: values.g2Nif || null,
           } : undefined,
           enrollments,
           matriculaPaid: matriculaPaid ? {
@@ -311,16 +275,13 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           } : undefined,
         });
         await saveIban(res?.data?.family?.id || null, values);
-        try { sessionStorage.removeItem('inscripcion_draft'); } catch { /* */ }
+        try { localStorage.removeItem('inscripcion_draft'); } catch { /* */ }
         message.success('Inscripción completada');
       }
       onClose();
       onSaved();
     } catch (e: any) {
-      // 409 VERSION_CONFLICT: the response interceptor in api.ts already shows the warning; skip generic error.
-      if (e?.response?.status !== 409 || e?.response?.data?.code !== 'VERSION_CONFLICT') {
-        message.error(e?.response?.data?.message || 'Error al guardar');
-      }
+      message.error(e?.response?.data?.message || 'Error al guardar');
     } finally {
       setSaving(false);
     }
@@ -335,7 +296,6 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
       open={open}
       onClose={onClose}
       width={screens.md ? 700 : '100%'}
-      extra={isEditMode ? <PresenceBar present={present} /> : null}
       footer={
         <div style={{ textAlign: 'right' }}>
           <Button onClick={onClose} style={{ marginRight: 8 }}>Cancelar</Button>
@@ -354,11 +314,9 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           message={`Pendientes: ${pendingItems.join(', ')}`}
         />
       )}
-      {/* Aviso de otro usuario editando simultáneamente */}
-      {isEditMode && <EditingBadge present={present} targetKey="ficha" />}
 
       <Form form={form} layout="vertical" onFinish={handleSave}
-        onValuesChange={(_, all) => { if (!editingStudentId) { try { sessionStorage.setItem('inscripcion_draft', JSON.stringify(all)); } catch { /* */ } } }}>
+        onValuesChange={(_, all) => { if (!editingStudentId) { try { localStorage.setItem('inscripcion_draft', JSON.stringify(all)); } catch { /* */ } } }}>
 
         {/* ① ALUMNO */}
         <Divider orientation="left">① Alumno</Divider>
@@ -378,13 +336,6 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
           <Alert type="info" showIcon style={{ marginBottom: 12 }}
             message="Nombre y apellidos provienen de MW Panel y no son editables aquí." />
         )}
-        <Row gutter={12}>
-          <Col xs={24} sm={12}>
-            <Form.Item name="studentDocumentNumber" label="DNI / NIE / NIF / pasaporte del alumno">
-              <Input autoComplete="off" maxLength={64} placeholder="Opcional" />
-            </Form.Item>
-          </Col>
-        </Row>
         <Row gutter={12}>
           <Col span={8}>
             <Form.Item name="birthDate" label="Fecha de nacimiento">
@@ -419,26 +370,6 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
             </Form.Item>
           </Col>
         </Row>
-        <Row gutter={12}>
-          <Col span={8}>
-            <Form.Item name="birthPlace" label="Lugar de nacimiento">
-              <Input placeholder="Pamplona" />
-            </Form.Item>
-          </Col>
-          <Col span={8}>
-            <Form.Item name="studentEmail" label="Email del alumno">
-              <Input type="email" placeholder="Opcional" />
-            </Form.Item>
-          </Col>
-          <Col span={8}>
-            <Form.Item name="studentPhone" label="Teléfono del alumno">
-              <Input placeholder="Opcional" />
-            </Form.Item>
-          </Col>
-        </Row>
-        <Form.Item name="interests" label="Intereses / aficiones" tooltip="Asignatura favorita, deporte, música/danza, otros…">
-          <Input.TextArea rows={2} placeholder="Asignatura favorita, deporte, música/danza…" />
-        </Form.Item>
         <Form.Item name="notes" label="Notas internas">
           <Input.TextArea rows={2} />
         </Form.Item>
@@ -497,18 +428,9 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
             </Form.Item>
           </Col>
         </Row>
-        <Row gutter={12}>
-          <Col span={8}>
-            <Form.Item name="g1Nif" label="NIF / DNI (opcional)">
-              <Input />
-            </Form.Item>
-          </Col>
-          <Col span={16}>
-            <Form.Item name="g1Profession" label="Profesión (opcional)">
-              <Input />
-            </Form.Item>
-          </Col>
-        </Row>
+        <Form.Item name="g1Nif" label="NIF / DNI (opcional)">
+          <Input style={{ width: 180 }} />
+        </Form.Item>
 
         {!showG2 ? (
           <Button type="dashed" icon={<PlusOutlined />} onClick={() => setShowG2(true)} style={{ marginBottom: 12 }}>
@@ -543,24 +465,11 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
                 <Form.Item name="g2Email" label="Email"><Input type="email" /></Form.Item>
               </Col>
             </Row>
-            <Row gutter={12}>
-              <Col span={8}>
-                <Form.Item name="g2Nif" label="NIF / DNI (opcional)">
-                  <Input />
-                </Form.Item>
-              </Col>
-              <Col span={16}>
-                <Form.Item name="g2Profession" label="Profesión (opcional)">
-                  <Input />
-                </Form.Item>
-              </Col>
-            </Row>
+            <Form.Item name="g2Nif" label="NIF / DNI (opcional)">
+              <Input style={{ width: 180 }} />
+            </Form.Item>
           </>
         )}
-
-        <Form.Item name="siblings" label="Hermanos/as (opcional)" tooltip="Hermanos/as en el centro o fuera">
-          <Input.TextArea rows={2} placeholder="Nombres y edades de hermanos/as…" />
-        </Form.Item>
 
         {/* DOMICILIACIÓN (SEPA) — opcional */}
         <Divider orientation="left">Domiciliación (SEPA) — opcional</Divider>
@@ -705,25 +614,6 @@ export function InscripcionDrawer({ open, editingStudentId, onClose, onSaved }: 
                       />
                     </Col>
                   </Row>
-                  {en.serviceCode === 'APOYO' && (
-                    <div style={{ marginTop: 8 }}>
-                      <Text type="secondary" style={{ fontSize: 12 }}>Etapa (tarifa de Apoyo)</Text>
-                      <Select
-                        style={{ width: '100%' }}
-                        placeholder="Primaria / Secundaria / Bachillerato"
-                        value={en.apoyoLevel || undefined}
-                        onChange={async (v) => {
-                          try { await api.patch(`/enrollments/${en.id}`, { apoyoLevel: v }); message.success('Etapa actualizada'); reloadEnrollments(); }
-                          catch { message.error('Error al cambiar la etapa'); }
-                        }}
-                        options={[
-                          { value: 'primaria', label: 'Primaria' },
-                          { value: 'secundaria', label: 'Secundaria' },
-                          { value: 'bachillerato', label: 'Bachillerato' },
-                        ]}
-                      />
-                    </div>
-                  )}
                 </div>
               );
             })}

@@ -148,6 +148,27 @@
 import { apiClient } from './apiClient'
 import { User, LoginRequest, LoginResponse, RefreshTokenResponse } from '@/types/user'
 
+export const isUsableRefreshToken = (
+  token: string | null | undefined,
+  now = Date.now(),
+): token is string => {
+  if (!token) return false
+
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 3) return false
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = normalized.padEnd(
+      normalized.length + ((4 - (normalized.length % 4)) % 4),
+      '=',
+    )
+    const payload = JSON.parse(atob(padded))
+    return Number.isFinite(payload?.exp) && payload.exp * 1000 > now
+  } catch {
+    return false
+  }
+}
+
 export const authService = {
   async login(credentials: LoginRequest): Promise<LoginResponse> {
     const response = await apiClient.post<LoginResponse>('/auth/login', credentials)
@@ -155,10 +176,12 @@ export const authService = {
   },
 
   async logout(refreshToken?: string): Promise<void> {
+    // Un token ausente, malformado o ya caducado no puede revocarse y no debe
+    // provocar una petición 401 durante la limpieza local de la sesión.
+    if (!isUsableRefreshToken(refreshToken)) return
+
     try {
-      if (refreshToken) {
-        await apiClient.post('/auth/logout', { refreshToken })
-      }
+      await apiClient.post('/auth/logout', { refreshToken })
     } catch (error: any) {
       // Continue with logout even if API call fails
       // Don't show error for 401 (token expired) during logout

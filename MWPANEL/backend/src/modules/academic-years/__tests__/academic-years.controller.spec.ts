@@ -25,7 +25,9 @@ describe('AcademicYearsController (lifecycle)', () => {
     const repo: any = { findOne: jest.fn().mockResolvedValue({ id: 'y1', isCurrent: true }) };
     const c = await build(repo);
     const r = await c.findCurrent();
-    expect(repo.findOne).toHaveBeenCalledWith({ where: { isCurrent: true } });
+    expect(repo.findOne).toHaveBeenCalledWith({
+      where: { isCurrent: true, isArchived: false },
+    });
     expect(r.id).toBe('y1');
   });
 
@@ -36,7 +38,16 @@ describe('AcademicYearsController (lifecycle)', () => {
   });
 
   it('activate usa una transacción: desactiva el resto y activa el elegido', async () => {
-    const mgr = { update: jest.fn(), findOne: jest.fn().mockResolvedValue({ id: 'y2', isCurrent: true }) };
+    const execute = jest.fn().mockResolvedValue({ affected: 1 });
+    const where = jest.fn().mockReturnValue({ execute });
+    const set = jest.fn().mockReturnValue({ where });
+    const update = jest.fn().mockReturnValue({ set });
+    const createQueryBuilder = jest.fn().mockReturnValue({ update });
+    const mgr = {
+      createQueryBuilder,
+      update: jest.fn(),
+      findOne: jest.fn().mockResolvedValue({ id: 'y2', isCurrent: true }),
+    };
     const repo: any = {
       findOne: jest.fn().mockResolvedValue({ id: 'y2' }),
       manager: { transaction: jest.fn(async (cb: any) => cb(mgr)) },
@@ -44,11 +55,19 @@ describe('AcademicYearsController (lifecycle)', () => {
     const c = await build(repo);
     const r = await c.activate('y2');
     expect(repo.manager.transaction).toHaveBeenCalled();
-    expect(mgr.update).toHaveBeenCalledWith(AcademicYear, {}, { isCurrent: false });
+    expect(createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith(AcademicYear);
+    expect(set).toHaveBeenCalledWith({ isCurrent: false });
+    expect(where).toHaveBeenCalledWith('"isCurrent" = :isCurrent', { isCurrent: true });
+    expect(execute).toHaveBeenCalledTimes(1);
     expect(mgr.update).toHaveBeenCalledWith(
       AcademicYear,
       { id: 'y2' },
       { isCurrent: true, isArchived: false, archivedAt: null },
+    );
+    expect(mgr.findOne).toHaveBeenCalledWith(AcademicYear, { where: { id: 'y2' } });
+    expect(execute.mock.invocationCallOrder[0]).toBeLessThan(
+      mgr.update.mock.invocationCallOrder[0],
     );
     expect(r.id).toBe('y2');
   });
@@ -113,8 +132,17 @@ describe('AcademicYearsController (lifecycle)', () => {
       mwpanel_academic_year_id: null,
     };
     const repo: any = {
-      findOne: jest.fn().mockResolvedValue({ id: 'mw-y2', name: '2026-2027' }),
-      manager: { query: jest.fn().mockResolvedValue([secretariaYear]) },
+      findOne: jest.fn().mockResolvedValue({
+        id: 'mw-y2',
+        name: '2026-2027',
+        startDate: '2026-07-01',
+        endDate: '2027-06-30',
+      }),
+      manager: {
+        query: jest.fn().mockResolvedValue([
+          { ...secretariaYear, exact_match: true, linked_to_requested: false },
+        ]),
+      },
     };
     const c = await build(repo);
 
@@ -122,12 +150,36 @@ describe('AcademicYearsController (lifecycle)', () => {
       available: true,
       linked: false,
       matchedByName: true,
+      ambiguous: false,
+      conflict: false,
       secretariaYear,
     });
     expect(repo.manager.query).toHaveBeenCalledWith(
-      expect.stringContaining('label = $2'),
-      ['mw-y2', '2026-2027'],
+      expect.stringContaining('start_date = $3::date'),
+      ['mw-y2', '2026-2027', '2026-07-01', '2027-06-30'],
     );
+  });
+
+  it('no considera equivalente un año homónimo con fechas distintas', async () => {
+    const repo: any = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'mw-y2',
+        name: '2026-2027',
+        startDate: '2026-09-01',
+        endDate: '2027-06-30',
+      }),
+      manager: { query: jest.fn().mockResolvedValue([]) },
+    };
+    const c = await build(repo);
+
+    await expect(c.secretariaStatus('mw-y2')).resolves.toMatchObject({
+      available: true,
+      linked: false,
+      matchedByName: false,
+      ambiguous: false,
+      conflict: false,
+      secretariaYear: null,
+    });
   });
 
   it('no bloquea el panel cuando Secretaría no está disponible', async () => {

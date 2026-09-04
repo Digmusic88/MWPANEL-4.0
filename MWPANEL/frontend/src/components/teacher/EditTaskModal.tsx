@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Form, Input, Select, DatePicker, message, Row, Col, Space, Button } from 'antd';
+import { Modal, Form, Input, Select, DatePicker, message, Row, Col, Space, Button, Radio } from 'antd';
 import dayjs from 'dayjs';
 import apiClient from '@services/apiClient';
 
@@ -21,6 +21,7 @@ export interface EditableTask {
   teachernotes?: string;
   assignedDate: string;
   dueDate: string;
+  recurrenceSeriesId?: string | null;
 }
 
 interface StudentLite {
@@ -46,9 +47,11 @@ const EditTaskModal: React.FC<EditTaskModalProps> = ({ open, task, onClose, onSa
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
   const [students, setStudents] = useState<StudentLite[]>([]);
+  const [editScope, setEditScope] = useState<'this' | 'future'>('this');
 
   useEffect(() => {
     if (!open || !task) return;
+    setEditScope('this');
     form.setFieldsValue({
       title: task.title,
       status: task.status,
@@ -64,6 +67,8 @@ const EditTaskModal: React.FC<EditTaskModalProps> = ({ open, task, onClose, onSa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task]);
 
+  const isBulkFuture = !!task?.recurrenceSeriesId && editScope === 'future';
+
   const handleSubmit = async () => {
     if (!task) return;
     let values: any;
@@ -74,19 +79,32 @@ const EditTaskModal: React.FC<EditTaskModalProps> = ({ open, task, onClose, onSa
     }
     setSubmitting(true);
     try {
-      const updateData: Record<string, any> = {
-        title: values.title,
-        status: values.status,
-        description: values.description,
-        assignedDate: dayjs(values.assignedDate).toISOString(),
-        dueDate: dayjs(values.dueDate).toISOString(),
-        targetStudentIds: values.targetStudentIds || [],
-      };
-      // Igual que en CreateWorkModal: el DTO usa 'teachernotes' (minúsculas).
-      if (values.teacherNotes !== undefined) updateData.teachernotes = values.teacherNotes;
+      if (isBulkFuture) {
+        const bulkData: Record<string, any> = {
+          title: values.title,
+          description: values.description,
+        };
+        if (values.teacherNotes !== undefined) bulkData.teachernotes = values.teacherNotes;
+        await apiClient.patch(
+          `/tasks/recurrence/${task.recurrenceSeriesId}?scope=future&fromTaskId=${task.id}`,
+          bulkData,
+        );
+        message.success('Tareas actualizadas');
+      } else {
+        const updateData: Record<string, any> = {
+          title: values.title,
+          status: values.status,
+          description: values.description,
+          assignedDate: dayjs(values.assignedDate).toISOString(),
+          dueDate: dayjs(values.dueDate).toISOString(),
+          targetStudentIds: values.targetStudentIds || [],
+        };
+        // Igual que en CreateWorkModal: el DTO usa 'teachernotes' (minúsculas).
+        if (values.teacherNotes !== undefined) updateData.teachernotes = values.teacherNotes;
 
-      await apiClient.patch(`/tasks/${task.id}`, updateData);
-      message.success('Tarea actualizada');
+        await apiClient.patch(`/tasks/${task.id}`, updateData);
+        message.success('Tarea actualizada');
+      }
       onSaved();
       onClose();
     } catch (e: any) {
@@ -107,21 +125,32 @@ const EditTaskModal: React.FC<EditTaskModalProps> = ({ open, task, onClose, onSa
       destroyOnClose
     >
       <Form form={form} layout="vertical" preserve={false}>
+        {task?.recurrenceSeriesId && (
+          <Form.Item label="Aplicar cambios a">
+            <Radio.Group value={editScope} onChange={(e) => setEditScope(e.target.value)}>
+              <Radio value="this">Solo esta tarea</Radio>
+              <Radio value="future">Esta y las futuras</Radio>
+            </Radio.Group>
+          </Form.Item>
+        )}
+
         <Row gutter={16}>
           <Col span={12}>
             <Form.Item name="title" label="Título" rules={[{ required: true, message: 'El título es requerido' }]}>
               <Input placeholder="Título de la tarea" />
             </Form.Item>
           </Col>
-          <Col span={12}>
-            <Form.Item name="status" label="Estado">
-              <Select>
-                {TASK_STATUS_OPTIONS.map((o) => (
-                  <Option key={o.value} value={o.value}>{o.label}</Option>
-                ))}
-              </Select>
-            </Form.Item>
-          </Col>
+          {!isBulkFuture && (
+            <Col span={12}>
+              <Form.Item name="status" label="Estado" preserve>
+                <Select>
+                  {TASK_STATUS_OPTIONS.map((o) => (
+                    <Option key={o.value} value={o.value}>{o.label}</Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            </Col>
+          )}
         </Row>
 
         <Form.Item name="description" label="Descripción (visible para familias)">
@@ -132,26 +161,30 @@ const EditTaskModal: React.FC<EditTaskModalProps> = ({ open, task, onClose, onSa
           <TextArea rows={2} />
         </Form.Item>
 
-        <Row gutter={16}>
-          <Col span={12}>
-            <Form.Item name="assignedDate" label="Fecha de asignación">
-              <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
-            </Form.Item>
-          </Col>
-          <Col span={12}>
-            <Form.Item name="dueDate" label="Fecha de entrega">
-              <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
-            </Form.Item>
-          </Col>
-        </Row>
+        {!isBulkFuture && (
+          <>
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="assignedDate" label="Fecha de asignación" preserve>
+                  <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="dueDate" label="Fecha de entrega" preserve>
+                  <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+            </Row>
 
-        <Form.Item name="targetStudentIds" label="Alumnos asignados (vacío = toda la clase)">
-          <Select mode="multiple" allowClear placeholder="Toda la clase" optionFilterProp="children">
-            {students.map((s) => (
-              <Option key={s.id} value={s.id}>{studentLabel(s)}</Option>
-            ))}
-          </Select>
-        </Form.Item>
+            <Form.Item name="targetStudentIds" label="Alumnos asignados (vacío = toda la clase)" preserve>
+              <Select mode="multiple" allowClear placeholder="Toda la clase" optionFilterProp="children">
+                {students.map((s) => (
+                  <Option key={s.id} value={s.id}>{studentLabel(s)}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+          </>
+        )}
 
         <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
           <Space>

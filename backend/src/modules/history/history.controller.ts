@@ -1,7 +1,8 @@
-import { Controller, Get, Post, Param, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Param, Query, UseGuards } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
+import { SCHOOL_SCHEDULE_MANAGED_IN_MW_PANEL } from '../schedule/schedule-policy';
 
 const TABLE_LABEL: Record<string, string> = {
   groups: 'Grupo', schedule_slots: 'Horario', apoyo_assignments: 'Apoyo', enrollments: 'Matrícula',
@@ -95,7 +96,26 @@ export class HistoryController {
 
   @Post(':id/revert') @Roles('secretaria_admin', 'secretaria_staff')
   async revert(@Param('id') id: string) {
-    const r = await this.ds.query(`SELECT secretaria.fn_revert_audit($1) AS res`, [id]);
-    return r[0].res;
+    return this.ds.transaction(async manager => {
+      const entries = await manager.query(`
+        SELECT table_name AS "table", COALESCE(new_data, old_data)->>'group_id' AS "groupId"
+          FROM secretaria.audit_log
+         WHERE id=$1`, [id]);
+      const entry = entries[0];
+      if (entry?.table === 'schedule_slots' && entry.groupId) {
+        const services = await manager.query(`
+          SELECT sv.code
+            FROM secretaria.groups g
+            JOIN secretaria.programs pr ON pr.id=g.program_id
+            JOIN secretaria.services sv ON sv.id=pr.service_id
+           WHERE g.id=$1
+           FOR SHARE OF g`, [entry.groupId]);
+        if (services[0]?.code === 'ESCUELA') {
+          throw new BadRequestException(SCHOOL_SCHEDULE_MANAGED_IN_MW_PANEL);
+        }
+      }
+      const result = await manager.query(`SELECT secretaria.fn_revert_audit($1) AS res`, [id]);
+      return result[0].res;
+    });
   }
 }

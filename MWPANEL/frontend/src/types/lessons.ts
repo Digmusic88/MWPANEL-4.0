@@ -24,7 +24,13 @@ export enum LessonResourceVisibility {
 
 export interface LessonWorkspace {
   id: string;
-  subjectAssignmentId: string;
+  subjectAssignmentId?: string | null;
+  ownerUserId?: string | null;
+  isHistorical?: boolean;
+  name?: string;
+  description?: string;
+  headerDriveFileId?: string;
+  headerMimeType?: string;
   driveFolderId?: string;
   isActive: boolean;
   isArchived?: boolean;
@@ -47,6 +53,8 @@ export interface LessonWorkspace {
     name: string;
     academicYear: string;
   };
+  academicYear?: string | { id: string; name: string };
+  historicalAcademicYear?: { id: string; name: string };
   stats?: {
     totalFolders: number;
     totalResources: number;
@@ -146,6 +154,32 @@ export interface LessonResource {
     sharedAt: string;
     expiresAt?: string;
   };
+  context?: {
+    workspaceId: string;
+    hasCustomHeader?: boolean;
+    subjectAssignmentId: string;
+    subjectName?: string;
+    classGroupName?: string;
+    academicYear?: string;
+    folderName?: string;
+  };
+  audienceMode?: LessonResourceAudienceMode;
+  shareCount?: number;
+}
+
+export type LessonResourceAudienceMode = 'PRIVATE' | 'GROUP' | 'SELECTED';
+
+export interface LessonWorkspaceStudent {
+  id: string;
+  userId: string;
+  enrollmentNumber: string;
+  name: string;
+}
+
+export interface LessonResourceAudience {
+  mode: LessonResourceAudienceMode;
+  selectedStudentIds: string[];
+  totalStudents: number;
 }
 
 export interface LessonResourceShare {
@@ -174,7 +208,16 @@ export interface LessonResourceAccessLog {
 
 export interface CreateLessonWorkspaceRequest {
   subjectAssignmentId: string;
+  name?: string;
+  description?: string;
   driveFolderId?: string;
+  isActive?: boolean;
+}
+
+export interface UpdateLessonWorkspaceRequest {
+  subjectAssignmentId?: string;
+  name?: string;
+  description?: string;
   isActive?: boolean;
 }
 
@@ -405,6 +448,8 @@ export interface FolderFormData {
 
 export interface WorkspaceFormData {
   subjectAssignmentId: string;
+  name?: string;
+  description?: string;
 }
 
 // ========================================
@@ -416,6 +461,7 @@ export interface UseLessonsWorkspaceReturn {
   loading: boolean;
   error: string | null;
   createWorkspace: (data: CreateLessonWorkspaceRequest) => Promise<LessonWorkspace>;
+  updateWorkspace: (id: string, data: UpdateLessonWorkspaceRequest) => Promise<LessonWorkspace>;
   deleteWorkspace: (id: string) => Promise<void>;
   archiveWorkspace: (id: string) => Promise<LessonWorkspace>;
   unarchiveWorkspace: (id: string) => Promise<LessonWorkspace>;
@@ -471,6 +517,7 @@ export interface LessonsWorkspaceCardProps {
 
 export interface LessonsFolderCardProps {
   folder: LessonFolder;
+  subjectName?: string;
   onSelect?: (folder: LessonFolder) => void;
   onEdit?: (folder: LessonFolder) => void;
   onDelete?: (folder: LessonFolder) => void;
@@ -483,6 +530,8 @@ export interface LessonsResourceCardProps {
   onEdit?: (resource: LessonResource) => void;
   onDelete?: (resource: LessonResource) => void;
   onShare?: (resource: LessonResource) => void;
+  onCreateTask?: (resource: LessonResource) => void;
+  onManageQuiz?: (resource: LessonResource) => void;
   selected?: boolean;
   viewMode?: 'grid' | 'list';
 }
@@ -493,6 +542,60 @@ export interface LessonsResourcePreviewProps {
   onClose: () => void;
   onEdit?: (resource: LessonResource) => void;
   onShare?: (resource: LessonResource) => void;
+  taskId?: string;
+}
+
+export type LessonQuizQuestionType =
+  | 'single_choice'
+  | 'multiple_choice'
+  | 'true_false'
+  | 'fill_blank'
+  | 'matching'
+  | 'ordering'
+  | 'image_hotspot';
+
+export interface LessonQuizOption { id: string; label: string }
+export interface LessonQuizHotspot { id: string; label: string; x: number; y: number; radius?: number }
+
+export interface LessonQuizQuestion {
+  id: string;
+  type: LessonQuizQuestionType;
+  prompt: string;
+  options: {
+    items?: LessonQuizOption[];
+    left?: LessonQuizOption[];
+    right?: LessonQuizOption[];
+    imageUrl?: string;
+    hotspots?: LessonQuizHotspot[];
+  };
+  correctAnswer?: unknown;
+  explanation?: string;
+  points: number;
+  ignoreAccents: boolean;
+  caseSensitive: boolean;
+}
+
+export interface LessonQuizAttempt {
+  id: string;
+  startedAt: string;
+  mediaStartedAt?: string;
+  submittedAt?: string;
+  score?: number;
+  maxScore?: number;
+  percentage?: number;
+  durationSeconds?: number;
+  anomalyFlags: string[];
+  locked: boolean;
+}
+
+export interface LessonResourceQuiz {
+  id: string;
+  lessonResourceId: string;
+  title: string;
+  instructions?: string;
+  questions: LessonQuizQuestion[];
+  attempt?: LessonQuizAttempt | null;
+  requiresTask?: boolean;
 }
 
 export interface LessonsWorkspaceCardProps {

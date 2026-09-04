@@ -11,7 +11,13 @@ describe('TeachersController profile honesty', () => {
       subjectAssignments: [{ id: 'assignment-1', weeklyHours: 5 }],
       user: { isActive: true, profile: {} },
     };
-    const teachersService: any = { findByUserId: jest.fn().mockResolvedValue(teacher) };
+    const teachersService: any = {
+      findByUserId: jest.fn().mockResolvedValue(teacher),
+      getTeacherOverview: jest.fn().mockResolvedValue({
+        academicYear: '2026-2027',
+        kpis: { weeklyHours: 5, classes: 1, students: 0, subjects: 1 },
+      }),
+    };
     const controller = new TeachersController(teachersService, {} as any, {} as any);
 
     const result = await controller.getMe({ user: { sub: 'user-1' } });

@@ -10,6 +10,7 @@ import {
 } from 'typeorm';
 import { Student } from '../../students/entities/student.entity';
 import { User } from '../../users/entities/user.entity';
+import { ClassGroup } from '../../students/entities/class-group.entity';
 
 export enum AttendanceRequestType {
   ABSENCE = 'absence',
@@ -38,6 +39,17 @@ export class AttendanceRequest {
   @ManyToOne(() => Student, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'studentId' })
   student: Student;
+
+  /**
+   * Grupo base exacto al que pertenece esta revisión. Nunca se deduce por
+   * curso, nivel ni por otras asignaciones que compartan alumnado.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  classGroupId?: string | null;
+
+  @ManyToOne(() => ClassGroup, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'classGroupId' })
+  classGroup?: ClassGroup | null;
 
   @Column({ type: 'uuid' })
   requestedById: string;

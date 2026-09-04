@@ -8,6 +8,8 @@ export class AcademicYear {
   @Column({ name: 'end_date', type: 'date' }) endDate: string;
   @Column({ name: 'is_active' }) isActive: boolean;
   @Column({ name: 'is_enrollment_open' }) isEnrollmentOpen: boolean;
+  @Column({ name: 'mwpanel_academic_year_id', type: 'uuid', nullable: true })
+  mwPanelAcademicYearId: string | null;
 }
 
 @Entity({ schema: 'secretaria', name: 'services' })

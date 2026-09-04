@@ -12,7 +12,12 @@ export default function AttentionList({ grading, attendance, unplanned }: Props)
   const nav = useNavigate();
   const items = [
     { key: 'grading', value: grading, label: `${grading} por corregir`, to: '/teacher/todo' },
-    { key: 'attendance', value: attendance, label: `${attendance} asistencias por revisar`, to: '/teacher/attendance' },
+    {
+      key: 'attendance',
+      value: attendance,
+      label: attendance === 1 ? '1 solicitud de ausencia pendiente' : `${attendance} solicitudes de ausencia pendientes`,
+      to: '/teacher/attendance',
+    },
     { key: 'unplanned', value: unplanned, label: `${unplanned} clases sin planificar hoy`, to: '/teacher/planificacion' },
   ].filter((item) => item.value > 0);
 

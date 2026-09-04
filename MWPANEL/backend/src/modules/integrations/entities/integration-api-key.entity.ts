@@ -31,7 +31,11 @@ export class IntegrationApiKey {
   @Column({ name: 'key_prefix', type: 'varchar', length: 80 })
   keyPrefix: string;
 
-  @Column({ type: 'text', array: true, default: () => "ARRAY['teacher_panel:read']::text[]" })
+  @Column({
+    type: 'text',
+    array: true,
+    default: () => "ARRAY['teacher_panel:read']::text[]",
+  })
   scopes: string[];
 
   @Column({ name: 'created_by_platform', type: 'varchar', length: 32 })
@@ -43,7 +47,12 @@ export class IntegrationApiKey {
   @Column({ name: 'last_used_at', type: 'timestamptz', nullable: true })
   lastUsedAt: Date | null;
 
-  @Column({ name: 'last_used_platform', type: 'varchar', length: 32, nullable: true })
+  @Column({
+    name: 'last_used_platform',
+    type: 'varchar',
+    length: 32,
+    nullable: true,
+  })
   lastUsedPlatform: string | null;
 
   @Column({ name: 'expires_at', type: 'timestamptz', nullable: true })

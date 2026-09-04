@@ -1,91 +1,78 @@
-import { useState, useEffect } from 'react'
-import apiClient from '@services/apiClient'
-import { useAuthStore } from '@store/authStore'
-import { UserRole } from '@/types/user'
+import { useState, useEffect } from 'react';
+import apiClient from '@services/apiClient';
+import { useAuthStore } from '@store/authStore';
+import { UserRole } from '@/types/user';
 
 interface UsePendingAttendanceRequestsResult {
-  pendingCount: number
-  loading: boolean
-  error: string | null
-  refreshCount: () => void
+  pendingCount: number;
+  loading: boolean;
+  error: string | null;
+  refreshCount: () => void;
 }
 
-export const usePendingAttendanceRequests = (): UsePendingAttendanceRequestsResult => {
-  const [pendingCount, setPendingCount] = useState(0)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const { user } = useAuthStore()
+export const usePendingAttendanceRequests =
+  (): UsePendingAttendanceRequestsResult => {
+    const [pendingCount, setPendingCount] = useState(0);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const { user } = useAuthStore();
 
-  const fetchPendingCount = async () => {
-    // Only fetch for teachers
-    if (!user || user.role !== UserRole.TEACHER) {
-      setPendingCount(0)
-      return
-    }
-
-    try {
-      setLoading(true)
-      setError(null)
-
-      // First get teacher's classes
-      const teachersResponse = await apiClient.get('/teachers')
-      const teachers = (teachersResponse.data || []).filter((teacher: any) => teacher?.user?.id) // Filter invalid teachers
-      const currentTeacher = teachers.find((teacher: any) => teacher.user.id === user?.id)
-
-      if (!currentTeacher) {
-        setPendingCount(0)
-        return
+    const fetchPendingCount = async () => {
+      // Only fetch for teachers
+      if (!user || user.role !== UserRole.TEACHER) {
+        setPendingCount(0);
+        return;
       }
 
-      // Get teacher's class groups
-      const classGroupsResponse = await apiClient.get(`/class-groups?tutorId=${currentTeacher.id}`)
-      const teacherClasses = classGroupsResponse.data
+      try {
+        setLoading(true);
+        setError(null);
 
-      if (!teacherClasses.length) {
-        setPendingCount(0)
-        return
+        const response = await apiClient.get(
+          '/attendance/requests/pending/mine'
+        );
+        const pending = Array.isArray(response.data) ? response.data : [];
+        setPendingCount(pending.length);
+      } catch (error: any) {
+        console.error(
+          'Error fetching pending attendance requests count:',
+          error
+        );
+        setError('Error al cargar solicitudes pendientes');
+        setPendingCount(0);
+      } finally {
+        setLoading(false);
       }
+    };
 
-      let totalPendingRequests = 0
+    const refreshCount = () => {
+      fetchPendingCount();
+    };
 
-      // Get pending requests for each of teacher's classes
-      for (const classGroup of teacherClasses) {
-        try {
-          const response = await apiClient.get(`/attendance/requests/group/${classGroup.id}/pending`)
-          totalPendingRequests += response.data.length
-        } catch (error) {
-          console.error(`Error fetching requests for class ${classGroup.id}:`, error)
+    useEffect(() => {
+      fetchPendingCount();
+
+      const handleAcademicUpdate = (event: Event) => {
+        const detail = (event as CustomEvent<{ entityType?: string }>).detail;
+        if (detail?.entityType === 'attendance_request') {
+          void fetchPendingCount();
         }
-      }
+      };
+      window.addEventListener('mw:academic-updated', handleAcademicUpdate);
 
-      // Ensure we always set a number, not an object
-      setPendingCount(typeof totalPendingRequests === 'number' ? totalPendingRequests : 0)
-    } catch (error: any) {
-      console.error('Error fetching pending attendance requests count:', error)
-      setError('Error al cargar solicitudes pendientes')
-      setPendingCount(0)
-    } finally {
-      setLoading(false)
-    }
-  }
+      // Refresh count every 5 minutes to reduce API load
+      const interval = setInterval(fetchPendingCount, 300000);
 
-  const refreshCount = () => {
-    fetchPendingCount()
-  }
+      return () => {
+        clearInterval(interval);
+        window.removeEventListener('mw:academic-updated', handleAcademicUpdate);
+      };
+    }, [user]);
 
-  useEffect(() => {
-    fetchPendingCount()
-
-    // Refresh count every 5 minutes to reduce API load
-    const interval = setInterval(fetchPendingCount, 300000)
-
-    return () => clearInterval(interval)
-  }, [user])
-
-  return {
-    pendingCount,
-    loading,
-    error,
-    refreshCount
-  }
-}
+    return {
+      pendingCount,
+      loading,
+      error,
+      refreshCount,
+    };
+  };

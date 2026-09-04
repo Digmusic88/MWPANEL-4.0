@@ -45,6 +45,10 @@ import { UserRole } from '../users/entities/user.entity';
 import { OfficialAcademicDocumentsService } from './services/official-academic-documents.service';
 import { AcademicDocumentType } from './entities/academic-document.entity';
 import { AcademicProceduresService } from './services/academic-procedures.service';
+import {
+  AcademicRecordTrajectoryService,
+  AcademicTrajectoryItem,
+} from './services/academic-record-trajectory.service';
 
 @ApiTags('Academic Records')
 @ApiBearerAuth()
@@ -60,6 +64,7 @@ export class AcademicRecordsController {
     private readonly familyReportVisibility: FamilyReportVisibilityService,
     private readonly officialDocuments: OfficialAcademicDocumentsService,
     private readonly academicProcedures: AcademicProceduresService,
+    private readonly academicTrajectory: AcademicRecordTrajectoryService,
   ) {}
 
   /**
@@ -153,10 +158,14 @@ export class AcademicRecordsController {
     @Param('studentId') studentId: string,
     @Query() query: AcademicRecordQueryDto,
     @CurrentUser() user: any,
-  ): Promise<{ records: AcademicRecord[]; total: number }> {
+  ): Promise<{ records: AcademicRecord[]; total: number; trajectory: AcademicTrajectoryItem[] }> {
     await this.assertStudentAccess(user, studentId);
     const requester = user?.id ? { userId: user.id, role: user.role } : undefined;
-    return this.academicRecordsService.findStudentRecords(studentId, query, requester);
+    const [recordsResult, trajectory] = await Promise.all([
+      this.academicRecordsService.findStudentRecords(studentId, query, requester),
+      this.academicTrajectory.findForStudent(studentId, query.academicYear),
+    ]);
+    return { ...recordsResult, trajectory };
   }
 
   // ⚠️ Declarada ANTES de @Get(':id') para que la ruta literal no sea capturada por el
@@ -243,6 +252,8 @@ export class AcademicRecordsController {
   async resolveProcedure(@Param('id') id: string, @Body() body: any, @CurrentUser() user: any) { return this.academicProcedures.resolve(id, body, user); }
   @Post('procedures/:id/notify') @Roles(UserRole.ADMIN)
   async notifyProcedure(@Param('id') id: string, @Body('acknowledgement') acknowledgement: string, @CurrentUser() user: any) { return this.academicProcedures.notify(id, acknowledgement, user); }
+  @Post('procedures/:id/close') @Roles(UserRole.ADMIN)
+  async closeProcedure(@Param('id') id: string, @Body('reason') reason: string, @CurrentUser() user: any) { return this.academicProcedures.close(id, reason, user); }
 
   @Get(':id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY)

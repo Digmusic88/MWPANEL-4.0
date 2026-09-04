@@ -42,6 +42,11 @@ interface RubricSelectorModalProps {
   currentTeacherId: string | null;
   loading?: boolean;
   selectedRubricId?: string;
+  subjectAssignments?: Array<{
+    id: string;
+    subject: { id: string; name: string; code?: string };
+  }>;
+  activeSubjectAssignmentId?: string | null;
 }
 
 interface RubricFilters {
@@ -62,6 +67,8 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
   currentTeacherId,
   loading = false,
   selectedRubricId,
+  subjectAssignments = [],
+  activeSubjectAssignmentId,
 }) => {
   const [filters, setFilters] = useState<RubricFilters>({
     search: '',
@@ -76,6 +83,31 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('cards');
   const [previewRubric, setPreviewRubric] = useState<Rubric | null>(null);
   const [previewVisible, setPreviewVisible] = useState(false);
+
+  const assignmentsById = useMemo(
+    () => new Map(subjectAssignments.map(assignment => [assignment.id, assignment])),
+    [subjectAssignments],
+  );
+
+  const getRubricSubject = (rubric: Rubric) =>
+    rubric.subjectAssignment?.subject ||
+    (rubric.subjectAssignmentId
+      ? assignmentsById.get(rubric.subjectAssignmentId)?.subject
+      : undefined);
+
+  const activeSubjectId = useMemo(() => {
+    if (!activeSubjectAssignmentId) return '';
+    return assignmentsById.get(activeSubjectAssignmentId)?.subject.id || '';
+  }, [activeSubjectAssignmentId, assignmentsById]);
+
+  // Al abrirse desde Test Yourself, situar el selector en la asignatura que
+  // se está configurando. El profesor conserva la posibilidad de cambiar o
+  // limpiar el filtro de forma explícita.
+  useEffect(() => {
+    if (visible) {
+      setFilters(current => ({ ...current, subject: activeSubjectId }));
+    }
+  }, [visible, activeSubjectId]);
 
   // Filtrar rúbricas activas disponibles para el profesor
   const availableRubrics = useMemo(() => {
@@ -97,6 +129,13 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
       filtered = filtered.filter(r => 
         r.name.toLowerCase().includes(searchLower) ||
         r.description?.toLowerCase().includes(searchLower)
+      );
+    }
+
+    // Filtro por número de criterios
+    if (filters.subject) {
+      filtered = filtered.filter(
+        rubric => getRubricSubject(rubric)?.id === filters.subject,
       );
     }
 
@@ -141,6 +180,20 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
     const counts = [...new Set(availableRubrics.map(r => r.levelsCount))].sort((a, b) => a - b);
     return counts;
   }, [availableRubrics]);
+
+  const subjectOptions = useMemo(() => {
+    const subjects = new Map<string, { id: string; name: string; code?: string }>();
+    subjectAssignments.forEach(assignment => {
+      subjects.set(assignment.subject.id, assignment.subject);
+    });
+    availableRubrics.forEach(rubric => {
+      const subject = getRubricSubject(rubric);
+      if (subject) subjects.set(subject.id, subject);
+    });
+    return [...subjects.values()].sort((a, b) =>
+      a.name.localeCompare(b.name, 'es'),
+    );
+  }, [availableRubrics, subjectAssignments, assignmentsById]);
 
   const clearFilters = () => {
     setFilters({
@@ -187,6 +240,19 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
           )}
         </div>
       ),
+    },
+    {
+      title: 'Asignatura',
+      key: 'subject',
+      width: 190,
+      render: (_, record) => {
+        const subject = getRubricSubject(record);
+        return subject ? (
+          <Tag color="geekblue">{subject.name}</Tag>
+        ) : (
+          <Text type="secondary">Sin asignatura</Text>
+        );
+      },
     },
     {
       title: 'Criterios',
@@ -322,6 +388,13 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
             </div>
             
             <div className="space-y-2">
+              {getRubricSubject(rubric) ? (
+                <Tag color="geekblue" icon={<BookOutlined />}>
+                  {getRubricSubject(rubric)?.name}
+                </Tag>
+              ) : (
+                <Tag>Sin asignatura</Tag>
+              )}
               <div className="flex justify-between">
                 <Space>
                   <Tag color="blue" size="small">{rubric.criteriaCount} criterios</Tag>
@@ -350,6 +423,7 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
   return (
     <>
       <Modal
+        className="mw-responsive-modal rubric-selector-modal"
         title={
           <div className="flex items-center gap-2">
             <BookOutlined />
@@ -392,6 +466,25 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
                   value={filters.search}
                   onChange={(e) => setFilters({ ...filters, search: e.target.value })}
                   allowClear
+                />
+              </Col>
+
+              <Col xs={24} sm={12} md={8}>
+                <Select
+                  aria-label="Filtrar rúbricas por asignatura"
+                  placeholder="Asignatura"
+                  value={filters.subject || undefined}
+                  onChange={(value) => setFilters({ ...filters, subject: value || '' })}
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ width: '100%' }}
+                  options={subjectOptions.map(subject => ({
+                    value: subject.id,
+                    label: subject.code
+                      ? `${subject.name} (${subject.code})`
+                      : subject.name,
+                  }))}
                 />
               </Col>
               
@@ -474,7 +567,11 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
           >
             {filteredRubrics.length === 0 ? (
               <Empty
-                description="No se encontraron rúbricas que coincidan con los filtros"
+                description={
+                  filters.subject
+                    ? 'No hay rúbricas activas asociadas a esta asignatura'
+                    : 'No se encontraron rúbricas que coincidan con los filtros'
+                }
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
               >
                 <Button type="primary" onClick={() => window.open('/teacher/rubrics', '_blank')}>
@@ -490,6 +587,7 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
 
       {/* Modal de vista previa (básico) */}
       <Modal
+        className="mw-responsive-modal rubric-preview-modal"
         title={`Vista Previa: ${previewRubric?.name}`}
         open={previewVisible}
         onCancel={() => setPreviewVisible(false)}
@@ -555,6 +653,10 @@ const RubricSelectorModal: React.FC<RubricSelectorModalProps> = ({
                 <div>Creada: {dayjs(previewRubric.createdAt).format('DD/MM/YYYY HH:mm')}</div>
                 <div>
                   Propiedad: {previewRubric.teacherId === currentTeacherId ? 'Tuya' : 'Compartida contigo'}
+                </div>
+                <div>
+                  Asignatura:{' '}
+                  {getRubricSubject(previewRubric)?.name || 'Sin asignatura asociada'}
                 </div>
                 <div>Estado: <Tag color="green">Activa</Tag></div>
               </div>

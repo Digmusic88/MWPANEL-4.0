@@ -3,8 +3,8 @@ import { Row, Col, Skeleton, Button } from 'antd';
 import { ExclamationCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import 'dayjs/locale/es';
-import { Page, PageHeader, EmptyState } from '@/components/ui';
-import DynamicGreeting from '@/components/common/DynamicGreeting';
+import { Page, EmptyState } from '@/components/ui';
+import DashboardHero from '@/components/dashboard/DashboardHero';
 import BlogFeedPreview from '@/components/blog/BlogFeedPreview';
 import { teacherDashboardService, TeacherOverview } from '../../../services/teacherDashboardService';
 import { academiaService } from '../../../services/academiaService';
@@ -16,6 +16,10 @@ import AttentionList from './AttentionList';
 import ToolsLaunchpad from './ToolsLaunchpad';
 import UpcomingEvents from './UpcomingEvents';
 import RecentEvaluations from './RecentEvaluations';
+import DailyLoadCard from './DailyLoadCard';
+import { useStaffTaskCounts } from '../../../hooks/useStaffTaskCounts';
+import { buildTeacherDailySummary } from './dailySummary';
+import SchoolTodayCard from './SchoolTodayCard';
 
 dayjs.locale('es');
 
@@ -25,6 +29,7 @@ export default function TeacherDashboardHome() {
   const [error, setError] = useState<string | null>(null);
   const [hasAcademia, setHasAcademia] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const { counts: staffTaskCounts, refetch: refetchStaffTasks } = useStaffTaskCounts();
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -46,6 +51,23 @@ export default function TeacherDashboardHome() {
   }, [reloadKey]);
 
   useEffect(() => {
+    const refresh = () => {
+      teacherDashboardService.getOverview().then(setOverview).catch(() => undefined);
+      void refetchStaffTasks();
+    };
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener('mw:academic-updated', refresh);
+    window.addEventListener('mw:workload-updated', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('mw:academic-updated', refresh);
+      window.removeEventListener('mw:workload-updated', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [refetchStaffTasks]);
+
+  useEffect(() => {
     let cancelled = false;
     academiaService.myGroups()
       .then((res) => { if (!cancelled) setHasAcademia(!!res?.hasAcademia); })
@@ -65,14 +87,18 @@ export default function TeacherDashboardHome() {
     ).length;
     return filled === 0;
   }).length;
-
-  const rawLongDate = dayjs().format('dddd, D [de] MMMM [de] YYYY');
-  const subtitle = rawLongDate.charAt(0).toUpperCase() + rawLongDate.slice(1);
+  const currentTime = dayjs().format('HH:mm');
+  const nextActivity = todayRows.find((row) => row.startTime >= currentTime) || null;
+  const dailySummary = buildTeacherDailySummary({
+    classesToday: todayRows.length,
+    attendancePending: overview?.pending.attendance || 0,
+    gradingPending: overview?.pending.grading || 0,
+    nextActivity: nextActivity ? { subjectName: nextActivity.subjectName, startTime: nextActivity.startTime } : null,
+  });
 
   if (loading) {
     return (
-      <Page>
-        <PageHeader title="Panel del Profesor" subtitle={subtitle} />
+      <Page maxWidth={1440} className="mw-dashboard mw-dashboard--teacher">
         <Skeleton active paragraph={{ rows: 2 }} />
         <Skeleton active paragraph={{ rows: 4 }} />
         <Skeleton active paragraph={{ rows: 4 }} />
@@ -82,8 +108,7 @@ export default function TeacherDashboardHome() {
 
   if (error || !overview) {
     return (
-      <Page>
-        <PageHeader title="Panel del Profesor" subtitle={subtitle} />
+      <Page maxWidth={1440} className="mw-dashboard mw-dashboard--teacher">
         <EmptyState
           icon={<ExclamationCircleOutlined />}
           title="No se pudo cargar el panel"
@@ -95,27 +120,40 @@ export default function TeacherDashboardHome() {
   }
 
   return (
-    <Page>
-      <PageHeader title="Panel del Profesor" subtitle={subtitle} />
-      <DynamicGreeting
-        firstName={overview.teacher.firstName}
-        showSubtext
-        subtextContent={`${overview.teacher.position} · ${overview.teacher.department}`}
+    <Page maxWidth={1440} className="mw-dashboard mw-dashboard--teacher">
+      <DashboardHero
+        variant="teacher"
+        name={overview.teacher.firstName || 'profesor'}
+        roleLabel="Área docente"
+        description={dailySummary}
+        context={[
+          overview.teacher.position,
+          overview.teacher.department,
+          overview.academicYear ? `Curso ${overview.academicYear}` : null,
+        ].filter(Boolean).join(' · ')}
       />
-      <DashboardKpiStrip kpis={overview.kpis} />
       <TodayClasses rows={todayRows} />
+      <SchoolTodayCard />
       <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
+        <Col xs={24} lg={8}>
+          <DailyLoadCard
+            classesToday={todayRows.length}
+            gradingPending={overview.pending.grading}
+            staffTasksPending={staffTaskCounts.total}
+          />
+        </Col>
+        <Col xs={24} lg={8}>
           <AttentionList
             grading={overview.pending.grading}
             attendance={overview.pending.attendance}
             unplanned={unplanned}
           />
         </Col>
-        <Col xs={24} lg={12}>
+        <Col xs={24} lg={8}>
           <ToolsLaunchpad />
         </Col>
       </Row>
+      <DashboardKpiStrip kpis={overview.kpis} />
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={8}>
           <UpcomingEvents />

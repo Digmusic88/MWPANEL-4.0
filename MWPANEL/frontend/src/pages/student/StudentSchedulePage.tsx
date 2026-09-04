@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
+  Alert,
   Card,
   Typography,
   Row,
@@ -7,24 +8,32 @@ import {
   Tag,
   Empty,
   Spin,
-  message,
   Descriptions,
   Avatar,
+  Button,
+  Drawer,
+  Space,
 } from 'antd';
 import {
-  ClockCircleOutlined,
   BookOutlined,
-  TeamOutlined,
   CalendarOutlined,
-  EnvironmentOutlined,
+  FileTextOutlined,
 } from '@ant-design/icons';
-import type { ColumnsType } from 'antd/es/table';
+import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/es';
 import apiClient from '@services/apiClient';
 import { getSubjectColor } from '@utils/subjectColors';
-import { Page, PageHeader, DataTable, SectionCard } from '@/components/ui';
+import { Page, PageHeader, SectionCard } from '@/components/ui';
 import WeeklyHoursPanel from '@/components/schedule/WeeklyHoursPanel';
+import PersonalWeeklySchedule from '@/components/schedule/PersonalWeeklySchedule';
+import { useAcademicUpdateRevision } from '@/hooks/useAcademicUpdateRevision';
+import {
+  scheduleDisplayTime,
+  scheduleSessionEnd,
+  scheduleSessionStart,
+} from '@/utils/scheduleTime';
+import { academicScheduleGroupLabel } from '@/pages/shared/academicOrganizationPresentation';
 
 dayjs.locale('es');
 
@@ -33,24 +42,28 @@ const { Text } = Typography;
 interface ScheduleSession {
   id: string;
   dayOfWeek: number;
-  classroom: {
+  startTime?: string;
+  endTime?: string;
+  classroom?: {
     id: string;
     name: string;
     code: string;
-  };
-  timeSlot: {
+  } | null;
+  timeSlot?: {
     id: string;
     name: string;
     startTime: string;
     endTime: string;
     order: number;
-  };
+  } | null;
   subjectAssignment: {
     id: string;
     subject: {
       id: string;
       name: string;
       code: string;
+      color?: string | null;
+      course?: { id?: string; name?: string | null } | null;
     };
     teacher: {
       user: {
@@ -60,177 +73,88 @@ interface ScheduleSession {
         };
       };
     };
-    classGroup: {
+    classGroup?: {
       id: string;
       name: string;
       section: string;
-    };
+    } | null;
   };
-}
-
-interface WeeklySchedule {
-  [key: number]: ScheduleSession[];
 }
 
 const StudentSchedulePage: React.FC = () => {
+  const navigate = useNavigate();
+  const academicRevision = useAcademicUpdateRevision();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string>();
+  const [retryRevision, setRetryRevision] = useState(0);
   const [schedule, setSchedule] = useState<ScheduleSession[]>([]);
-  const [weeklySchedule, setWeeklySchedule] = useState<WeeklySchedule>({});
+  const [selectedSession, setSelectedSession] =
+    useState<ScheduleSession | null>(null);
 
-  const daysOfWeek = [
-    'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'
-  ];
-
-  const timeSlots = [
-    '08:00', '09:00', '10:00', '11:00', '12:00', 
-    '13:00', '14:00', '15:00', '16:00', '17:00', '18:00'
-  ];
+  const daysOfWeek = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
 
   useEffect(() => {
-    fetchStudentSchedule();
-  }, []);
-
-  const fetchStudentSchedule = async () => {
-    try {
+    const controller = new AbortController();
+    const fetchStudentSchedule = async () => {
       setLoading(true);
+      setLoadError(undefined);
+      setSelectedSession(null);
+      setSchedule([]);
 
-      // Horario propio del alumno: resuelve al alumno autenticado en el backend,
-      // B1-aware (incluye sesiones de agrupaciones flexibles, no solo el grupo base).
-      const response = await apiClient.get('/schedules/student/current');
-      const scheduleData = response.data || [];
-      setSchedule(scheduleData);
-      
-      // Organize schedule by day of week
-      const organized: WeeklySchedule = {};
-      scheduleData.forEach((session: ScheduleSession) => {
-        const day = session.dayOfWeek;
-        if (!organized[day]) {
-          organized[day] = [];
+      try {
+        // Horario propio del alumno: el backend resuelve la identidad autenticada.
+        const response = await apiClient.get('/schedules/student/current', {
+          signal: controller.signal,
+        });
+        if (!Array.isArray(response.data))
+          throw new Error('Formato de horario no válido');
+        if (!controller.signal.aborted) setSchedule(response.data);
+      } catch {
+        if (!controller.signal.aborted) {
+          setSchedule([]);
+          setLoadError(
+            'No se pudo cargar tu horario. No se muestran datos guardados anteriormente.'
+          );
         }
-        organized[day].push(session);
-      });
-      
-      // Sort sessions by start time for each day
-      Object.keys(organized).forEach(day => {
-        organized[parseInt(day)].sort((a, b) => 
-          a.timeSlot.startTime.localeCompare(b.timeSlot.startTime)
-        );
-      });
-      
-      setWeeklySchedule(organized);
-    } catch (error: any) {
-      console.error('Error fetching student schedule:', error);
-      message.error('Error al cargar el horario');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const formatTime = (time: string) => {
-    if (!time) return '--:--';
-    return dayjs(time, 'HH:mm:ss').format('HH:mm');
-  };
-
-  const getSessionForTimeSlot = (day: number, timeSlot: string) => {
-    const daySessions = weeklySchedule[day] || [];
-    return daySessions.find(session => {
-      if (!session?.timeSlot?.startTime || !session?.timeSlot?.endTime) {
-        return false;
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-      
-      const sessionStart = dayjs(session.timeSlot.startTime, 'HH:mm:ss');
-      const sessionEnd = dayjs(session.timeSlot.endTime, 'HH:mm:ss');
-      const slotTime = dayjs(timeSlot, 'HH:mm');
-      
-      // Use valueOf() to compare timestamps instead of plugins
-      return slotTime.valueOf() >= sessionStart.valueOf() && slotTime.valueOf() < sessionEnd.valueOf();
-    });
-  };
+    };
 
-  const tableColumns: ColumnsType<any> = [
-    {
-      title: 'Hora',
-      dataIndex: 'time',
-      key: 'time',
-      width: 100,
-      render: (time: string) => (
-        <Text strong>
-          <ClockCircleOutlined style={{ marginRight: 8 }} />
-          {time}
-        </Text>
+    void fetchStudentSchedule();
+    return () => controller.abort();
+  }, [academicRevision, retryRevision]);
+
+  const sessionStart = (session: ScheduleSession) =>
+    scheduleDisplayTime(scheduleSessionStart(session)) || '--:--';
+  const sessionEnd = (session: ScheduleSession) =>
+    scheduleDisplayTime(scheduleSessionEnd(session)) || '--:--';
+  const academicGroupLabel = (session: ScheduleSession) =>
+    academicScheduleGroupLabel(session.subjectAssignment.subject);
+
+  const groupLabels = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          schedule.map(session =>
+            academicScheduleGroupLabel(session.subjectAssignment.subject)
+          )
+        )
       ),
-    },
-    ...daysOfWeek.slice(0, 5).map((day, index) => ({
-      title: day,
-      dataIndex: `day${index}`,
-      key: `day${index}`,
-      render: (session: ScheduleSession) => {
-        if (!session) {
-          return <div style={{ height: 60, backgroundColor: '#f5f5f5', borderRadius: 4 }} />;
-        }
-        
-        // Defensive programming - check all nested properties
-        const subjectName = session?.subjectAssignment?.subject?.name || 'Sin asignatura';
-        const subjectColors = getSubjectColor(subjectName);
-        const teacherFirstName = session?.subjectAssignment?.teacher?.user?.profile?.firstName || '';
-        const teacherLastName = session?.subjectAssignment?.teacher?.user?.profile?.lastName || '';
-        const classroomName = session?.classroom?.name || '';
-        const startTime = session?.timeSlot?.startTime || '';
-        const endTime = session?.timeSlot?.endTime || '';
-        
-        return (
-          <Card 
-            size="small" 
-            style={{ 
-              backgroundColor: subjectColors.background,
-              border: `2px solid ${subjectColors.border}`,
-              margin: 0,
-              boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
-            }}
-            bodyStyle={{ padding: 8 }}
-          >
-            <div>
-              <Text strong style={{ color: subjectColors.text, fontSize: 12 }}>
-                {subjectName}
-              </Text>
-            </div>
-            <div>
-              <Text type="secondary" style={{ fontSize: 11 }}>
-                {teacherFirstName} {teacherLastName}
-              </Text>
-            </div>
-            {classroomName && (
-              <div>
-                <Text type="secondary" style={{ fontSize: 11 }}>
-                  <EnvironmentOutlined /> {classroomName}
-                </Text>
-              </div>
-            )}
-            <div>
-              <Text type="secondary" style={{ fontSize: 10 }}>
-                {startTime && endTime ? `${formatTime(startTime)} - ${formatTime(endTime)}` : 'Sin horario'}
-              </Text>
-            </div>
-          </Card>
-        );
-      },
-    })),
-  ];
-
-  const tableData = timeSlots.map(timeSlot => {
-    const row: any = { time: timeSlot, key: timeSlot };
-    
-    for (let day = 0; day < 5; day++) { // Monday to Friday
-      row[`day${day}`] = getSessionForTimeSlot(day, timeSlot);
-    }
-    
-    return row;
-  });
+    [schedule]
+  );
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 400 }}>
-        <Spin size="large">
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          height: 400,
+        }}
+      >
+        <Spin size='large'>
           <div style={{ paddingTop: 20 }}>Cargando horario...</div>
         </Spin>
       </div>
@@ -240,29 +164,46 @@ const StudentSchedulePage: React.FC = () => {
   return (
     <Page>
       <PageHeader
-        title="Mi Horario"
-        subtitle="Consulta tu horario semanal de clases"
+        title='Mi Horario'
+        subtitle='Consulta tu horario semanal de clases'
         icon={<CalendarOutlined />}
       />
 
-      {schedule.length === 0 ? (
+      {loadError ? (
+        <Alert
+          type='error'
+          showIcon
+          message={loadError}
+          action={
+            <Button
+              size='small'
+              onClick={() => setRetryRevision(current => current + 1)}
+            >
+              Reintentar
+            </Button>
+          }
+        />
+      ) : schedule.length === 0 ? (
         <Card>
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="No tienes horario asignado"
+            description='No tienes horario asignado'
           />
         </Card>
       ) : (
         <>
           {/* Schedule Grid */}
-          <SectionCard title="Horario Semanal" style={{ marginBottom: 24 }}>
-            <DataTable
-              columns={tableColumns}
-              dataSource={tableData}
-              pagination={false}
-              size="middle"
-              bordered
-              scroll={{ x: 800 }}
+          <SectionCard
+            title='Horario semanal'
+            icon={<CalendarOutlined />}
+            style={{ marginBottom: 24 }}
+            styles={{ body: { padding: '16px' } }}
+          >
+            <PersonalWeeklySchedule
+              sessions={schedule}
+              getLabel={academicGroupLabel}
+              onSelect={setSelectedSession}
+              emptyLabel='No tienes clases asignadas'
             />
           </SectionCard>
 
@@ -276,62 +217,146 @@ const StudentSchedulePage: React.FC = () => {
           {/* Summary Information */}
           <Row gutter={[16, 16]}>
             <Col xs={24} lg={12}>
-              <SectionCard title="Resumen del Horario">
-                <Descriptions column={1} size="small">
-                  <Descriptions.Item label="Total de clases semanales">
+              <SectionCard title='Resumen del Horario'>
+                <Descriptions column={1} size='small'>
+                  <Descriptions.Item label='Total de clases semanales'>
                     {schedule.length}
                   </Descriptions.Item>
-                  <Descriptions.Item label="Asignaturas">
-                    {new Set(schedule.map(s => s?.subjectAssignment?.subject?.id).filter(Boolean)).size}
+                  <Descriptions.Item label='Asignaturas'>
+                    {
+                      new Set(
+                        schedule
+                          .map(s => s?.subjectAssignment?.subject?.id)
+                          .filter(Boolean)
+                      ).size
+                    }
                   </Descriptions.Item>
-                  <Descriptions.Item label="Grupo">
-                    {schedule[0]?.subjectAssignment?.classGroup?.name || ''} {schedule[0]?.subjectAssignment?.classGroup?.section || ''}
+                  <Descriptions.Item label='Grupos docentes'>
+                    {groupLabels.length
+                      ? groupLabels.join(', ')
+                      : 'Sin grupos docentes'}
                   </Descriptions.Item>
                 </Descriptions>
               </SectionCard>
             </Col>
 
             <Col xs={24} lg={12}>
-              <SectionCard title="Asignaturas">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {Array.from(new Set(schedule.map(s => s?.subjectAssignment?.subject?.id).filter(Boolean)))
+              <SectionCard title='Asignaturas'>
+                <div
+                  style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                >
+                  {Array.from(
+                    new Set(
+                      schedule
+                        .map(s => s?.subjectAssignment?.subject?.id)
+                        .filter(Boolean)
+                    )
+                  )
                     .map(subjectId => {
-                      const subject = schedule.find(s => s?.subjectAssignment?.subject?.id === subjectId)?.subjectAssignment?.subject;
-                      const subjectColors = getSubjectColor(subject?.name || '');
-                      const sessionCount = schedule.filter(s => s?.subjectAssignment?.subject?.id === subjectId).length;
+                      const subject = schedule.find(
+                        s => s?.subjectAssignment?.subject?.id === subjectId
+                      )?.subjectAssignment?.subject;
+                      const subjectColors = getSubjectColor(
+                        subject?.name || '',
+                        subject?.color
+                      );
+                      const sessionCount = schedule.filter(
+                        s => s?.subjectAssignment?.subject?.id === subjectId
+                      ).length;
 
                       if (!subject) return null;
 
                       return (
-                        <div key={subjectId} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div
+                          key={subjectId}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
                           <Avatar
-                            size="small"
+                            size='small'
                             style={{
                               backgroundColor: subjectColors.border,
                               color: 'white',
-                              fontWeight: 'bold'
+                              fontWeight: 'bold',
                             }}
                           >
                             {subject?.code?.slice(0, 2) || 'AS'}
                           </Avatar>
-                          <Text>{subject?.name || 'Sin nombre'}</Text>
-                          <Tag style={{
-                            backgroundColor: subjectColors.background,
-                            borderColor: subjectColors.border,
-                            color: subjectColors.text
-                          }}>
+                          <Text>{academicScheduleGroupLabel(subject)}</Text>
+                          <Tag
+                            style={{
+                              backgroundColor: subjectColors.background,
+                              borderColor: subjectColors.border,
+                              color: subjectColors.text,
+                            }}
+                          >
                             {sessionCount} clases/semana
                           </Tag>
                         </div>
                       );
-                    }).filter(Boolean)
-                  }
+                    })
+                    .filter(Boolean)}
                 </div>
               </SectionCard>
             </Col>
           </Row>
         </>
       )}
+
+      <Drawer
+        title={
+          selectedSession
+            ? academicGroupLabel(selectedSession)
+            : 'Detalle de la clase'
+        }
+        open={Boolean(selectedSession)}
+        onClose={() => setSelectedSession(null)}
+        width='min(420px, 100vw)'
+        destroyOnClose
+      >
+        {selectedSession && (
+          <Space direction='vertical' size='large' style={{ width: '100%' }}>
+            <Descriptions column={1} bordered size='small'>
+              <Descriptions.Item label='Profesorado'>
+                {selectedSession.subjectAssignment.teacher?.user?.profile
+                  ?.firstName || ''}{' '}
+                {selectedSession.subjectAssignment.teacher?.user?.profile
+                  ?.lastName || ''}
+              </Descriptions.Item>
+              <Descriptions.Item label='Horario'>
+                {daysOfWeek[selectedSession.dayOfWeek - 1]} ·{' '}
+                {sessionStart(selectedSession)}–{sessionEnd(selectedSession)}
+              </Descriptions.Item>
+              <Descriptions.Item label='Aula'>
+                {selectedSession.classroom?.name || 'Sin aula'}
+              </Descriptions.Item>
+            </Descriptions>
+            <Space wrap>
+              <Button
+                icon={<FileTextOutlined />}
+                onClick={() => navigate('/student/tasks')}
+              >
+                Tareas
+              </Button>
+              <Button
+                icon={<BookOutlined />}
+                onClick={() => navigate('/student/educational-resources')}
+              >
+                Materiales
+              </Button>
+              <Button onClick={() => navigate('/student/grades')}>
+                Mis calificaciones
+              </Button>
+              <Button onClick={() => navigate('/student/profile')}>
+                Mi asistencia
+              </Button>
+            </Space>
+          </Space>
+        )}
+      </Drawer>
     </Page>
   );
 };

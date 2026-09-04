@@ -14,7 +14,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     @InjectRepository(User)
     private usersRepository: Repository<User>,
-    private configService: ConfigService,
+    private configService: ConfigService
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -38,7 +38,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     // Ensure user has sub property for consistency
     (enrichedUser as any).sub = enrichedUser.id;
-    
+
     // Also set userId for controller compatibility
     (enrichedUser as any).userId = enrichedUser.id;
 
@@ -46,7 +46,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // self-service endpoints can then reject persistent changes by an admin
     // who is only inspecting another user's panel.
     (enrichedUser as any).impersonatedBy = payload.impBy || null;
-    
+
     return enrichedUser;
   }
 
@@ -77,7 +77,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           .addSelect('student.id', 'studentId')
           .where('user.id = :userId', { userId: user.id })
           .getRawOne();
-        
+
         if (student?.studentId) {
           (user as any).studentId = student.studentId;
         }
@@ -86,13 +86,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       // Si es una familia, obtener también el familyId
       if (user.role === UserRole.FAMILY) {
         // Usar query directa para evitar problemas con las relaciones
-        const familyQuery = await this.usersRepository.query(`
+        const familyQuery = await this.usersRepository.query(
+          `
           SELECT f.id as "familyId"
           FROM families f
           WHERE f."primaryContactId" = $1 OR f."secondaryContactId" = $1
           LIMIT 1
-        `, [user.id]);
-        
+        `,
+          [user.id]
+        );
+
         if (familyQuery.length > 0) {
           (user as any).familyId = familyQuery[0].familyId;
         }
@@ -100,7 +103,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
       return user;
     } catch (error) {
-      this.logger.warn(`Error enriching user with role references: ${error.message}`);
+      this.logger.warn(
+        `Error enriching user with role references: ${error.message}`
+      );
       return user; // Return original user if enrichment fails
     }
   }

@@ -7,7 +7,7 @@ import {
 import * as fs from 'fs';
 import * as path from 'path';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { User, UserRole } from './entities/user.entity';
 import { UserProfile } from './entities/user-profile.entity';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -61,6 +61,7 @@ export class UsersService {
     limit = 10,
     role?: UserRole,
     search?: string,
+    allowedUserIds?: string[],
   ): Promise<{
     users: User[];
     total: number;
@@ -72,6 +73,13 @@ export class UsersService {
       .createQueryBuilder('user')
       .leftJoinAndSelect('user.profile', 'profile')
       .orderBy('user.createdAt', 'DESC');
+
+    if (allowedUserIds !== undefined) {
+      if (!allowedUserIds.length) {
+        return { users: [], total: 0, page, limit, totalPages: 0 };
+      }
+      queryBuilder.andWhere('user.id IN (:...allowedUserIds)', { allowedUserIds });
+    }
 
     // Filter by role
     if (role) {
@@ -358,9 +366,14 @@ export class UsersService {
     };
   }
 
-  async getUsersByRole(role: UserRole): Promise<User[]> {
+  async getUsersByRole(role: UserRole, allowedUserIds?: string[]): Promise<User[]> {
+    if (allowedUserIds !== undefined && !allowedUserIds.length) return [];
     return this.usersRepository.find({
-      where: { role, isActive: true },
+      where: {
+        role,
+        isActive: true,
+        ...(allowedUserIds !== undefined ? { id: In(allowedUserIds) } : {}),
+      },
       relations: ['profile'],
       order: { createdAt: 'DESC' },
     });

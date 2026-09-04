@@ -1,48 +1,18 @@
-import { CanActivate, Controller, Post, Body, UnauthorizedException, ForbiddenException, NotFoundException, Get, Param, UseGuards, Req, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
+import { Controller, Post, Body, UnauthorizedException, ForbiddenException, NotFoundException, Get, Param, UseGuards, Req } from '@nestjs/common';
+import { IsString } from 'class-validator';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { SecretariaAuthGuard } from '../../common/secretaria-auth.guard';
 
-class LoginDto {
-  @IsEmail() @MaxLength(254) email: string;
-  @IsString() @MinLength(1) @MaxLength(256) password: string;
-}
-
-@Injectable()
-class LoginThrottleGuard implements CanActivate {
-  private readonly attempts = new Map<string, number[]>();
-  private readonly windowMs = 15 * 60_000;
-  private readonly maxAttempts = 10;
-
-  canActivate(context: ExecutionContext): boolean {
-    const request = context.switchToHttp().getRequest();
-    const ip = request.ip || request.socket?.remoteAddress || 'unknown';
-    const email = String(request.body?.email || '').trim().toLowerCase().slice(0, 254);
-    const key = `${ip}:${email}`;
-    const now = Date.now();
-    const recent = (this.attempts.get(key) || []).filter((timestamp) => now - timestamp < this.windowMs);
-    if (recent.length >= this.maxAttempts) {
-      throw new HttpException('Demasiados intentos. Inténtalo más tarde.', HttpStatus.TOO_MANY_REQUESTS);
-    }
-    recent.push(now);
-    this.attempts.set(key, recent);
-    if (this.attempts.size > 10_000) {
-      for (const [candidate, timestamps] of this.attempts) {
-        if (!timestamps.some((timestamp) => now - timestamp < this.windowMs)) this.attempts.delete(candidate);
-      }
-    }
-    return true;
-  }
-}
+class LoginDto { @IsString() email: string; @IsString() password: string; }
 
 @Controller('secretaria/auth')
 export class AuthController {
   constructor(private jwt: JwtService, @InjectDataSource() private ds: DataSource) {}
 
-  @Post('login') @UseGuards(LoginThrottleGuard)
+  @Post('login')
   async login(@Body() b: LoginDto) {
     const rows = await this.ds.query(
       `SELECT u.id, u.email, u."passwordHash", u.role, p."firstName", p."lastName"
@@ -54,7 +24,7 @@ export class AuthController {
     if (!ok) throw new UnauthorizedException('Credenciales inválidas');
     const roles = await this.ds.query(`SELECT role FROM secretaria.staff_roles WHERE user_id=$1`, [user.id]);
     if (roles.length === 0) throw new ForbiddenException('No tienes acceso a Secretaría. Pide a un administrador que te dé acceso.');
-    const token = this.jwt.sign({ sub: user.id, email: user.email }, { secret: process.env.JWT_SECRET, expiresIn: '8h' });
+    const token = this.jwt.sign({ sub: user.id, email: user.email }, { secret: process.env.JWT_SECRET, expiresIn: '12h' });
     return { access_token: token, user: { id: user.id, email: user.email, name: `${user.firstName||''} ${user.lastName||''}`.trim(), secretariaRoles: roles.map((r:any)=>r.role) } };
   }
 
@@ -74,7 +44,7 @@ export class AuthController {
     if (!user) throw new NotFoundException('Usuario no encontrado');
     const roles = await this.ds.query(`SELECT role FROM secretaria.staff_roles WHERE user_id=$1`, [userId]);
     if (roles.length === 0) throw new ForbiddenException('Ese usuario no tiene acceso a Secretaría');
-    const token = this.jwt.sign({ sub: user.id, email: user.email, impBy: req.user.id }, { secret: process.env.JWT_SECRET, expiresIn: '30m' });
+    const token = this.jwt.sign({ sub: user.id, email: user.email, impBy: req.user.id }, { secret: process.env.JWT_SECRET, expiresIn: '4h' });
     return { access_token: token, user: { id: user.id, email: user.email, name: `${user.firstName||''} ${user.lastName||''}`.trim(), secretariaRoles: roles.map((r:any)=>r.role) } };
   }
 

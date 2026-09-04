@@ -30,7 +30,7 @@ export interface CalendarEvent {
       firstName: string;
       lastName: string;
     };
-  };
+  } | null;
   eventGroups?: Array<{
     classGroup: {
       id: string;
@@ -58,8 +58,13 @@ export interface CalendarEvent {
     id: string;
     title: string;
   };
-  createdAt: string;
-  updatedAt: string;
+  createdAt?: string;
+  updatedAt?: string;
+  source?: 'secretaria';
+  sourceId?: string;
+  sourceKind?: 'event' | 'non_class_day';
+  sourceRangeStart?: string;
+  sourceRangeEnd?: string;
 }
 
 export interface CreateCalendarEventData {

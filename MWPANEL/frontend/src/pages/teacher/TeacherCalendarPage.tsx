@@ -44,7 +44,7 @@ interface TeacherSchedule {
   classGroup: string;
   timeSlot: string;
   dayOfWeek: string;
-  classroom: string;
+  classroom: string | { id?: string; name?: string; code?: string } | null;
 }
 
 interface TaskDeadline {
@@ -73,6 +73,16 @@ interface TeacherClassGroupOption {
   name: string;
 }
 
+const DAY_NAMES: Record<number, string> = {
+  0: 'Domingo',
+  1: 'Lunes',
+  2: 'Martes',
+  3: 'Miércoles',
+  4: 'Jueves',
+  5: 'Viernes',
+  6: 'Sábado',
+};
+
 const TeacherCalendarPage: React.FC = () => {
   const navigate = useNavigate();
   const { isMobile, isTablet } = useResponsive();
@@ -96,6 +106,42 @@ const TeacherCalendarPage: React.FC = () => {
   const [quickEventModalVisible, setQuickEventModalVisible] = useState(false);
   const [teacherClassGroups, setTeacherClassGroups] = useState<TeacherClassGroupOption[]>([]);
   const [form] = Form.useForm();
+
+  const readableName = (value: unknown, fallback = 'Sin aula') => {
+    if (typeof value === 'string') return value || fallback;
+    if (value && typeof value === 'object') {
+      const named = value as { name?: string; label?: string; code?: string };
+      return named.name || named.label || named.code || fallback;
+    }
+    return fallback;
+  };
+
+  const normalizeSchedule = (records: any[]): TeacherSchedule[] =>
+    records.map(record => {
+      const assignment = record.subjectAssignment || {};
+      const slot = record.timeSlot;
+      const timeSlot = typeof slot === 'string'
+        ? slot
+        : slot?.name ||
+          [slot?.startTime || record.startTime, slot?.endTime || record.endTime]
+            .filter(Boolean)
+            .join(' – ') ||
+          'Sin hora';
+
+      return {
+        id: record.id,
+        subject: readableName(record.subject || assignment.subject, 'Sin asignatura'),
+        classGroup: readableName(record.classGroup || assignment.classGroup, 'Sin grupo'),
+        timeSlot,
+        dayOfWeek:
+          typeof record.dayOfWeek === 'number'
+            ? DAY_NAMES[record.dayOfWeek] || `Día ${record.dayOfWeek}`
+            : readableName(record.dayOfWeek, 'Sin día'),
+        classroom: record.classroom,
+      };
+    });
+
+  const todayName = DAY_NAMES[dayjs().day()];
 
   useEffect(() => {
     fetchTeacherData();
@@ -125,7 +171,7 @@ const TeacherCalendarPage: React.FC = () => {
 
       // Handle schedule data
       if (scheduleResult.status === 'fulfilled') {
-        setTeacherSchedule(scheduleResult.value.data || []);
+        setTeacherSchedule(normalizeSchedule(scheduleResult.value.data || []));
       } else {
         console.warn('Error loading schedule:', scheduleResult.reason);
         setTeacherSchedule([]);
@@ -189,7 +235,7 @@ const TeacherCalendarPage: React.FC = () => {
           </div>
           <div className="font-medium text-sm text-blue-700">{record.subject}</div>
           <div className="text-xs text-gray-500">
-            {record.classGroup} • {record.classroom}
+            {readableName(record.classGroup, 'Sin grupo')} • {readableName(record.classroom)}
           </div>
         </div>
       ),
@@ -220,6 +266,7 @@ const TeacherCalendarPage: React.FC = () => {
       title: 'Aula',
       dataIndex: 'classroom',
       key: 'classroom',
+      render: (classroom: TeacherSchedule['classroom']) => readableName(classroom),
     },
     {
       title: 'Día',
@@ -251,17 +298,6 @@ const TeacherCalendarPage: React.FC = () => {
         icon={<CalendarOutlined />}
         title={isMobile ? 'Calendario' : 'Mi Calendario de Clases'}
         subtitle={isMobile ? 'Horario y eventos' : 'Gestiona tu horario, eventos y fechas importantes'}
-        actions={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setQuickEventModalVisible(true)}
-            size={isMobile ? 'middle' : 'large'}
-            block={isMobile}
-          >
-            {isMobile ? 'Evento' : 'Evento Rápido'}
-          </Button>
-        }
       />
 
       {/* Quick Stats */}
@@ -269,7 +305,7 @@ const TeacherCalendarPage: React.FC = () => {
         <Col xs={8} sm={8}>
           <StatCard
             title={isMobile ? 'Hoy' : 'Clases Hoy'}
-            value={teacherSchedule.filter(s => s.dayOfWeek === dayjs().format('dddd')).length}
+            value={teacherSchedule.filter(s => s.dayOfWeek === todayName).length}
             icon={<BookOutlined />}
             tone="blue"
           />
@@ -313,12 +349,12 @@ const TeacherCalendarPage: React.FC = () => {
           <SectionCard
             title={isMobile ? 'Hoy' : 'Horario de Hoy'}
             size="small"
-            extra={<Badge count={teacherSchedule.filter(s => s.dayOfWeek === dayjs().format('dddd')).length} />}
+            extra={<Badge count={teacherSchedule.filter(s => s.dayOfWeek === todayName).length} />}
             bodyStyle={{ padding: isMobile ? '8px' : '12px' }}
           >
             <List
               size="small"
-              dataSource={teacherSchedule.filter(s => s.dayOfWeek === dayjs().format('dddd')).slice(0, isMobile ? 3 : 5)}
+              dataSource={teacherSchedule.filter(s => s.dayOfWeek === todayName).slice(0, isMobile ? 3 : 5)}
               renderItem={(item) => (
                 <List.Item style={{ padding: isMobile ? '6px 0' : '8px 0' }}>
                   <List.Item.Meta
@@ -429,15 +465,7 @@ const TeacherCalendarPage: React.FC = () => {
           >
             {isMobile ? (
               /* Vista móvil: 2x2 grid */
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  size="small"
-                  icon={<PlusOutlined />}
-                  onClick={() => setQuickEventModalVisible(true)}
-                  className="text-xs"
-                >
-                  Evento
-                </Button>
+              <div className="grid grid-cols-1 gap-2">
                 <Button
                   size="small"
                   icon={<BookOutlined />}
@@ -450,14 +478,6 @@ const TeacherCalendarPage: React.FC = () => {
             ) : (
               /* Vista desktop: lista vertical */
               <Space direction="vertical" style={{ width: '100%' }} size="small">
-                <Button
-                  block
-                  size="small"
-                  icon={<PlusOutlined />}
-                  onClick={() => setQuickEventModalVisible(true)}
-                >
-                  Evento Rápido
-                </Button>
                 <Button
                   block
                   size="small"

@@ -84,6 +84,26 @@ export class SubjectAssignment {
   @Column({ type: 'text', nullable: true })
   notes: string;
 
+  // Organización académica: autorización de la que nació el grupo. Los
+  // registros legacy quedan sin vínculo y conservan íntegramente su id.
+  @Column({ type: 'uuid', nullable: true })
+  teachingAssignmentId: string | null;
+
+  @Column({ type: 'varchar', length: 24, default: 'legacy' })
+  organizationStatus: 'legacy' | 'draft' | 'active' | 'finalized' | 'archived';
+
+  @Column({ type: 'date', nullable: true })
+  validFrom: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  validTo: string | null;
+
+  @Column({ type: 'int', default: 1 })
+  organizationVersion: number;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  archivedAt: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

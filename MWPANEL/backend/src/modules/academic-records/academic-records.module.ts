@@ -38,6 +38,7 @@ import { EvaluationSession } from '../evaluations/entities/evaluation-session.en
 import { OfficialAcademicDocumentsService } from './services/official-academic-documents.service';
 import { AcademicFollowUp, AcademicProcedure } from './entities/academic-follow-up.entity';
 import { AcademicProceduresService } from './services/academic-procedures.service';
+import { AcademicRecordTrajectoryService } from './services/academic-record-trajectory.service';
 
 @Module({
   imports: [
@@ -76,7 +77,7 @@ import { AcademicProceduresService } from './services/academic-procedures.servic
     forwardRef(() => GradesModule),
   ],
   controllers: [AcademicRecordsController],
-  providers: [AcademicRecordsService, AcademicRecordsSyncService, ReportGeneratorService, ExpedienteBuilderService, LomloeProgressService, FamilyReportVisibilityService, OfficialAcademicDocumentsService, AcademicProceduresService],
-  exports: [AcademicRecordsService, AcademicRecordsSyncService, ReportGeneratorService, ExpedienteBuilderService, LomloeProgressService, FamilyReportVisibilityService, OfficialAcademicDocumentsService, AcademicProceduresService],
+  providers: [AcademicRecordsService, AcademicRecordsSyncService, ReportGeneratorService, ExpedienteBuilderService, LomloeProgressService, FamilyReportVisibilityService, OfficialAcademicDocumentsService, AcademicProceduresService, AcademicRecordTrajectoryService],
+  exports: [AcademicRecordsService, AcademicRecordsSyncService, ReportGeneratorService, ExpedienteBuilderService, LomloeProgressService, FamilyReportVisibilityService, OfficialAcademicDocumentsService, AcademicProceduresService, AcademicRecordTrajectoryService],
 })
 export class AcademicRecordsModule {}

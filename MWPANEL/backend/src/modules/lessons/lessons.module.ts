@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { BadRequestException, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { MulterModule } from '@nestjs/platform-express';
 import { 
@@ -8,8 +8,11 @@ import {
   LessonResourceShare,
   LessonResourceAccessLog 
 } from './entities';
+import { LessonQuizAttempt, LessonQuizQuestion, LessonResourceQuiz } from './entities';
 import { LessonsController } from './controllers/lessons.controller';
+import { LessonQuizzesController } from './controllers/lesson-quizzes.controller';
 import { LessonsService } from './services/lessons.service';
+import { LessonQuizzesService } from './services/lesson-quizzes.service';
 import { TsxSecurityService } from './services/tsx-security.service';
 import { GoogleDriveService } from '../educational-resources/services/google-drive.service';
 import { LessonsGoogleDriveService } from './services/lessons-google-drive.service';
@@ -17,6 +20,10 @@ import { SubjectAssignment } from '../students/entities/subject-assignment.entit
 import { User } from '../users/entities/user.entity';
 import { Student } from '../students/entities/student.entity';
 import { FamilyStudent } from '../users/entities/family.entity';
+import { LESSON_ALLOWED_MIME_TYPES } from './lesson-file-types';
+import { LessonMediaTokenService } from './services/lesson-media-token.service';
+import { Task } from '../tasks/entities/task.entity';
+import { TaskSubmission } from '../tasks/entities/task-submission.entity';
 
 @Module({
   imports: [
@@ -30,6 +37,11 @@ import { FamilyStudent } from '../users/entities/family.entity';
       User,
       Student,
       FamilyStudent,
+      LessonResourceQuiz,
+      LessonQuizQuestion,
+      LessonQuizAttempt,
+      Task,
+      TaskSubmission,
     ]),
     MulterModule.register({
       dest: './uploads/lessons',
@@ -38,80 +50,22 @@ import { FamilyStudent } from '../users/entities/family.entity';
         files: 1
       },
       fileFilter: (req, file, callback) => {
-        // Permitir todos los tipos de archivo educativos
-        const allowedMimes = [
-          // Documentos
-          'application/pdf',
-          'application/msword',
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          'application/vnd.ms-excel',
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'application/vnd.ms-powerpoint',
-          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-          'text/plain',
-          'text/csv',
-          'application/rtf',
-          
-          // Imágenes
-          'image/jpeg',
-          'image/jpg',
-          'image/png',
-          'image/gif',
-          'image/bmp',
-          'image/webp',
-          'image/svg+xml',
-          
-          // Audio
-          'audio/mp3',
-          'audio/wav',
-          'audio/ogg',
-          'audio/m4a',
-          'audio/flac',
-          
-          // Video
-          'video/mp4',
-          'video/avi',
-          'video/mov',
-          'video/wmv',
-          'video/flv',
-          'video/webm',
-          'video/mkv',
-          
-          // Archivos comprimidos
-          'application/zip',
-          'application/x-rar-compressed',
-          'application/x-7z-compressed',
-          'application/x-tar',
-          'application/gzip',
-          
-          // Código y desarrollo
-          'text/html',
-          'text/css',
-          'text/javascript',
-          'application/json',
-          'text/xml',
-          'application/xml',
-          
-          // Archivos de diseño
-          'application/vnd.adobe.illustrator',
-          'image/vnd.adobe.photoshop',
-          'application/x-sketch'
-        ];
-
-        if (allowedMimes.includes(file.mimetype)) {
+        if (LESSON_ALLOWED_MIME_TYPES.has(file.mimetype)) {
           callback(null, true);
         } else {
-          callback(new Error(`Tipo de archivo no permitido: ${file.mimetype}`), false);
+          callback(new BadRequestException('El formato del archivo no está permitido'), false);
         }
       }
     })
   ],
-  controllers: [LessonsController],
+  controllers: [LessonsController, LessonQuizzesController],
   providers: [
     LessonsService,
     TsxSecurityService,
     GoogleDriveService,
-    LessonsGoogleDriveService
+    LessonsGoogleDriveService,
+    LessonMediaTokenService,
+    LessonQuizzesService,
   ],
   exports: [
     LessonsService,

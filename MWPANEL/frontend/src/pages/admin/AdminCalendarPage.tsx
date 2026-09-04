@@ -5,7 +5,6 @@ import {
   Col,
   Button,
   Space,
-  Typography,
   Tag,
   Select,
   DatePicker,
@@ -32,7 +31,6 @@ import CalendarPage from '../shared/CalendarPage';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 
-const { Text } = Typography;
 const { Option } = Select;
 const { RangePicker } = DatePicker;
 
@@ -252,6 +250,11 @@ const AdminCalendarPage: React.FC = () => {
         }
       />
 
+      {/* El calendario es la herramienta principal; la configuración queda después. */}
+      <Card title="Calendario Principal">
+        <CalendarPage />
+      </Card>
+
       {/* Statistics Cards */}
       {statistics && (
         <Row gutter={[16, 16]}>
@@ -290,22 +293,6 @@ const AdminCalendarPage: React.FC = () => {
         </Row>
       )}
 
-      {/* Event Distribution - Simplified */}
-      {statistics && (
-        <Row gutter={[16, 16]}>
-          <Col xs={24} lg={12}>
-            <Card title="Distribución por Tipo de Evento">
-              <Text>Total de eventos: {statistics.totalEvents || 0}</Text>
-            </Card>
-          </Col>
-          <Col xs={24} lg={12}>
-            <Card title="Distribución por Visibilidad">
-              <Text>Estadísticas disponibles</Text>
-            </Card>
-          </Col>
-        </Row>
-      )}
-
       {/* Event Templates */}
       <Card
         title="Plantillas de Eventos"
@@ -331,11 +318,6 @@ const AdminCalendarPage: React.FC = () => {
           size="small"
           emptyTitle="No hay plantillas de eventos"
         />
-      </Card>
-
-      {/* Main Calendar */}
-      <Card title="Calendario Principal">
-        <CalendarPage />
       </Card>
 
       {/* Create/Edit Template Modal */}

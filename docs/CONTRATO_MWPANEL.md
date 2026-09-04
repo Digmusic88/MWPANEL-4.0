@@ -80,7 +80,7 @@ curso académico activo (`public.academic_years.isCurrent = true`). Solo lectura
 | Tabla `public.*` | Columnas | Uso |
 |---|---|---|
 | `attendance_records` | studentId, date, status, academicYearId | lectura: resumen + historial diario de asistencia del colegio |
-| `academic_years` | id, name, isCurrent | lectura: resolver el curso activo y su etiqueta |
+| `academic_years` | id, name, startDate, endDate, isCurrent | lectura: resolver el curso activo y enlazar cursos por identidad administrativa exacta |
 
 El `status` es el enum inglés de MW Panel (`present`, `absent`, `late`,
 `justified_late`, `early_departure`, `justified_absence`). Política de cómputo
@@ -149,8 +149,11 @@ aislada en `/api/secretaria/integrations/v1`, acepta `Authorization: Bearer` o
   el aprovisionamiento descrito más abajo y lo consumen la vista
   `v_alumnos_escuela` y el endpoint de ficha. No debe borrarse ni reasignarse
   manualmente.
-- `secretaria.academic_years.mwpanel_academic_year_id` — sembrado una vez, nadie
-  lo lee/escribe.
+- `secretaria.academic_years.mwpanel_academic_year_id` — enlace único gestionado
+  por `POST /api/secretaria/catalog/years/:id/link-mwpanel` (solo
+  `secretaria_admin`). La operación no acepta un UUID elegido por el cliente:
+  exige una única fila `public.academic_years` con `name`, `startDate` y
+  `endDate` exactamente iguales, rechaza conflictos y es idempotente.
 
 ## Cómo verificar el contrato
 

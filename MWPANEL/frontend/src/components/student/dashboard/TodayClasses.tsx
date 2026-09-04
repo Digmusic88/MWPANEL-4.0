@@ -20,7 +20,7 @@ export default function TodayClasses({ classes }: { classes: StudentClass[] }) {
       {classes.length === 0 ? (
         <EmptyState icon={<CalendarOutlined />} title="No tienes clases hoy" />
       ) : (
-        <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+        <div className="mw-dashboard-scroll-row" style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
           {classes.map((k) => {
             const accent = subjectColor(k.subjectName);
             return (

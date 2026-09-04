@@ -1,0 +1,1 @@
+import{j as s}from"./index-auqQ7Ar8.js";import t from"./CriterionAssessmentPage-BGhG-wGu.js";import"./router-DuM-69zt.js";import"./antd-C3NzBe0J.js";import"./utils-DtVvrqjl.js";const p=()=>s.jsx(t,{});export{p as default};

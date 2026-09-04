@@ -59,6 +59,7 @@ const StudentReportsSummaryPage = React.lazy(() => import('./StudentReportsSumma
 const StudentAutoReportPage = React.lazy(() => import('../shared/StudentAutoReportPage'))
 const CriterionAssessmentPage = React.lazy(() => import('./CriterionAssessmentPage'))
 const AcademiaTareasPage = React.lazy(() => import('./AcademiaTareasPage'))
+const AcademicOrganizationPage = React.lazy(() => import('../shared/AcademicOrganizationPage'))
 
 const PageFallback = () => (
   <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 300 }}>
@@ -72,6 +73,7 @@ const TeacherRoutes: React.FC = () => {
     <Routes>
       <Route index element={<TeacherDashboardHome />} />
       <Route path="classes" element={<TeacherClassesPage />} />
+      <Route path="groups" element={<AcademicOrganizationPage />} />
       <Route path="class/:classId" element={<TeacherClassDetailPage />} />
       <Route path="subject-students" element={<TeacherSubjectStudentsPage />} />
       <Route path="students" element={<TeacherStudentsPage />} />
@@ -96,6 +98,7 @@ const TeacherRoutes: React.FC = () => {
       <Route path="grades" element={<Navigate to="/teacher/cuaderno" replace />} />
       <Route path="centralized-grades" element={<Navigate to="/teacher/cuaderno" replace />} />
       <Route path="cuaderno" element={<TeacherGradebookPage />} />
+      <Route path="test-yourself" element={<Navigate to="/teacher/cuaderno?tab=test-yourself" replace />} />
       <Route path="evaluation-sessions" element={<TeacherEvaluationSessionsPage />} />
       <Route path="planificacion" element={<TeacherPlanificacionPage />} />
       <Route path="rubrics" element={<RubricsPageWithFolders />} />

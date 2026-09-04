@@ -1,0 +1,298 @@
+import { Injectable, Logger, BadRequestException, OnModuleInit } from '@nestjs/common';
+
+// Unique injection token to avoid conflicts with other GoogleDriveService
+export const BACKUP_GOOGLE_DRIVE_SERVICE = 'BACKUP_GOOGLE_DRIVE_SERVICE';
+import { google } from 'googleapis';
+import { ConfigService } from '@nestjs/config';
+import * as path from 'path';
+import * as fs from 'fs';
+
+@Injectable()
+export class BackupGoogleDriveService implements OnModuleInit {
+  private readonly logger = new Logger(BackupGoogleDriveService.name);
+  private drive: any;
+  private auth: any;
+  private sharedDriveId: string;
+
+  constructor(private configService: ConfigService) {
+    this.logger.log('🚀 BACKUP SERVICE: Constructor called - initializing BackupGoogleDriveService');
+    // Initialize immediately to ensure the service is ready
+    this.initializeBackupGoogleDrive().catch(error => {
+      this.logger.error('🚨 BACKUP SERVICE: Critical initialization error:', error.message);
+    });
+  }
+
+  async onModuleInit() {
+    this.logger.log('🔄 BACKUP SERVICE: Module initialization - onModuleInit called');
+    // This ensures the service initializes when the module starts
+    try {
+      await this.initializeBackupGoogleDrive();
+      this.logger.log('✅ BACKUP SERVICE: Module initialization completed successfully');
+    } catch (error) {
+      this.logger.error('❌ BACKUP SERVICE: Module initialization failed:', error.message);
+    }
+  }
+
+  private async initializeBackupGoogleDrive() {
+    try {
+      let sharedDriveName = this.configService.get<string>('GOOGLE_SHARED_DRIVE_NAME', '12. Plataforma (Recursos dicácticos compartidos)');
+      const sharedDriveId = this.configService.get<string>('GOOGLE_SHARED_DRIVE_ID');
+
+      // Try Base64 encoded shared drive name
+      const sharedDriveNameB64 = this.configService.get<string>('GOOGLE_SHARED_DRIVE_NAME_B64');
+      if (sharedDriveNameB64) {
+        try {
+          sharedDriveName = Buffer.from(sharedDriveNameB64, 'base64').toString('utf-8');
+          this.logger.log('✅ Backup Service: Decoded shared drive name from Base64');
+        } catch (error) {
+          this.logger.warn('Backup Service: Failed to decode Base64 shared drive name');
+        }
+      }
+
+      this.logger.log(`🔄 BACKUP SERVICE: Attempting to connect to shared drive: "${sharedDriveName}"`);
+      this.logger.log(`🔄 BACKUP SERVICE: Shared drive ID: ${sharedDriveId}`);
+
+      // Use the correct credentials file directly
+      const correctCredentialsPath = '/home/typequest-user/mw-panel-educativo-aac854585bb9.json';
+      let credentials;
+
+      try {
+        this.logger.log(`🔄 BACKUP SERVICE: Loading credentials from: ${correctCredentialsPath}`);
+        if (fs.existsSync(correctCredentialsPath)) {
+          credentials = JSON.parse(fs.readFileSync(correctCredentialsPath, 'utf8'));
+          this.logger.log(`✅ BACKUP SERVICE: Using credentials from file: ${correctCredentialsPath}`);
+          this.logger.log(`✅ BACKUP SERVICE: Service account: ${credentials.client_email}`);
+          this.logger.log(`✅ BACKUP SERVICE: Project: ${credentials.project_id}`);
+        } else {
+          this.logger.error(`❌ BACKUP SERVICE: Credentials file not found: ${correctCredentialsPath}`);
+          throw new Error(`Credentials file not found: ${correctCredentialsPath}`);
+        }
+      } catch (fileError) {
+        this.logger.error(`❌ BACKUP SERVICE: Failed to read Google credentials file: ${fileError.message}`);
+        throw fileError;
+      }
+
+      // Use the same approach as educational resources (this works correctly)
+      this.logger.log(`🔑 BACKUP SERVICE: Setting up Google Auth like educational resources`);
+
+      const { google } = require('googleapis');
+      this.auth = new google.auth.GoogleAuth({
+        credentials: credentials,
+        scopes: ['https://www.googleapis.com/auth/drive'],
+      });
+      
+      this.logger.log(`✅ BACKUP SERVICE: Google Auth configured (same as educational resources)`);
+
+      this.drive = google.drive({ version: 'v3', auth: this.auth });
+
+      // Use direct shared drive ID if available, otherwise search by name
+      if (sharedDriveId) {
+        this.sharedDriveId = sharedDriveId;
+        this.logger.log(`✅ BACKUP SERVICE: Using direct shared drive ID: ${sharedDriveId}`);
+        
+        // Verify the drive exists with OAuth delegation
+        try {
+          const driveInfo = await this.drive.drives.get({ 
+            driveId: sharedDriveId,
+            fields: 'name,id,capabilities'
+          });
+          this.logger.log(`✅ BACKUP SERVICE: Connected to shared drive with service account: ${driveInfo.data.name} (${this.sharedDriveId})`);
+          this.logger.log(`📋 BACKUP SERVICE: Drive capabilities: ${JSON.stringify(driveInfo.data.capabilities, null, 2)}`);
+        } catch (error) {
+          this.logger.error(`❌ BACKUP SERVICE: Failed to access shared drive ${sharedDriveId} with OAuth delegation: ${error.message}`);
+          this.sharedDriveId = null;
+        }
+      } else {
+        // Find the shared drive by name
+        this.logger.log('🔍 BACKUP SERVICE: Searching for shared drive by name...');
+        const sharedDrives = await this.drive.drives.list();
+        const targetDrive = sharedDrives.data.drives?.find(
+          (drive: any) => drive.name === sharedDriveName
+        );
+
+        if (targetDrive) {
+          this.sharedDriveId = targetDrive.id;
+          this.logger.log(`✅ BACKUP SERVICE: Connected to shared drive: ${sharedDriveName} (${this.sharedDriveId})`);
+        } else {
+          this.logger.warn(`❌ BACKUP SERVICE: Shared drive "${sharedDriveName}" not found. Available drives: ${sharedDrives.data.drives?.map((d: any) => d.name).join(', ') || 'None'}`);
+        }
+      }
+    } catch (error) {
+      this.logger.error('❌ BACKUP SERVICE: Failed to initialize Google Drive service:', error.message);
+    }
+  }
+
+  /**
+   * Upload backup files with simplified folder structure: Administración/Backups/
+   * Uses OAuth delegation to bypass service account quota limitations
+   */
+  async uploadBackup(fileBuffer: Buffer, fileName: string, mimeType: string): Promise<{ fileId: string; webViewLink: string; downloadLink: string; folderId: string }> {
+    try {
+      console.error('🚨🚨🚨 BACKUP SERVICE UPLOAD METHOD CALLED 🚨🚨🚨');
+      console.error(`🚨 File: ${fileName}, Service: BackupGoogleDriveService`);
+      this.logger.log(`🔥 BACKUP SERVICE: uploadBackup called for file: ${fileName}`);
+      this.logger.log(`🔥 BACKUP SERVICE: BackupGoogleDriveService.uploadBackup method executing`);
+      
+      if (!this.drive || !this.sharedDriveId) {
+        throw new Error(
+          'BACKUP SERVICE: Google Drive no está configurado correctamente para backups. ' +
+          'Verifique que las credenciales de service account estén configuradas.'
+        );
+      }
+
+      this.logger.log(`🚀 BACKUP SERVICE: Starting backup upload to shared drive: ${fileName}`);
+      this.logger.log(`🔧 BACKUP SERVICE: Using Shared Drive ID: ${this.sharedDriveId}`);
+
+      // Test service account access to shared drive
+      try {
+        const driveInfo = await this.drive.drives.get({
+          driveId: this.sharedDriveId,
+          fields: 'name,id,capabilities'
+        });
+        this.logger.log(`📊 BACKUP SERVICE: Service account access confirmed - Drive: ${driveInfo.data.name}`);
+        this.logger.log(`📋 BACKUP SERVICE: Drive capabilities: ${JSON.stringify(driveInfo.data.capabilities)}`);
+      } catch (authError) {
+        this.logger.error(`❌ BACKUP SERVICE: Service account access failed: ${authError.message}`);
+        throw new Error(`Service account access failed: ${authError.message}`);
+      }
+
+      // Crear estructura simplificada: Administración/Backups
+      const adminFolderId = await this.findOrCreateFolder('Administración', this.sharedDriveId);
+      const backupFolderId = await this.findOrCreateFolder('Backups', adminFolderId);
+
+      this.logger.log(`📂 BACKUP SERVICE: Admin folder ID: ${adminFolderId}`);
+      this.logger.log(`📂 BACKUP SERVICE: Backup folder ID: ${backupFolderId}`);
+
+      // Upload file to backup folder
+      const fileMetadata = {
+        name: fileName,
+        parents: [backupFolderId],
+      };
+
+      const { Readable } = require('stream');
+      const media = {
+        mimeType: mimeType,
+        body: Readable.from(fileBuffer),
+      };
+
+      this.logger.log(`⬆️ BACKUP SERVICE: Uploading backup to shared drive ${this.sharedDriveId}...`);
+
+      const response = await this.drive.files.create({
+        requestBody: fileMetadata,
+        media: media,
+        supportsAllDrives: true,
+        supportsTeamDrives: true,
+        fields: 'id,webViewLink',
+      });
+
+      const fileId = response.data.id;
+      const webViewLink = response.data.webViewLink;
+      const downloadLink = `https://drive.google.com/file/d/${fileId}/view?usp=drivesdk`;
+
+      // Set public permissions like educational resources service does
+      try {
+        await this.drive.permissions.create({
+          fileId: fileId,
+          requestBody: {
+            role: 'reader',
+            type: 'anyone'
+          },
+          supportsAllDrives: true,
+          supportsTeamDrives: true
+        });
+        this.logger.log(`📋 BACKUP SERVICE: Public permissions set for backup: ${fileName} (${fileId})`);
+      } catch (permissionError) {
+        this.logger.warn(`⚠️ BACKUP SERVICE: Failed to set public permissions for backup ${fileName}: ${permissionError.message}`);
+      }
+
+      this.logger.log(`✅ BACKUP SERVICE: Backup uploaded successfully: ${fileName} (${fileId}) to Administración/Backups`);
+
+      return {
+        fileId,
+        webViewLink,
+        downloadLink,
+        folderId: backupFolderId,
+      };
+    } catch (error) {
+      this.logger.error(`❌ BACKUP SERVICE: Failed to upload backup ${fileName}:`, error.message);
+      this.logger.error(`❌ BACKUP SERVICE: Full error details:`, error);
+      throw new BadRequestException(`BACKUP SERVICE: Failed to upload backup: ${error.message}`);
+    }
+  }
+
+  private async findOrCreateFolder(folderName: string, parentId: string): Promise<string> {
+    try {
+      // Search for existing folder
+      const searchResponse = await this.drive.files.list({
+        q: `name='${folderName}' and '${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+        supportsAllDrives: true,
+        supportsTeamDrives: true,
+        includeItemsFromAllDrives: true,
+        fields: 'files(id, name)',
+      });
+
+      if (searchResponse.data.files && searchResponse.data.files.length > 0) {
+        this.logger.log(`📁 BACKUP SERVICE: Found existing folder: ${folderName} (${searchResponse.data.files[0].id})`);
+        return searchResponse.data.files[0].id;
+      }
+
+      // Create new folder
+      const folderMetadata = {
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [parentId],
+      };
+
+      const createResponse = await this.drive.files.create({
+        requestBody: folderMetadata,
+        supportsAllDrives: true,
+        supportsTeamDrives: true,
+        driveId: this.sharedDriveId,
+        fields: 'id',
+      });
+
+      const newFolderId = createResponse.data.id;
+      
+      // Set public permissions for folder like educational resources does
+      try {
+        await this.drive.permissions.create({
+          fileId: newFolderId,
+          requestBody: {
+            role: 'reader',
+            type: 'anyone'
+          },
+          supportsAllDrives: true,
+          supportsTeamDrives: true
+        });
+        this.logger.log(`📋 BACKUP SERVICE: Public permissions set for folder: ${folderName} (${newFolderId})`);
+      } catch (permissionError) {
+        this.logger.warn(`⚠️ BACKUP SERVICE: Failed to set public permissions for folder ${folderName}: ${permissionError.message}`);
+      }
+
+      this.logger.log(`✅ BACKUP SERVICE: Created folder: ${folderName} (${newFolderId})`);
+      return newFolderId;
+    } catch (error) {
+      this.logger.error(`❌ BACKUP SERVICE: Failed to find or create folder ${folderName}:`, error.message);
+      throw error;
+    }
+  }
+
+  isConfigured(): boolean {
+    return !!this.drive && !!this.sharedDriveId;
+  }
+
+  getConnectionStatus(): { connected: boolean; sharedDriveId?: string; message: string } {
+    if (this.isConfigured()) {
+      return {
+        connected: true,
+        sharedDriveId: this.sharedDriveId,
+        message: 'BACKUP SERVICE: Connected to Google Drive shared drive with service account',
+      };
+    } else {
+      return {
+        connected: false,
+        message: 'BACKUP SERVICE: Google Drive not configured or connection failed',
+      };
+    }
+  }
+}

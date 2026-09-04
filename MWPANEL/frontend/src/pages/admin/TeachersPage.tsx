@@ -131,8 +131,7 @@ const TeachersPage = () => {
     try {
       setLoading(true)
       setError(null)
-      // Solicitar todos los profesores incluyendo inactivos
-      const response = await apiClient.get('/teachers?includeInactive=true')
+      const response = await apiClient.get('/teachers')
       setTeachers(response.data || [])
     } catch (error: any) {
       console.error('Error fetching teachers:', error)

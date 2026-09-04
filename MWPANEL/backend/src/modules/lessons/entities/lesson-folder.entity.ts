@@ -34,6 +34,9 @@ export class LessonFolder {
   @Column({ name: 'is_active', default: true })
   isActive: boolean;
 
+  @Column({ name: 'legacy_source_key', length: 64, nullable: true })
+  legacySourceKey?: string;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

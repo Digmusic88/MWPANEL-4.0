@@ -11,6 +11,8 @@ import { RecentActivityService } from './services/recent-activity.service';
 import { RecentActivityItemDto } from './dto/recent-activity.dto';
 import { SecretariaFichaService } from './secretaria-ficha/secretaria-ficha.service';
 import { StudentDashboardService } from './services/student-dashboard.service';
+import { TeacherAccessService } from '../../common/teacher-access/teacher-access.service';
+import { FamilyAccessService } from '../../common/family-access/family-access.service';
 
 @ApiTags('Estudiantes')
 @Controller('students')
@@ -24,7 +26,26 @@ export class StudentsController {
     private readonly recentActivityService: RecentActivityService,
     private readonly secretariaFichaService: SecretariaFichaService,
     private readonly studentDashboardService: StudentDashboardService,
+    private readonly teacherAccess: TeacherAccessService,
+    private readonly familyAccess: FamilyAccessService,
   ) {}
+
+  private userId(user: any): string {
+    return user?.sub || user?.userId || user?.id;
+  }
+
+  private async assertStudentAccess(user: any, studentId: string): Promise<void> {
+    if (user?.role === UserRole.ADMIN) return;
+    let allowed = false;
+    if (user?.role === UserRole.TEACHER) {
+      allowed = await this.teacherAccess.canTeacherAccessStudent(this.userId(user), studentId);
+    } else if (user?.role === UserRole.STUDENT) {
+      allowed = user?.studentId === studentId;
+    } else if (user?.role === UserRole.FAMILY) {
+      allowed = await this.familyAccess.canFamilyAccessStudent(this.userId(user), studentId);
+    }
+    if (!allowed) throw new ForbiddenException('No tienes acceso a este alumno');
+  }
 
   @Get(':id/secretaria-ficha')
   @Roles(UserRole.ADMIN)
@@ -40,9 +61,8 @@ export class StudentsController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Obtener todos los estudiantes (solo administración)' })
   @ApiResponse({ status: 200, description: 'Lista de estudiantes' })
-  findAll(@Query('includeInactive') includeInactive?: string) {
-    const includeInactiveBool = includeInactive === 'true';
-    return this.studentsService.findAll(includeInactiveBool);
+  findAll() {
+    return this.studentsService.findAll(false);
   }
 
   @Get('me')
@@ -66,8 +86,10 @@ export class StudentsController {
   @ApiOperation({ summary: 'Obtener estudiantes asignados al profesor actual' })
   @ApiResponse({ status: 200, description: 'Lista de estudiantes del profesor' })
   getMyStudents(@Request() req: any) {
-    // Alumnos accesibles: grupos donde es tutor + grupos donde imparte asignatura
-    return this.studentsService.findAccessibleStudentsByUserId(req.user.userId);
+    if (req.user?.role === UserRole.ADMIN) return this.studentsService.findAll(false);
+    return this.teacherAccess
+      .getAccessibleStudentIds(this.userId(req.user))
+      .then((ids) => this.studentsService.findByIds(ids));
   }
 
   @Post()
@@ -87,18 +109,20 @@ export class StudentsController {
   }
 
   @Patch(':id')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Actualizar estudiante' })
   @ApiResponse({ status: 200, description: 'Estudiante actualizado exitosamente' })
-  update(@Param('id') id: string, @Body() updateStudentDto: any, @Request() req: any) {
+  async update(@Param('id') id: string, @Body() updateStudentDto: any, @Request() req: any) {
+    await this.assertStudentAccess(req.user, id);
     return this.studentsService.update(id, updateStudentDto);
   }
 
   @Delete(':id/photo')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Eliminar foto de perfil del estudiante' })
   @ApiResponse({ status: 200, description: 'Foto de perfil eliminada exitosamente' })
-  async removePhoto(@Param('id') id: string) {
+  async removePhoto(@Param('id') id: string, @Request() req: any) {
+    await this.assertStudentAccess(req.user, id);
     await this.studentsService.removePhoto(id);
     return {
       success: true,
@@ -166,7 +190,7 @@ export class StudentsController {
     @Query('includeInactive') includeInactive?: string
   ) {
     try {
-      const includeInactiveUsers = includeInactive === 'true';
+      const includeInactiveUsers = false;
       
       const result = await this.credentialsPDFService.generateCredentialsPDF({
         role: UserRole.STUDENT,
@@ -233,17 +257,11 @@ export class StudentsController {
   // ===== PARAMETERIZED ROUTES (MUST BE LAST) =====
 
   @Get(':id')
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
   @ApiOperation({ summary: 'Obtener estudiante por ID' })
   @ApiResponse({ status: 200, description: 'Datos del estudiante' })
   async findOne(@Param('id') id: string, @Request() req: any) {
-    // RGPD: un profesor solo puede acceder a alumnos de sus grupos (tutoría o asignatura)
-    if (req.user?.role === UserRole.TEACHER) {
-      const allowed = await this.studentsService.canTeacherAccessStudent(req.user.userId, id);
-      if (!allowed) {
-        throw new ForbiddenException('No tienes acceso a este alumno');
-      }
-    }
+    await this.assertStudentAccess(req.user, id);
     return this.studentsService.findOne(id);
   }
 }

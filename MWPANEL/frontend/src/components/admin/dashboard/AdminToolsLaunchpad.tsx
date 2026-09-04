@@ -31,22 +31,14 @@ const AdminToolsLaunchpad: React.FC = () => {
       <Row gutter={[12, 12]}>
         {TILES.map((t) => (
           <Col xs={12} sm={8} lg={6} key={t.to}>
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
+              className="mw-dashboard-action"
               onClick={() => go(t)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(t) } }}
-              style={{
-                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8,
-                padding: '16px 8px', borderRadius: 'var(--mw-radius-md)', cursor: 'pointer',
-                border: '1px solid var(--mw-border-light)', background: 'var(--mw-surface)', transition: 'background 0.15s',
-              }}
-              onMouseEnter={(e) => { (e.currentTarget as HTMLDivElement).style.background = 'var(--mw-surface-hover)' }}
-              onMouseLeave={(e) => { (e.currentTarget as HTMLDivElement).style.background = 'var(--mw-surface)' }}
             >
-              <span style={{ fontSize: 22, color: 'var(--mw-primary)' }}>{t.icon}</span>
-              <span style={{ fontSize: 13, textAlign: 'center' }}>{t.label}</span>
-            </div>
+              <span className="mw-dashboard-action__icon">{t.icon}</span>
+              <span className="mw-dashboard-action__label">{t.label}</span>
+            </button>
           </Col>
         ))}
       </Row>

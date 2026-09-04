@@ -151,6 +151,15 @@ const ClassGroupsPage: React.FC = () => {
   const [editingClassGroup, setEditingClassGroup] = useState<ClassGroup | null>(null);
   const [selectedClassGroup, setSelectedClassGroup] = useState<ClassGroup | null>(null);
   const [form] = Form.useForm();
+  const [studentSearch, setStudentSearch] = useState('');
+
+  const studentFullName = (s: { user?: { profile?: { firstName?: string; lastName?: string } } }) =>
+    `${s.user?.profile?.firstName || ''} ${s.user?.profile?.lastName || ''}`.trim();
+
+  const sortByStudentName = (
+    a: { user?: { profile?: { firstName?: string; lastName?: string } } },
+    b: { user?: { profile?: { firstName?: string; lastName?: string } } },
+  ) => studentFullName(a).localeCompare(studentFullName(b), 'es', { sensitivity: 'base' });
 
   // Transfer states
   const [targetKeys, setTargetKeys] = useState<string[]>([]);
@@ -291,7 +300,6 @@ const ClassGroupsPage: React.FC = () => {
       await apiClient.patch(`/class-groups/${selectedClassGroup.id}`, {
         studentIds: targetKeys,
       });
-
 
       message.success('Estudiantes actualizados exitosamente');
 
@@ -547,11 +555,17 @@ const ClassGroupsPage: React.FC = () => {
     },
   ];
 
-  const transferData = students.map(student => ({
-    key: student.id,
-    title: `${student.user?.profile?.firstName || ''} ${student.user?.profile?.lastName || ''}`.trim(),
-    description: student.enrollmentNumber || '',
-  }));
+  useEffect(() => {
+    setStudentSearch('');
+  }, [selectedClassGroup?.id]);
+
+  const transferData = [...students]
+    .sort(sortByStudentName)
+    .map(student => ({
+      key: student.id,
+      title: studentFullName(student),
+      description: student.enrollmentNumber || '',
+    }));
 
   return (
     <Page>
@@ -767,14 +781,31 @@ const ClassGroupsPage: React.FC = () => {
                   Gestionar
                 </Button>
               </div>
-              
+
+              <Input.Search
+                placeholder="Buscar alumno por nombre o matrícula"
+                allowClear
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                style={{ marginBottom: 12 }}
+              />
+
               <List
-                dataSource={selectedClassGroup.students}
+                dataSource={[...selectedClassGroup.students]
+                  .filter((student) => {
+                    const query = studentSearch.trim().toLowerCase();
+                    if (!query) return true;
+                    return (
+                      studentFullName(student).toLowerCase().includes(query) ||
+                      (student.enrollmentNumber || '').toLowerCase().includes(query)
+                    );
+                  })
+                  .sort(sortByStudentName)}
                 renderItem={student => (
                   <List.Item>
                     <List.Item.Meta
                       avatar={<Avatar icon={<UserOutlined />} />}
-                      title={`${student.user?.profile?.firstName || ''} ${student.user?.profile?.lastName || ''}`.trim()}
+                      title={studentFullName(student)}
                       description={`Matrícula: ${student.enrollmentNumber || ''}`}
                     />
                   </List.Item>
@@ -800,6 +831,11 @@ const ClassGroupsPage: React.FC = () => {
           onChange={handleTransferChange}
           render={item => item.title}
           titles={['Estudiantes Disponibles', 'Estudiantes Asignados']}
+          showSearch
+          filterOption={(inputValue, item) =>
+            item.title.toLowerCase().includes(inputValue.toLowerCase()) ||
+            item.description.toLowerCase().includes(inputValue.toLowerCase())
+          }
           listStyle={{
             width: 300,
             height: 400,

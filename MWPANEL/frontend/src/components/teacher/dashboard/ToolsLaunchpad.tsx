@@ -24,7 +24,7 @@ interface Tile {
 
 const TILES: Tile[] = [
   { to: '/teacher/cuaderno', icon: <EditOutlined />, label: 'Cuaderno de notas', sub: 'Notas y evaluación' },
-  { to: '/teacher/planificacion', icon: <CalendarOutlined />, label: 'Planificación', sub: 'Tu cuaderno docente', isNew: true },
+  { to: '/teacher/planificacion', icon: <CalendarOutlined />, label: 'Planificación', sub: 'Tu plan de clases', isNew: true },
   { to: '/teacher/criterion-assessment', icon: <SolutionOutlined />, label: 'Evaluación por criterios', sub: 'LOMLOE y saberes', isNew: true },
   { to: '/teacher/attendance', icon: <AuditOutlined />, label: 'Asistencia', sub: 'Control diario' },
   { to: '/teacher/todo', icon: <InboxOutlined />, label: 'Corrección', sub: 'Bandeja de entregas' },
@@ -40,26 +40,10 @@ export default function ToolsLaunchpad() {
       <Row gutter={[12, 12]}>
         {TILES.map((tile) => (
           <Col xs={12} sm={8} lg={6} key={tile.to}>
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
+              className="mw-dashboard-action"
               onClick={() => nav(tile.to)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); nav(tile.to); } }}
-              style={{
-                cursor: 'pointer',
-                position: 'relative',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-                padding: '14px 12px',
-                border: '1px solid var(--mw-border-light)',
-                borderRadius: 'var(--mw-radius-md)',
-                background: 'var(--mw-surface)',
-                height: '100%',
-                transition: 'background .15s',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--mw-surface-hover)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--mw-surface)'; }}
             >
               {tile.isNew && (
                 <span
@@ -78,10 +62,10 @@ export default function ToolsLaunchpad() {
                   Nuevo
                 </span>
               )}
-              <span style={{ fontSize: 22, color: 'var(--mw-primary)' }}>{tile.icon}</span>
-              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--mw-text)' }}>{tile.label}</span>
-              <span style={{ fontSize: 12, color: 'var(--mw-text-secondary)' }}>{tile.sub}</span>
-            </div>
+              <span className="mw-dashboard-action__icon">{tile.icon}</span>
+              <span className="mw-dashboard-action__label">{tile.label}</span>
+              <span className="mw-dashboard-action__sub">{tile.sub}</span>
+            </button>
           </Col>
         ))}
       </Row>

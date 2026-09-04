@@ -62,8 +62,9 @@ export class SharedNotesService {
     // Recorrer todas las clases del estudiante
     for (const classGroup of student.classGroups) {
       for (const classmate of classGroup.students) {
-        // Excluir al propio estudiante
+        // Excluir al propio estudiante y a compañeros dados de baja
         if (classmate.id === student.id) continue;
+        if (classmate.user?.isActive !== true) continue;
 
         const classmateId = classmate.user.id;
         

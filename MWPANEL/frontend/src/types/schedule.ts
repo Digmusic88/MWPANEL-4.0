@@ -57,6 +57,9 @@ export interface TimeSlot {
 export interface ScheduleSession {
   id: string;
   dayOfWeek: DayOfWeek;
+  /** Exact session interval. Legacy payloads may only include timeSlot. */
+  startTime?: string;
+  endTime?: string;
   startDate: string;
   endDate: string;
   isActive: boolean;
@@ -84,8 +87,8 @@ export interface ScheduleSession {
       name: string;
     };
   };
-  classroom: Classroom;
-  timeSlot: TimeSlot;
+  classroom?: Classroom | null;
+  timeSlot?: TimeSlot | null;
   academicYear: {
     id: string;
     name: string;
@@ -121,7 +124,9 @@ export interface CreateTimeSlotRequest {
 export interface CreateScheduleSessionRequest {
   subjectAssignmentId: string;
   classroomId: string;
-  timeSlotId: string;
+  timeSlotId?: string;
+  startTime?: string;
+  endTime?: string;
   dayOfWeek: DayOfWeek;
   academicYearId: string;
   startDate: string;

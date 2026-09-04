@@ -1,4 +1,8 @@
-import { ConflictException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { UserRole } from '../users/entities/user.entity';
 import { generateIntegrationApiKey } from './api-key.codec';
 import { IntegrationApiKeysService } from './integration-api-keys.service';
@@ -33,8 +37,8 @@ describe('IntegrationApiKeysService', () => {
       findOne: jest.fn().mockResolvedValue(activeTeacher),
     };
     apiKeysRepository = {
-      create: jest.fn((value) => value),
-      save: jest.fn(async (value) => ({
+      create: jest.fn(value => value),
+      save: jest.fn(async value => ({
         id: '22222222-2222-4222-8222-222222222222',
         createdAt: new Date('2026-08-30T10:00:00Z'),
         ...value,
@@ -55,21 +59,25 @@ describe('IntegrationApiKeysService', () => {
       getRepository: jest.fn().mockReturnValue(apiKeysRepository),
     };
     apiKeysRepository.manager = {
-      transaction: jest.fn((callback) => callback(transactionManager)),
+      transaction: jest.fn(callback => callback(transactionManager)),
       query: transactionManager.query,
     };
     teachersRepository = {
-      findOne: jest.fn().mockResolvedValue({ id: '33333333-3333-4333-8333-333333333333' }),
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ id: '33333333-3333-4333-8333-333333333333' }),
     };
     service = new IntegrationApiKeysService(
       apiKeysRepository,
       usersRepository,
-      teachersRepository,
+      teachersRepository
     );
   });
 
   it('returns the raw secret once while persisting only its hash and safe prefix', async () => {
-    const result = await service.createForTeacher(activeTeacher.id, { name: 'Hermes local' });
+    const result = await service.createForTeacher(activeTeacher.id, {
+      name: 'Hermes local',
+    });
     const persisted = apiKeysRepository.create.mock.calls[0][0];
 
     expect(result.apiKey).toMatch(/^mwpk_v1_/);
@@ -93,7 +101,9 @@ describe('IntegrationApiKeysService', () => {
       expiresAt: null,
       owner: activeTeacher,
     };
-    apiKeysRepository.createQueryBuilder.mockReturnValue(queryBuilderReturning(key));
+    apiKeysRepository.createQueryBuilder.mockReturnValue(
+      queryBuilderReturning(key)
+    );
     teachersRepository.findOne.mockResolvedValue(null);
 
     const principal = await service.authenticate(generated.raw);
@@ -103,7 +113,7 @@ describe('IntegrationApiKeysService', () => {
     expect(principal.authType).toBe('api_key');
     expect(transactionManager.query).toHaveBeenCalledWith(
       expect.stringContaining('last_used_at < now()'),
-      [key.id, 'mwpanel'],
+      [key.id, 'mwpanel']
     );
   });
 
@@ -123,9 +133,11 @@ describe('IntegrationApiKeysService', () => {
         secretHash: generated.hash,
         scopes: [HERMES_READ_SCOPE],
         revokedAt: new Date(),
-      }),
+      })
     );
-    await expect(service.authenticate(generated.raw)).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(service.authenticate(generated.raw)).rejects.toBeInstanceOf(
+      UnauthorizedException
+    );
 
     apiKeysRepository.createQueryBuilder.mockReturnValueOnce(
       queryBuilderReturning({
@@ -133,9 +145,11 @@ describe('IntegrationApiKeysService', () => {
         secretHash: generated.hash,
         scopes: [],
         revokedAt: null,
-      }),
+      })
     );
-    await expect(service.authenticate(generated.raw)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.authenticate(generated.raw)).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
   });
 
   it('does not allow a non-teacher to create credentials', async () => {
@@ -145,7 +159,7 @@ describe('IntegrationApiKeysService', () => {
     });
 
     await expect(
-      service.createForTeacher(activeTeacher.id, { name: 'Nope' }),
+      service.createForTeacher(activeTeacher.id, { name: 'Nope' })
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
@@ -157,7 +171,7 @@ describe('IntegrationApiKeysService', () => {
     });
 
     await expect(
-      service.createForTeacher(activeTeacher.id, { name: 'Key 11' }),
+      service.createForTeacher(activeTeacher.id, { name: 'Key 11' })
     ).rejects.toBeInstanceOf(ConflictException);
     expect(apiKeysRepository.save).not.toHaveBeenCalled();
   });

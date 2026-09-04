@@ -13,9 +13,10 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
 
-const notificationAllowedOrigins = process.env.NODE_ENV === 'production'
-  ? [PUBLIC_PLATFORM_URL]
-  : [PUBLIC_PLATFORM_URL, 'http://localhost:5173', 'https://localhost:5173'];
+const notificationAllowedOrigins =
+  process.env.NODE_ENV === 'production'
+    ? [PUBLIC_PLATFORM_URL]
+    : [PUBLIC_PLATFORM_URL, 'http://localhost:5173', 'https://localhost:5173'];
 
 export interface BadgeUpdatePayload {
   messages?: number;
@@ -40,6 +41,22 @@ export interface NewNotificationPayload {
   type: string;
   actionUrl?: string;
   unreadCount: number;
+}
+
+export interface AcademicUpdatePayload {
+  entityType:
+    | 'teaching_assignment'
+    | 'group'
+    | 'membership'
+    | 'session'
+    | 'transfer'
+    | 'subject'
+    | 'attendance_request';
+  entityId: string;
+  action: string;
+  version?: number;
+  effectiveAt?: string;
+  correlationId: string;
 }
 
 /**
@@ -74,7 +91,7 @@ export class NotificationsGateway
 
   constructor(
     private readonly jwtService: JwtService,
-    private readonly configService: ConfigService,
+    private readonly configService: ConfigService
   ) {}
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
@@ -96,9 +113,9 @@ export class NotificationsGateway
       }
       this.userSockets.get(userId).add(client.id);
 
-      this.logger.log(`WS connected: user=${userId} socket=${client.id}`);
-    } catch (err) {
-      this.logger.warn(`WS connection error: ${err.message}`);
+      this.logger.log('WS connected: authenticated user');
+    } catch {
+      this.logger.warn('WS connection rejected');
       client.disconnect(true);
     }
   }
@@ -113,7 +130,7 @@ export class NotificationsGateway
           this.userSockets.delete(userId);
         }
       }
-      this.logger.log(`WS disconnected: user=${userId} socket=${client.id}`);
+      this.logger.log('WS disconnected: authenticated user');
     }
   }
 
@@ -124,10 +141,7 @@ export class NotificationsGateway
    * Responde con los contadores actuales (sync al reconectar).
    */
   @SubscribeMessage('join')
-  handleJoin(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() userId: string,
-  ) {
+  handleJoin(@ConnectedSocket() client: Socket, @MessageBody() userId: string) {
     if (client.data.userId && client.data.userId !== userId) {
       return { error: 'userId mismatch' };
     }
@@ -142,7 +156,7 @@ export class NotificationsGateway
    */
   sendNewMessage(userId: string, payload: NewMessagePayload) {
     this.server.to(`user:${userId}`).emit('new_message', payload);
-    this.logger.debug(`→ new_message to user:${userId}`);
+    this.logger.debug('new_message emitted');
   }
 
   /**
@@ -150,7 +164,7 @@ export class NotificationsGateway
    */
   sendNewNotification(userId: string, payload: NewNotificationPayload) {
     this.server.to(`user:${userId}`).emit('notification_created', payload);
-    this.logger.debug(`→ notification_created to user:${userId}`);
+    this.logger.debug('notification_created emitted');
   }
 
   /**
@@ -158,7 +172,19 @@ export class NotificationsGateway
    */
   sendBadgeUpdate(userId: string, payload: BadgeUpdatePayload) {
     this.server.to(`user:${userId}`).emit('badge_update', payload);
-    this.logger.debug(`→ badge_update to user:${userId} ${JSON.stringify(payload)}`);
+    this.logger.debug('badge_update emitted');
+  }
+
+  /**
+   * Invalidates academic views only for affected users. The payload contains
+   * no names, marks or observations and is emitted only after commit by the
+   * academic outbox processor.
+   */
+  sendAcademicUpdate(userIds: string[], payload: AcademicUpdatePayload) {
+    Array.from(new Set(userIds)).forEach(userId => {
+      this.server.to(`user:${userId}`).emit('academic_updated', payload);
+    });
+    this.logger.debug('academic_updated emitted');
   }
 
   /**

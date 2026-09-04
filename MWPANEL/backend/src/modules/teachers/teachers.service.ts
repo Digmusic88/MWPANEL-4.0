@@ -8,6 +8,8 @@ import { SubjectAssignment } from '../students/entities/subject-assignment.entit
 import { CreateTeacherDto } from './dto/create-teacher.dto';
 import { UpdateTeacherDto } from './dto/update-teacher.dto';
 import { EmployeeNumberService } from './services/employee-number.service';
+import { CurrentAcademicYearService } from '../academic-years/current-academic-year.service';
+import { TeacherAccessService } from '../../common/teacher-access/teacher-access.service';
 import * as bcrypt from 'bcrypt';
 
 @Injectable()
@@ -22,6 +24,8 @@ export class TeachersService {
     @InjectRepository(SubjectAssignment)
     private subjectAssignmentsRepository: Repository<SubjectAssignment>,
     private employeeNumberService: EmployeeNumberService,
+    private readonly currentAcademicYearService: CurrentAcademicYearService,
+    private readonly teacherAccessService: TeacherAccessService,
   ) {}
 
   async findAll(includeInactive: boolean = false): Promise<Teacher[]> {
@@ -221,6 +225,17 @@ export class TeachersService {
     await this.usersRepository.save(teacher.user);
   }
 
+  /**
+   * Los alumnos dados de baja (user.isActive = false) nunca deben contarse ni
+   * listarse en el roster/estadísticas del profesor.
+   */
+  private withActiveStudentsOnly<T extends { students?: any[] }>(classGroups?: T[]): T[] {
+    return (classGroups || []).map((cg) => ({
+      ...cg,
+      students: (cg.students || []).filter((s: any) => s.user?.isActive === true),
+    }));
+  }
+
   async getTeacherDashboard(userId: string): Promise<any> {
     // Find the teacher by user ID
     const teacher = await this.teachersRepository.findOne({
@@ -239,6 +254,8 @@ export class TeachersService {
     if (!teacher) {
       throw new NotFoundException('Profesor no encontrado');
     }
+
+    teacher.tutoredClasses = this.withActiveStudentsOnly(teacher.tutoredClasses) as any;
 
     // Build dashboard data
     const dashboardData = {
@@ -286,7 +303,7 @@ export class TeachersService {
   async getTeacherOverview(userId: string) {
     const teacher = await this.teachersRepository.findOne({
       where: { user: { id: userId } },
-      relations: ['user', 'user.profile', 'subjectAssignments', 'tutoredClasses', 'tutoredClasses.students'],
+      relations: ['user', 'user.profile'],
     });
     if (!teacher) {
       const user = await this.usersRepository.findOne({
@@ -307,29 +324,126 @@ export class TeachersService {
       };
     }
 
-    const totalClasses = teacher.tutoredClasses?.length || 0;
-    const totalStudents = teacher.tutoredClasses?.reduce((s, cg: any) => s + (cg.students?.length || 0), 0) || 0;
-    const totalSubjects = teacher.subjectAssignments?.length || 0;
-    const weeklyHours = teacher.subjectAssignments?.reduce((s, a: any) => s + (a.weeklyHours || 0), 0) || 0;
-    const studentIds: string[] = teacher.tutoredClasses?.flatMap((cg: any) => (cg.students || []).map((st: any) => st.id)) || [];
-
     const mgr = this.teachersRepository.manager;
+    const academicYearId = await this.currentAcademicYearService.getCurrentId();
+    if (!academicYearId) {
+      const profile: any = teacher.user?.profile;
+      return {
+        teacher: {
+          firstName: profile?.firstName || '',
+          department: profile?.department || 'Sin departamento',
+          position: profile?.position || 'Profesor',
+          employeeNumber: teacher.employeeNumber,
+          specialties: teacher.specialties || [],
+        },
+        academicYear: null,
+        kpis: { totalClasses: 0, totalStudents: 0, totalSubjects: 0, weeklyHours: 0 },
+        pending: { grading: 0, attendance: 0 },
+        recentEvaluations: [],
+      };
+    }
+
+    // Los indicadores del Home se calculan sobre la organización académica
+    // vigente. No se usan tutorías ni subject_assignments históricos: esa era
+    // la causa de mezclar 2025-2026 con 2026-2027 y duplicar cifras.
+    const metricRows = await mgr.query(
+      `WITH teacher_assignments AS (
+         SELECT DISTINCT sa.id, sa."subjectId"
+         FROM subject_assignments sa
+         WHERE sa."academicYearId" = $2
+           AND sa."organizationStatus" IN ('active', 'finalized')
+           AND sa."archivedAt" IS NULL
+           AND (sa."validFrom" IS NULL OR sa."validFrom" <= CURRENT_DATE)
+           AND (sa."validTo" IS NULL OR sa."validTo" >= CURRENT_DATE)
+           AND (
+             sa."teacherId" = $1
+             OR EXISTS (
+               SELECT 1 FROM subject_group_teachers sgt
+               WHERE sgt."subjectAssignmentId" = sa.id
+                 AND sgt."teacherId" = $1
+                 AND sgt.status = 'active'
+                 AND sgt."effectiveFrom" <= CURRENT_DATE
+                 AND (sgt."effectiveTo" IS NULL OR sgt."effectiveTo" > CURRENT_DATE)
+             )
+           )
+       ), roster AS (
+         SELECT count(DISTINCT m."studentId")::int AS students
+         FROM subject_group_memberships m
+         JOIN teacher_assignments ta ON ta.id = m."subjectAssignmentId"
+         JOIN students st ON st.id = m."studentId"
+         JOIN users u ON u.id = st."userId" AND u."isActive" = true
+         WHERE m.status = 'active'
+           AND m."effectiveFrom" <= CURRENT_DATE
+           AND (m."effectiveTo" IS NULL OR m."effectiveTo" > CURRENT_DATE)
+       ), timetable AS (
+         SELECT COALESCE(sum(
+           EXTRACT(epoch FROM (ss."endTime" - ss."startTime")) / 3600.0
+           * CASE
+               WHEN ss."recurrenceType" IN ('alternating', 'fortnightly') THEN 0.5
+               WHEN ss."recurrenceType" = 'one_off' THEN 0
+               ELSE 1
+             END
+         ), 0)::numeric AS hours
+         FROM schedule_sessions ss
+         JOIN teacher_assignments ta ON ta.id = ss."subjectAssignmentId"
+         WHERE ss.status = 'active'
+           AND ss."isActive" = true
+           AND ss."startDate" <= CURRENT_DATE
+           AND ss."endDate" >= CURRENT_DATE
+       )
+       SELECT count(*)::int AS "totalClasses",
+              count(DISTINCT ta."subjectId")::int AS "totalSubjects",
+              COALESCE((SELECT students FROM roster), 0)::int AS "totalStudents",
+              round(COALESCE((SELECT hours FROM timetable), 0), 2) AS "weeklyHours"
+       FROM teacher_assignments ta`,
+      [teacher.id, academicYearId],
+    );
+    const metrics = metricRows[0] || {};
+    const totalClasses = Number(metrics.totalClasses) || 0;
+    const totalStudents = Number(metrics.totalStudents) || 0;
+    const totalSubjects = Number(metrics.totalSubjects) || 0;
+    const weeklyHours = Number(metrics.weeklyHours) || 0;
+
     const gradingRows = await mgr.query(
       `SELECT count(*)::int AS n FROM task_submissions sub
        JOIN tasks t ON t.id = sub."taskId"
-       WHERE t."teacherId" = $1 AND sub.status IN ('submitted','late') AND sub."isGraded" = false`,
-      [teacher.id],
+       WHERE t."teacherId" = $1
+         AND t."academicYearId" = $2
+         AND t."isActive" = true
+         AND sub.status IN ('submitted','late')
+         AND sub."isGraded" = false`,
+      [teacher.id, academicYearId],
     );
     const grading = gradingRows[0]?.n || 0;
 
-    let attendance = 0;
-    if (studentIds.length) {
-      const attRows = await mgr.query(
-        `SELECT count(*)::int AS n FROM attendance_requests WHERE "studentId" = ANY($1) AND status = 'pending'`,
-        [studentIds],
-      );
-      attendance = attRows[0]?.n || 0;
-    }
+    const pendingAbsenceRequests: Array<{
+      id: string;
+      classGroupId: string;
+      studentId: string;
+      date: string;
+    }> = await mgr.query(
+      `SELECT DISTINCT ar.id,
+              ar."classGroupId" AS "classGroupId",
+              ar."studentId" AS "studentId",
+              ar.date::text AS date
+       FROM attendance_requests ar
+       JOIN class_groups cg ON cg.id = ar."classGroupId"
+       WHERE cg."academicYearId" = $1
+         AND ar.type = 'absence'
+         AND ar.status = 'pending'`,
+      [academicYearId],
+    );
+    const reviewable = await Promise.all(
+      pendingAbsenceRequests.map((request) =>
+        this.teacherAccessService.canTeacherReviewAttendanceRequest(
+          userId,
+          request.classGroupId,
+          request.studentId,
+          request.date,
+        ),
+      ),
+    );
+    const attendance = reviewable.filter(Boolean).length;
 
     const recentEvaluations = await mgr.query(
       `SELECT e.id, e.status, e."overallScore" AS "overallScore", to_char(e."createdAt",'YYYY-MM-DD') AS date,
@@ -339,9 +453,9 @@ export class TeachersService {
        JOIN students st ON st.id = e."studentId"
        JOIN user_profiles up ON up."userId" = st."userId"
        LEFT JOIN subjects subj ON subj.id = e."subjectId"
-       WHERE e."teacherId" = $1
+       WHERE e."teacherId" = $1 AND e."academicYearId" = $2
        ORDER BY e."createdAt" DESC LIMIT 4`,
-      [teacher.id],
+      [teacher.id, academicYearId],
     );
 
     const profile: any = teacher.user?.profile;
@@ -353,6 +467,7 @@ export class TeachersService {
         employeeNumber: teacher.employeeNumber,
         specialties: teacher.specialties || [],
       },
+      academicYear: await this.currentAcademicYearService.getCurrentName(),
       kpis: { totalClasses, totalStudents, totalSubjects, weeklyHours },
       pending: { grading, attendance },
       recentEvaluations,
@@ -380,18 +495,30 @@ export class TeachersService {
       throw new NotFoundException('Profesor no encontrado');
     }
 
+    const currentAcademicYearId = await this.currentAcademicYearService.getCurrentId();
+    teacher.tutoredClasses = this.withActiveStudentsOnly(teacher.tutoredClasses)
+      .filter((group: any) => !currentAcademicYearId || !group.academicYearId || group.academicYearId === currentAcademicYearId) as any;
+    teacher.subjectAssignments = (teacher.subjectAssignments || [])
+      .filter((assignment: any) =>
+        (!currentAcademicYearId || !assignment.academicYearId || assignment.academicYearId === currentAcademicYearId)
+        && !assignment.archivedAt
+        && ['active', 'legacy'].includes(assignment.organizationStatus || 'legacy'),
+      );
+
     return teacher;
   }
 
   async getTeacherStatistics(userId: string): Promise<any> {
     const teacher = await this.teachersRepository.findOne({
       where: { user: { id: userId } },
-      relations: ['user', 'user.profile', 'subjectAssignments', 'subjectAssignments.subject', 'tutoredClasses', 'tutoredClasses.students'],
+      relations: ['user', 'user.profile', 'subjectAssignments', 'subjectAssignments.subject', 'tutoredClasses', 'tutoredClasses.students', 'tutoredClasses.students.user'],
     });
 
     if (!teacher) {
       throw new NotFoundException('Profesor no encontrado');
     }
+
+    teacher.tutoredClasses = this.withActiveStudentsOnly(teacher.tutoredClasses) as any;
 
     // Calculate real statistics from database
     const totalClasses = teacher.tutoredClasses?.length || 0;
@@ -416,6 +543,35 @@ export class TeachersService {
       isActive: teacher.user?.isActive || false,
       lastActivity: teacher.user?.lastLoginAt || teacher.updatedAt
     };
+  }
+
+  async getTeacherSchedules(userId: string): Promise<any[]> {
+    const teacher = await this.teachersRepository.findOne({
+      where: { user: { id: userId } },
+      relations: ['user', 'user.profile', 'subjectAssignments', 'subjectAssignments.subject', 'subjectAssignments.classGroup'],
+    });
+
+    if (!teacher) {
+      throw new NotFoundException('Profesor no encontrado');
+    }
+
+    const schedules = teacher.subjectAssignments?.map((assignment, index) => {
+      const days = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
+      const timeSlots = ['08:00-09:00', '09:00-10:00', '10:30-11:30', '11:30-12:30', '12:30-13:30'];
+
+      return {
+        id: `schedule-${assignment.id}`,
+        subject: assignment.subject?.name || 'Sin asignatura',
+        classGroup: assignment.classGroup?.name || 'Sin grupo',
+        dayOfWeek: days[index % days.length],
+        timeSlot: timeSlots[index % timeSlots.length],
+        classroom: `Aula ${100 + index}`,
+        duration: assignment.weeklyHours * 60 / 5 || 60,
+        isActive: true
+      };
+    }) || [];
+
+    return schedules;
   }
 
 }

@@ -43,7 +43,9 @@ import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
 import apiClient from '@services/apiClient';
 import { useAuth } from '@/hooks/useAuth';
+import { useResponsive } from '@/hooks/useResponsive';
 import Loading from '@/components/common/Loading';
+import '@/components/calendar/calendar-modern.css';
 
 // Ensure plugins are loaded
 dayjs.extend(utc);
@@ -84,7 +86,9 @@ interface CalendarEvent {
       firstName: string;
       lastName: string;
     };
-  };
+  } | null;
+  source?: 'secretaria';
+  sourceKind?: 'event' | 'non_class_day';
   eventGroups?: Array<{
     classGroup: {
       id: string;
@@ -140,6 +144,7 @@ interface Student {
 
 const CalendarPage: React.FC = () => {
   const { user } = useAuth();
+  const { isMobile } = useResponsive();
   const [loading, setLoading] = useState(true);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [selectedDate, setSelectedDate] = useState<Dayjs>(dayjs());
@@ -183,10 +188,10 @@ const CalendarPage: React.FC = () => {
   useEffect(() => {
     const eventsForDate = events.filter(event => {
       const eventDate = parseBackendDate(event.startDate);
-      return eventDate.isSame(selectedDate, 'day');
+      return eventDate.isSame(selectedDate, 'day') && (filterType === 'all' || event.type === filterType);
     });
     setSelectedEvents(eventsForDate);
-  }, [selectedDate, events]);
+  }, [selectedDate, events, filterType]);
 
   // Initialize form with selected date when modal opens
   useEffect(() => {
@@ -483,7 +488,7 @@ const CalendarPage: React.FC = () => {
   };
 
   const getListData = (value: Dayjs) => {
-    const dayEvents = events.filter(event => {
+    const dayEvents = filteredEvents.filter(event => {
       const eventDate = parseBackendDate(event.startDate);
       return eventDate.isSame(value, 'day');
     });
@@ -522,20 +527,15 @@ const CalendarPage: React.FC = () => {
     return labels[type] || type;
   };
 
-  // Función helper para obtener icono por tipo de evento
   const getEventIcon = (type: string) => {
     switch (type) {
-      case 'evaluation': return '📝';
-      case 'test_yourself': return '🧪';
-      case 'activity': return '📚';
-      case 'meeting': return '👥';
-      case 'excursion': return '🚌';
-      case 'holiday': return '🎉';
-      case 'deadline': return '⏰';
-      case 'reminder': return '🔔';
-      case 'general_event': return '📅';
-      case 'festival': return '🎭';
-      default: return '📅';
+      case 'evaluation': return <EditOutlined />;
+      case 'test_yourself': return <BookOutlined />;
+      case 'activity': return <BookOutlined />;
+      case 'meeting': return <TeamOutlined />;
+      case 'deadline': return <ClockCircleOutlined />;
+      case 'reminder': return <ClockCircleOutlined />;
+      default: return <CalendarOutlined />;
     }
   };
 
@@ -543,166 +543,32 @@ const CalendarPage: React.FC = () => {
     if (info.type === 'date') {
       const listData = getListData(current);
       return (
-        <ul className="events" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
-          {listData.slice(0, 3).map((item, index) => (
-            <li key={index} style={{ marginBottom: '2px' }}>
-              <div
-                style={{
-                  cursor: 'pointer',
-                  padding: '3px 6px',
-                  borderRadius: '4px',
-                  backgroundColor: item.event.color || '#1890ff',
-                  border: item.event.priority > 2 ? '2px solid #ff4d4f' : '1px solid transparent',
-                  fontSize: '10px',
-                  lineHeight: '12px',
-                  minHeight: '18px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  color: '#fff',
-                  textShadow: '0 1px 1px rgba(0,0,0,0.4)',
-                  transition: 'all 0.2s ease',
-                  boxShadow: '0 1px 2px rgba(0,0,0,0.1)',
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
+        <ul className="events calendar-cell-events">
+          {listData.slice(0, isMobile ? 3 : 2).map((item) => (
+            <li key={item.event.id}>
+              <button
+                type="button"
+                className="calendar-event-chip"
+                style={{ '--event-color': item.event.color || '#356b55' } as React.CSSProperties}
+                onClick={(event) => {
+                  event.stopPropagation();
                   setSelectedEvent(item.event);
                   setDrawerVisible(true);
                 }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'scale(1.02)';
-                  e.currentTarget.style.boxShadow = '0 2px 4px rgba(0,0,0,0.2)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = 'scale(1)';
-                  e.currentTarget.style.boxShadow = '0 1px 2px rgba(0,0,0,0.1)';
-                }}
-                title={`${item.event.title}${item.event.location ? ` - 📍 ${item.event.location}` : ''}${!item.event.isAllDay ? ` - ⏰ ${parseBackendDate(item.event.startDate).format('HH:mm')}` : ' - Todo el día'}${item.event.eventSubjects?.length > 0 ? ` - 📚 ${item.event.eventSubjects[0].subject.name}` : ''}`}
+                aria-label={`Ver ${item.event.title}`}
+                title={item.event.title}
               >
-                <div style={{ 
-                  flex: 1, 
-                  overflow: 'hidden',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '1px'
-                }}>
-                  {/* Primera línea: Icono + Título */}
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap'
-                  }}>
-                    <span style={{ marginRight: '3px', fontSize: '9px' }}>
-                      {getEventIcon(item.event.type)}
-                    </span>
-                    <span style={{ fontWeight: '600' }}>
-                      {item.content.length > 14 ? `${item.content.substring(0, 14)}...` : item.content}
-                    </span>
-                  </div>
-                  
-                  {/* Segunda línea: Hora y/o Asignatura */}
-                  <div style={{
-                    fontSize: '8px',
-                    opacity: 0.9,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap'
-                  }}>
-                    {/* Mostrar hora si no es todo el día */}
-                    {!item.event.isAllDay && (
-                      <span style={{ fontWeight: '500' }}>
-                        ⏰ {parseBackendDate(item.event.startDate).format('HH:mm')}
-                      </span>
-                    )}
-                    
-                    {/* Mostrar asignatura si existe */}
-                    {item.event.eventSubjects && item.event.eventSubjects.length > 0 && (
-                      <span style={{ 
-                        fontWeight: '500',
-                        backgroundColor: 'rgba(255,255,255,0.2)',
-                        padding: '1px 3px',
-                        borderRadius: '2px'
-                      }}>
-                        📚 {item.event.eventSubjects[0].subject.name.substring(0, 8)}
-                      </span>
-                    )}
-                    
-                    {/* Mostrar ubicación si existe */}
-                    {item.event.location && (
-                      <span style={{ opacity: 0.8 }}>
-                        📍 {item.event.location.substring(0, 6)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                
-                {/* Indicadores laterales */}
-                <div style={{ 
-                  display: 'flex', 
-                  flexDirection: 'column', 
-                  alignItems: 'center',
-                  gap: '1px',
-                  fontSize: '8px',
-                  minWidth: '12px'
-                }}>
-                  {/* Prioridad alta */}
-                  {item.event.priority > 2 && (
-                    <span style={{ color: '#ffeb3b', fontSize: '10px' }}>⚠️</span>
-                  )}
-                  
-                  {/* Tarea relacionada */}
-                  {item.event.relatedTask && (
-                    <span style={{ color: '#ffc107', fontSize: '9px' }}>📋</span>
-                  )}
-                  
-                  {/* Recordatorio activado */}
-                  {item.event.autoNotify && (
-                    <span style={{ opacity: 0.7, fontSize: '8px' }}>🔔</span>
-                  )}
-                  
-                  {/* Evento recurrente */}
-                  {item.event.isRecurrent && (
-                    <span style={{ opacity: 0.7, fontSize: '8px' }}>🔄</span>
-                  )}
-                </div>
-              </div>
+                <span className="calendar-event-chip__icon" aria-hidden="true">{getEventIcon(item.event.type)}</span>
+                <span className="calendar-event-chip__title">{item.content}</span>
+                {!item.event.isAllDay && (
+                  <span className="calendar-event-chip__time">{parseBackendDate(item.event.startDate).format('HH:mm')}</span>
+                )}
+              </button>
             </li>
           ))}
-          {listData.length > 3 && (
-            <li style={{ marginTop: '2px' }}>
-              <div
-                style={{ 
-                  fontSize: '9px', 
-                  color: '#666',
-                  textAlign: 'center',
-                  padding: '2px 4px',
-                  background: '#f3f5f3',
-                  borderRadius: '3px',
-                  cursor: 'pointer',
-                  border: '1px dashed #ccc',
-                  transition: 'all 0.2s ease'
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedDate(current);
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = '#e8e8e8';
-                  e.currentTarget.style.color = '#333';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = '#f3f5f3';
-                  e.currentTarget.style.color = '#666';
-                }}
-                title="Ver todos los eventos del día"
-              >
-                📋 +{listData.length - 3} eventos más
-              </div>
+          {listData.length > (isMobile ? 3 : 2) && (
+            <li>
+              <span className="calendar-event-more">+{listData.length - (isMobile ? 3 : 2)} más</span>
             </li>
           )}
         </ul>
@@ -719,6 +585,14 @@ const CalendarPage: React.FC = () => {
     return event.type === filterType;
   });
 
+  const openCreateEvent = () => {
+    form.resetFields();
+    setSelectedVisibility('');
+    setSelectedClasses([]);
+    setSelectedStudentIds([]);
+    setModalVisible(true);
+  };
+
   if (loading) {
     return (
       <div className="flex justify-center items-center h-64">
@@ -731,14 +605,16 @@ const CalendarPage: React.FC = () => {
     <div className="calendar-page">
       <div style={{ padding: '24px' }}>
         {/* Controls */}
-        <div className="mb-6">
-          <Row justify="end" align="middle">
-            <Col>
-              <Space>
+        <div className="calendar-page-toolbar">
+          <div className="calendar-page-toolbar__intro">
+            <Title level={3}>Calendario del centro</Title>
+            <Text type="secondary">Selecciona un día para consultar su agenda. Crear un evento requiere usar el botón.</Text>
+          </div>
+          <div className="calendar-page-toolbar__actions">
                 <Select
                   value={filterType}
                   onChange={setFilterType}
-                  style={{ width: 150 }}
+                  className="calendar-filter"
                   placeholder="Filtrar por tipo"
                 >
                   <Option value="all">Todos</Option>
@@ -752,14 +628,12 @@ const CalendarPage: React.FC = () => {
                   <Button
                     type="primary"
                     icon={<PlusOutlined />}
-                    onClick={() => setModalVisible(true)}
+                    onClick={openCreateEvent}
                   >
-                    Nuevo Evento
+                    Crear evento
                   </Button>
                 )}
-              </Space>
-            </Col>
-          </Row>
+          </div>
         </div>
 
         {/* Calendar - Full Width */}
@@ -767,13 +641,11 @@ const CalendarPage: React.FC = () => {
           <Col span={24}>
             <Card>
               <Calendar
-                cellRender={cellRender}
+                value={selectedDate}
+                fullscreen={!isMobile}
+                cellRender={isMobile ? undefined : cellRender}
                 onSelect={(date) => {
                   setSelectedDate(date);
-                  // If user can create events, also open the modal for quick event creation
-                  if (canCreateEvents) {
-                    setModalVisible(true);
-                  }
                 }}
                 onPanelChange={(date) => {
                   const startOfMonth = date.startOf('month');
@@ -816,6 +688,7 @@ const CalendarPage: React.FC = () => {
                           setSelectedEvent(event);
                           setDrawerVisible(true);
                         }}
+                        aria-label={`Ver ${event.title}`}
                         title="Ver detalles del evento"
                       />,
                       // El botón de editar solo si tiene permisos
@@ -863,6 +736,7 @@ const CalendarPage: React.FC = () => {
                               setEditSelectedStudentIds([]);
                             }
                           }}
+                          aria-label={`Editar ${event.title}`}
                           title="Editar evento"
                         />
                       ] : [])
@@ -946,6 +820,7 @@ const CalendarPage: React.FC = () => {
                           setSelectedEvent(event);
                           setDrawerVisible(true);
                         }}
+                        aria-label={`Ver ${event.title}`}
                         title="Ver detalles del evento"
                       />
                     ]}
@@ -992,6 +867,7 @@ const CalendarPage: React.FC = () => {
         {/* Create Event Modal */}
         <Modal
           title="Crear Nuevo Evento"
+          rootClassName="calendar-event-modal"
           open={modalVisible}
           onCancel={() => {
             setModalVisible(false);
@@ -1001,7 +877,7 @@ const CalendarPage: React.FC = () => {
             setSelectedStudentIds([]);
           }}
           footer={null}
-          width={800}
+          width={isMobile ? 'calc(100vw - 24px)' : 800}
         >
           <Form
             form={form}
@@ -1239,6 +1115,7 @@ const CalendarPage: React.FC = () => {
 
         {/* Event Details Drawer */}
         <Drawer
+          rootClassName="calendar-event-drawer"
           title="Detalles del Evento"
           placement="right"
           onClose={() => {
@@ -1252,7 +1129,7 @@ const CalendarPage: React.FC = () => {
             // - Admin o Teacher: pueden editar/eliminar cualquier evento
             // - Student o Family: solo pueden editar/eliminar eventos que ellos mismos crearon
             selectedEvent && (
-              (user?.role === 'admin' || user?.role === 'teacher') ||
+              (user?.role === 'admin' || (user?.role === 'teacher' && !selectedEvent.id.startsWith('secretaria-'))) ||
               (selectedEvent.createdBy?.id === user?.id)
             ) && (
               <Space>
@@ -1300,19 +1177,21 @@ const CalendarPage: React.FC = () => {
                 >
                   Editar
                 </Button>
-                <Button
-                  danger
-                  icon={<DeleteOutlined />}
-                  onClick={() => {
-                    Modal.confirm({
-                      title: '¿Eliminar evento?',
-                      content: '¿Estás seguro de que quieres eliminar este evento?',
-                      onOk: () => selectedEvent && handleDeleteEvent(selectedEvent.id),
-                    });
-                  }}
-                >
-                  Eliminar
-                </Button>
+                {!selectedEvent.id.startsWith('secretaria-') && (
+                  <Button
+                    danger
+                    icon={<DeleteOutlined />}
+                    onClick={() => {
+                      Modal.confirm({
+                        title: '¿Eliminar evento?',
+                        content: '¿Estás seguro de que quieres eliminar este evento?',
+                        onOk: () => selectedEvent && handleDeleteEvent(selectedEvent.id),
+                      });
+                    }}
+                  >
+                    Eliminar
+                  </Button>
+                )}
               </Space>
             )
           }
@@ -1367,7 +1246,11 @@ const CalendarPage: React.FC = () => {
                     <Text strong>Creado por:</Text>
                   </div>
                   <Text>
-                    {selectedEvent.createdBy.profile.firstName} {selectedEvent.createdBy.profile.lastName}
+                    {selectedEvent.createdBy?.profile
+                      ? `${selectedEvent.createdBy.profile.firstName} ${selectedEvent.createdBy.profile.lastName}`
+                      : selectedEvent.source === 'secretaria'
+                        ? 'Calendario oficial de Secretaría'
+                        : 'Centro educativo'}
                   </Text>
                 </Space>
               </div>
@@ -1442,6 +1325,7 @@ const CalendarPage: React.FC = () => {
         {/* Edit Event Modal */}
         <Modal
           title="Editar Evento"
+          rootClassName="calendar-event-modal"
           open={editModalVisible}
           onCancel={() => {
             setEditModalVisible(false);
@@ -1452,7 +1336,7 @@ const CalendarPage: React.FC = () => {
             setSelectedEvent(null);
           }}
           footer={null}
-          width={800}
+          width={isMobile ? 'calc(100vw - 24px)' : 800}
         >
           <Form
             form={editForm}
@@ -1691,6 +1575,7 @@ const CalendarPage: React.FC = () => {
 
         {/* Student Selector Modal for Create */}
         <Modal
+          rootClassName="calendar-event-modal calendar-student-picker-modal"
           title={
             <Space>
               <UsergroupAddOutlined />
@@ -1700,7 +1585,7 @@ const CalendarPage: React.FC = () => {
           open={studentSelectorVisible}
           onCancel={() => setStudentSelectorVisible(false)}
           onOk={() => setStudentSelectorVisible(false)}
-          width={800}
+          width={isMobile ? 'calc(100vw - 24px)' : 800}
           okText="Confirmar"
           cancelText="Cancelar"
         >
@@ -1758,6 +1643,7 @@ const CalendarPage: React.FC = () => {
 
         {/* Student Selector Modal for Edit */}
         <Modal
+          rootClassName="calendar-event-modal calendar-student-picker-modal"
           title={
             <Space>
               <UsergroupAddOutlined />
@@ -1767,7 +1653,7 @@ const CalendarPage: React.FC = () => {
           open={editStudentSelectorVisible}
           onCancel={() => setEditStudentSelectorVisible(false)}
           onOk={() => setEditStudentSelectorVisible(false)}
-          width={800}
+          width={isMobile ? 'calc(100vw - 24px)' : 800}
           okText="Confirmar"
           cancelText="Cancelar"
         >
@@ -1823,54 +1709,7 @@ const CalendarPage: React.FC = () => {
           </div>
         </Modal>
 
-        {/* Floating Action Button for Quick Event Creation */}
-        {canCreateEvents && (
-          <div
-            style={{
-              position: 'fixed',
-              bottom: '24px',
-              right: '24px',
-              zIndex: 1000,
-            }}
-          >
-            <Button
-              type="primary"
-              shape="circle"
-              size="large"
-              icon={<PlusOutlined />}
-              onClick={() => setModalVisible(true)}
-              style={{
-                width: '56px',
-                height: '56px',
-                fontSize: '20px',
-                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
-                background: '#579172',
-                border: 'none',
-              }}
-              title="Crear nuevo evento rápidamente"
-            />
-          </div>
-        )}
       </div>
-
-      <style>{`
-        .events {
-          list-style: none;
-          margin: 0;
-          padding: 0;
-        }
-        .events .ant-badge-status {
-          overflow: hidden;
-          white-space: nowrap;
-          width: 100%;
-          text-overflow: ellipsis;
-          font-size: 12px;
-        }
-        .ant-picker-calendar-date-content {
-          height: 80px;
-          overflow: hidden;
-        }
-      `}</style>
     </div>
   );
 };

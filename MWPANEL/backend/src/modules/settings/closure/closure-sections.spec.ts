@@ -12,6 +12,29 @@ describe('closure-sections', () => {
     expect(resolveSectionForApiPath('/api/blog/post/x')?.key).toBe('blog');
   });
 
+  it('limits teacher organization writes to group operations', () => {
+    expect(
+      resolveSectionForApiPath(
+        '/api/academic-organization/groups/group-1/memberships/batch-confirm'
+      )?.key
+    ).toBe('organizacion_docente');
+    expect(
+      resolveSectionForApiPath(
+        '/api/academic-organization/groups/group-1/memberships/member-1/close'
+      )?.key
+    ).toBe('organizacion_docente');
+    expect(
+      resolveSectionForApiPath(
+        '/api/academic-organization/sessions/session-1/attendance'
+      )
+    ).toBeNull();
+    expect(
+      resolveSectionForApiPath(
+        '/api/academic-organization/transfer-requests/request-1/approve'
+      )
+    ).toBeNull();
+  });
+
   it('returns null for an uncatalogued path (default-deny candidate)', () => {
     expect(resolveSectionForApiPath('/api/some-random-module')).toBeNull();
   });

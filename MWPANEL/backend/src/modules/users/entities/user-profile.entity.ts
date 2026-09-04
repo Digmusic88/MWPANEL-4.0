@@ -21,7 +21,7 @@ export class UserProfile {
   lastName: string;
 
   @Column({ type: 'date', nullable: true })
-  dateOfBirth: Date;
+  dateOfBirth: Date | null;
 
   @Column({ nullable: true })
   documentNumber: string;

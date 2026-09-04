@@ -11,10 +11,13 @@ export interface AdminStats {
   totalStudents: number
   totalTeachers: number
   totalClasses: number
+  totalSubjects: number
   completedEvaluations: number
   pendingEvaluations: number
-  averageGrade: number // escala 0–10
+  averageGrade: number | null // escala canónica 0–100
+  gradedStudents: number
   levelDistribution: AdminLevelDistribution
+  academicYear: string | null
   lastUpdated: string
 }
 
@@ -46,7 +49,7 @@ export interface AdminRecentActivityItem {
 export interface CenterStats {
   overview: { students: number; teachers: number; families: number; groups: number; academicYear: string | null }
   attendance: { records: number; studentsCovered: number; attendanceRate: number; unjustifiedAbsences: number; justifiedAbsences: number; lateArrivals: number }
-  grades: { records: number; studentsCovered: number; averageGrade: number; published: number; pending: number }
+  grades: { records: number; studentsCovered: number; averageGrade: number | null; published: number; pending: number }
   activity: { resources: number; blogPosts: number; upcomingEvents: number; activeMeetings: number; openStaffTasks: number }
   levels: Array<{ name: string; students: number }>
   groups: Array<{ name: string; students: number }>

@@ -117,7 +117,7 @@ export class NotebookController {
         WHERE ay.id=g.academic_year_id AND extract(isodow from d)=ss.weekday
           AND ${CLASS_DAY_FILTER.replace(/\{D\}/g, 'd::date')}
       ) s ON true
-      WHERE g.academic_year_id=$1 AND ($2::uuid IS NULL OR g.teacher_id=$2)
+      WHERE g.academic_year_id=$1 AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$2))
       ORDER BY g.name`, [yid, teacherId]);
   }
 
@@ -185,7 +185,7 @@ export class NotebookController {
       JOIN secretaria.notebook_sections s ON s.id = e.section_id
       JOIN secretaria.groups g ON g.id = e.group_id
       WHERE to_tsvector('spanish', COALESCE(e.content,'')) @@ websearch_to_tsquery('spanish', $1)
-        AND ($2::uuid IS NULL OR g.teacher_id=$2)
+        AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$2))
       ORDER BY e.date DESC
       LIMIT $3`, [query, teacherId, lim]);
   }
@@ -203,7 +203,7 @@ export class NotebookController {
       FROM secretaria.schedule_slots ss
       JOIN secretaria.groups g ON g.id=ss.group_id
       WHERE extract(isodow from $1::date)=ss.weekday
-        AND ($2::uuid IS NULL OR g.teacher_id=$2)
+        AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$2))
         AND ${CLASS_DAY_FILTER.replace(/\{D\}/g, '$1::date')}
       ORDER BY "startTime", g.name`, [date, teacherId]);
     const out: any[] = [];
@@ -232,7 +232,7 @@ export class NotebookController {
       JOIN secretaria.groups g ON g.id=ss.group_id
       CROSS JOIN generate_series($1::date, $2::date, '1 day') d
       WHERE extract(isodow from d)=ss.weekday
-        AND ($3::uuid IS NULL OR g.teacher_id=$3)
+        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$3))
         AND ${CLASS_DAY_FILTER.replace(/\{D\}/g, 'd::date')}
       ORDER BY d, ss.start_time, g.name`, [from, to, teacherId]);
     // Cache de apartados y de fechas de sesión por grupo para no repetir consultas

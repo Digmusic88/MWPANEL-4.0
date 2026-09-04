@@ -24,8 +24,8 @@ export class Student {
   @Column({ unique: true })
   enrollmentNumber: string;
 
-  @Column({ type: 'date' })
-  birthDate: Date;
+  @Column({ type: 'date', nullable: true })
+  birthDate: Date | null;
 
   @Column({ nullable: true })
   photoUrl: string;

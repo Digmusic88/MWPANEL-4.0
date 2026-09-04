@@ -1,10 +1,10 @@
 import React from 'react';
 import {
+  ApartmentOutlined,
   AuditOutlined,
   BarChartOutlined,
   BookOutlined,
   CalendarOutlined,
-  EditOutlined,
   FormOutlined,
   HomeOutlined,
   MessageOutlined,
@@ -31,6 +31,17 @@ const isMessagingRoute = (pathname: string, roleBasePath: string) =>
   ['messages', 'communications', 'group-chats'].some(segment =>
     isCurrentRoute(pathname, `${roleBasePath}/${segment}`)
   );
+
+/**
+ * Las claves del Menu lateral son nombres de sección, no rutas completas.
+ * Mantener esta resolución separada evita que un apartado abierto sea visible
+ * pero no quede resaltado al navegar a él.
+ */
+export const getSidebarSelectedKey = (pathname: string) => {
+  const segments = pathname.split('/').filter(Boolean);
+  if (segments.length <= 1) return 'dashboard';
+  return segments[1];
+};
 
 /**
  * Accesos directos de la barra móvil por rol.
@@ -62,10 +73,10 @@ export const buildMobileNavigationItems = (
           active: isCurrentRoute(pathname, '/admin/students'),
         },
         {
-          key: '/admin/grades',
-          icon: <EditOutlined />,
-          label: 'Calificaciones',
-          active: isCurrentRoute(pathname, '/admin/grades'),
+          key: '/admin/academic-organization',
+          icon: <ApartmentOutlined />,
+          label: 'Organización',
+          active: isCurrentRoute(pathname, '/admin/academic-organization'),
         },
         {
           key: '/admin/messages',
@@ -88,7 +99,7 @@ export const buildMobileNavigationItems = (
         {
           key: '/teacher',
           icon: <HomeOutlined />,
-          label: 'Inicio',
+          label: 'Home',
           active: isCurrentRoute(pathname, '/teacher', true),
         },
         {
@@ -104,6 +115,12 @@ export const buildMobileNavigationItems = (
           active: isCurrentRoute(pathname, '/teacher/attendance'),
           badge: pendingAttendance,
           badgeAriaLabel: 'solicitudes pendientes',
+        },
+        {
+          key: '/teacher/schedule',
+          icon: <CalendarOutlined />,
+          label: 'Horario',
+          active: isCurrentRoute(pathname, '/teacher/schedule'),
         },
         {
           key: '/teacher/messages',
@@ -136,18 +153,18 @@ export const buildMobileNavigationItems = (
           active: isCurrentRoute(pathname, '/student/grades'),
         },
         {
+          key: '/student/schedule',
+          icon: <CalendarOutlined />,
+          label: 'Horario',
+          active: isCurrentRoute(pathname, '/student/schedule'),
+        },
+        {
           key: '/student/messages',
           icon: <MessageOutlined />,
           label: 'Mensajes',
           active: isMessagingRoute(pathname, '/student'),
           badge: unreadMessages,
           badgeAriaLabel: 'mensajes sin leer',
-        },
-        {
-          key: '/student/calendar',
-          icon: <CalendarOutlined />,
-          label: 'Calendario',
-          active: isCurrentRoute(pathname, '/student/calendar'),
         },
       ];
 
@@ -164,6 +181,12 @@ export const buildMobileNavigationItems = (
           icon: <SolutionOutlined />,
           label: 'Asistencia',
           active: isCurrentRoute(pathname, '/family/attendance'),
+        },
+        {
+          key: '/family/schedule',
+          icon: <CalendarOutlined />,
+          label: 'Horario',
+          active: isCurrentRoute(pathname, '/family/schedule'),
         },
         {
           key: '/family/messages',

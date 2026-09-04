@@ -54,6 +54,14 @@ describe('buildWorkPayload', () => {
     expect(body.requiresFile).toBe(false);
   });
 
+  it('mantiene independiente la obligación de archivo en tareas normales o recurrentes', () => {
+    const withoutFile = buildWorkPayload('tarea', { ...base, requiresFile: false }, ASSIGNMENTS);
+    const withFile = buildWorkPayload('tarea', { ...base, requiresFile: true }, ASSIGNMENTS);
+
+    expect(withoutFile.body.requiresFile).toBe(false);
+    expect(withFile.body.requiresFile).toBe(true);
+  });
+
   it('Test Yourself → POST /tasks con isTestYourself y taskType exam', () => {
     const { endpoint, body } = buildWorkPayload('test', { ...base, scoreMax: undefined, valuationType: 'score' }, ASSIGNMENTS);
     expect(endpoint).toBe('/tasks');
@@ -250,5 +258,28 @@ describe('CreateWorkModal con restrictToType', () => {
     await screen.findByText('Fecha de entrega');
     expect(screen.queryByText('Actividad')).not.toBeInTheDocument();
     expect(screen.queryByText('Test Yourself')).not.toBeInTheDocument();
+  });
+});
+
+describe('CreateWorkModal — tarea recurrente', () => {
+  beforeEach(async () => {
+    const apiClient = (await import('@services/apiClient')).default as any;
+    apiClient.get.mockReset();
+    apiClient.post.mockReset();
+    apiClient.get.mockResolvedValue({ data: ASSIGNMENTS });
+  });
+
+  it('al activar "Repetir tarea" aparecen los campos Frecuencia y Repetir hasta', async () => {
+    const user = userEvent.setup();
+
+    render(<CreateWorkModal open onClose={vi.fn()} restrictToType="tarea" />);
+    await screen.findByText('Fecha de entrega');
+
+    expect(screen.getByText('Repetir tarea')).toBeInTheDocument();
+    const switches = screen.getAllByRole('switch');
+    await user.click(switches[switches.length - 1]);
+
+    expect(await screen.findByText('Frecuencia')).toBeInTheDocument();
+    expect(screen.getByText('Repetir hasta')).toBeInTheDocument();
   });
 });

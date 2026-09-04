@@ -56,68 +56,74 @@ export class IntegrationApiKeysService {
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
     @InjectRepository(Teacher)
-    private readonly teachersRepository: Repository<Teacher>,
+    private readonly teachersRepository: Repository<Teacher>
   ) {}
 
   async createForTeacher(
     userId: string,
-    dto: CreateIntegrationApiKeyDto,
+    dto: CreateIntegrationApiKeyDto
   ): Promise<CreatedIntegrationApiKey> {
     if (dto.expiresAt && dto.expiresAt.getTime() <= Date.now()) {
-      throw new BadRequestException('La fecha de expiracion debe estar en el futuro');
+      throw new BadRequestException(
+        'La fecha de expiracion debe estar en el futuro'
+      );
     }
 
     const generated = generateIntegrationApiKey();
-    const saved = await this.apiKeysRepository.manager.transaction(async (manager) => {
-      // Both platforms lock the same canonical user row. This makes the limit
-      // race-safe even when keys are created concurrently from different apps.
-      const users = await manager.query(
-        `SELECT id, role, "isActive" AS "isActive"
+    const saved = await this.apiKeysRepository.manager.transaction(
+      async manager => {
+        // Both platforms lock the same canonical user row. This makes the limit
+        // race-safe even when keys are created concurrently from different apps.
+        const users = await manager.query(
+          `SELECT id, role, "isActive" AS "isActive"
          FROM public.users
          WHERE id = $1
          FOR UPDATE`,
-        [userId],
-      );
-      const user = users[0];
-      if (!user || !user.isActive) {
-        throw new UnauthorizedException('Usuario no autorizado');
-      }
-      if (user.role !== UserRole.TEACHER) {
-        throw new ForbiddenException('Solo el profesorado puede gestionar API keys');
-      }
+          [userId]
+        );
+        const user = users[0];
+        if (!user || !user.isActive) {
+          throw new UnauthorizedException('Usuario no autorizado');
+        }
+        if (user.role !== UserRole.TEACHER) {
+          throw new ForbiddenException(
+            'Solo el profesorado puede gestionar API keys'
+          );
+        }
 
-      const counts = await manager.query(
-        `SELECT count(*)::int AS count
+        const counts = await manager.query(
+          `SELECT count(*)::int AS count
          FROM public.integration_api_keys
          WHERE owner_user_id = $1
            AND purpose = 'hermes'
            AND revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > now())`,
-        [userId],
-      );
-      if (Number(counts[0]?.count || 0) >= MAX_ACTIVE_INTEGRATION_API_KEYS) {
-        throw new ConflictException(
-          `No se pueden tener mas de ${MAX_ACTIVE_INTEGRATION_API_KEYS} API keys activas`,
+          [userId]
         );
-      }
+        if (Number(counts[0]?.count || 0) >= MAX_ACTIVE_INTEGRATION_API_KEYS) {
+          throw new ConflictException(
+            `No se pueden tener mas de ${MAX_ACTIVE_INTEGRATION_API_KEYS} API keys activas`
+          );
+        }
 
-      const repository = manager.getRepository(IntegrationApiKey);
-      const entity = repository.create({
-        id: generated.id,
-        ownerUserId: userId,
-        name: dto.name?.trim() || 'Hermes',
-        purpose: 'hermes',
-        secretHash: generated.hash,
-        keyPrefix: generated.prefix,
-        scopes: [HERMES_READ_SCOPE],
-        createdByPlatform: MWPANEL_PLATFORM,
-        expiresAt: dto.expiresAt || null,
-        lastUsedAt: null,
-        lastUsedPlatform: null,
-        revokedAt: null,
-      });
-      return repository.save(entity);
-    });
+        const repository = manager.getRepository(IntegrationApiKey);
+        const entity = repository.create({
+          id: generated.id,
+          ownerUserId: userId,
+          name: dto.name?.trim() || 'Hermes',
+          purpose: 'hermes',
+          secretHash: generated.hash,
+          keyPrefix: generated.prefix,
+          scopes: [HERMES_READ_SCOPE],
+          createdByPlatform: MWPANEL_PLATFORM,
+          expiresAt: dto.expiresAt || null,
+          lastUsedAt: null,
+          lastUsedPlatform: null,
+          revokedAt: null,
+        });
+        return repository.save(entity);
+      }
+    );
 
     return {
       ...this.toMetadata(saved),
@@ -135,7 +141,7 @@ export class IntegrationApiKeysService {
       order: { createdAt: 'DESC' },
       take: 100,
     });
-    return keys.map((key) => this.toMetadata(key));
+    return keys.map(key => this.toMetadata(key));
   }
 
   async revokeForTeacher(userId: string, keyId: string): Promise<void> {
@@ -182,7 +188,9 @@ export class IntegrationApiKeysService {
       throw new UnauthorizedException('API key invalida');
     }
     if (!key.scopes?.includes(HERMES_READ_SCOPE)) {
-      throw new ForbiddenException('La API key no tiene permiso de lectura del panel docente');
+      throw new ForbiddenException(
+        'La API key no tiene permiso de lectura del panel docente'
+      );
     }
 
     const teacher = await this.teachersRepository.findOne({
@@ -201,10 +209,12 @@ export class IntegrationApiKeysService {
              last_used_at IS NULL
              OR last_used_at < now() - interval '5 minutes'
            )`,
-        [key.id, MWPANEL_PLATFORM],
+        [key.id, MWPANEL_PLATFORM]
       );
     } catch (error) {
-      this.logger.warn(`Could not update last-used metadata for integration key ${key.id}`);
+      this.logger.warn(
+        `Could not update last-used metadata for integration key ${key.id}`
+      );
     }
 
     return {
@@ -227,7 +237,9 @@ export class IntegrationApiKeysService {
       throw new UnauthorizedException('Usuario no autorizado');
     }
     if (user.role !== UserRole.TEACHER) {
-      throw new ForbiddenException('Solo el profesorado puede gestionar API keys');
+      throw new ForbiddenException(
+        'Solo el profesorado puede gestionar API keys'
+      );
     }
     return user;
   }
@@ -245,7 +257,9 @@ export class IntegrationApiKeysService {
       lastUsedPlatform: key.lastUsedPlatform,
       expiresAt: key.expiresAt,
       revokedAt: key.revokedAt,
-      active: !key.revokedAt && (!key.expiresAt || key.expiresAt.getTime() > Date.now()),
+      active:
+        !key.revokedAt &&
+        (!key.expiresAt || key.expiresAt.getTime() > Date.now()),
     };
   }
 }

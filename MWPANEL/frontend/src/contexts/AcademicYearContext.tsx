@@ -7,6 +7,8 @@ interface AcademicYear {
   startDate: string;
   endDate: string;
   isCurrent: boolean;
+  isArchived: boolean;
+  archivedAt?: string | null;
 }
 
 interface AcademicYearContextType {
@@ -37,7 +39,9 @@ export const AcademicYearProvider: React.FC<AcademicYearProviderProps> = ({ chil
       setAllAcademicYears(academicYears);
       
       // Find the current active year
-      const activeYear = academicYears.find((year: AcademicYear) => year.isCurrent);
+      const activeYear = academicYears.find(
+        (year: AcademicYear) => year.isCurrent && !year.isArchived,
+      );
       setCurrentAcademicYear(activeYear || null);
       
       return academicYears;

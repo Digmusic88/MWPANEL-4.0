@@ -11,7 +11,8 @@ import {
   HttpStatus,
   Request,
   Res,
-  Query
+  Query,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Response } from 'express';
@@ -27,6 +28,8 @@ import { UserRole } from '../users/entities/user.entity';
 import { CredentialsPDFService } from '../users/services/credentials-pdf.service';
 import { FamilySettingsService } from './services/family-settings.service';
 import { FamilyNotificationPreferencesService } from './services/family-notification-preferences.service';
+import { TeacherAccessService } from '../../common/teacher-access/teacher-access.service';
+import { FamilyAccessService } from '../../common/family-access/family-access.service';
 
 @ApiTags('Familias')
 @Controller('families')
@@ -40,7 +43,24 @@ export class FamiliesController {
     // family_settings resolves familyId the exact same way as
     // family_notification_preferences (families.primaryContact/secondaryContact).
     private readonly familyNotificationPreferencesService: FamilyNotificationPreferencesService,
+    private readonly teacherAccess: TeacherAccessService,
+    private readonly familyAccess: FamilyAccessService,
   ) {}
+
+  private userId(user: any): string {
+    return user?.sub || user?.userId || user?.id;
+  }
+
+  private async assertFamilyAccess(user: any, familyId: string): Promise<void> {
+    if (user?.role === UserRole.ADMIN) return;
+    let allowed = false;
+    if (user?.role === UserRole.TEACHER) {
+      allowed = await this.teacherAccess.canTeacherAccessFamily(this.userId(user), familyId);
+    } else if (user?.role === UserRole.FAMILY) {
+      allowed = await this.familyAccess.canFamilyAccessFamily(this.userId(user), familyId);
+    }
+    if (!allowed) throw new ForbiddenException('No tienes acceso a esta familia');
+  }
 
   @Post()
   @Roles(UserRole.ADMIN)
@@ -56,9 +76,12 @@ export class FamiliesController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Obtener todas las familias' })
   @ApiResponse({ status: 200, description: 'Lista de familias' })
-  findAll(@Query('includeInactive') includeInactive?: string) {
-    const includeInactiveBool = includeInactive === 'true';
-    return this.familiesService.findAll(includeInactiveBool);
+  async findAll(@Request() req: any, @Query('includeInactive') includeInactive?: string) {
+    if (req.user?.role === UserRole.TEACHER) {
+      const studentIds = await this.teacherAccess.getAccessibleStudentIds(this.userId(req.user));
+      return this.familiesService.findAllForStudentIds(studentIds, false);
+    }
+    return this.familiesService.findAll(false);
   }
 
   @Get('available-students')
@@ -92,7 +115,7 @@ export class FamiliesController {
   @ApiOperation({ summary: 'Obtener las preferencias/configuración de la familia logueada' })
   @ApiResponse({ status: 200, description: 'Preferencias de la familia (con valores por defecto si no ha guardado ninguna)' })
   async getMySettings(@Request() req: any) {
-    const familyId = await this.familyNotificationPreferencesService.getFamilyIdFromUserId(req.user.userId);
+    const familyId = await this.familyNotificationPreferencesService.getFamilyIdFromUserId(this.userId(req.user));
     return this.familySettingsService.getSettings(familyId);
   }
 
@@ -101,7 +124,7 @@ export class FamiliesController {
   @ApiOperation({ summary: 'Actualizar (merge parcial) las preferencias/configuración de la familia logueada' })
   @ApiResponse({ status: 200, description: 'Preferencias de la familia actualizadas' })
   async updateMySettings(@Request() req: any, @Body() updateFamilySettingsDto: UpdateFamilySettingsDto) {
-    const familyId = await this.familyNotificationPreferencesService.getFamilyIdFromUserId(req.user.userId);
+    const familyId = await this.familyNotificationPreferencesService.getFamilyIdFromUserId(this.userId(req.user));
     return this.familySettingsService.updateSettings(familyId, updateFamilySettingsDto);
   }
 
@@ -227,8 +250,13 @@ export class FamiliesController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Obtener los hijos de una familia específica (para admins y profesores)' })
   @ApiResponse({ status: 200, description: 'Lista de hijos de la familia' })
-  getFamilyChildren(@Param('familyId') familyId: string) {
-    return this.familiesService.getMyChildren(familyId);
+  async getFamilyChildren(@Param('familyId') familyId: string, @Request() req: any) {
+    await this.assertFamilyAccess(req.user, familyId);
+    if (req.user?.role === UserRole.TEACHER) {
+      const studentIds = await this.teacherAccess.getAccessibleStudentIds(this.userId(req.user));
+      return this.familiesService.getChildrenByFamilyId(familyId, studentIds);
+    }
+    return this.familiesService.getChildrenByFamilyId(familyId);
   }
 
   @Get(':id')
@@ -236,7 +264,12 @@ export class FamiliesController {
   @ApiOperation({ summary: 'Obtener una familia por ID' })
   @ApiResponse({ status: 200, description: 'Datos de la familia' })
   @ApiResponse({ status: 404, description: 'Familia no encontrada' })
-  findOne(@Param('id') id: string) {
+  async findOne(@Param('id') id: string, @Request() req: any) {
+    await this.assertFamilyAccess(req.user, id);
+    if (req.user?.role === UserRole.TEACHER) {
+      const studentIds = await this.teacherAccess.getAccessibleStudentIds(this.userId(req.user));
+      return this.familiesService.findOneForStudentIds(id, studentIds);
+    }
     return this.familiesService.findOne(id);
   }
 
@@ -266,7 +299,7 @@ export class FamiliesController {
     @Query('includeInactive') includeInactive?: string
   ) {
     try {
-      const includeInactiveUsers = includeInactive === 'true';
+      const includeInactiveUsers = false;
       
       const result = await this.credentialsPDFService.generateCredentialsPDF({
         role: UserRole.FAMILY,

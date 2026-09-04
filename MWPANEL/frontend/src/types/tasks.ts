@@ -141,6 +141,16 @@ export interface Task {
   };
   submissions: TaskSubmission[];
   attachments: TaskAttachment[];
+  lessonResources?: Array<{
+    id: string;
+    title: string;
+    description?: string;
+    type: string;
+    externalUrl?: string;
+    webViewLink?: string;
+    mimeType?: string;
+    fileName?: string;
+  }>;
 }
 
 export interface TaskStatistics {

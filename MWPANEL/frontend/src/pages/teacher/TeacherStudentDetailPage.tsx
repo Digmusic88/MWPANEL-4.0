@@ -50,7 +50,7 @@ const { TabPane } = Tabs;
 interface Student {
   id: string;
   enrollmentNumber: string;
-  birthDate: string;
+  birthDate?: string | null;
   user: {
     id: string;
     email: string;
@@ -268,15 +268,17 @@ const TeacherStudentDetailPage: React.FC = () => {
     });
   };
 
-  const calculateAge = (birthDate: string): number => {
+  const calculateAge = (birthDate?: string | null): number | null => {
+    if (!birthDate) return null;
     const today = new Date();
     const birth = new Date(birthDate);
+    if (Number.isNaN(birth.getTime()) || birth > today) return null;
     let age = today.getFullYear() - birth.getFullYear();
     const monthDiff = today.getMonth() - birth.getMonth();
     if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
       age--;
     }
-    return age;
+    return age >= 0 ? age : null;
   };
 
   const getAttendanceRate = (): number => {
@@ -416,7 +418,9 @@ const TeacherStudentDetailPage: React.FC = () => {
             <Col xs={24} sm={8}>
               <StatCard
                 title="Edad"
-                value={`${calculateAge(student.birthDate)} años`}
+                value={calculateAge(student.birthDate) === null
+                  ? 'Sin registrar'
+                  : `${calculateAge(student.birthDate)} años`}
                 icon={<ClockCircleOutlined />}
                 tone="blue"
               />

@@ -7,6 +7,7 @@
 export * from './staff-tag.entity';
 export * from './staff-meeting.entity';
 export * from './staff-meeting-agenda.entity';
+export * from './staff-meeting-agenda-comment.entity';
 export * from './staff-task.entity';
 export * from './staff-task-assignment.entity';
 export * from './staff-task-comment.entity';

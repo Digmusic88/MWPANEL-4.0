@@ -15,8 +15,9 @@ interface MarkReadResponse {
  * Used for displaying notification badges in the navigation menu.
  */
 export function useUnreadBlogPosts() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, accessToken } = useAuth();
   const queryClient = useQueryClient();
+  const canFetch = isAuthenticated && !!accessToken && !!user;
 
   // Query for unread posts count
   const {
@@ -30,10 +31,11 @@ export function useUnreadBlogPosts() {
       const response = await api.get('/blog-posts/unread/count');
       return response.data;
     },
-    enabled: isAuthenticated && !!user,
-    refetchInterval: 60000, // Refetch every minute
+    enabled: canFetch,
+    refetchInterval: canFetch ? 60000 : false, // Refetch every minute
     staleTime: 30000, // Consider data stale after 30 seconds
-    retry: 1,
+    retry: (failureCount, queryError: any) =>
+      queryError?.response?.status !== 401 && failureCount < 1,
     refetchOnWindowFocus: true,
   });
 

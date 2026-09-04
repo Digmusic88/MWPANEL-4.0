@@ -4,6 +4,7 @@ export interface Subject {
   id: string;
   name: string;
   code: string;
+  color?: string | null;
   description?: string;
   hoursPerWeek?: number;
   educationalLevelId?: string;
@@ -41,8 +42,12 @@ class SubjectsService {
     await api.delete(`/subjects/${id}`);
   }
 
-  async getSubjectsByEducationalLevel(educationalLevelId: string): Promise<Subject[]> {
-    const response = await api.get(`/subjects/by-educational-level/${educationalLevelId}`);
+  async getSubjectsByEducationalLevel(
+    educationalLevelId: string
+  ): Promise<Subject[]> {
+    const response = await api.get(
+      `/subjects/by-educational-level/${educationalLevelId}`
+    );
     return response.data;
   }
 }

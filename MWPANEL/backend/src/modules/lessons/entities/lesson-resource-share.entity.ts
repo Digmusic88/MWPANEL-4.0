@@ -32,6 +32,9 @@ export class LessonResourceShare {
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 
+  @Column({ name: 'is_active', default: true })
+  isEnabled: boolean;
+
   // Relaciones
   @ManyToOne(() => LessonResource, resource => resource.shares, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'resource_id' })
@@ -51,6 +54,6 @@ export class LessonResourceShare {
   }
 
   get isActive(): boolean {
-    return !this.isExpired;
+    return this.isEnabled !== false && !this.isExpired;
   }
 }

@@ -1,16 +1,21 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as PDFKit from 'pdfkit';
 import { Repository } from 'typeorm';
 import { EvaluationSession, EvaluationSessionStatus, SessionAgreement, SessionAttendee, SessionDecision } from '../entities/evaluation-session.entity';
 import { EvaluationGovernanceService } from './evaluation-governance.service';
 
 @Injectable()
 export class EvaluationSessionsService {
+  private readonly minutesOutputDir = path.join(process.cwd(), 'reports', 'evaluation-minutes');
+
   constructor(
     @InjectRepository(EvaluationSession) private readonly sessions: Repository<EvaluationSession>,
     private readonly governance: EvaluationGovernanceService,
-  ) {}
+  ) { fs.mkdirSync(this.minutesOutputDir, { recursive: true }); }
 
   async list(actor: any, evaluationPeriodId?: string) {
     const rows = await this.sessions.find({ where: evaluationPeriodId ? { evaluationPeriodId } : {}, order: { scheduledAt: 'DESC' } });
@@ -73,6 +78,7 @@ export class EvaluationSessionsService {
     if (!allowed[session.status].includes(status)) throw new BadRequestException(`Transición de sesión no permitida: ${session.status} → ${status}`);
     if (status === EvaluationSessionStatus.PENDING_SIGNATURES && (!session.minutes?.trim() || !session.decisions.length)) throw new BadRequestException('El acta necesita texto y decisiones antes de pasar a firma');
     if (status === EvaluationSessionStatus.PENDING_SIGNATURES && !session.attendees.some((item) => item.attended)) throw new BadRequestException('Debe constar al menos una persona asistente antes de pasar a firma');
+    if (status === EvaluationSessionStatus.PENDING_SIGNATURES) await this.assertCompleteEvaluationTeam(session);
     const previous = session.status;
     session.status = status;
     if (status === EvaluationSessionStatus.PENDING_SIGNATURES) session.minutesHash = this.contentHash(session);
@@ -104,14 +110,29 @@ export class EvaluationSessionsService {
     const signed = new Set(session.signatures.map((item) => item.userId));
     const missing = required.filter((userId) => !signed.has(userId));
     if (missing.length) throw new BadRequestException(`Faltan ${missing.length} firmas de asistentes`);
+    const currentHash = this.contentHash(session);
+    if (!session.minutesHash || currentHash !== session.minutesHash) throw new BadRequestException('El contenido del acta no coincide con la versión enviada a firma');
+    if (session.signatures.some((signature) => signature.documentHash !== session.minutesHash)) throw new BadRequestException('Hay firmas que no corresponden a la versión actual del acta');
     if (!reason?.trim()) throw new BadRequestException('Debe indicar el acuerdo de aprobación');
     session.directorApprovedByUserId = actor.id;
     session.directorApprovedAt = new Date();
     session.closedAt = new Date();
+    session.closureReason = reason.trim();
     session.status = EvaluationSessionStatus.CLOSED;
     const saved = await this.sessions.save(session);
     await this.governance.appendAudit({ entityType: 'evaluation_session', entityId: id, action: 'closed', actorUserId: actor.id, academicYearId: session.academicYearId, evaluationPeriodId: session.evaluationPeriodId, reason, newValue: { minutesHash: session.minutesHash, signatures: session.signatures.length } });
     return saved;
+  }
+
+  async getSignedMinutesPdfPath(id: string, actor: any) {
+    const session = await this.get(id, actor);
+    if (session.status !== EvaluationSessionStatus.CLOSED || !session.minutesHash) {
+      throw new BadRequestException('El acta debe estar firmada, aprobada y cerrada antes de descargarse');
+    }
+    const fileName = `acta-evaluacion-${session.id}-${session.minutesHash.slice(0, 12)}.pdf`;
+    const fullPath = path.join(this.minutesOutputDir, fileName);
+    if (!fs.existsSync(fullPath)) await this.renderSignedMinutesPdf(session, fullPath);
+    return { fullPath, fileName };
   }
 
   private contentHash(session: EvaluationSession) {
@@ -120,5 +141,78 @@ export class EvaluationSessionsService {
 
   private isAttendee(session: EvaluationSession, userId?: string) {
     return !!userId && (session.attendees || []).some((item) => item.userId === userId);
+  }
+
+  /**
+   * La lista de firmantes no puede depender de una selección manual incompleta.
+   * Incluye tutoría y profesorado asignado al grupo en cualquiera de los dos
+   * modelos que conviven durante la transición académica.
+   */
+  private async assertCompleteEvaluationTeam(session: EvaluationSession) {
+    const manager = this.sessions.manager;
+    if (!manager?.query) return;
+    const required: Array<{ userId: string }> = await manager.query(`
+      SELECT DISTINCT roster."userId"
+      FROM (
+        SELECT t."userId"
+        FROM class_groups cg
+        JOIN teachers t ON t.id = cg."tutorId"
+        JOIN users u ON u.id = t."userId" AND u."isActive" = true
+        WHERE cg.id = $1 AND cg."academicYearId" = $2
+        UNION
+        SELECT t."userId"
+        FROM subject_assignments sa
+        JOIN teachers t ON t.id = sa."teacherId"
+        JOIN users u ON u.id = t."userId" AND u."isActive" = true
+        WHERE sa."academicYearId" = $2
+          AND sa."organizationStatus" NOT IN ('archived', 'finalized')
+          AND (
+            sa."classGroupId" = $1 OR EXISTS (
+              SELECT 1 FROM subject_assignment_class_groups sacg
+              WHERE sacg."subjectAssignmentId" = sa.id AND sacg."classGroupId" = $1
+            )
+          )
+        UNION
+        SELECT t."userId"
+        FROM teaching_assignments ta
+        JOIN teachers t ON t.id = ta."teacherId"
+        JOIN users u ON u.id = t."userId" AND u."isActive" = true
+        WHERE ta."academicYearId" = $2
+          AND ta."classGroupId" = $1
+          AND ta.status = 'active'
+      ) roster
+      WHERE roster."userId" IS NOT NULL
+    `, [session.classGroupId, session.academicYearId]);
+    const included = new Set((session.attendees || []).map((item) => item.userId));
+    const missing = required.map((row) => row.userId).filter((userId) => !included.has(userId));
+    if (missing.length) {
+      throw new BadRequestException(
+        `El equipo evaluador está incompleto: faltan ${missing.length} docente${missing.length === 1 ? '' : 's'} asignado${missing.length === 1 ? '' : 's'} al grupo`,
+      );
+    }
+  }
+
+  private renderSignedMinutesPdf(session: EvaluationSession, fullPath: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const pdf = new PDFKit({ size: 'A4', margin: 48, info: { Title: session.title, Subject: `Acta de evaluación ${session.minutesHash}` } });
+      const stream = fs.createWriteStream(fullPath, { flags: 'wx' });
+      pdf.pipe(stream);
+      pdf.fontSize(16).text('ACTA DE SESIÓN DE EVALUACIÓN', { align: 'center' }).moveDown();
+      pdf.fontSize(11).text(session.title).text(`Fecha de sesión: ${session.scheduledAt ? new Date(session.scheduledAt).toLocaleString('es-ES') : 'No indicada'}`).moveDown();
+      pdf.fontSize(12).text('Desarrollo y conclusiones').moveDown(0.5);
+      pdf.fontSize(10).text(session.minutes || '—').moveDown();
+      pdf.fontSize(12).text('Acuerdos').moveDown(0.5);
+      (session.agreements || []).forEach((agreement, index) => pdf.fontSize(10).text(`${index + 1}. ${agreement.text}`));
+      pdf.moveDown().fontSize(12).text('Decisiones colegiadas').moveDown(0.5);
+      (session.decisions || []).forEach((decision, index) => pdf.fontSize(10).text(`${index + 1}. Alumno ${decision.studentId}: ${decision.decision}. ${decision.motivation}`));
+      pdf.moveDown().fontSize(12).text('Firmas del equipo evaluador').moveDown(0.5);
+      (session.signatures || []).forEach((signature) => pdf.fontSize(9).text(`${signature.name} · ${signature.role} · ${new Date(signature.signedAt).toLocaleString('es-ES')}`));
+      pdf.moveDown().fontSize(9).text(`V.º B.º de dirección: ${session.directorApprovedAt ? new Date(session.directorApprovedAt).toLocaleString('es-ES') : '—'}`);
+      pdf.text(`Acuerdo de cierre: ${session.closureReason || '—'}`);
+      pdf.moveDown().fontSize(7).text(`Huella SHA-256 del contenido: ${session.minutesHash}`);
+      pdf.end();
+      stream.on('finish', () => resolve());
+      stream.on('error', reject);
+    });
   }
 }

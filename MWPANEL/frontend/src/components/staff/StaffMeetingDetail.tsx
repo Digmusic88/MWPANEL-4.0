@@ -51,7 +51,7 @@ import {
   CheckCircleOutlined,
   RollbackOutlined,
 } from '@ant-design/icons';
-import type { StaffMeeting, StaffMeetingStatus, StaffMeetingAgendaItem, CreateStaffTaskDto, StaffTaskPriority } from '@/types/staff';
+import type { StaffMeeting, StaffMeetingStatus, StaffMeetingAgenda, CreateStaffTaskDto, StaffTaskPriority } from '@/types/staff';
 import {
   DndContext,
   closestCenter,
@@ -88,6 +88,7 @@ import { getMeetingLiveState, getLiveStatePresentation, getMeetingCountdownText,
 import { useNow } from '@/hooks/useNow';
 import { AgendaTimeline } from './AgendaTimeline';
 import { useAuth } from '@/hooks/useAuth';
+import { AgendaCommentsThread } from './AgendaCommentsThread';
 
 dayjs.extend(utc);
 dayjs.locale('es');
@@ -194,7 +195,7 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
 
   // Estado para modal de crear tarea
   const [isTaskModalVisible, setIsTaskModalVisible] = useState(false);
-  const [selectedAgendaForTask, setSelectedAgendaForTask] = useState<StaffMeetingAgendaItem | null>(null);
+  const [selectedAgendaForTask, setSelectedAgendaForTask] = useState<StaffMeetingAgenda | null>(null);
   const [taskForm] = Form.useForm();
 
   useEffect(() => {
@@ -212,7 +213,7 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
 
   const isCreator = meeting?.createdById === currentUserId;
   const isAttendee = meeting?.attendees?.some(a => a.id === currentUserId);
-  const canEditAgenda = isCreator || isAttendee;
+  const canEditAgenda = isCreator || isAttendee || isAdmin;
   const isActiveStatus = meeting?.status === 'scheduled' || meeting?.status === 'in_progress';
   const isArchivedStatus = meeting?.status === 'completed' || meeting?.status === 'cancelled';
   const canClose = isActiveStatus && (isCreator || isAdmin);
@@ -315,7 +316,7 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
   };
 
   // Editar punto de agenda existente
-  const handleStartEditAgenda = (item: StaffMeetingAgendaItem) => {
+  const handleStartEditAgenda = (item: StaffMeetingAgenda) => {
     setEditingAgendaId(item.id);
     editAgendaForm.setFieldsValue({
       title: item.title,
@@ -352,7 +353,7 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
   };
 
   // Abrir modal para crear tarea desde un punto de agenda
-  const handleOpenTaskModal = (agendaItem: StaffMeetingAgendaItem) => {
+  const handleOpenTaskModal = (agendaItem: StaffMeetingAgenda) => {
     setSelectedAgendaForTask(agendaItem);
     taskForm.setFieldsValue({
       title: '', // Titulo vacio para que el usuario escriba su propio titulo
@@ -420,12 +421,12 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
         extra={
           meeting && (
             <Space>
-              {onEdit && isCreator && (
+              {onEdit && (isCreator || isAdmin) && (
                 <Button icon={<EditOutlined />} onClick={() => onEdit(meeting)}>
                   Editar
                 </Button>
               )}
-              {isCreator && (
+              {(isCreator || isAdmin) && (
                 <Popconfirm
                   title="Eliminar reunion"
                   description="Esta accion no se puede deshacer"
@@ -529,7 +530,7 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
               )}
             </Space>
 
-            {/* Cancelar la reunión (programada/en curso ahora son automáticos) */}
+            {/* Cancelar manualmente una reunión activa */}
             {canClose && (
               <Popconfirm
                 title="Cancelar reunión"
@@ -679,7 +680,7 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
 
               {/* Lista de puntos de agenda */}
               {meeting.agendaItems && meeting.agendaItems.length > 0 ? (() => {
-                const renderAgendaCard = (item: StaffMeetingAgendaItem, index: number) => (
+                const renderAgendaCard = (item: StaffMeetingAgenda, index: number) => (
                   <Card
                     size="small"
                     style={{
@@ -811,6 +812,10 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
                             </Text>
                           </div>
                         )}
+
+                        {meetingId && (
+                          <AgendaCommentsThread meetingId={meetingId} agendaId={item.id} />
+                        )}
                       </Space>
                     )}
                   </Card>
@@ -863,7 +868,7 @@ export const StaffMeetingDetail: React.FC<StaffMeetingDetailProps> = ({
                 <Text strong>
                   <FileTextOutlined /> Actas de la Reunion:
                 </Text>
-                {(isCreator || isAttendee) && !isEditingNotes && (
+                {(isCreator || isAttendee || isAdmin) && !isEditingNotes && (
                   <Button size="small" icon={<EditOutlined />} onClick={() => setIsEditingNotes(true)}>
                     Editar
                   </Button>

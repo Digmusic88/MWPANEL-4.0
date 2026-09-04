@@ -24,6 +24,10 @@ import {
 export class TeacherStudentAccessController {
   constructor(private readonly service: TeacherStudentAccessService) {}
 
+  private userId(request: any): string {
+    return request.user?.sub || request.user?.userId || request.user?.id;
+  }
+
   @Get('options/access-types')
   @Roles(UserRole.ADMIN)
   getAccessTypes() {
@@ -39,7 +43,7 @@ export class TeacherStudentAccessController {
   @Post()
   @Roles(UserRole.ADMIN)
   async create(@Body() dto: CreateAccessDto, @Request() req: any) {
-    const data = await this.service.create(dto, req.user?.id);
+    const data = await this.service.create(dto, this.userId(req));
     return { data };
   }
 
@@ -83,14 +87,14 @@ export class TeacherStudentAccessController {
   @Post('bulk-assign')
   @Roles(UserRole.ADMIN)
   async bulkAssign(@Body() dto: BulkAssignDto, @Request() req: any) {
-    const data = await this.service.bulkAssign(dto, req.user?.id);
+    const data = await this.service.bulkAssign(dto, this.userId(req));
     return { data };
   }
 
   @Post('bulk-assign-all')
   @Roles(UserRole.ADMIN)
   async bulkAssignAll(@Body() dto: BulkAssignAllDto, @Request() req: any) {
-    const data = await this.service.bulkAssignToAll(dto, req.user?.id);
+    const data = await this.service.bulkAssignToAll(dto, this.userId(req));
     return { data };
   }
 
@@ -131,6 +135,6 @@ export class TeacherStudentAccessController {
   @Roles(UserRole.ADMIN)
   async delete(@Param('id') id: string) {
     await this.service.delete(id);
-    return { message: 'Acceso eliminado correctamente' };
+    return { message: 'Acceso desactivado correctamente' };
   }
 }

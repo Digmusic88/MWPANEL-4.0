@@ -44,10 +44,15 @@ export interface YearClosureWizardProps {
 }
 
 interface CloneResult {
-  groups?: number
-  assignments?: number
+  classGroups?: number
+  subjectAssignments?: number
+  teachingAssignments?: number
+  students?: number
+  memberships?: number
+  scheduleSessions?: number
+  status?: 'draft'
+  capabilitiesEnabled?: boolean
   warnings?: string[]
-  [key: string]: any
 }
 
 interface CloseResult {
@@ -143,7 +148,7 @@ export const YearClosureWizard: React.FC<YearClosureWizardProps> = ({ open, sour
     }
     yearClosureService.getSecretariaStatus(targetId)
       .then(setSecretariaStatus)
-      .catch(() => setSecretariaStatus({ available: false, linked: false, matchedByName: false, secretariaYear: null }))
+      .catch(() => setSecretariaStatus({ available: false, linked: false, matchedByName: false, ambiguous: false, conflict: false, secretariaYear: null }))
   }, [open, targetId])
 
   const refreshState = async (nextTargetId?: string): Promise<HandoverState> => {
@@ -459,14 +464,25 @@ export const YearClosureWizard: React.FC<YearClosureWizardProps> = ({ open, sour
                 <Descriptions size="small" column={2} style={{ marginTop: 16 }}>
                   <Descriptions.Item label="Grupos">{state.readiness.classGroups}</Descriptions.Item>
                   <Descriptions.Item label="Asignaciones">{state.readiness.subjectAssignments}</Descriptions.Item>
+                  <Descriptions.Item label="Autorizaciones docentes">{state.readiness.teachingAssignments}</Descriptions.Item>
+                  <Descriptions.Item label="Enlazadas">{state.readiness.linkedSubjectAssignments}</Descriptions.Item>
                   <Descriptions.Item label="Periodos">{state.readiness.evaluationPeriods}</Descriptions.Item>
                   <Descriptions.Item label="Tutorías">{state.readiness.tutoringGroups}</Descriptions.Item>
+                  <Descriptions.Item label="Estado de preparación">
+                    <Tag color={state.readiness.safeDraft ? 'gold' : 'red'}>
+                      {state.readiness.safeDraft ? 'Borrador seguro' : 'Revisar enlaces'}
+                    </Tag>
+                  </Descriptions.Item>
                 </Descriptions>
               )}
               {cloneResult && (
-                <Paragraph style={{ marginTop: 12 }}>
-                  <Text type="secondary">Último resultado: {JSON.stringify(cloneResult)}</Text>
-                </Paragraph>
+                <Alert
+                  style={{ marginTop: 12 }}
+                  type="info"
+                  showIcon
+                  message="Estructura preparada sin actividad"
+                  description={`${cloneResult.teachingAssignments ?? 0} autorizaciones en borrador, sin alumnos, membresías ni sesiones. Las capacidades docentes permanecen desactivadas hasta su validación.`}
+                />
               )}
             </SectionCard>
           )
@@ -484,7 +500,8 @@ export const YearClosureWizard: React.FC<YearClosureWizardProps> = ({ open, sour
             )}
             <Paragraph>
               Se copiarán al año destino los grupos, asignaturas y tutorías del año actual, remapeando
-              los identificadores. No se clonan alumnos ni calificaciones.
+              los identificadores. Las autorizaciones docentes quedarán enlazadas en borrador y sin
+              capacidades. No se clonan alumnos, membresías, sesiones ni calificaciones.
             </Paragraph>
             <Button type="primary" loading={cloning} onClick={handleCloneStructure} disabled={!targetId}>
               Clonar estructura
@@ -521,18 +538,33 @@ export const YearClosureWizard: React.FC<YearClosureWizardProps> = ({ open, sour
                 type="error"
                 showIcon
                 message="Activación bloqueada: estructura incompleta"
-                description={`Hay ${state.readiness.classGroups} grupos, ${state.readiness.subjectAssignments} asignaciones y ${state.readiness.evaluationPeriods} periodos. Completa o clona la estructura antes de activar el curso.`}
+                description={`Hay ${state.readiness.classGroups} grupos, ${state.readiness.subjectAssignments} asignaciones (${state.readiness.unlinkedSubjectAssignments} sin autorización docente) y ${state.readiness.evaluationPeriods} periodos. Completa o clona la estructura antes de activar el curso.`}
+                style={{ marginBottom: 16 }}
+              />
+            )}
+            {state?.readiness?.ready && state.readiness.safeDraft && (
+              <Alert
+                type="info"
+                showIcon
+                message="La estructura se activará como borrador seguro"
+                description="No contiene alumnos ni sesiones clonadas. Las capacidades de crear grupos, gestionar membresías y gestionar horarios seguirán desactivadas hasta que Administración valide cada autorización docente."
                 style={{ marginBottom: 16 }}
               />
             )}
             {secretariaStatus?.available && !secretariaStatus.linked && (
               <Alert
-                type="warning"
+                type={secretariaStatus.ambiguous || secretariaStatus.conflict ? 'error' : 'warning'}
                 showIcon
-                message="El año todavía no está enlazado con Secretaría"
-                description={secretariaStatus.matchedByName
-                  ? `Secretaría contiene “${secretariaStatus.secretariaYear?.label}”, pero falta enlazar su identificador de MW Panel. La activación puede continuar, aunque las vistas compartidas no usarán el enlace hasta completarlo en Secretaría.`
-                  : 'No se ha encontrado un año equivalente en Secretaría. Créalo o enlázalo antes de utilizar las funciones académicas compartidas.'}
+                message={secretariaStatus.ambiguous || secretariaStatus.conflict
+                  ? 'El enlace con Secretaría necesita revisión administrativa'
+                  : 'El año todavía no está enlazado con Secretaría'}
+                description={secretariaStatus.ambiguous
+                  ? 'Hay más de una coincidencia exacta. Secretaría rechazará el enlace hasta resolver la ambigüedad.'
+                  : secretariaStatus.conflict
+                    ? 'Existe un enlace previo incompatible con el nombre o las fechas del curso. Secretaría no lo sobrescribirá.'
+                    : secretariaStatus.matchedByName
+                      ? `Secretaría contiene “${secretariaStatus.secretariaYear?.label}” con las mismas fechas, pero falta enlazar su identificador de MW Panel. Usa “Enlazar exacto” en Secretaría.`
+                      : 'No se ha encontrado un año con el mismo nombre y las mismas fechas en Secretaría. Créalo antes de enlazar.'}
                 style={{ marginBottom: 16 }}
               />
             )}

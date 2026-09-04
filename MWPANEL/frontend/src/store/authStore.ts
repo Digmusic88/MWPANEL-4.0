@@ -3,7 +3,11 @@ import { persist } from 'zustand/middleware'
 import { User, LoginRequest, LoginResponse } from '@/types/user'
 import { authService } from '@services/authService'
 import { showSessionExpiredModal } from '@/components/common/SessionExpiredModal'
-import { resetLoggingOutFlag } from '@services/apiClient'
+import {
+  AUTH_SESSION_ENDED_EVENT,
+  beginLogout,
+  resetLoggingOutFlag,
+} from '@services/apiClient'
 
 // Datos guardados del admin cuando está impersonando otro usuario
 interface SavedAdminSession {
@@ -91,6 +95,10 @@ export const useAuthStore = create<AuthStore>()(
 
       logout: (reason: 'manual' | 'inactivity' | 'expired' = 'manual') => {
         const { refreshToken } = get()
+
+        // Detener sondeos protegidos antes de limpiar el estado persistido. La
+        // propia revocación /auth/logout permanece permitida e idempotente.
+        beginLogout()
 
         // Clear auth data AND impersonation data
         set({
@@ -266,3 +274,21 @@ export const useAuthStore = create<AuthStore>()(
     }
   )
 )
+
+/** Mantiene sincronizado Zustand cuando el interceptor agota el refresh. */
+export const clearLiveAuthSession = (): void => {
+  useAuthStore.setState({
+    user: null,
+    accessToken: null,
+    refreshToken: null,
+    isAuthenticated: false,
+    isLoading: false,
+    savedAdminSession: null,
+    isImpersonating: false,
+    lastActivity: Date.now(),
+  })
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_SESSION_ENDED_EVENT, clearLiveAuthSession)
+}

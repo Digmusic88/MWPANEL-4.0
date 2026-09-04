@@ -32,8 +32,17 @@ interface CreateWorkModalProps {
   onClose: () => void;
   defaultSubjectAssignmentId?: string;
   defaultCategoryId?: string | null;
-  onCreated?: (created?: any) => void;
+  onCreated?: (created?: any, values?: any) => void | Promise<void>;
   restrictToType?: WorkType;
+  initialValues?: {
+    title?: string;
+    description?: string;
+    instructions?: string;
+    targetStudentIds?: string[];
+    lessonResourceIds?: string[];
+    materialName?: string;
+    taskType?: string;
+  };
 }
 
 const WORK_TYPE_OPTIONS = [
@@ -114,6 +123,9 @@ export function buildWorkPayload(
     ...(values.priority !== undefined && { priority: values.priority }),
     ...(values.teacherNotes !== undefined && { teachernotes: values.teacherNotes }),
     ...(values.instructions !== undefined && { instructions: values.instructions }),
+    ...(Array.isArray(values.lessonResourceIds) && values.lessonResourceIds.length > 0 && {
+      lessonResourceIds: values.lessonResourceIds,
+    }),
   };
   return { endpoint: '/tasks', body };
 }
@@ -127,12 +139,13 @@ export function buildAiSuggestPayload(
   return { subjectAssignmentId, description, ...(rubricText && { rubricText }) };
 }
 
-const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaultSubjectAssignmentId, defaultCategoryId, onCreated, restrictToType }) => {
+const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaultSubjectAssignmentId, defaultCategoryId, onCreated, restrictToType, initialValues }) => {
   const [form] = Form.useForm();
   const [tipo, setTipo] = useState<WorkType>(restrictToType ?? 'tarea');
   const [assignments, setAssignments] = useState<SubjectAssignmentLite[]>([]);
   const [students, setStudents] = useState<StudentLite[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [isRecurring, setIsRecurring] = useState(false);
   const [criteriaGroups, setCriteriaGroups] = useState<Array<{ specificCompetency: { id: string; code: string; name: string }; criteria: Array<{ id: string; code: string; description: string }> }>>([]);
   const { rubrics, fetchRubrics } = useRubrics();
   const { getRubric } = useTaskRubrics();
@@ -177,12 +190,23 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
 
   const valuationType = Form.useWatch('valuationType', form);
   const selectedAssignmentId = Form.useWatch('subjectAssignmentId', form);
+  const requiresFile = Form.useWatch('requiresFile', form) === true;
 
   useEffect(() => {
     if (!open) return;
     setTipo(restrictToType ?? 'tarea');
+    setIsRecurring(false);
     form.resetFields();
-    form.setFieldsValue({ valuationType: 'score', taskType: 'assignment', subjectAssignmentId: defaultSubjectAssignmentId });
+    form.setFieldsValue({
+      valuationType: 'score',
+      taskType: initialValues?.taskType || 'assignment',
+      subjectAssignmentId: defaultSubjectAssignmentId,
+      title: initialValues?.title,
+      description: initialValues?.description,
+      instructions: initialValues?.instructions,
+      targetStudentIds: initialValues?.targetStudentIds,
+      lessonResourceIds: initialValues?.lessonResourceIds,
+    });
     apiClient.get('/activities/teacher/subject-assignments')
       .then((r) => setAssignments(r.data || []))
       .catch(() => setAssignments([]));
@@ -191,7 +215,7 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
       .catch(() => setStudents([]));
     fetchRubrics().catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultSubjectAssignmentId]);
+  }, [open, defaultSubjectAssignmentId, initialValues]);
 
   useEffect(() => {
     if (!open || !selectedAssignmentId) { setCriteriaGroups([]); return; }
@@ -225,11 +249,23 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
       return; // antd shows field errors
     }
     const { endpoint, body } = buildWorkPayload(tipo, values, assignments);
+    const isRecurringSubmit = tipo === 'tarea' && !!values.isRecurring;
     setSubmitting(true);
     try {
-      const res = await apiClient.post(endpoint, body);
-      message.success('Trabajo creado correctamente');
-      onCreated?.(res.data);
+      if (isRecurringSubmit) {
+        const res = await apiClient.post('/tasks/recurrence', {
+          ...body,
+          frequency: values.recurrenceFrequency,
+          endDate: dayjs(values.recurrenceEndDate).endOf('day').toISOString(),
+        });
+        const created: any[] = res.data || [];
+        message.success(`Se han creado ${created.length} tareas`);
+        await onCreated?.(created[0], values);
+      } else {
+        const res = await apiClient.post(endpoint, body);
+        message.success('Trabajo creado correctamente');
+        await onCreated?.(res.data, values);
+      }
       onClose();
     } catch (e: any) {
       const detail = e?.response?.data?.message || 'No se pudo crear el trabajo';
@@ -269,11 +305,21 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
         />
       )}
       <Alert type="info" showIcon message={TYPE_HELP[tipo]} style={{ marginBottom: 16 }} />
+      {initialValues?.materialName && (
+        <Alert
+          type="success"
+          showIcon
+          message={`Material vinculado: ${initialValues.materialName}`}
+          description="El alumnado podrá abrir este material desde la propia tarea."
+          style={{ marginBottom: 16 }}
+        />
+      )}
 
       <Form form={form} layout="vertical" preserve={false}>
         <Form.Item name="categoryId" initialValue={defaultCategoryId} hidden>
           <Input />
         </Form.Item>
+        <Form.Item name="lessonResourceIds" hidden><Select mode="multiple" /></Form.Item>
 
         <Form.Item
           name="subjectAssignmentId"
@@ -455,6 +501,54 @@ const CreateWorkModal: React.FC<CreateWorkModalProps> = ({ open, onClose, defaul
             </Form.Item>
           )}
         </Space>
+
+        {!isActividad && !isTest && (
+          <Alert
+            type={requiresFile ? 'warning' : 'info'}
+            showIcon
+            style={{ marginBottom: 16 }}
+            message={requiresFile ? 'Entrega con archivo obligatorio' : 'Entrega sin archivo obligatorio'}
+            description={requiresFile
+              ? 'El alumnado deberá adjuntar al menos un archivo antes de poder entregar cada tarea, también si forma parte de una serie recurrente.'
+              : 'El alumnado podrá entregar una respuesta de texto o notas sin adjuntar archivos; si quiere, podrá añadirlos de forma opcional.'}
+          />
+        )}
+
+        {!isActividad && !isTest && (
+          <>
+            <Form.Item name="isRecurring" label="Repetir tarea" valuePropName="checked" initialValue={false}>
+              <Switch onChange={setIsRecurring} />
+            </Form.Item>
+            {isRecurring && (
+              <Row gutter={16}>
+                <Col span={12}>
+                  <Form.Item
+                    name="recurrenceFrequency"
+                    label="Frecuencia"
+                    initialValue="weekly"
+                    rules={[{ required: true, message: 'Selecciona la frecuencia' }]}
+                  >
+                    <Select>
+                      <Option value="daily_weekdays">Diaria (lunes a viernes)</Option>
+                      <Option value="weekly">Semanal</Option>
+                      <Option value="biweekly">Quincenal</Option>
+                      <Option value="monthly">Mensual</Option>
+                    </Select>
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    name="recurrenceEndDate"
+                    label="Repetir hasta"
+                    rules={[{ required: true, message: 'Selecciona la fecha fin de la serie' }]}
+                  >
+                    <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
+                  </Form.Item>
+                </Col>
+              </Row>
+            )}
+          </>
+        )}
       </Form>
     </Modal>
   );

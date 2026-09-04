@@ -25,6 +25,7 @@ import {
   CheckCircleOutlined,
   InboxOutlined,
   FileTextOutlined,
+  UnlockOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import apiClient from '@services/apiClient'
@@ -41,6 +42,8 @@ interface AcademicYear {
   isCurrent: boolean
   isArchived: boolean
   archivedAt?: string
+  closedAt?: string
+  closureReason?: string
   createdAt: string
   updatedAt: string
 }
@@ -55,6 +58,7 @@ const AcademicYearsPage = () => {
   const [error, setError] = useState<string | null>(null)
   const [form] = Form.useForm()
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [yearActionId, setYearActionId] = useState<string | null>(null)
 
   // Fetch academic years
   const fetchAcademicYears = async () => {
@@ -148,6 +152,49 @@ const AcademicYearsPage = () => {
     }
   }
 
+  const refreshYearState = async () => {
+    await fetchAcademicYears()
+    await Promise.all([refetchAll(), refetchCurrent()])
+  }
+
+  const handleCloseAcademicYear = async (year: AcademicYear) => {
+    try {
+      setYearActionId(year.id)
+      const response = await apiClient.put(`/academic-years/${year.id}/close`, { reason: `Cierre ordinario del curso académico ${year.name} confirmado por administración` })
+      const records = response.data?.expediente?.records
+      message.success(
+        typeof records === 'number'
+          ? `${year.name} cerrado y archivado. Expediente consolidado: ${records} registros.`
+          : `${year.name} cerrado y archivado`,
+      )
+      await refreshYearState()
+    } catch (error: any) {
+      message.error(
+        error.response?.data?.message ||
+          'No se pudo cerrar el curso. No se ha archivado ningún dato.',
+      )
+    } finally {
+      setYearActionId(null)
+    }
+  }
+
+  const handleUnarchiveAcademicYear = async (year: AcademicYear) => {
+    try {
+      setYearActionId(year.id)
+      await apiClient.put(`/academic-years/${year.id}/unarchive`)
+      message.success(
+        `${year.name} desarchivado. Sigue sin ser el curso actual hasta que se active expresamente.`,
+      )
+      await refreshYearState()
+    } catch (error: any) {
+      message.error(
+        error.response?.data?.message || 'No se pudo desarchivar el año académico',
+      )
+    } finally {
+      setYearActionId(null)
+    }
+  }
+
   // Filter + sort (por fecha de inicio, descendente)
   const filteredAcademicYears = academicYears
     .filter((academicYear) => academicYear.name.toLowerCase().includes(searchValue.toLowerCase()))
@@ -194,8 +241,10 @@ const AcademicYearsPage = () => {
       render: (_, record) =>
         record.isCurrent ? (
           <Tag color="success">Actual</Tag>
+        ) : record.closedAt ? (
+          <Tooltip title={record.closureReason || 'Cierre académico definitivo'}><Tag color="gold">Cerrado</Tag></Tooltip>
         ) : record.isArchived ? (
-          <Tag color="default">Archivado</Tag>
+          <Tag color="default">Archivado temporal</Tag>
         ) : (
           <Tag color="cyan">Borrador</Tag>
         ),
@@ -205,6 +254,40 @@ const AcademicYearsPage = () => {
       key: 'actions',
       render: (_, record) => (
         <Space>
+          {!record.isCurrent && !record.isArchived && (
+            <Popconfirm
+              title={`¿Cerrar y archivar ${record.name}?`}
+              description="Primero se consolidará el expediente. Si ese proceso falla, el curso no se archivará. Después dejará de aparecer en las vistas operativas."
+              onConfirm={() => handleCloseAcademicYear(record)}
+              okText="Cerrar y archivar"
+              cancelText="Cancelar"
+            >
+              <Button
+                type="text"
+                icon={<InboxOutlined />}
+                loading={yearActionId === record.id}
+              >
+                Cerrar
+              </Button>
+            </Popconfirm>
+          )}
+          {record.isArchived && !record.closedAt && (
+            <Popconfirm
+              title={`¿Desarchivar ${record.name}?`}
+              description="Volverá a estar disponible para correcciones administrativas, pero no sustituirá al curso actual."
+              onConfirm={() => handleUnarchiveAcademicYear(record)}
+              okText="Desarchivar"
+              cancelText="Cancelar"
+            >
+              <Button
+                type="text"
+                icon={<UnlockOutlined />}
+                loading={yearActionId === record.id}
+              >
+                Desarchivar
+              </Button>
+            </Popconfirm>
+          )}
           <Tooltip title={record.isArchived ? 'Los años archivados no se pueden editar' : 'Editar'}>
             <span>
               <Button
@@ -287,6 +370,13 @@ const AcademicYearsPage = () => {
           showIcon
         />
       )}
+
+      <Alert
+        message="Un único curso operativo"
+        description="El curso marcado como Actual alimenta por defecto horarios, grupos, asistencia, cuaderno, actividades y recursos. Al cerrar un curso se consolida su expediente y se archiva: conserva todo el histórico, pero deja de mezclarse con el trabajo diario. Los cursos archivados siguen disponibles mediante selección histórica explícita."
+        type="info"
+        showIcon
+      />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
         <StatCard title="Total de años" value={academicYears.length} icon={<FileTextOutlined />} tone="blue" />

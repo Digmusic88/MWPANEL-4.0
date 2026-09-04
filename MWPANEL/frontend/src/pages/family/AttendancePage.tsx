@@ -50,19 +50,37 @@ interface Student {
       lastName: string;
     };
   };
+  classGroups: Array<{
+    id: string;
+    name: string;
+    academicYear?: {
+      id: string;
+      name: string;
+      startDate: string;
+      endDate: string;
+    };
+  }>;
 }
 
 const AttendancePage: React.FC = () => {
-  const { } = useAuthStore();
-  
+  const {} = useAuthStore();
+
   const [loading, setLoading] = useState(false);
   const [students, setStudents] = useState<Student[]>([]);
   const [selectedStudent, setSelectedStudent] = useState<string | null>(null);
-  const [selectedYearId, setSelectedYearId] = useState<string | undefined>(undefined);
-  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
-  const [attendanceRequests, setAttendanceRequests] = useState<AttendanceRequest[]>([]);
+  const [selectedYearId, setSelectedYearId] = useState<string | undefined>(
+    undefined
+  );
+  const [attendanceRecords, setAttendanceRecords] = useState<
+    AttendanceRecord[]
+  >([]);
+  const [attendanceRequests, setAttendanceRequests] = useState<
+    AttendanceRequest[]
+  >([]);
   const [isModalVisible, setIsModalVisible] = useState(false);
-  const [justifyingRecordDate, setJustifyingRecordDate] = useState<string | null>(null);
+  const [justifyingRecordDate, setJustifyingRecordDate] = useState<
+    string | null
+  >(null);
   const [form] = Form.useForm();
 
   // Cargar estudiantes relacionados con la familia
@@ -91,11 +109,12 @@ const AttendancePage: React.FC = () => {
           profile: {
             firstName: child.firstName,
             lastName: child.lastName,
-          }
-        }
+          },
+        },
+        classGroups: child.classGroups || [],
       }));
       setStudents(transformedStudents);
-      
+
       if (transformedStudents.length > 0) {
         setSelectedStudent(transformedStudents[0].id);
       }
@@ -110,7 +129,7 @@ const AttendancePage: React.FC = () => {
   const loadAttendanceData = async (studentId: string) => {
     try {
       setLoading(true);
-      
+
       // Por defecto, cargar el AÑO ACADÉMICO completo (no solo el último mes), para que se vean
       // y se puedan justificar todas las ausencias del curso. El AcademicYearSelector afina luego
       // al año exacto (academicYearId); esta ventana de 12 meses cubre el curso actual mientras tanto
@@ -122,10 +141,12 @@ const AttendancePage: React.FC = () => {
         ? `?academicYearId=${selectedYearId}`
         : `?startDate=${startDate}&endDate=${endDate}`;
       const [recordsResponse, requestsResponse] = await Promise.all([
-        apiClient.get(`/attendance/family/child/${studentId}/attendance${attendanceQuery}`),
-        apiClient.get(`/attendance/family/child/${studentId}/requests`)
+        apiClient.get(
+          `/attendance/family/child/${studentId}/attendance${attendanceQuery}`
+        ),
+        apiClient.get(`/attendance/family/child/${studentId}/requests`),
       ]);
-      
+
       setAttendanceRecords(recordsResponse.data);
       setAttendanceRequests(requestsResponse.data);
     } catch (error) {
@@ -138,10 +159,23 @@ const AttendancePage: React.FC = () => {
 
   const handleCreateRequest = async (values: any) => {
     try {
+      const requestDate = values.date.format('YYYY-MM-DD');
+      const student = students.find(item => item.id === selectedStudent);
+      const groupsForDate = (student?.classGroups || []).filter(group => {
+        if (!group.academicYear) return true;
+        return (
+          requestDate >=
+            dayjs(group.academicYear.startDate).format('YYYY-MM-DD') &&
+          requestDate <= dayjs(group.academicYear.endDate).format('YYYY-MM-DD')
+        );
+      });
       const requestData: CreateAttendanceRequestDto = {
         studentId: selectedStudent!,
+        classGroupId:
+          values.classGroupId ||
+          (groupsForDate.length === 1 ? groupsForDate[0].id : undefined),
         type: values.type,
-        date: values.date.format('YYYY-MM-DD'),
+        date: requestDate,
         reason: values.reason,
         expectedArrivalTime: values.expectedArrivalTime?.format('HH:mm'),
         expectedDepartureTime: values.expectedDepartureTime?.format('HH:mm'),
@@ -160,7 +194,9 @@ const AttendancePage: React.FC = () => {
       }
     } catch (error: any) {
       console.error('Error creating attendance request:', error);
-      message.error(error.response?.data?.message || 'Error al crear solicitud');
+      message.error(
+        error.response?.data?.message || 'Error al crear solicitud'
+      );
     }
   };
 
@@ -183,7 +219,7 @@ const AttendancePage: React.FC = () => {
   const hasPendingRequestForDate = (date: string) => {
     const target = dayjs(date).format('YYYY-MM-DD');
     return attendanceRequests.some(
-      (req) =>
+      req =>
         dayjs(req.date).format('YYYY-MM-DD') === target &&
         req.status === AttendanceRequestStatus.PENDING
     );
@@ -270,7 +306,8 @@ const AttendancePage: React.FC = () => {
       dataIndex: 'date',
       key: 'date',
       render: (date: string) => dayjs(date).format('DD/MM/YYYY'),
-      sorter: (a: AttendanceRecord, b: AttendanceRecord) => dayjs(a.date).unix() - dayjs(b.date).unix(),
+      sorter: (a: AttendanceRecord, b: AttendanceRecord) =>
+        dayjs(a.date).unix() - dayjs(b.date).unix(),
     },
     {
       title: 'Estado',
@@ -311,8 +348,8 @@ const AttendancePage: React.FC = () => {
 
         if (hasPendingRequestForDate(record.date)) {
           return (
-            <Tooltip title="Ya existe una solicitud de justificación pendiente de revisión para esta fecha">
-              <Tag color="processing" icon={<SyncOutlined spin />}>
+            <Tooltip title='Ya existe una solicitud de justificación pendiente de revisión para esta fecha'>
+              <Tag color='processing' icon={<SyncOutlined spin />}>
                 Pendiente de aprobación
               </Tag>
             </Tooltip>
@@ -320,7 +357,7 @@ const AttendancePage: React.FC = () => {
         }
 
         return (
-          <Button size="small" onClick={() => openJustifyModal(record)}>
+          <Button size='small' onClick={() => openJustifyModal(record)}>
             Justificar
           </Button>
         );
@@ -334,7 +371,8 @@ const AttendancePage: React.FC = () => {
       dataIndex: 'date',
       key: 'date',
       render: (date: string) => dayjs(date).format('DD/MM/YYYY'),
-      sorter: (a: AttendanceRequest, b: AttendanceRequest) => dayjs(a.date).unix() - dayjs(b.date).unix(),
+      sorter: (a: AttendanceRequest, b: AttendanceRequest) =>
+        dayjs(a.date).unix() - dayjs(b.date).unix(),
     },
     {
       title: 'Tipo',
@@ -350,7 +388,7 @@ const AttendancePage: React.FC = () => {
         showTitle: false,
       },
       render: (reason: string) => (
-        <Tooltip placement="topLeft" title={reason}>
+        <Tooltip placement='topLeft' title={reason}>
           {reason}
         </Tooltip>
       ),
@@ -363,9 +401,13 @@ const AttendancePage: React.FC = () => {
         <Space>
           {getRequestStatusIcon(status)}
           <Tag color={getRequestStatusColor(status)}>
-            {status === AttendanceRequestStatus.PENDING ? 'Pendiente' :
-             status === AttendanceRequestStatus.APPROVED ? 'Aprobada' :
-             status === AttendanceRequestStatus.REJECTED ? 'Rechazada' : 'Cancelada'}
+            {status === AttendanceRequestStatus.PENDING
+              ? 'Pendiente'
+              : status === AttendanceRequestStatus.APPROVED
+                ? 'Aprobada'
+                : status === AttendanceRequestStatus.REJECTED
+                  ? 'Rechazada'
+                  : 'Cancelada'}
           </Tag>
         </Space>
       ),
@@ -384,31 +426,42 @@ const AttendancePage: React.FC = () => {
     },
   ];
 
-
   const studentSelector = students.length > 0 && (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <Text strong style={{ fontSize: 13 }}>
         Estudiante:
       </Text>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      <div
+        style={{
+          display: 'flex',
+          gap: 8,
+          alignItems: 'center',
+          flexWrap: 'wrap',
+        }}
+      >
         <Select
           style={{
-            minWidth: '220px'
+            minWidth: '220px',
           }}
-          size="large"
+          size='large'
           value={selectedStudent}
-          onChange={(v) => { setSelectedStudent(v); setSelectedYearId(undefined); }}
-          placeholder="Seleccionar estudiante"
+          onChange={v => {
+            setSelectedStudent(v);
+            setSelectedYearId(undefined);
+          }}
+          placeholder='Seleccionar estudiante'
           dropdownStyle={{
-            fontSize: '16px'
+            fontSize: '16px',
           }}
         >
           {students.map(student => (
             <Option key={student.id} value={student.id}>
-              <div style={{
-                padding: '4px 0',
-                fontSize: '16px'
-              }}>
+              <div
+                style={{
+                  padding: '4px 0',
+                  fontSize: '16px',
+                }}
+              >
                 {student.user.profile.firstName} {student.user.profile.lastName}
               </div>
             </Option>
@@ -430,21 +483,28 @@ const AttendancePage: React.FC = () => {
     <>
       <Page>
         <PageHeader
-          title="Control de Asistencia"
-          subtitle="Consulta la asistencia y envía solicitudes de justificación"
+          title='Control de Asistencia'
+          subtitle='Consulta la asistencia y envía solicitudes de justificación'
           icon={<CalendarOutlined />}
           actions={
-            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div
+              style={{
+                display: 'flex',
+                gap: 16,
+                alignItems: 'center',
+                flexWrap: 'wrap',
+              }}
+            >
               {studentSelector}
               <Button
-                type="primary"
+                type='primary'
                 icon={<PlusOutlined />}
-                size="large"
+                size='large'
                 style={{
                   height: '44px',
                   borderRadius: '8px',
                   fontSize: '15px',
-                  fontWeight: '500'
+                  fontWeight: '500',
                 }}
                 onClick={() => {
                   setJustifyingRecordDate(null);
@@ -461,55 +521,55 @@ const AttendancePage: React.FC = () => {
 
         {selectedStudent && (
           <>
-            <SectionCard title="Solicitudes de Justificación" loading={loading}>
+            <SectionCard title='Solicitudes de Justificación' loading={loading}>
               {attendanceRequests.length > 0 ? (
                 <DataTable
                   columns={requestsColumns}
                   dataSource={attendanceRequests}
-                  rowKey="id"
+                  rowKey='id'
                   pagination={{
                     pageSize: window.innerWidth < 768 ? 5 : 10,
                     showSizeChanger: false,
                     showQuickJumper: false,
-                    simple: window.innerWidth < 768
+                    simple: window.innerWidth < 768,
                   }}
                   scroll={{
                     x: 'max-content',
-                    scrollToFirstRowOnChange: true
+                    scrollToFirstRowOnChange: true,
                   }}
                   size={window.innerWidth < 768 ? 'small' : 'middle'}
                   style={{
-                    marginTop: '12px'
+                    marginTop: '12px',
                   }}
                 />
               ) : (
-                <Empty description="No hay solicitudes de justificación" />
+                <Empty description='No hay solicitudes de justificación' />
               )}
             </SectionCard>
 
-            <SectionCard title="Historial de Asistencia" loading={loading}>
+            <SectionCard title='Historial de Asistencia' loading={loading}>
               {attendanceRecords.length > 0 ? (
                 <DataTable
                   columns={recordsColumns}
                   dataSource={attendanceRecords}
-                  rowKey="id"
+                  rowKey='id'
                   pagination={{
                     pageSize: window.innerWidth < 768 ? 5 : 10,
                     showSizeChanger: false,
                     showQuickJumper: false,
-                    simple: window.innerWidth < 768
+                    simple: window.innerWidth < 768,
                   }}
                   scroll={{
                     x: 'max-content',
-                    scrollToFirstRowOnChange: true
+                    scrollToFirstRowOnChange: true,
                   }}
                   size={window.innerWidth < 768 ? 'small' : 'middle'}
                   style={{
-                    marginTop: '12px'
+                    marginTop: '12px',
                   }}
                 />
               ) : (
-                <Empty description="No hay registros de asistencia" />
+                <Empty description='No hay registros de asistencia' />
               )}
             </SectionCard>
           </>
@@ -517,65 +577,77 @@ const AttendancePage: React.FC = () => {
       </Page>
 
       <Modal
-        title={justifyingRecordDate ? 'Justificar Ausencia' : 'Nueva Solicitud de Justificación'}
+        title={
+          justifyingRecordDate
+            ? 'Justificar Ausencia'
+            : 'Nueva Solicitud de Justificación'
+        }
         open={isModalVisible}
         onCancel={closeRequestModal}
         footer={null}
         width={window.innerWidth < 768 ? '95%' : 600}
         style={{
-          top: window.innerWidth < 768 ? 20 : undefined
+          top: window.innerWidth < 768 ? 20 : undefined,
         }}
         bodyStyle={{
-          padding: window.innerWidth < 768 ? '16px' : '24px'
+          padding: window.innerWidth < 768 ? '16px' : '24px',
         }}
       >
         <Alert
-          message="Información"
-          description="Las solicitudes deben tener un mínimo de 10 caracteres en el motivo y serán revisadas por el profesor."
-          type="info"
+          message='Información'
+          description='La solicitud quedará ligada al grupo elegido y podrán revisarla su tutor o el profesor de la primera sesión de ese día.'
+          type='info'
           showIcon
           style={{ marginBottom: 16 }}
         />
-        
+
         <Form
           form={form}
-          layout="vertical"
+          layout='vertical'
           onFinish={handleCreateRequest}
           style={{ marginTop: '16px' }}
         >
           <Form.Item
-            name="type"
+            name='type'
             label={
               <Text strong style={{ fontSize: '15px' }}>
                 Tipo de Solicitud
               </Text>
             }
-            rules={[{ required: true, message: 'Selecciona el tipo de solicitud' }]}
+            rules={[
+              { required: true, message: 'Selecciona el tipo de solicitud' },
+            ]}
           >
             <Select
-              placeholder="Seleccionar tipo"
-              size="large"
+              placeholder='Seleccionar tipo'
+              size='large'
               style={{
-                fontSize: '16px'
+                fontSize: '16px',
               }}
               dropdownStyle={{
-                fontSize: '16px'
+                fontSize: '16px',
               }}
             >
               <Option value={AttendanceRequestType.ABSENCE}>
-                <div style={{ padding: '4px 0', fontSize: '16px' }}>Ausencia</div>
+                <div style={{ padding: '4px 0', fontSize: '16px' }}>
+                  Ausencia
+                </div>
               </Option>
               <Option value={AttendanceRequestType.LATE_ARRIVAL}>
-                <div style={{ padding: '4px 0', fontSize: '16px' }}>Llegada Tardía</div>
+                <div style={{ padding: '4px 0', fontSize: '16px' }}>
+                  Llegada Tardía
+                </div>
               </Option>
               <Option value={AttendanceRequestType.EARLY_DEPARTURE}>
-                <div style={{ padding: '4px 0', fontSize: '16px' }}>Salida Anticipada</div>
+                <div style={{ padding: '4px 0', fontSize: '16px' }}>
+                  Salida Anticipada
+                </div>
               </Option>
             </Select>
           </Form.Item>
 
           <Form.Item
-            name="date"
+            name='date'
             label={
               <Text strong style={{ fontSize: '15px' }}>
                 Fecha
@@ -586,22 +658,74 @@ const AttendancePage: React.FC = () => {
             <DatePicker
               style={{
                 width: '100%',
-                fontSize: '16px'
+                fontSize: '16px',
               }}
-              size="large"
-              format="DD/MM/YYYY"
+              size='large'
+              format='DD/MM/YYYY'
               disabled={!!justifyingRecordDate}
-              disabledDate={(current) => {
+              disabledDate={current => {
                 // No permitir fechas muy pasadas (más de 7 días) o muy futuras (más de 30 días)
                 const today = dayjs();
-                return current < today.subtract(7, 'day') || current > today.add(30, 'day');
+                return (
+                  current < today.subtract(7, 'day') ||
+                  current > today.add(30, 'day')
+                );
               }}
             />
           </Form.Item>
 
           <Form.Item
             noStyle
-            shouldUpdate={(prevValues, currentValues) => prevValues.type !== currentValues.type}
+            shouldUpdate={(before, after) => before.date !== after.date}
+          >
+            {({ getFieldValue }) => {
+              const requestDate = getFieldValue('date');
+              const student = students.find(
+                item => item.id === selectedStudent
+              );
+              const groupsForDate = (student?.classGroups || []).filter(
+                group => {
+                  if (!requestDate || !group.academicYear) return true;
+                  const date = requestDate.format('YYYY-MM-DD');
+                  return (
+                    date >=
+                      dayjs(group.academicYear.startDate).format(
+                        'YYYY-MM-DD'
+                      ) &&
+                    date <=
+                      dayjs(group.academicYear.endDate).format('YYYY-MM-DD')
+                  );
+                }
+              );
+              if (groupsForDate.length <= 1) return null;
+              return (
+                <Form.Item
+                  name='classGroupId'
+                  label={<Text strong>Grupo al que corresponde</Text>}
+                  rules={[
+                    { required: true, message: 'Selecciona el grupo concreto' },
+                  ]}
+                >
+                  <Select size='large' placeholder='Seleccionar grupo'>
+                    {groupsForDate.map(group => (
+                      <Option key={group.id} value={group.id}>
+                        {group.name}
+                        {group.academicYear?.name
+                          ? ` · ${group.academicYear.name}`
+                          : ''}
+                      </Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              );
+            }}
+          </Form.Item>
+
+          <Form.Item
+            noStyle
+            shouldUpdate={(prevValues, currentValues) =>
+              prevValues.type !== currentValues.type
+            }
           >
             {({ getFieldValue }) => {
               const type = getFieldValue('type');
@@ -609,7 +733,7 @@ const AttendancePage: React.FC = () => {
                 <>
                   {type === AttendanceRequestType.LATE_ARRIVAL && (
                     <Form.Item
-                      name="expectedArrivalTime"
+                      name='expectedArrivalTime'
                       label={
                         <Text strong style={{ fontSize: '15px' }}>
                           Hora Estimada de Llegada
@@ -618,9 +742,9 @@ const AttendancePage: React.FC = () => {
                     >
                       <TimePicker
                         style={{ width: '100%' }}
-                        size="large"
-                        format="HH:mm"
-                        placeholder="Seleccionar hora"
+                        size='large'
+                        format='HH:mm'
+                        placeholder='Seleccionar hora'
                         inputReadOnly
                       />
                     </Form.Item>
@@ -628,7 +752,7 @@ const AttendancePage: React.FC = () => {
 
                   {type === AttendanceRequestType.EARLY_DEPARTURE && (
                     <Form.Item
-                      name="expectedDepartureTime"
+                      name='expectedDepartureTime'
                       label={
                         <Text strong style={{ fontSize: '15px' }}>
                           Hora Estimada de Salida
@@ -637,9 +761,9 @@ const AttendancePage: React.FC = () => {
                     >
                       <TimePicker
                         style={{ width: '100%' }}
-                        size="large"
-                        format="HH:mm"
-                        placeholder="Seleccionar hora"
+                        size='large'
+                        format='HH:mm'
+                        placeholder='Seleccionar hora'
                         inputReadOnly
                       />
                     </Form.Item>
@@ -650,7 +774,7 @@ const AttendancePage: React.FC = () => {
           </Form.Item>
 
           <Form.Item
-            name="reason"
+            name='reason'
             label={
               <Text strong style={{ fontSize: '15px' }}>
                 Motivo de la Solicitud
@@ -658,45 +782,51 @@ const AttendancePage: React.FC = () => {
             }
             rules={[
               { required: true, message: 'Ingresa el motivo' },
-              { min: 10, message: 'El motivo debe tener al menos 10 caracteres' }
+              {
+                min: 10,
+                message: 'El motivo debe tener al menos 10 caracteres',
+              },
             ]}
           >
             <TextArea
               rows={window.innerWidth < 768 ? 3 : 4}
-              placeholder="Describe el motivo de la solicitud (mínimo 10 caracteres)"
+              placeholder='Describe el motivo de la solicitud (mínimo 10 caracteres)'
               showCount
               maxLength={500}
               style={{
                 fontSize: '16px',
-                lineHeight: '1.5'
+                lineHeight: '1.5',
               }}
             />
           </Form.Item>
 
           <Form.Item style={{ marginTop: '24px', marginBottom: '0' }}>
-            <Space style={{ width: '100%' }} direction={window.innerWidth < 768 ? 'vertical' : 'horizontal'}>
+            <Space
+              style={{ width: '100%' }}
+              direction={window.innerWidth < 768 ? 'vertical' : 'horizontal'}
+            >
               <Button
-                type="primary"
-                htmlType="submit"
-                size="large"
+                type='primary'
+                htmlType='submit'
+                size='large'
                 style={{
                   width: window.innerWidth < 768 ? '100%' : 'auto',
                   height: '44px',
                   borderRadius: '8px',
                   fontSize: '15px',
-                  fontWeight: '500'
+                  fontWeight: '500',
                 }}
               >
                 Enviar Solicitud
               </Button>
               <Button
                 onClick={closeRequestModal}
-                size="large"
+                size='large'
                 style={{
                   width: window.innerWidth < 768 ? '100%' : 'auto',
                   height: '44px',
                   borderRadius: '8px',
-                  fontSize: '15px'
+                  fontSize: '15px',
                 }}
               >
                 Cancelar

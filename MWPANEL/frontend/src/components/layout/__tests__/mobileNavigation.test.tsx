@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { UserRole } from '@/types/user';
-import { buildMobileNavigationItems } from '../mobileNavigation';
+import {
+  buildMobileNavigationItems,
+  getSidebarSelectedKey,
+} from '../mobileNavigation';
 
 describe('buildMobileNavigationItems', () => {
   it.each([
@@ -11,14 +14,14 @@ describe('buildMobileNavigationItems', () => {
         '/student',
         '/student/tasks',
         '/student/grades',
+        '/student/schedule',
         '/student/messages',
-        '/student/calendar',
       ],
     ],
     [
       UserRole.FAMILY,
       '/family',
-      ['/family', '/family/attendance', '/family/messages'],
+      ['/family', '/family/attendance', '/family/schedule', '/family/messages'],
     ],
     [
       UserRole.TEACHER,
@@ -27,6 +30,7 @@ describe('buildMobileNavigationItems', () => {
         '/teacher',
         '/teacher/cuaderno',
         '/teacher/attendance',
+        '/teacher/schedule',
         '/teacher/messages',
       ],
     ],
@@ -36,7 +40,7 @@ describe('buildMobileNavigationItems', () => {
       [
         '/admin',
         '/admin/students',
-        '/admin/grades',
+        '/admin/academic-organization',
         '/admin/messages',
         '/admin/calendar',
       ],
@@ -47,6 +51,35 @@ describe('buildMobileNavigationItems', () => {
     expect(items.filter(item => item.active).map(item => item.key)).toEqual([
       pathname,
     ]);
+  });
+
+  it.each([
+    [UserRole.ADMIN, '/admin/academic-organization', 'Organización'],
+    [UserRole.TEACHER, '/teacher/schedule', 'Horario'],
+    [UserRole.STUDENT, '/student/schedule', 'Horario'],
+    [UserRole.FAMILY, '/family/schedule', 'Horario'],
+  ])(
+    'muestra y activa el acceso académico principal de %s en %s',
+    (role, pathname, label) => {
+      const items = buildMobileNavigationItems(role, pathname);
+      expect(items.find(item => item.label === label)).toMatchObject({
+        key: pathname,
+        active: true,
+      });
+      expect(items.filter(item => item.active)).toHaveLength(1);
+    }
+  );
+
+  it.each([
+    ['/admin/academic-organization', 'academic-organization'],
+    ['/admin/schedules', 'schedules'],
+    ['/teacher/schedule', 'schedule'],
+    ['/teacher/groups', 'groups'],
+    ['/student/schedule', 'schedule'],
+    ['/family/schedule', 'schedule'],
+    ['/admin', 'dashboard'],
+  ])('resalta en el lateral la sección de %s', (pathname, expectedKey) => {
+    expect(getSidebarSelectedKey(pathname)).toBe(expectedKey);
   });
 
   it('añade Cuaderno solo al profesor y lo marca en su ruta', () => {
@@ -67,6 +100,21 @@ describe('buildMobileNavigationItems', () => {
         )
       ).toBe(false);
     }
+  });
+
+  it('limita el menú móvil del profesor a los cinco accesos solicitados', () => {
+    const teacherItems = buildMobileNavigationItems(
+      UserRole.TEACHER,
+      '/teacher'
+    );
+
+    expect(teacherItems.map(item => item.label)).toEqual([
+      'Home',
+      'Cuaderno',
+      'Asistencia',
+      'Horario',
+      'Mensajes',
+    ]);
   });
 
   it('conserva los contadores, normaliza negativos y no confunde prefijos de ruta', () => {
@@ -99,11 +147,14 @@ describe('buildMobileNavigationItems', () => {
     [UserRole.TEACHER, '/teacher/group-chats'],
     [UserRole.STUDENT, '/student/group-chats'],
     [UserRole.FAMILY, '/family/group-chats'],
-  ])('mantiene activo Mensajes en las vistas de conversación de %s', (role, pathname) => {
-    const items = buildMobileNavigationItems(role, pathname);
-    expect(items.find(item => item.label === 'Mensajes')?.active).toBe(true);
-    expect(items.filter(item => item.active)).toHaveLength(1);
-  });
+  ])(
+    'mantiene activo Mensajes en las vistas de conversación de %s',
+    (role, pathname) => {
+      const items = buildMobileNavigationItems(role, pathname);
+      expect(items.find(item => item.label === 'Mensajes')?.active).toBe(true);
+      expect(items.filter(item => item.active)).toHaveLength(1);
+    }
+  );
 
   it('no muestra navegación para roles desconocidos', () => {
     expect(buildMobileNavigationItems('unknown', '/unknown')).toEqual([]);

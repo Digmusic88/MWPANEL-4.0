@@ -14,7 +14,8 @@ import {
   TaskSubmissionAttachment,
   TaskRubricAssessment,
   TaskRubricAssessmentCriterion,
-  TaskSubjectAssignment
+  TaskSubjectAssignment,
+  TaskRecurrenceSeries,
 } from './entities';
 import { TestYourselfSection } from './entities/test-yourself-section.entity';
 import { TestYourselfSectionAssignment } from './entities/test-yourself-section-assignment.entity';
@@ -54,6 +55,7 @@ import { join } from 'path';
       TaskRubricAssessment,
       TaskRubricAssessmentCriterion,
       TaskSubjectAssignment,
+      TaskRecurrenceSeries,
       TestYourselfSection,
       TestYourselfSectionAssignment,
       CustomTab,

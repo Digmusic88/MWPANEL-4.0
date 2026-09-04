@@ -1,6 +1,16 @@
 import React from 'react';
 import { Empty } from 'antd';
-import { DndContext, useDraggable, useDroppable, DragEndEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import {
+  DndContext,
+  useDraggable,
+  useDroppable,
+  DragEndEvent,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { GridSession, GridTimeSlot } from '@/components/EditableScheduleGrid';
 
 const WEEKDAYS = [
@@ -17,7 +27,13 @@ const RoomBlock: React.FC<{ s: GridSession; conflict: boolean }> = ({ s, conflic
     background: conflict ? 'rgba(255,0,0,0.06)' : 'var(--mw-surface)', fontSize: 12,
   };
   const grupo = s.subjectAssignment.classGroup?.name;
-  return <div ref={setNodeRef} style={style} {...listeners} {...attributes}>
+  return <div
+    ref={setNodeRef}
+    style={style}
+    {...listeners}
+    {...attributes}
+    aria-label={`Mover ${s.subjectAssignment.name || s.subjectAssignment.subject.name}${grupo ? `, grupo ${grupo}` : ''}`}
+  >
     {s.subjectAssignment.name || s.subjectAssignment.subject.name}{grupo ? ` · ${grupo}` : ''}
   </div>;
 };
@@ -44,7 +60,10 @@ interface Props {
 }
 
 const EditableRoomGrid: React.FC<Props> = ({ classrooms, timeSlots, sessions, conflictIds, onMove }) => {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const byCell = React.useMemo(() => {
     const m: Record<string, GridSession[]> = {};
     sessions.forEach(s => { const k = `${s.classroom.id}:${s.dayOfWeek}:${s.timeSlot.id}`; (m[k] ||= []).push(s); });

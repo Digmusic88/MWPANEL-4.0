@@ -12,6 +12,7 @@ import {
 } from '../entities';
 import {
   CreateLessonWorkspaceDto,
+  UpdateLessonWorkspaceDto,
   CreateLessonFolderDto,
   UpdateLessonFolderDto,
   CreateLessonResourceDto,
@@ -20,6 +21,8 @@ import {
   LessonWorkspaceQueryDto,
   LessonFolderQueryDto,
   ShareLessonResourceDto,
+  SetLessonResourceAudienceDto,
+  LessonResourceAudienceMode,
   ReorderLessonFoldersDto,
   ReorderLessonResourcesDto
 } from '../dto';
@@ -29,6 +32,11 @@ import { User, UserRole } from '../../users/entities/user.entity';
 import { SubjectAssignment } from '../../students/entities/subject-assignment.entity';
 import { Student } from '../../students/entities/student.entity';
 import { FamilyStudent } from '../../users/entities/family.entity';
+import type sharpFactory from 'sharp';
+
+// El proyecto compila a CommonJS sin `esModuleInterop`: una importación default
+// produce `require('sharp').default`, pero Sharp exporta directamente la función.
+const sharp: typeof sharpFactory = require('sharp');
 
 @Injectable()
 export class LessonsService {
@@ -89,9 +97,22 @@ export class LessonsService {
     });
 
     if (existingWorkspace) {
+      // Un espacio eliminado se conserva como histórico, pero puede reutilizarse
+      // como una biblioteca nueva y vacía. Sus carpetas y materiales anteriores
+      // permanecen inactivos y nunca reaparecen ni se comparten automáticamente.
+      if (existingWorkspace.isArchived === true || existingWorkspace.isActive === false) {
+        existingWorkspace.name = dto.name?.trim() || null;
+        existingWorkspace.description = dto.description?.trim() || null;
+        existingWorkspace.isActive = dto.isActive ?? true;
+        existingWorkspace.isArchived = false;
+        existingWorkspace.headerDriveFileId = null;
+        existingWorkspace.headerMimeType = null;
+        return this.workspaceRepository.save(existingWorkspace);
+      }
+
       // No borrar automáticamente por un fallo de Drive: getFileInfo no distingue
       // de forma fiable entre un 404 real y un error transitorio de red/credenciales.
-      throw new BadRequestException('Ya existe un workspace para esta asignación de asignatura');
+      throw new BadRequestException('Ya existe una biblioteca activa para esta asignación');
     }
 
     // Crear workspace en Google Drive si no se proporciona
@@ -103,6 +124,8 @@ export class LessonsService {
         // Crear el workspace y sincronizar con Drive automáticamente después
         const workspace = this.workspaceRepository.create({
           subjectAssignmentId: dto.subjectAssignmentId,
+          name: dto.name?.trim() || null,
+          description: dto.description?.trim() || null,
           isActive: dto.isActive ?? true,
         });
         
@@ -123,6 +146,8 @@ export class LessonsService {
 
     const workspace = this.workspaceRepository.create({
       subjectAssignmentId: dto.subjectAssignmentId,
+      name: dto.name?.trim() || null,
+      description: dto.description?.trim() || null,
       driveFolderId,
       isActive: dto.isActive ?? true,
     });
@@ -138,7 +163,11 @@ export class LessonsService {
       'subjectAssignment.teacher',
       'subjectAssignment.teacher.user',
       'subjectAssignment.teacher.user.profile',
-      'subjectAssignment.academicYear'
+      'subjectAssignment.academicYear',
+      'ownerUser',
+      'ownerUser.profile',
+      'historicalSubject',
+      'historicalAcademicYear',
     ];
 
     // Incluir folders si se solicita
@@ -167,15 +196,9 @@ export class LessonsService {
     
     // Filtrar workspaces por usuario - solo devolver workspaces del profesor actual
     if (userId && Array.isArray(workspaces) && !(await this.isAdmin(userId))) {
-      // Filtrar por user.id del teacher en la relación subjectAssignment
-      const filteredWorkspaces = workspaces.filter(workspace => {
-        if (!workspace || !workspace.subjectAssignment || !workspace.subjectAssignment.teacher || !workspace.subjectAssignment.teacher.user) {
-          this.logger.warn(`⚠️ Workspace ${workspace?.id} missing required relations`);
-          return false;
-        }
-        const teacherUserId = workspace.subjectAssignment.teacher.user.id;
-        return teacherUserId === userId;
-      });
+      const filteredWorkspaces = workspaces.filter(
+        (workspace) => this.getWorkspaceOwnerUserId(workspace) === userId,
+      );
       return filteredWorkspaces;
     }
 
@@ -188,8 +211,16 @@ export class LessonsService {
       relations: [
         'folders',
         'subjectAssignment',
+        'subjectAssignment.subject',
+        'subjectAssignment.classGroup',
         'subjectAssignment.teacher',
         'subjectAssignment.teacher.user',
+        'subjectAssignment.teacher.user.profile',
+        'subjectAssignment.academicYear',
+        'ownerUser',
+        'ownerUser.profile',
+        'historicalSubject',
+        'historicalAcademicYear',
       ]
     });
 
@@ -197,27 +228,213 @@ export class LessonsService {
       throw new NotFoundException('Workspace no encontrado');
     }
 
-    if (!(await this.isAdmin(userId)) && workspace.subjectAssignment?.teacher?.user?.id !== userId) {
+    if (!(await this.isAdmin(userId)) && this.getWorkspaceOwnerUserId(workspace) !== userId) {
       throw new ForbiddenException('No tienes acceso a este workspace');
     }
 
     return workspace;
   }
 
-  async deleteWorkspace(id: string, userId: string): Promise<void> {
-    const workspace = await this.getWorkspaceById(id, userId);
+  async updateWorkspace(id: string, dto: UpdateLessonWorkspaceDto, userId: string): Promise<LessonWorkspace> {
+    const currentWorkspace = await this.getWorkspaceById(id, userId);
+    const isAdmin = await this.isAdmin(userId);
 
-    // Eliminar carpeta de Google Drive si existe
-    if (workspace.driveFolderId) {
-      try {
-        await this.lessonsGoogleDriveService.deleteFolder(workspace.driveFolderId);
-      } catch (error) {
-        console.error('Error deleting Google Drive workspace folder:', error);
-        // Continuar con la eliminación aunque falle Drive
+    await this.workspaceRepository.manager.transaction(async (manager) => {
+      const workspaceRepository = manager.getRepository(LessonWorkspace);
+      const assignmentRepository = manager.getRepository(SubjectAssignment);
+
+      const lockedWorkspace = await workspaceRepository
+        .createQueryBuilder('workspace')
+        .where('workspace.id = :id', { id })
+        .setLock('pessimistic_write')
+        .getOne();
+
+      if (!lockedWorkspace) throw new NotFoundException('Espacio de lecciones no encontrado');
+
+      // PostgreSQL no permite aplicar FOR UPDATE sobre el lado nullable de los
+      // LEFT JOIN. Bloqueamos primero exclusivamente la fila del workspace y,
+      // ya dentro de la misma transacción, cargamos aparte las relaciones que
+      // necesitamos para autorizar el cambio.
+      const workspace = await workspaceRepository.findOne({
+        where: { id },
+        relations: [
+          'subjectAssignment',
+          'subjectAssignment.teacher',
+          'subjectAssignment.teacher.user',
+          'ownerUser',
+        ],
+      });
+
+      if (!workspace) throw new NotFoundException('Espacio de lecciones no encontrado');
+      if (!isAdmin && this.getWorkspaceOwnerUserId(workspace) !== userId) {
+        throw new ForbiddenException('No puedes editar una biblioteca de otro profesor');
       }
+
+      const assignmentChanged = Boolean(
+        dto.subjectAssignmentId && dto.subjectAssignmentId !== workspace.subjectAssignmentId,
+      );
+
+      if (assignmentChanged) {
+        const targetAssignment = await assignmentRepository.findOne({
+          where: { id: dto.subjectAssignmentId },
+          relations: ['teacher', 'teacher.user'],
+        });
+        if (!targetAssignment) throw new NotFoundException('Asignación académica no encontrada');
+        if (!isAdmin && targetAssignment.teacher?.user?.id !== userId) {
+          throw new ForbiddenException('Solo puedes vincular tus propias asignaciones docentes');
+        }
+
+        const duplicate = await workspaceRepository.findOne({
+          where: { subjectAssignmentId: targetAssignment.id },
+          select: ['id'],
+        });
+        if (duplicate && duplicate.id !== workspace.id) {
+          throw new BadRequestException('La asignación seleccionada ya tiene una biblioteca');
+        }
+
+        workspace.subjectAssignmentId = targetAssignment.id;
+
+        // Una audiencia pertenece al contexto académico anterior. Al cambiar la
+        // asignación se conserva el material, pero se revocan las concesiones
+        // activas para no exponerlo a alumnos del grupo anterior.
+        const resourceIds = (await manager
+          .getRepository(LessonResource)
+          .createQueryBuilder('resource')
+          .innerJoin('resource.lessonFolder', 'folder')
+          .where('folder.workspaceId = :workspaceId', { workspaceId: workspace.id })
+          .select('resource.id', 'id')
+          .getRawMany<{ id: string }>())
+          .map((resource) => resource.id);
+
+        if (resourceIds.length > 0) {
+          await manager.getRepository(LessonResource).update(
+            { id: In(resourceIds) },
+            { visibility: LessonResourceVisibility.PRIVATE },
+          );
+          await manager.getRepository(LessonResourceShare).update(
+            { resourceId: In(resourceIds), isEnabled: true },
+            { isEnabled: false },
+          );
+        }
+      }
+
+      if (dto.name !== undefined) workspace.name = dto.name.trim() || null;
+      if (dto.description !== undefined) workspace.description = dto.description.trim() || null;
+      if (dto.isActive !== undefined) workspace.isActive = dto.isActive;
+      await workspaceRepository.save(workspace);
+    });
+
+    this.logger.log(
+      `[Lessons] Workspace ${currentWorkspace.id} updated; assignment changed: ${Boolean(dto.subjectAssignmentId && dto.subjectAssignmentId !== currentWorkspace.subjectAssignmentId)}`,
+    );
+    return this.getWorkspaceById(id, userId);
+  }
+
+  async updateWorkspaceHeader(id: string, fileBuffer: Buffer, userId: string): Promise<LessonWorkspace> {
+    const workspace = await this.getWorkspaceById(id, userId);
+    if (!this.lessonsGoogleDriveService.isDriveConfigured()) {
+      throw new BadRequestException('El almacenamiento del centro no está disponible en este momento');
     }
 
-    await this.workspaceRepository.remove(workspace);
+    let metadata;
+    try {
+      metadata = await sharp(fileBuffer).metadata();
+    } catch {
+      throw new BadRequestException('El archivo no es una imagen válida');
+    }
+    if (!metadata.width || !metadata.height || metadata.width < 800 || metadata.height < 320) {
+      throw new BadRequestException('La cabecera debe medir al menos 800 × 320 px; recomendamos 1600 × 640 px');
+    }
+
+    const processed = await sharp(fileBuffer)
+      .rotate()
+      .resize(1600, 640, { fit: 'cover', position: 'centre' })
+      .webp({ quality: 84, effort: 4 })
+      .toBuffer();
+
+    let driveFolderId = workspace.driveFolderId;
+    if (!driveFolderId) {
+      driveFolderId = await this.lessonsGoogleDriveService.syncWorkspaceWithDrive(workspace.id);
+    }
+    const uploaded = await this.lessonsGoogleDriveService.uploadLessonFile(
+      processed,
+      `cabecera-biblioteca-${workspace.id}.webp`,
+      'image/webp',
+      driveFolderId,
+    );
+
+    const previousFileId = workspace.headerDriveFileId;
+    workspace.driveFolderId = driveFolderId;
+    workspace.headerDriveFileId = uploaded.fileId;
+    workspace.headerMimeType = 'image/webp';
+    await this.workspaceRepository.save(workspace);
+
+    if (previousFileId && previousFileId !== uploaded.fileId) {
+      await this.lessonsGoogleDriveService.deleteFile(previousFileId).catch((error) => {
+        this.logger.warn(`[Lessons] No se pudo retirar la cabecera anterior ${previousFileId}: ${error.message}`);
+      });
+    }
+    return this.getWorkspaceById(id, userId);
+  }
+
+  async getWorkspaceHeader(id: string, userId: string) {
+    const workspace = await this.workspaceRepository.findOne({
+      where: { id },
+      relations: [
+        'subjectAssignment',
+        'subjectAssignment.teacher',
+        'subjectAssignment.teacher.user',
+      ],
+    });
+    if (!workspace) throw new NotFoundException('Biblioteca no encontrada');
+    if (!(await this.canAccessWorkspace(workspace, userId))) {
+      throw new ForbiddenException('No tienes acceso a la cabecera de esta biblioteca');
+    }
+    if (!workspace.headerDriveFileId) throw new NotFoundException('Esta biblioteca utiliza la cabecera automática');
+    return {
+      stream: await this.lessonsGoogleDriveService.getFileStream(workspace.headerDriveFileId),
+      mimeType: workspace.headerMimeType || 'image/webp',
+    };
+  }
+
+  async deleteWorkspaceHeader(id: string, userId: string): Promise<LessonWorkspace> {
+    const workspace = await this.getWorkspaceById(id, userId);
+    const previousFileId = workspace.headerDriveFileId;
+    workspace.headerDriveFileId = null;
+    workspace.headerMimeType = null;
+    await this.workspaceRepository.save(workspace);
+    if (previousFileId) {
+      await this.lessonsGoogleDriveService.deleteFile(previousFileId).catch((error) => {
+        this.logger.warn(`[Lessons] No se pudo retirar la cabecera ${previousFileId}: ${error.message}`);
+      });
+    }
+    return this.getWorkspaceById(id, userId);
+  }
+
+  async deleteWorkspace(id: string, userId: string): Promise<void> {
+    await this.getWorkspaceById(id, userId);
+    await this.workspaceRepository.manager.transaction(async (manager) => {
+      const resourceIds = (await manager.getRepository(LessonResource)
+        .createQueryBuilder('resource')
+        .innerJoin('resource.lessonFolder', 'folder')
+        .where('folder.workspaceId = :workspaceId', { workspaceId: id })
+        .select('resource.id', 'id')
+        .getRawMany<{ id: string }>())
+        .map((resource) => resource.id);
+
+      if (resourceIds.length) {
+        await manager.getRepository(LessonResource).update(
+          { id: In(resourceIds) },
+          { isActive: false, visibility: LessonResourceVisibility.PRIVATE },
+        );
+        await manager.getRepository(LessonResourceShare).update(
+          { resourceId: In(resourceIds), isEnabled: true },
+          { isEnabled: false },
+        );
+      }
+      await manager.getRepository(LessonFolder).update({ workspaceId: id }, { isActive: false });
+      await manager.getRepository(LessonWorkspace).update(id, { isActive: false, isArchived: true });
+    });
   }
 
   async archiveWorkspace(id: string, userId: string): Promise<LessonWorkspace> {
@@ -257,8 +474,14 @@ export class LessonsService {
       throw new NotFoundException('Workspace no encontrado');
     }
 
-    if (!(await this.isAdmin(userId)) && originalWorkspace.subjectAssignment?.teacher?.user?.id !== userId) {
+    if (!(await this.isAdmin(userId)) && this.getWorkspaceOwnerUserId(originalWorkspace) !== userId) {
       throw new ForbiddenException('No tienes acceso a este workspace');
+    }
+
+    if (!originalWorkspace.subjectAssignment) {
+      throw new BadRequestException(
+        'Una biblioteca histórica no se duplica automáticamente; crea primero la asignación del curso de destino',
+      );
     }
 
     if (originalWorkspace.subjectAssignment.academicYearId === newAcademicYearId) {
@@ -450,18 +673,25 @@ export class LessonsService {
   }
 
   async deleteFolder(id: string, userId: string): Promise<void> {
-    const folder = await this.getFolderById(id, userId);
-
-    // Eliminar carpeta de Google Drive si existe
-    if (folder.driveFolderId) {
-      try {
-        await this.lessonsGoogleDriveService.deleteFolder(folder.driveFolderId);
-      } catch (error) {
-        console.error('Error deleting Google Drive lesson folder:', error);
+    await this.getFolderById(id, userId);
+    await this.folderRepository.manager.transaction(async (manager) => {
+      const resources = await manager.getRepository(LessonResource).find({
+        where: { lessonFolderId: id },
+        select: ['id'],
+      });
+      const resourceIds = resources.map((resource) => resource.id);
+      if (resourceIds.length) {
+        await manager.getRepository(LessonResource).update(
+          { id: In(resourceIds) },
+          { isActive: false, visibility: LessonResourceVisibility.PRIVATE },
+        );
+        await manager.getRepository(LessonResourceShare).update(
+          { resourceId: In(resourceIds), isEnabled: true },
+          { isEnabled: false },
+        );
       }
-    }
-
-    await this.folderRepository.remove(folder);
+      await manager.getRepository(LessonFolder).update(id, { isActive: false });
+    });
   }
 
   async reorderFolders(workspaceId: string, dto: ReorderLessonFoldersDto, userId: string): Promise<void> {
@@ -515,11 +745,23 @@ export class LessonsService {
       visibility: dto.visibility,
       orderIndex,
       isActive: dto.isActive ?? true,
+      tags: dto.tags || [],
     });
+
+    const typedDto = dto as any;
+
+    if ([LessonResourceType.FILE, LessonResourceType.PRESENTATION].includes(dto.type)) {
+      resource.driveFileId = typedDto.driveFileId;
+      resource.fileName = typedDto.originalFileName || typedDto.fileName;
+      resource.mimeType = typedDto.mimeType;
+      resource.fileSize = typedDto.fileSize;
+      resource.webViewLink = typedDto.webViewLink;
+      resource.downloadLink = typedDto.downloadLink;
+    }
 
     // Handle TSX-specific fields if it's a TSX artifact
     if (dto.type === LessonResourceType.TSX_ARTIFACT) {
-      const tsxDto = dto as any; // Type assertion since we know it's a TSX DTO
+      const tsxDto = typedDto;
       if (tsxDto.sourceCode) {
         resource.tsxCode = tsxDto.sourceCode;
       }
@@ -529,23 +771,24 @@ export class LessonsService {
       if (tsxDto.dependencies) {
         resource.tsxDependencies = tsxDto.dependencies;
       }
-      if (tsxDto.styles) {
-        resource.tsxStyles = tsxDto.styles;
+      if (tsxDto.customStyles || tsxDto.styles) {
+        resource.tsxStyles = tsxDto.customStyles || tsxDto.styles;
       }
     }
 
     // Handle other resource type specific fields
     if (dto.type === LessonResourceType.INTERNAL_DOC) {
-      const docDto = dto as any;
+      const docDto = typedDto;
       if (docDto.htmlContent) {
         resource.internalContent = docDto.htmlContent;
       }
     }
 
     if (dto.type === LessonResourceType.WEB_LINK || dto.type === LessonResourceType.YOUTUBE_LINK) {
-      const linkDto = dto as any;
-      if (linkDto.url) {
-        resource.externalUrl = linkDto.url;
+      const linkDto = typedDto;
+      const externalUrl = linkDto.youtubeUrl || linkDto.webUrl || linkDto.url;
+      if (externalUrl) {
+        resource.externalUrl = externalUrl;
       }
     }
 
@@ -559,7 +802,17 @@ export class LessonsService {
 
     const queryBuilder = this.resourceRepository.createQueryBuilder('resource')
       .leftJoinAndSelect('resource.createdBy', 'createdBy')
-      .leftJoinAndSelect('resource.lessonFolder', 'folder');
+      .leftJoinAndSelect('resource.lessonFolder', 'folder')
+      .leftJoinAndSelect('folder.workspace', 'workspace')
+      .leftJoinAndSelect('workspace.subjectAssignment', 'subjectAssignment')
+      .leftJoinAndSelect('subjectAssignment.subject', 'subject')
+      .leftJoinAndSelect('subjectAssignment.classGroup', 'classGroup')
+      .leftJoinAndSelect('subjectAssignment.academicYear', 'academicYear')
+      .leftJoinAndSelect('workspace.ownerUser', 'workspaceOwner')
+      .leftJoinAndSelect('workspaceOwner.profile', 'workspaceOwnerProfile')
+      .leftJoinAndSelect('workspace.historicalSubject', 'historicalSubject')
+      .leftJoinAndSelect('workspace.historicalAcademicYear', 'historicalAcademicYear')
+      .leftJoinAndSelect('resource.shares', 'shares');
 
     const user = await this.userRepository.findOne({
       where: { id: userId },
@@ -575,7 +828,7 @@ export class LessonsService {
         access
           .where('resource.createdById = :accessUserId', { accessUserId: userId })
           .orWhere(
-            'EXISTS (SELECT 1 FROM lesson_resource_shares access_share WHERE access_share.resource_id = resource.id AND access_share.shared_with_id = :accessUserId AND (access_share.expires_at IS NULL OR access_share.expires_at > NOW()))',
+            'EXISTS (SELECT 1 FROM lesson_resource_shares access_share WHERE access_share.resource_id = resource.id AND access_share.shared_with_id = :accessUserId AND COALESCE(access_share.is_active, true) = true AND (access_share.expires_at IS NULL OR access_share.expires_at > NOW()))',
             { accessUserId: userId },
           )
           .orWhere('resource.visibility IN (:...schoolVisibilities)', {
@@ -628,14 +881,15 @@ export class LessonsService {
         shared
           .where('resource.createdById = :userId', { userId })
           .orWhere(
-            'EXISTS (SELECT 1 FROM lesson_resource_shares lrs WHERE lrs.resource_id = resource.id AND lrs.shared_with_id = :userId AND (lrs.expires_at IS NULL OR lrs.expires_at > NOW()))',
+            'EXISTS (SELECT 1 FROM lesson_resource_shares lrs WHERE lrs.resource_id = resource.id AND lrs.shared_with_id = :userId AND COALESCE(lrs.is_active, true) = true AND (lrs.expires_at IS NULL OR lrs.expires_at > NOW()))',
             { userId },
           );
       }));
     }
 
     // Ordenamiento
-    queryBuilder.orderBy(`resource.${query.sortBy}`, query.sortOrder);
+    const sortColumn = query.sortBy === 'name' ? 'title' : query.sortBy;
+    queryBuilder.orderBy(`resource.${sortColumn}`, query.sortOrder);
 
     // Paginación
     const offset = (query.page - 1) * query.limit;
@@ -647,6 +901,16 @@ export class LessonsService {
   }
 
   async getResourceById(id: string, userId: string): Promise<LessonResource> {
+    const resource = await this.getResourceForMedia(id, userId);
+
+    // Registrar una única apertura lógica. Las peticiones Range del reproductor
+    // no deben inflar las estadísticas de visualización.
+    await this.logResourceAccess(resource.id, userId, 'view');
+
+    return resource;
+  }
+
+  async getResourceForMedia(id: string, userId: string): Promise<LessonResource> {
     // Validar parámetros de entrada
     if (!id) {
       throw new BadRequestException('Resource ID is required');
@@ -662,6 +926,13 @@ export class LessonsService {
         'lessonFolder',
         'lessonFolder.workspace',
         'lessonFolder.workspace.subjectAssignment',
+        'lessonFolder.workspace.subjectAssignment.subject',
+        'lessonFolder.workspace.subjectAssignment.classGroup',
+        'lessonFolder.workspace.subjectAssignment.academicYear',
+        'lessonFolder.workspace.ownerUser',
+        'lessonFolder.workspace.ownerUser.profile',
+        'lessonFolder.workspace.historicalSubject',
+        'lessonFolder.workspace.historicalAcademicYear',
         'shares',
         'accessLogs',
       ]
@@ -673,9 +944,6 @@ export class LessonsService {
 
     // Verificar permisos de acceso
     await this.checkResourceAccess(resource, userId);
-
-    // Registrar acceso (solo si el recurso existe y los parámetros son válidos)
-    await this.logResourceAccess(resource.id, userId, 'view');
 
     return resource;
   }
@@ -689,7 +957,7 @@ export class LessonsService {
     const resource = await this.getResourceById(id, userId);
 
     // Verificar permisos de edición
-    if (resource.createdById !== userId) {
+    if (resource.createdById !== userId && !(await this.isAdmin(userId))) {
       // Verificar si tiene permisos de edición por compartir
       const share = await this.shareRepository.findOne({
         where: {
@@ -710,6 +978,7 @@ export class LessonsService {
     if (dto.visibility !== undefined) resource.visibility = dto.visibility;
     if (dto.orderIndex !== undefined) resource.orderIndex = dto.orderIndex;
     if (dto.isActive !== undefined) resource.isActive = dto.isActive;
+    if (dto.tags !== undefined) resource.tags = dto.tags;
 
     // *** CRITICAL FIX: Handle TSX-specific fields for updates ***
     let tsxCodeUpdate = null;
@@ -742,6 +1011,7 @@ export class LessonsService {
              tsx_component_props = COALESCE($8, tsx_component_props),
              tsx_dependencies = COALESCE($9, tsx_dependencies),
              tsx_styles = COALESCE($10, tsx_styles),
+             tags = $11,
              updated_at = NOW()
          WHERE id = $6`,
         [
@@ -754,7 +1024,8 @@ export class LessonsService {
           tsxCodeUpdate,
           tsxPropsUpdate,
           tsxDependenciesUpdate,
-          tsxStylesUpdate
+          tsxStylesUpdate,
+          resource.tags || [],
         ]
       );
     } catch (sqlError) {
@@ -848,20 +1119,23 @@ export class LessonsService {
     const resource = await this.getResourceById(id, userId);
 
     // Solo el creador puede eliminar
-    if (resource.createdById !== userId) {
+    if (resource.createdById !== userId && !(await this.isAdmin(userId))) {
       throw new ForbiddenException('Solo el creador puede eliminar este recurso');
     }
 
-    // Eliminar archivo de Google Drive si existe
-    if (resource.driveFileId) {
-      try {
-        await this.googleDriveService.deleteFile(resource.driveFileId);
-      } catch (error) {
-        console.error('Error deleting Google Drive file:', error);
-      }
-    }
-
-    await this.resourceRepository.remove(resource);
+    // Actualización directa: el recurso se cargó con sus logs y destinatarios
+    // para autorizar la operación; guardarlo como grafo intentaría modificar
+    // relaciones históricas que deben permanecer intactas.
+    await this.resourceRepository.manager.transaction(async (manager) => {
+      await manager.getRepository(LessonResource).update(
+        id,
+        { isActive: false, visibility: LessonResourceVisibility.PRIVATE },
+      );
+      await manager.getRepository(LessonResourceShare).update(
+        { resourceId: id, isEnabled: true },
+        { isEnabled: false },
+      );
+    });
   }
 
   async reorderResources(folderId: string, dto: ReorderLessonResourcesDto, userId: string): Promise<void> {
@@ -895,8 +1169,15 @@ export class LessonsService {
     const resource = await this.getResourceById(id, userId);
 
     // Solo el creador puede compartir
-    if (resource.createdById !== userId) {
+    if (resource.createdById !== userId && !(await this.isAdmin(userId))) {
       throw new ForbiddenException('Solo el creador puede compartir este recurso');
+    }
+
+    const students = await this.getStudentsForAssignment(
+      resource.lessonFolder.workspace.subjectAssignmentId,
+    );
+    if (!students.some((student) => student.user?.id === dto.sharedWithId)) {
+      throw new ForbiddenException('Solo puedes compartir con alumnado de esta asignación');
     }
 
     // Verificar que no existe ya un share activo
@@ -929,7 +1210,7 @@ export class LessonsService {
     const resource = await this.getResourceById(id, userId);
 
     // Solo el creador puede quitar el compartir
-    if (resource.createdById !== userId) {
+    if (resource.createdById !== userId && !(await this.isAdmin(userId))) {
       throw new ForbiddenException('Solo el creador puede quitar el compartir');
     }
 
@@ -946,6 +1227,125 @@ export class LessonsService {
     }
 
     await this.shareRepository.remove(share);
+  }
+
+  async getWorkspaceStudents(workspaceId: string, userId: string) {
+    const workspace = await this.getWorkspaceById(workspaceId, userId);
+    const students = await this.getStudentsForAssignment(workspace.subjectAssignmentId);
+    return students
+      .filter((student) => student.user?.isActive !== false)
+      .map((student) => ({
+        id: student.id,
+        userId: student.user?.id,
+        enrollmentNumber: student.enrollmentNumber,
+        name: `${student.user?.profile?.firstName || ''} ${student.user?.profile?.lastName || ''}`.trim(),
+      }))
+      .filter((student) => student.userId)
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }
+
+  async getResourceAudience(id: string, userId: string) {
+    const resource = await this.getEditableResource(id, userId);
+    const students = await this.getStudentsForAssignment(
+      resource.lessonFolder.workspace.subjectAssignmentId,
+    );
+    const byUserId = new Map(students.map((student) => [student.user?.id, student]));
+    const shares = await this.shareRepository.find({ where: { resourceId: id } });
+    const selectedStudentIds = shares
+      .filter((share) => share.isActive && byUserId.has(share.sharedWithId))
+      .map((share) => byUserId.get(share.sharedWithId)!.id);
+
+    return {
+      mode: resource.visibility === LessonResourceVisibility.CLASS
+        ? LessonResourceAudienceMode.GROUP
+        : selectedStudentIds.length
+          ? LessonResourceAudienceMode.SELECTED
+          : LessonResourceAudienceMode.PRIVATE,
+      selectedStudentIds,
+      totalStudents: students.length,
+    };
+  }
+
+  async setResourceAudience(id: string, dto: SetLessonResourceAudienceDto, userId: string) {
+    const resource = await this.getEditableResource(id, userId);
+    const students = await this.getStudentsForAssignment(
+      resource.lessonFolder.workspace.subjectAssignmentId,
+    );
+    const studentById = new Map(students.map((student) => [student.id, student]));
+    const requestedIds = [...new Set(dto.studentIds || [])];
+
+    if (dto.mode === LessonResourceAudienceMode.SELECTED && requestedIds.length === 0) {
+      throw new BadRequestException('Selecciona al menos un alumno');
+    }
+    const invalidIds = requestedIds.filter((studentId) => !studentById.has(studentId));
+    if (invalidIds.length) {
+      throw new ForbiddenException('Solo puedes compartir con alumnado de esta asignación');
+    }
+
+    const eligibleUserIds = students.map((student) => student.user?.id).filter(Boolean) as string[];
+    await this.resourceRepository.manager.transaction(async (manager) => {
+      const visibility = dto.mode === LessonResourceAudienceMode.GROUP
+        ? LessonResourceVisibility.CLASS
+        : LessonResourceVisibility.PRIVATE;
+      await manager.update(LessonResource, id, { visibility });
+
+      if (eligibleUserIds.length) {
+        await manager.delete(LessonResourceShare, {
+          resourceId: id,
+          sharedWithId: In(eligibleUserIds),
+        });
+      }
+
+      if (dto.mode === LessonResourceAudienceMode.SELECTED) {
+        const shares = requestedIds.map((studentId) => manager.create(LessonResourceShare, {
+          resourceId: id,
+          sharedWithId: studentById.get(studentId)!.user.id,
+          sharedById: userId,
+          permissionLevel: 'view',
+          isEnabled: true,
+        }));
+        await manager.save(shares);
+      }
+    });
+
+    await this.logResourceAccess(id, userId, 'audience_update');
+    return this.getResourceAudience(id, userId);
+  }
+
+  private async getEditableResource(id: string, userId: string): Promise<LessonResource> {
+    const resource = await this.resourceRepository.findOne({
+      where: { id },
+      relations: [
+        'lessonFolder',
+        'lessonFolder.workspace',
+        'lessonFolder.workspace.subjectAssignment',
+      ],
+    });
+    if (!resource) throw new NotFoundException('Recurso no encontrado');
+    if (resource.createdById !== userId && !(await this.isAdmin(userId))) {
+      throw new ForbiddenException('No puedes gestionar este recurso');
+    }
+    return resource;
+  }
+
+  private async getStudentsForAssignment(subjectAssignmentId: string): Promise<Student[]> {
+    if (!subjectAssignmentId) return [];
+    const assignment = await this.subjectAssignmentRepository.findOne({
+      where: { id: subjectAssignmentId },
+      relations: [
+        'students', 'students.user', 'students.user.profile',
+        'classGroup', 'classGroup.students', 'classGroup.students.user', 'classGroup.students.user.profile',
+        'classGroups', 'classGroups.students', 'classGroups.students.user', 'classGroups.students.user.profile',
+      ],
+    });
+    if (!assignment) throw new NotFoundException('Asignación docente no encontrada');
+    const unique = new Map<string, Student>();
+    for (const student of assignment.students || []) unique.set(student.id, student);
+    for (const student of assignment.classGroup?.students || []) unique.set(student.id, student);
+    for (const group of assignment.classGroups || []) {
+      for (const student of group.students || []) unique.set(student.id, student);
+    }
+    return [...unique.values()];
   }
 
   // ========================================
@@ -1015,6 +1415,7 @@ export class LessonsService {
     });
     if (!user?.isActive) return false;
     if (user.role === UserRole.ADMIN) return true;
+    if (workspace.ownerUserId === userId || workspace.ownerUser?.id === userId) return true;
 
     const assignment = await this.subjectAssignmentRepository.findOne({
       where: { id: workspace.subjectAssignmentId || workspace.subjectAssignment?.id },
@@ -1055,6 +1456,13 @@ export class LessonsService {
     }
 
     return false;
+  }
+
+  private getWorkspaceOwnerUserId(workspace: LessonWorkspace): string | null {
+    return workspace.ownerUserId
+      || workspace.ownerUser?.id
+      || workspace.subjectAssignment?.teacher?.user?.id
+      || null;
   }
 
   private async logResourceAccess(resourceId: string, userId: string, action: string, ipAddress?: string, userAgent?: string): Promise<void> {

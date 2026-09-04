@@ -1,4 +1,8 @@
-import { ExecutionContext, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { generateIntegrationApiKey } from './api-key.codec';
 import { IntegrationApiKeyGuard } from './integration-api-key.guard';
 
@@ -31,13 +35,16 @@ describe('IntegrationApiKeyGuard', () => {
 
     await expect(guard.canActivate(contextFor(request))).resolves.toBe(true);
     expect(service.authenticate).toHaveBeenCalledWith(raw);
-    expect(request).toMatchObject({ user: principal, integrationPrincipal: principal });
+    expect(request).toMatchObject({
+      user: principal,
+      integrationPrincipal: principal,
+    });
   });
 
   it('rejects requests without a credential', async () => {
     const request = { method: 'GET', headers: {} };
     await expect(guard.canActivate(contextFor(request))).rejects.toBeInstanceOf(
-      UnauthorizedException,
+      UnauthorizedException
     );
   });
 
@@ -50,7 +57,7 @@ describe('IntegrationApiKeyGuard', () => {
       },
     };
     await expect(guard.canActivate(contextFor(request))).rejects.toBeInstanceOf(
-      UnauthorizedException,
+      UnauthorizedException
     );
     expect(service.authenticate).not.toHaveBeenCalled();
   });
@@ -61,7 +68,7 @@ describe('IntegrationApiKeyGuard', () => {
       headers: { 'x-api-key': generateIntegrationApiKey().raw },
     };
     await expect(guard.canActivate(contextFor(request))).rejects.toBeInstanceOf(
-      ForbiddenException,
+      ForbiddenException
     );
     expect(service.authenticate).not.toHaveBeenCalled();
   });

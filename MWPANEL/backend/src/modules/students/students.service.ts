@@ -1,6 +1,6 @@
 import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Student } from './entities/student.entity';
 import { User, UserRole } from '../users/entities/user.entity';
 import { UserProfile } from '../users/entities/user-profile.entity';
@@ -34,6 +34,17 @@ export class StudentsService {
     return this.studentsRepository.find({
       relations: ['user', 'user.profile', 'educationalLevel', 'course', 'classGroups'],
       where: whereCondition,
+    });
+  }
+
+  async findByIds(ids: string[], includeInactive: boolean = false): Promise<Student[]> {
+    if (!ids.length) return [];
+    const where: any = { id: In(ids) };
+    if (!includeInactive) where.user = { isActive: true };
+    return this.studentsRepository.find({
+      where,
+      relations: ['user', 'user.profile', 'educationalLevel', 'course', 'classGroups'],
+      order: { createdAt: 'DESC' },
     });
   }
 
@@ -268,6 +279,7 @@ export class StudentsService {
       lastName,
       phone,
       dni,
+      dateOfBirth: birthDate ? new Date(birthDate) : null,
       user: savedUser,
     });
     await this.userProfileRepository.save(profile);
@@ -276,7 +288,9 @@ export class StudentsService {
     const student = this.studentsRepository.create({
       user: savedUser,
       enrollmentNumber,
-      birthDate: birthDate ? new Date(birthDate) : new Date(),
+      // Missing biographical data must stay missing. Using today's date here
+      // fabricated an age for every student created without a known DOB.
+      birthDate: birthDate ? new Date(birthDate) : null,
       educationalLevel,
     });
 
@@ -343,6 +357,7 @@ export class StudentsService {
       // Also update user.profile.dateOfBirth to keep them in sync
       if (student.user?.profile) {
         student.user.profile.dateOfBirth = newBirthDate;
+        await this.userProfileRepository.save(student.user.profile);
       }
     }
 
@@ -595,76 +610,113 @@ export class StudentsService {
 
 
     // Get academic information and statistics
-    const academicInfo = await this.getStudentAcademicInfo(student.id);
-    const statistics = await this.calculateStudentStatistics(student.id);
     const currentAcademicYear = await this.academicYearsRepository.findOne({
-      where: { isCurrent: true },
-      select: ['name'],
+      where: { isCurrent: true, isArchived: false },
+      select: ['id', 'name'],
     });
+    const academicInfo = currentAcademicYear
+      ? await this.getStudentAcademicInfo(student.id, currentAcademicYear.id)
+      : { totalSubjects: 0, subjects: [], classGroups: [] };
+    const statistics = currentAcademicYear
+      ? await this.calculateStudentStatistics(student.id, currentAcademicYear.id)
+      : this.emptyStudentStatistics();
 
     return {
       // Academic Information
       academicInfo: {
         educationalLevel: student.educationalLevel?.name || 'No asignado',
         course: student.course?.name || 'No asignado',
-        classGroups: student.classGroups?.map(cg => ({
-          name: cg.name,
-          section: cg.section
-        })) || [],
+        classGroups: academicInfo.classGroups,
         enrollmentNumber: student.enrollmentNumber,
         academicYear: currentAcademicYear?.name || 'No configurado',
+        totalSubjects: academicInfo.totalSubjects,
+        subjects: academicInfo.subjects,
       },
       // Statistics
       statistics
     };
   }
 
-  private async getStudentAcademicInfo(studentId: string) {
+  private async getStudentAcademicInfo(studentId: string, academicYearId: string) {
     try {
-      // Get subjects through subject assignments
-      const subjectsQuery = await this.studentsRepository.query(`
-        SELECT DISTINCT s.id, s.name, s.code
-        FROM students st
-        INNER JOIN class_group_students cgs ON st.id = cgs."studentId"
-        INNER JOIN subject_assignments sa ON cgs."classGroupId" = sa."classGroupId"
-        INNER JOIN subjects s ON sa."subjectId" = s.id
-        WHERE st.id = $1
-      `, [studentId]);
+      const rows = await this.studentsRepository.query(`
+        SELECT DISTINCT
+          s.id AS "subjectId",
+          s.name AS "subjectName",
+          s.code AS "subjectCode",
+          cg.id AS "classGroupId",
+          cg.name AS "classGroupName",
+          cg.section AS "classGroupSection"
+        FROM subject_group_memberships m
+        INNER JOIN subject_assignments sa ON sa.id = m."subjectAssignmentId"
+        INNER JOIN subjects s ON s.id = sa."subjectId"
+        INNER JOIN class_groups cg ON cg.id = sa."classGroupId"
+        WHERE m."studentId" = $1
+          AND m."academicYearId" = $2
+          AND m.status = 'active'
+          AND m."effectiveFrom" <= CURRENT_DATE
+          AND (m."effectiveTo" IS NULL OR m."effectiveTo" > CURRENT_DATE)
+          AND sa."archivedAt" IS NULL
+          AND sa."organizationStatus" IN ('active', 'legacy')
+        ORDER BY s.name, cg.name
+      `, [studentId, academicYearId]);
+
+      const subjects = Array.from(new Map(rows.map((row: any) => [row.subjectId, {
+        id: row.subjectId,
+        name: row.subjectName,
+        code: row.subjectCode,
+      }])).values());
+      const classGroups = Array.from(new Map(rows.map((row: any) => [row.classGroupId, {
+        id: row.classGroupId,
+        name: row.classGroupName,
+        section: row.classGroupSection,
+      }])).values());
 
       return {
-        totalSubjects: subjectsQuery.length,
-        subjects: subjectsQuery.map((s: any) => ({
-          id: s.id,
-          name: s.name,
-          code: s.code
-        }))
+        totalSubjects: subjects.length,
+        subjects,
+        classGroups,
       };
     } catch (error) {
       return {
         totalSubjects: 0,
-        subjects: []
+        subjects: [],
+        classGroups: [],
       };
     }
   }
 
-  private async calculateStudentStatistics(studentId: string) {
+  private emptyStudentStatistics() {
+    return {
+      totalEvaluations: 0,
+      attendanceRate: 0,
+      attendanceDays: '0/0',
+      completedTasks: 0,
+      pendingTasks: 0,
+      totalTasks: 0,
+      taskCompletionRate: 0,
+    };
+  }
+
+  private async calculateStudentStatistics(studentId: string, academicYearId: string) {
     try {
       // Get evaluations count
       const evaluationsCount = await this.studentsRepository.query(`
         SELECT COUNT(*) as total_evaluations
         FROM evaluations e 
         WHERE e."studentId" = $1
-      `, [studentId]);
+          AND e."academicYearId" = $2
+      `, [studentId, academicYearId]);
 
-      // Get recent attendance (last 30 days)
+      // Attendance for the active academic year only.
       const attendanceStats = await this.studentsRepository.query(`
         SELECT 
           COUNT(*) as total_days,
           SUM(CASE WHEN ar.status IN ('present', 'late') THEN 1 ELSE 0 END) as present_days
         FROM attendance_records ar
-        WHERE ar."studentId" = $1 
-        AND ar.date >= CURRENT_DATE - INTERVAL '30 days'
-      `, [studentId]);
+        WHERE ar."studentId" = $1
+          AND ar."academicYearId" = $2
+      `, [studentId, academicYearId]);
 
       // Get task submissions stats
       const taskStats = await this.studentsRepository.query(`
@@ -673,11 +725,17 @@ export class StudentsService {
           SUM(CASE WHEN ts."submissionDate" IS NOT NULL THEN 1 ELSE 0 END) as completed_tasks
         FROM tasks t
         LEFT JOIN task_submissions ts ON t.id = ts."taskId" AND ts."studentId" = $1
-        INNER JOIN subject_assignments sa ON t."subjectAssignmentId" = sa.id
-        INNER JOIN class_groups cg ON sa."classGroupId" = cg.id
-        INNER JOIN class_group_students cgs ON cg.id = cgs."classGroupId" AND cgs."studentId" = $1
-        WHERE t."createdAt" >= CURRENT_DATE - INTERVAL '90 days'
-      `, [studentId]);
+        INNER JOIN subject_group_memberships m
+          ON m."subjectAssignmentId" = t."subjectAssignmentId"
+         AND m."studentId" = $1
+         AND m."academicYearId" = $2
+         AND m.status = 'active'
+         AND m."effectiveFrom" <= CURRENT_DATE
+         AND (m."effectiveTo" IS NULL OR m."effectiveTo" > CURRENT_DATE)
+        WHERE t."academicYearId" = $2
+          AND t."isActive" = true
+          AND t.status IN ('published', 'closed')
+      `, [studentId, academicYearId]);
 
       const totalEvaluations = parseInt(evaluationsCount[0]?.total_evaluations || '0');
       const attendanceData = attendanceStats[0];
@@ -700,15 +758,7 @@ export class StudentsService {
         taskCompletionRate: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0
       };
     } catch (error) {
-      return {
-        totalEvaluations: 0,
-        attendanceRate: 0,
-        attendanceDays: '0/0',
-        completedTasks: 0,
-        pendingTasks: 0,
-        totalTasks: 0,
-        taskCompletionRate: 0
-      };
+      return this.emptyStudentStatistics();
     }
   }
 }

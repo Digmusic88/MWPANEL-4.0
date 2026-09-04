@@ -33,6 +33,7 @@ import educationalResourcesService, {
 } from '../../services/educationalResourcesService';
 import { useAuth } from '../../hooks/useAuth';
 import AcademicYearSelector from '../../components/common/AcademicYearSelector';
+import StudentLessonMaterialsPanel from '../../components/student/StudentLessonMaterialsPanel';
 
 const { TabPane } = Tabs;
 
@@ -50,6 +51,7 @@ const EducationalResourcesPage: React.FC = () => {
   const [showUploader, setShowUploader] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'my' | 'public' | 'assigned'>('all');
   const [selectedYearId, setSelectedYearId] = useState<string | undefined>(undefined);
+  const [studentResourceTab, setStudentResourceTab] = useState<'assigned' | 'class'>('class');
 
   // Fetch resources
   const { data, isLoading, error } = useQuery({
@@ -160,16 +162,16 @@ const EducationalResourcesPage: React.FC = () => {
     >
       <Page>
       <PageHeader
-        title={user?.role === 'student' ? 'Mis Recursos Asignados' : 'Recursos Educativos'}
+        title={user?.role === 'student' ? 'Mi biblioteca' : 'Recursos Educativos'}
         subtitle={
           user?.role === 'student'
-            ? 'Aquí puedes acceder únicamente a los recursos que tus profesores han compartido contigo.'
+            ? 'Tus materiales de clase, ordenados por asignatura y siempre a mano.'
             : undefined
         }
         actions={
           <Space>
             <AcademicYearSelector value={selectedYearId} onChange={setSelectedYearId} />
-            <Button.Group>
+            {(user?.role !== 'student' || studentResourceTab === 'assigned') && <Button.Group>
               <Button
                 icon={<FolderOutlined />}
                 type={viewMode === 'folders' ? 'primary' : 'default'}
@@ -188,7 +190,7 @@ const EducationalResourcesPage: React.FC = () => {
                 onClick={() => setViewMode('grid')}
                 title="Vista de cuadrícula"
               />
-            </Button.Group>
+            </Button.Group>}
             {isTeacherOrAdmin && (
               <Button
                 type="primary"
@@ -203,7 +205,7 @@ const EducationalResourcesPage: React.FC = () => {
       />
 
       {/* Statistics Cards */}
-      <Row gutter={16}>
+      {(user?.role !== 'student' || studentResourceTab === 'assigned') && <Row gutter={16}>
         <Col xs={24} sm={6}>
           <StatCard
             title="Total Recursos"
@@ -236,14 +238,19 @@ const EducationalResourcesPage: React.FC = () => {
             tone="teal"
           />
         </Col>
-      </Row>
+      </Row>}
 
       {/* Show simplified tabs for students */}
       {user?.role === 'student' ? (
         <Tabs
-          activeKey="assigned"
+          activeKey={studentResourceTab}
+          onChange={(key) => setStudentResourceTab(key as 'assigned' | 'class')}
           className="mb-4"
         >
+          <TabPane
+            tab="Biblioteca de mis clases"
+            key="class"
+          />
           <TabPane 
             tab={
               <Badge
@@ -284,7 +291,9 @@ const EducationalResourcesPage: React.FC = () => {
         </Tabs>
       )}
 
-      <Row gutter={[16, 16]}>
+      {user?.role === 'student' && studentResourceTab === 'class' ? (
+        <StudentLessonMaterialsPanel />
+      ) : <Row gutter={[16, 16]}>
         <Col xs={24} lg={6}>
           <ResourceFilters
             onFiltersChange={handleFiltersChange}
@@ -337,7 +346,7 @@ const EducationalResourcesPage: React.FC = () => {
             />
           )}
         </Col>
-      </Row>
+      </Row>}
 
       {/* Resource Viewer Modal */}
       {selectedResource && (

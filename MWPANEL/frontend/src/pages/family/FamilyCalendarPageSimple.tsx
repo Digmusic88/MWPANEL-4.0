@@ -8,33 +8,24 @@ import {
   Badge,
   Tag,
   Space,
-  Alert,
-  Button,
-  Select,
-  message,
-  Divider,
   Progress,
-  Calendar,
 } from 'antd';
 import {
   CalendarOutlined,
   BookOutlined,
   ClockCircleOutlined,
-  CheckCircleOutlined,
-  ExclamationCircleOutlined,
   UserOutlined,
   BellOutlined,
   HomeOutlined,
-  MailOutlined,
 } from '@ant-design/icons';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 import { familyMeetingsService, meetingsService } from '../../services/meetingsService';
 import { MeetingBooking, BookingStatus } from '../../types/meetings';
 import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
+import CalendarWidget from '@/components/calendar/CalendarWidget';
 
 const { Text } = Typography;
-const { Option } = Select;
 
 interface Student {
   id: string;
@@ -48,7 +39,8 @@ interface Student {
 interface FamilyEvent {
   id: string;
   title: string;
-  date: string;
+  date?: string;
+  startDate?: string;
   type: string;
   studentName?: string;
   description?: string;
@@ -83,11 +75,9 @@ interface FamilyNotification {
 const FamilyCalendarPageSimple: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [students, setStudents] = useState<Student[]>([]);
-  const [selectedStudent, setSelectedStudent] = useState<string>('all');
   const [familyEvents, setFamilyEvents] = useState<FamilyEvent[]>([]);
   const [studentAssignments, setStudentAssignments] = useState<StudentAssignment[]>([]);
   const [notifications, setNotifications] = useState<FamilyNotification[]>([]);
-  const [calendarFilterStudentId, setCalendarFilterStudentId] = useState<string>('all');
   const [meetings, setMeetings] = useState<MeetingBooking[]>([]);
 
   useEffect(() => {
@@ -186,77 +176,10 @@ const FamilyCalendarPageSimple: React.FC = () => {
   const getUpcomingEventsCount = () => {
     const now = dayjs();
     return familyEvents.filter(event => {
-      if (!event.date) return false;
-      return dayjs(event.date).isAfter(now) && dayjs(event.date).diff(now, 'days') <= 7;
+      const eventDate = event.startDate || event.date;
+      return Boolean(eventDate) && dayjs(eventDate).isAfter(now) && dayjs(eventDate).diff(now, 'days') <= 7;
     }).length;
   };
-
-  // Función para renderizar celdas del calendario con reuniones
-  const renderCalendarCell = (value: any) => {
-    const dateStr = value.format('YYYY-MM-DD');
-    
-    // Filtrar reuniones para esta fecha
-    const dayMeetings = meetings.filter(meeting => 
-      meeting.slot.startDatetime.startsWith(dateStr)
-    );
-
-    if (dayMeetings.length === 0) {
-      return null;
-    }
-
-    return (
-      <div style={{ padding: '2px' }}>
-        {dayMeetings.map(meeting => {
-          const statusConfig = {
-            [BookingStatus.CONFIRMED]: { color: 'success', text: 'Confirmada' },
-            [BookingStatus.CANCELLED]: { color: 'default', text: 'Cancelada' },
-            [BookingStatus.PENDING]: { color: 'processing', text: 'Pendiente' },
-          };
-
-          const status = statusConfig[meeting.status];
-          const teacherName = meeting.slot.teacher.user.profile
-            ? `${meeting.slot.teacher.user.profile.firstName} ${meeting.slot.teacher.user.profile.lastName}`
-            : 'Profesor'; // RGPD: no mostrar email del profesor
-
-          return (
-            <Badge
-              key={meeting.id}
-              status={status.color as any}
-              text={`${meetingsService.formatTime(meeting.slot.startDatetime)} - ${teacherName.split(' ')[0]}`}
-              style={{ 
-                fontSize: '10px',
-                display: 'block',
-                marginBottom: '2px',
-                cursor: 'pointer'
-              }}
-              onClick={() => {
-                message.info(`Reunión con ${teacherName} - ${status.text}`);
-              }}
-            />
-          );
-        })}
-      </div>
-    );
-  };
-
-  const childSelector = (
-    <Space align="center">
-      <Text strong>Mostrar eventos de:</Text>
-      <Select
-        value={calendarFilterStudentId}
-        onChange={setCalendarFilterStudentId}
-        style={{ width: 200 }}
-        size="large"
-      >
-        <Option value="all">Todos los hijos</Option>
-        {students.map(student => (
-          <Option key={student.id} value={student.id}>
-            {student.firstName} {student.lastName}
-          </Option>
-        ))}
-      </Select>
-    </Space>
-  );
 
   return (
     <Page>
@@ -264,7 +187,6 @@ const FamilyCalendarPageSimple: React.FC = () => {
         title="Calendario Familiar"
         subtitle="Mantente informado sobre las actividades y progreso académico de tus hijos"
         icon={<HomeOutlined />}
-        actions={childSelector}
       />
 
       {/* Quick Stats */}
@@ -306,26 +228,7 @@ const FamilyCalendarPageSimple: React.FC = () => {
       {/* Main Calendar - Full Width */}
       <Row gutter={[24, 24]} className="mb-6">
         <Col xs={24} lg={16}>
-          <SectionCard
-            title="Calendario de Eventos Familiares"
-            icon={<CalendarOutlined />}
-            extra={
-              calendarFilterStudentId !== 'all' && (
-                <Tag color="blue">
-                  {students.find(s => s.id === calendarFilterStudentId)?.firstName || 'Filtrado'}
-                </Tag>
-              )
-            }
-          >
-            <div style={{ minHeight: '500px' }}>
-              <Calendar
-                fullscreen={true}
-                cellRender={renderCalendarCell}
-                onSelect={(date) => {
-                }}
-              />
-            </div>
-          </SectionCard>
+          <CalendarWidget userRole="family" height={560} showEventList maxEvents={6} />
         </Col>
 
         <Col xs={24} lg={8}>
@@ -333,12 +236,11 @@ const FamilyCalendarPageSimple: React.FC = () => {
             title="Próximas Reuniones"
             icon={<CalendarOutlined />}
             extra={meetings.length > 0 && <Tag color="blue">{meetings.length} reunión(es)</Tag>}
-            style={{ height: '500px' }}
           >
             {meetings.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '40px' }}>
-                <CalendarOutlined style={{ fontSize: '48px', color: '#d9d9d9' }} />
-                <div style={{ marginTop: '12px' }}>
+              <div style={{ textAlign: 'center', padding: '18px 12px' }}>
+                <CalendarOutlined style={{ fontSize: '30px', color: '#c8d2cd' }} />
+                <div style={{ marginTop: '8px' }}>
                   <Text type="secondary">No tienes reuniones programadas</Text>
                 </div>
               </div>

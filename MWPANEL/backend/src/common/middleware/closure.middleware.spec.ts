@@ -56,6 +56,40 @@ describe('ClosureMiddleware (read-open / write-freeze)', () => {
     expect(next).toHaveBeenCalled();
   });
 
+  it('lets teachers manage group memberships when teacher organization is allowed', async () => {
+    (closure.getAllowedSections as jest.Mock).mockResolvedValue([
+      'organizacion_docente',
+    ]);
+    await mw.use(
+      makeReq(
+        '/api/academic-organization/groups/group-1/memberships/batch-confirm',
+        'teacher',
+        'POST',
+      ),
+      {} as any,
+      next,
+    );
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('does not open session or attendance writes with teacher organization', async () => {
+    (closure.getAllowedSections as jest.Mock).mockResolvedValue([
+      'organizacion_docente',
+    ]);
+    await expect(
+      mw.use(
+        makeReq(
+          '/api/academic-organization/sessions/session-1/attendance',
+          'teacher',
+          'POST',
+        ),
+        {} as any,
+        next,
+      ),
+    ).rejects.toBeDefined();
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it('lets GET on a CLOSED section through (reads open)', async () => {
     await mw.use(makeReq('/api/tasks', 'student', 'GET'), {} as any, next);
     expect(next).toHaveBeenCalled();

@@ -118,16 +118,6 @@ export class TeachersController {
       LEFT JOIN secretaria.v_alumnos_escuela va ON va.mwpanel_student_id=st.mwpanel_student_id
       WHERE g.teacher_id=$1 AND e.academic_year_id=$2 AND e.status='matriculado'
       ORDER BY "studentName"`, [id, yid]);
-    // Pruebas de nivel evaluadas por este profesor
-    const levelTests = await this.ds.query(`
-      SELECT lt.id, lt.test_date AS "testDate", lt.test_time AS "testTime", lt.result_level AS "resultLevel",
-             COALESCE(NULLIF(TRIM(COALESCE(st.first_name,'')||' '||COALESCE(st.last_name,'')),''), lt.candidate_name) AS "studentName",
-             pr.name AS "recommendedProgramName"
-      FROM secretaria.level_tests lt
-      LEFT JOIN secretaria.students st ON st.id=lt.student_id
-      LEFT JOIN secretaria.programs pr ON pr.id=lt.recommended_program_id
-      WHERE lt.evaluator_teacher_id=$1
-      ORDER BY lt.test_date DESC NULLS LAST`, [id]);
-    return { groups, students, levelTests };
+    return { groups, students };
   }
 }

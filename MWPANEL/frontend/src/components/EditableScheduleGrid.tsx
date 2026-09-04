@@ -1,6 +1,16 @@
 import React from 'react';
-import { Empty, Tooltip, Tag } from 'antd';
-import { DndContext, useDraggable, useDroppable, DragEndEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { Button, Empty, Tag } from 'antd';
+import {
+  DndContext,
+  useDraggable,
+  useDroppable,
+  DragEndEvent,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 
 export interface GridTimeSlot { id: string; name: string; startTime: string; endTime: string; order: number; isBreak: boolean; }
 export interface GridSession {
@@ -28,7 +38,13 @@ const Block: React.FC<{ session: GridSession; conflict: boolean; onDelete: (id: 
     background: conflict ? 'rgba(255,0,0,0.06)' : 'var(--mw-surface)',
   };
   return (
-    <div ref={setNodeRef} style={style} {...listeners} {...attributes}>
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...listeners}
+      {...attributes}
+      aria-label={`Mover ${session.subjectAssignment.name || session.subjectAssignment.subject.name}`}
+    >
       <div style={{ fontWeight: 600, fontSize: 13 }}>
         {session.subjectAssignment.name || session.subjectAssignment.subject.name}
         {conflict && <Tag color="error" style={{ marginLeft: 4 }}>choque</Tag>}
@@ -36,7 +52,17 @@ const Block: React.FC<{ session: GridSession; conflict: boolean; onDelete: (id: 
       <div style={{ fontSize: 11, color: 'var(--mw-text-secondary)' }}>
         {session.classroom.name} · {teacherName(session)}
       </div>
-      <a style={{ fontSize: 11, color: 'var(--mw-error)' }} onClick={(e) => { e.stopPropagation(); onDelete(session.id); }}>Quitar</a>
+      <Button
+        type="link"
+        danger
+        size="small"
+        style={{ fontSize: 11, height: 'auto', padding: 0 }}
+        onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+        onClick={(event) => { event.stopPropagation(); onDelete(session.id); }}
+      >
+        Quitar
+      </Button>
     </div>
   );
 };
@@ -52,15 +78,23 @@ const Cell: React.FC<{ day: number; timeSlot: GridTimeSlot; sessions: GridSessio
         ) : sessions.length ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {sessions.map(s => <Block key={s.id} session={s} conflict={conflictIds.has(s.id)} onDelete={onDelete} />)}
-            <div onClick={() => onEmptyClick(day, timeSlot.id)}
-                 style={{ cursor: 'pointer', fontSize: 11, color: 'var(--mw-text-secondary)', textAlign: 'center' }}>+ añadir</div>
+            <Button type="link" size="small" block onClick={() => onEmptyClick(day, timeSlot.id)}>
+              + Añadir clase
+            </Button>
           </div>
         ) : (
-          <div onClick={() => onEmptyClick(day, timeSlot.id)}
-               style={{ minHeight: 56, border: '1px dashed var(--mw-border-light)', borderRadius: 'var(--mw-radius-md)', cursor: 'pointer',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--mw-text-secondary)', fontSize: 12 }}>
+          <button
+            type="button"
+            onClick={() => onEmptyClick(day, timeSlot.id)}
+            aria-label={`Añadir clase el día ${day} en ${timeSlot.name}`}
+            style={{
+              width: '100%', minHeight: 56, border: '1px dashed var(--mw-border-light)',
+              borderRadius: 'var(--mw-radius-md)', cursor: 'pointer', background: 'transparent',
+              color: 'var(--mw-text-secondary)', fontSize: 18,
+            }}
+          >
             +
-          </div>
+          </button>
         )}
       </div>
     </td>
@@ -77,7 +111,10 @@ interface Props {
 }
 
 const EditableScheduleGrid: React.FC<Props> = ({ timeSlots, sessions, conflictIds, onCreate, onMove, onDelete }) => {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const byCell = React.useMemo(() => {
     const m: Record<string, GridSession[]> = {};
     sessions.forEach(s => { const k = `${s.dayOfWeek}:${s.timeSlot.id}`; (m[k] ||= []).push(s); });

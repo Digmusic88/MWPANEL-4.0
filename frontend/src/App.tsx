@@ -7,7 +7,7 @@ import {
   DashboardOutlined, TeamOutlined, UserAddOutlined, EuroOutlined, LogoutOutlined,
   QuestionCircleOutlined, PlusOutlined, WarningOutlined, FilterOutlined, FormOutlined,
   AppstoreOutlined, HistoryOutlined, CalendarOutlined, MenuOutlined, SearchOutlined, LoginOutlined, SettingOutlined,
-  SyncOutlined,
+  SyncOutlined, LinkOutlined,
 } from '@ant-design/icons';
 import { api, setToken, clearToken, getToken, beginImpersonation, endImpersonation, isImpersonating } from './api';
 import { cellKey, isCellSelectable, buildBulkCells, countSelectedStudents } from './payments-bulk';
@@ -21,6 +21,24 @@ import MockResultsPanel from './components/MockResultsPanel';
 import { IntakeNotifications } from './components/IntakeNotifications';
 import { TeacherIntegrationKeys } from './components/TeacherIntegrationKeys';
 import { canManageIntegrationApiKeys } from './integration-api-keys';
+import {
+  ROOM_SCHEDULE_MIN_DURATION_MINUTES,
+  ROOM_SCHEDULE_MINUTE_HEIGHT,
+  ROOM_SCHEDULE_SNAP_MINUTES,
+  buildScheduleTimeline,
+  formatScheduleTime,
+  isSecretariaScheduleGroup,
+  moveScheduleInterval,
+  parseScheduleTime,
+  positionScheduleBlocks,
+  resizeScheduleInterval,
+  resolveScheduleGestureColumn,
+  scheduleIntervalsOverlap,
+  scheduleMinuteToY,
+  scheduleTimelineTicks,
+  scheduleYToMinute,
+  validateScheduleInterval,
+} from './schedule-room-layout';
 
 const { Header, Sider, Content } = Layout;
 const { Title, Text, Paragraph } = Typography;
@@ -1526,7 +1544,9 @@ function Tarifas() {
         extra={<Button type="primary" icon={<PlusOutlined />} onClick={openTier}>Nuevo tramo</Button>}>
         <Ayuda title="Cómo funcionan los tramos de Apoyo">
           La <b>mensualidad</b> se define por <b>etapa</b> (Primaria/Secundaria/Bachillerato) y <b>nº de horas</b> semanales:
-          se aplica el tramo cuyas horas no superen las del alumno (suma de sus franjas). La <b>matrícula</b> y el <b>material</b>
+          si las horas coinciden con un tramo, se usa su precio exacto. Para medias horas u otros valores sin tramo propio,
+          se prorratea el precio por hora del tramo inmediatamente inferior; si está por debajo del primero, se usa ese como referencia.
+          Las horas son la suma real de todas sus franjas. La <b>matrícula</b> y el <b>material</b>
           son fijos por etapa (deja las horas vacías). Un precio especial puntual se sigue poniendo en la matrícula del alumno (override).
         </Ayuda>
         <SearchableTable rowKey="id" dataSource={tiers} pagination={{ pageSize: 12 }}
@@ -1720,7 +1740,12 @@ function Grupos({ user }: { user?: any }) {
           columns={[
             { title: 'Grupo', dataIndex: 'name' },
             { title: 'Programa', dataIndex: 'programId', render: progName },
-            { title: 'Profesor', dataIndex: 'teacherId', render: (t) => t ? teacherName(t) : '—' },
+            { title: 'Profesor', dataIndex: 'teacherId', render: (t, r: any) => (
+              <>
+                {t ? teacherName(t) : '—'}
+                {r.additionalTeacherIds?.length > 0 && <Tag style={{ marginLeft: 4 }}>+{r.additionalTeacherIds.length}</Tag>}
+              </>
+            ) },
             { title: 'Aula', dataIndex: 'room', render: (r) => r || '—' },
             { title: 'Aforo', dataIndex: 'capacity', render: (c) => c || '—' },
             {
@@ -1780,6 +1805,9 @@ function Grupos({ user }: { user?: any }) {
           </Form.Item>
           <Form.Item name="name" label="Nombre del grupo" rules={[{ required: true }]}><Input placeholder="Ej.: PET Martes y Jueves" /></Form.Item>
           <Form.Item name="teacherId" label="Profesor"><Select allowClear showSearch optionFilterProp="label" placeholder="Sin asignar" options={teachers.map(t => ({ value: t.id, label: t.fullName }))} /></Form.Item>
+          <Form.Item name="additionalTeacherIds" label="Profesores adicionales" tooltip="Co-docencia o sustituciones: tienen el mismo acceso que el titular a este grupo.">
+            <Select mode="multiple" allowClear showSearch optionFilterProp="label" placeholder="Ninguno" options={teachers.map(t => ({ value: t.id, label: t.fullName }))} />
+          </Form.Item>
           <Form.Item name="room" label="Aula"><Input /></Form.Item>
           <Form.Item name="capacity" label="Aforo"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item>
           <Form.Item name="billsMaillot" label="Cobra maillot" valuePropName="checked" tooltip="Si se activa, los alumnos con días en este grupo pagan el maillot (una vez al año).">
@@ -2316,6 +2344,12 @@ function Programas() {
 // ----------------------------- PAGOS (matriz curso completo) -----------------------------
 // ¿Aplica esta columna a este alumno según lo que cobra su programa?
 function columnApplies(col: any, row: any): boolean {
+  // Un recibo existente siempre debe poder verse/corregirse aunque después haya
+  // cambiado la configuración de tarifas del programa.
+  if (row.cells?.[col.key]) return true;
+  // Los preinscritos solo tienen reserva de plaza; las mensualidades empiezan
+  // cuando el cobro de matrícula los promociona a matriculados.
+  if (row.enrollmentStatus === 'preinscrito' && col.concept !== 'matricula') return false;
   if (col.concept === 'matricula') return !!row.billsMatricula;
   if (col.concept === 'material') return !!row.billsMaterial;
   if (col.mm) return factorOf(row.monthBilling, col.mm) > 0; // mensualidad: factor > 0
@@ -2418,7 +2452,8 @@ function Pagos() {
   const doGenerateReservations = async () => {
     const y = activeYear(); if (!y) return;
     try { const { data } = await api.post('/payments/generate-reservations', { academicYearId: y.id, serviceId: filterService });
-      message.success(`${data.generated} recibo(s) de reserva (matrícula) generados a preinscritos`); load(); }
+      const details = data.withoutFee ? ` · ${data.withoutFee} sin tarifa de matrícula` : '';
+      message.success(`${data.generated} recibo(s) de reserva generados${details}`); load(); }
     catch { message.error('Error generando reservas'); }
   };
   // Abre el cobro de una celda (exista o no recibo). c = recibo existente (o undefined).
@@ -2529,8 +2564,11 @@ function Pagos() {
   };
 
   const cols: any[] = [
-    { title: 'Alumno', dataIndex: 'studentName', fixed: 'left', width: 190,
-      render: (n: any, r: any) => <span>{n}{r.danzaDays > 0 && <Tag color="purple" style={{ marginLeft: 6 }}>{r.danzaDays} {r.danzaDays === 1 ? 'día' : 'días'}</Tag>}</span> },
+    { title: 'Alumno', dataIndex: 'studentName', fixed: 'left', width: 210,
+      render: (n: any, r: any) => <span>{n}
+        {r.enrollmentStatus === 'preinscrito' && <Tag color="gold" style={{ marginLeft: 6 }}>Preinscrito</Tag>}
+        {r.danzaDays > 0 && <Tag color="purple" style={{ marginLeft: 6 }}>{r.danzaDays} {r.danzaDays === 1 ? 'día' : 'días'}</Tag>}
+      </span> },
     { title: 'Grupo', dataIndex: 'groupName', fixed: 'left', width: 130,
       render: (g: any, r: any) => r._discount ? null : (g ? <Tag color="geekblue" style={{ margin: 0 }}>{g}</Tag> : <span style={{ color: '#bbb' }}>(sin grupo)</span>) },
     ...(data.columns || []).map((col: any) => ({
@@ -2828,7 +2866,7 @@ function Familias() {
         <Table rowKey="id" dataSource={accounts} size="small" pagination={false} style={{ marginBottom: 8 }}
           locale={{ emptyText: 'Sin cuentas registradas' }}
           columns={[
-            { title: 'IBAN', dataIndex: 'ibanLast4', render: (l) => `····${l}` },
+            { title: 'IBAN', dataIndex: 'ibanLast4', render: (l, r: any) => <Space>{`····${l}`} {r.isIbanValid === false && <Tag color="red">IBAN inválido</Tag>}</Space> },
             { title: 'Titular', dataIndex: 'holderName', render: (h) => h || '—' },
             { title: 'Mandato', dataIndex: 'mandateRef', render: (m) => m || '—' },
             { title: 'Fecha', dataIndex: 'mandateDate', render: (d) => fmtDate(d) },
@@ -2839,8 +2877,8 @@ function Familias() {
           <Row gutter={12}>
             <Col xs={24} md={14}><Form.Item name="iban" label="IBAN" rules={[{ required: true }]}><Input autoComplete="off" placeholder="ES## #### #### #### #### ####" /></Form.Item></Col>
             <Col xs={24} md={10}><Form.Item name="holderName" label="Titular de la cuenta"><Input placeholder="Nombre del titular" /></Form.Item></Col>
-            <Col xs={24} md={14}><Form.Item name="mandateRef" label="Referencia del mandato (opcional)"><Input placeholder="Se genera una si lo dejas vacío" /></Form.Item></Col>
-            <Col xs={24} md={10}><Form.Item name="mandateDate" label="Fecha del mandato (opcional)"><Input type="date" /></Form.Item></Col>
+            <Col xs={24} md={14}><Form.Item name="mandateRef" label="Referencia del mandato" rules={[{ required: true, message: 'Indica la referencia del mandato firmado' }]}><Input placeholder="Referencia del mandato firmado" /></Form.Item></Col>
+            <Col xs={24} md={10}><Form.Item name="mandateDate" label="Fecha de firma del mandato" rules={[{ required: true, message: 'Indica la fecha de firma' }]}><Input type="date" max={new Date().toISOString().slice(0, 10)} /></Form.Item></Col>
           </Row>
           <Button type="primary" htmlType="submit" icon={<PlusOutlined />}>Añadir cuenta/mandato</Button>
         </Form>
@@ -2853,12 +2891,25 @@ function Familias() {
 function Configuracion({ user }: { user?: any }) {
   const isAdmin = (user?.secretariaRoles || []).includes('secretaria_admin');
   const [years, setYears] = useState<any[]>([]);
+  const [linkingYearId, setLinkingYearId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm();
   const load = async () => { const { data } = await api.get('/catalog/years'); setYears(data); };
   useEffect(() => { load(); }, []);
   const activate = async (id: string) => { try { await api.patch(`/catalog/years/${id}/activate`, {}); message.success('Curso activado'); load(); } catch { message.error('Error'); } };
   const toggleEnrollment = async (id: string, open: boolean) => { try { await api.patch(`/catalog/years/${id}/enrollment`, { open }); message.success(open ? 'Matrícula abierta' : 'Matrícula cerrada'); load(); } catch { message.error('Error'); } };
+  const linkMwPanelYear = async (year: any) => {
+    setLinkingYearId(year.id);
+    try {
+      const { data } = await api.post(`/catalog/years/${year.id}/link-mwpanel`);
+      message.success(data.changed ? 'Curso enlazado con MW Panel' : 'El curso ya estaba enlazado correctamente');
+      await load();
+    } catch (e: any) {
+      message.error(e?.response?.data?.message || 'No se pudo enlazar el curso con MW Panel');
+    } finally {
+      setLinkingYearId(null);
+    }
+  };
   const create = async (v: any) => {
     try { await api.post('/catalog/years', { label: v.label, startDate: v.startDate, endDate: v.endDate });
       message.success('Curso creado'); setOpen(false); form.resetFields(); load(); }
@@ -2878,6 +2929,21 @@ function Configuracion({ user }: { user?: any }) {
             { title: 'Inicio', dataIndex: 'startDate', render: (d) => fmtDate(d) },
             { title: 'Fin', dataIndex: 'endDate', render: (d) => fmtDate(d) },
             { title: 'Activo', dataIndex: 'isActive', render: (a) => a ? <Tag color="green">Activo</Tag> : <Tag>—</Tag> },
+            { title: 'MW Panel', dataIndex: 'mwPanelAcademicYearId', render: (id, r) => id
+              ? <Tag color="blue" icon={<LinkOutlined />}>Enlazado</Tag>
+              : (
+                <Popconfirm
+                  title="Enlazar con el curso exacto de MW Panel"
+                  description={`Solo se enlazará si nombre (${r.label}) e intervalo (${fmtDate(r.startDate)}–${fmtDate(r.endDate)}) coinciden de forma única.`}
+                  okText="Comprobar y enlazar"
+                  cancelText="Cancelar"
+                  onConfirm={() => linkMwPanelYear(r)}
+                >
+                  <Button size="small" icon={<LinkOutlined />} loading={linkingYearId === r.id}>
+                    Enlazar exacto
+                  </Button>
+                </Popconfirm>
+              ) },
             { title: 'Matrícula', dataIndex: 'isEnrollmentOpen', render: (open, r) => (
                 <Tooltip title={open ? 'Periodo de matrícula/reserva abierto' : 'Periodo de matrícula cerrado'}>
                   <Switch size="small" checked={!!open} onChange={(v) => toggleEnrollment(r.id, v)} checkedChildren="Abierta" unCheckedChildren="Cerrada" />
@@ -2908,7 +2974,7 @@ function Configuracion({ user }: { user?: any }) {
     { key: 'grupos', label: 'Grupos', children: <Grupos user={user} /> },
     { key: 'programas', label: 'Programas', children: <Programas /> },
     { key: 'tarifas', label: 'Tarifas', children: <Tarifas /> },
-    { key: 'profesores', label: 'Profesores', children: <Profesores /> },
+    { key: 'profesores', label: 'Profesores', children: <Profesores user={user} /> },
   );
   if (isAdmin) tabs.push(
     { key: 'importar', label: 'Importar Excel', children: <Importador /> },
@@ -3067,12 +3133,29 @@ const SEPA_STATUS: any = { borrador: { color: 'default', label: 'Borrador' }, ge
 function Remesas() {
   const [rows, setRows] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
+  const [settingsReady, setSettingsReady] = useState<boolean | null>(null);
+  const [minimumCollectionDate, setMinimumCollectionDate] = useState('');
+  const [readiness, setReadiness] = useState<any>({ accounts: [], invalidIbanCount: 0, incompleteMandateCount: 0 });
+  const [accountEdit, setAccountEdit] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<any>(null);
   const [form] = Form.useForm();
+  const [accountForm] = Form.useForm();
   const load = async () => { setLoading(true); try { const { data } = await api.get('/sepa/batches'); setRows(data); } finally { setLoading(false); } };
-  useEffect(() => { load(); api.get('/catalog/services').then(r => setServices(r.data)); }, []);
+  const loadReadiness = async () => {
+    try { const { data } = await api.get('/sepa/readiness'); setReadiness(data); }
+    catch { setReadiness({ accounts: [], invalidIbanCount: 0, incompleteMandateCount: 0 }); }
+  };
+  useEffect(() => {
+    load();
+    loadReadiness();
+    api.get('/catalog/services').then(r => setServices(r.data));
+    api.get('/sepa/settings').then(({ data }) => {
+      setMinimumCollectionDate(data.minimumCollectionDate || '');
+      setSettingsReady(!!(data.creditorName && data.creditorIban && data.creditorId));
+    }).catch(() => setSettingsReady(false));
+  }, []);
   const create = async (v: any) => {
     try {
       const { data } = await api.post('/sepa/batches', { chargeDate: v.chargeDate, conceptTemplate: v.conceptTemplate, serviceId: v.serviceId });
@@ -3096,18 +3179,56 @@ function Remesas() {
   const confirm = async (id: string) => { try { const { data } = await api.post(`/sepa/batches/${id}/confirm`, {}); message.success(`${data.paid} recibos marcados como cobrados`); load(); } catch { message.error('Error'); } };
   const remove = async (id: string) => { try { await api.delete(`/sepa/batches/${id}`); message.success('Remesa eliminada'); load(); } catch (e: any) { message.error(e?.response?.data?.message || 'Error'); } };
   const openDetail = async (id: string) => { const { data } = await api.get(`/sepa/batches/${id}`); setDetail(data); };
+  const openAccountEdit = (row: any) => {
+    setAccountEdit(row);
+    accountForm.setFieldsValue({
+      iban: undefined,
+      holderName: row.holderName || undefined,
+      mandateRef: row.mandateRef || undefined,
+      mandateDate: row.mandateDate ? String(row.mandateDate).slice(0, 10) : undefined,
+    });
+  };
+  const saveAccount = async (values: any) => {
+    const payload = { ...values };
+    if (!String(payload.iban || '').trim()) delete payload.iban;
+    try {
+      await api.patch(`/sepa/bank-accounts/${accountEdit.id}`, payload);
+      message.success('Datos bancarios corregidos');
+      setAccountEdit(null); accountForm.resetFields(); loadReadiness();
+    } catch (e: any) { message.error(e?.response?.data?.message || 'No se pudieron corregir los datos'); }
+  };
+  const issueTag = (issue: string) => issue === 'iban_invalido'
+    ? <Tag color="red">IBAN inválido</Tag>
+    : issue === 'mandato_sin_referencia'
+      ? <Tag color="orange">Sin referencia de mandato</Tag>
+      : <Tag color="orange">Sin fecha de mandato</Tag>;
 
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Title level={3} style={{ margin: 0 }}>Remesas SEPA</Title>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => { form.resetFields(); form.setFieldsValue({ chargeDate: new Date().toISOString().slice(0, 10) }); setOpen(true); }}>Nueva remesa</Button>
+        <Button type="primary" icon={<PlusOutlined />} disabled={settingsReady !== true}
+          onClick={() => { form.resetFields(); form.setFieldsValue({ chargeDate: minimumCollectionDate }); setOpen(true); }}>Nueva remesa</Button>
       </div>
       <Ayuda title="Cobro por domiciliación bancaria (adeudo SEPA)">
         Una <b>remesa</b> agrupa los recibos <b>pendientes</b> de las familias que tienen <b>cuenta bancaria y mandato</b> registrados (en Familias → Domiciliación).
         Pulsa <b>Nueva remesa</b>, elige la fecha de cobro, y se crea con un adeudo por familia. Luego <b>descarga el fichero XML (pain.008)</b> y súbelo a la banca electrónica del centro.
         Cuando el banco confirme el cargo, pulsa <b>Confirmar cobro</b> para marcar esos recibos como pagados. Antes de nada, rellena los <b>datos del acreedor</b> en Configuración.
       </Ayuda>
+      {settingsReady === false && <Alert type="error" showIcon style={{ marginBottom: 12 }}
+        message="Faltan los datos del acreedor SEPA"
+        description="Completa en Configuración el nombre, IBAN e identificador de acreedor facilitado por el banco antes de crear una remesa." />}
+      {(readiness.accounts || []).length > 0 && <Card style={{ marginBottom: 16 }} title="Cuentas que requieren revisión"
+        extra={<Space><Tag color={readiness.invalidIbanCount ? 'red' : 'green'}>{readiness.invalidIbanCount} IBAN inválidos</Tag><Tag color={readiness.incompleteMandateCount ? 'orange' : 'green'}>{readiness.incompleteMandateCount} mandatos incompletos</Tag></Space>}>
+        <Alert type="warning" showIcon style={{ marginBottom: 12 }} message="Estas cuentas quedan fuera de las remesas hasta que se corrijan." />
+        <SearchableTable rowKey="id" size="small" dataSource={readiness.accounts} pagination={{ pageSize: 10 }}
+          columns={[
+            { title: 'Familia', dataIndex: 'familyName' },
+            { title: 'Cuenta', dataIndex: 'ibanLast4', render: (last4: string) => `····${last4}` },
+            { title: 'Incidencias', dataIndex: 'issues', render: (issues: string[]) => <Space wrap>{issues.map(issue => <React.Fragment key={issue}>{issueTag(issue)}</React.Fragment>)}</Space> },
+            { title: '', render: (_: any, row: any) => <Button size="small" type="primary" onClick={() => openAccountEdit(row)}>Corregir</Button> },
+          ]} />
+      </Card>}
       <Card>
         <SearchableTable rowKey="id" dataSource={rows} loading={loading} pagination={{ pageSize: 12 }}
           columns={[
@@ -3119,21 +3240,38 @@ function Remesas() {
               <Space wrap>
                 <Button size="small" onClick={() => openDetail(r.id)}>Ver</Button>
                 <Button size="small" type="primary" onClick={() => downloadXml(r.id)}>Descargar XML</Button>
-                {r.status !== 'procesada' && <Popconfirm title="¿Marcar todos los recibos como cobrados?" onConfirm={() => confirm(r.id)}><Button size="small">Confirmar cobro</Button></Popconfirm>}
-                {r.status !== 'procesada' && <Popconfirm title="¿Eliminar la remesa y liberar sus recibos?" onConfirm={() => remove(r.id)}><Button size="small" danger>Quitar</Button></Popconfirm>}
+                {['generada', 'enviada'].includes(r.status) && <Popconfirm title="¿El banco ha confirmado el cobro de esta remesa?" description="Solo entonces se marcarán los recibos como pagados." onConfirm={() => confirm(r.id)}><Button size="small">Confirmar cobro</Button></Popconfirm>}
+                {r.status === 'borrador' && <Popconfirm title="¿Eliminar la remesa en borrador y liberar sus recibos?" onConfirm={() => remove(r.id)}><Button size="small" danger>Quitar</Button></Popconfirm>}
               </Space>
             ) },
           ]} />
       </Card>
 
       <Modal title="Nueva remesa de domiciliación" open={open} onCancel={() => setOpen(false)} onOk={() => form.submit()} okText="Crear remesa">
-        <Alert type="info" showIcon style={{ marginBottom: 12 }} message="Se incluirán los recibos pendientes de familias con cuenta+mandato (no incluidos en otra remesa)." />
+        <Alert type="info" showIcon style={{ marginBottom: 12 }} message="Se incluirán los recibos pendientes de familias con cuenta+mandato (no incluidos en otra remesa)." description="La fecha de cobro debe dejar al menos 3 días hábiles interbancarios para presentar el fichero al banco." />
         <Form form={form} layout="vertical" onFinish={create}>
-          <Form.Item name="chargeDate" label="Fecha de cobro" rules={[{ required: true }]}><Input type="date" /></Form.Item>
+          <Form.Item name="chargeDate" label="Fecha de cobro" rules={[{ required: true }]}><Input type="date" min={minimumCollectionDate} /></Form.Item>
           <Form.Item name="serviceId" label="Limitar a un servicio (opcional)">
             <Select allowClear placeholder="Todos los servicios" options={services.map(s => ({ value: s.id, label: s.name }))} />
           </Form.Item>
           <Form.Item name="conceptTemplate" label="Concepto en el recibo (opcional)"><Input placeholder="Ej.: Cuota academia junio" /></Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal title={`Corregir domiciliación — ${accountEdit?.familyName || ''}`} open={!!accountEdit}
+        onCancel={() => { setAccountEdit(null); accountForm.resetFields(); }} onOk={() => accountForm.submit()} okText="Guardar corrección">
+        <Alert type="info" showIcon style={{ marginBottom: 12 }}
+          message={`Cuenta actual terminada en ${accountEdit?.ibanLast4 || '—'}`}
+          description="Por seguridad no se muestra el IBAN completo. Escríbelo de nuevo únicamente si necesita corrección." />
+        <Form form={accountForm} layout="vertical" onFinish={saveAccount}>
+          <Form.Item name="iban" label="IBAN correcto" rules={accountEdit?.issues?.includes('iban_invalido') ? [{ required: true, message: 'Escribe el IBAN correcto' }] : []}>
+            <Input autoComplete="off" placeholder="ES## #### #### #### #### ####" />
+          </Form.Item>
+          <Form.Item name="holderName" label="Titular de la cuenta"><Input /></Form.Item>
+          <Form.Item name="mandateRef" label="Referencia del mandato" rules={[{ required: true, message: 'Indica la referencia del mandato firmado' }]}><Input /></Form.Item>
+          <Form.Item name="mandateDate" label="Fecha de firma del mandato" rules={[{ required: true, message: 'Indica la fecha de firma' }]}>
+            <Input type="date" max={new Date().toISOString().slice(0, 10)} />
+          </Form.Item>
         </Form>
       </Modal>
 
@@ -3916,6 +4054,24 @@ function Equipo() {
   const saveEdit = async (v: any) => {
     try {
       await api.post('/access/update-member', { userId: editing.userId, firstName: v.firstName || '', lastName: v.lastName || '', email: v.email, teacherFullName: v.teacherFullName || '', password: v.password || '' });
+      if ((editing?.roles || []).some((r: any) => r.role === 'secretaria_teacher')) {
+        try {
+          const teamResponse = await api.get('/access/team');
+          const refreshed = (teamResponse.data || []).find((member: any) => member.userId === editing.userId);
+          if (refreshed?.teacherId) {
+            const replicationResponse = await api.post('/teacher-replication/reconcile', {
+              teacherIds: [refreshed.teacherId],
+              correlationId: crypto.randomUUID(),
+              mode: 'automatic',
+            });
+            if (replicationResponse.data.failed) {
+              message.warning('Los datos se guardaron, pero la réplica docente a MW Panel requiere revisión.');
+            }
+          }
+        } catch {
+          message.warning('Los datos se guardaron, pero no se pudo comprobar la réplica docente a MW Panel.');
+        }
+      }
       const newPass = v.password;
       const em = v.email;
       setEditing(null); load();
@@ -3925,7 +4081,28 @@ function Equipo() {
   };
   const openAcct = async () => { setCreated(null); form.resetFields(); form.setFieldsValue({ role: 'secretaria_teacher' }); const { data } = await api.get('/access/teachers-without-account'); setTeachersNA(data); setAcctOpen(true); };
   const createAcct = async (v: any) => {
-    try { const { data } = await api.post('/access/create-account', v); setCreated(data); load(); }
+    try {
+      const { data } = await api.post('/access/create-account', v);
+      let replication: any = null;
+      if (v.role === 'secretaria_teacher' && v.teacherId) {
+        try {
+          const response = await api.post('/teacher-replication/reconcile', {
+            teacherIds: [v.teacherId],
+            correlationId: crypto.randomUUID(),
+            mode: 'automatic',
+          });
+          replication = response.data;
+          if (replication.failed) {
+            message.warning('La cuenta se creó, pero la ficha de MW Panel queda pendiente de revisión.');
+          }
+        } catch {
+          replication = { failed: 1 };
+          message.warning('La cuenta se creó, pero la ficha de MW Panel queda pendiente de revisión.');
+        }
+      }
+      setCreated({ ...data, replication });
+      load();
+    }
     catch (e: any) { message.error(e?.response?.data?.message || 'Error'); }
   };
   return (
@@ -4012,8 +4189,22 @@ function Equipo() {
 
       <Modal title="Crear cuenta de profesor" open={acctOpen} onCancel={() => setAcctOpen(false)} onOk={() => form.submit()} okText="Crear cuenta" okButtonProps={{ disabled: !!created }}>
         {created ? (
-          <Alert type="success" showIcon message="Cuenta creada"
-            description={<div>Entrega estas credenciales a la persona:<br />Correo: <b>{created.email}</b><br />Contraseña: <b style={{ fontSize: 16 }}>{created.password}</b><br /><Text type="secondary">Podrá entrar en secretaria.mundoworld.school con ellas.</Text></div>} />
+          <Space direction="vertical" style={{ width: '100%' }}>
+            <Alert type="success" showIcon message="Cuenta creada"
+              description={<div>Entrega estas credenciales a la persona:<br />Correo: <b>{created.email}</b><br />Contraseña: <b style={{ fontSize: 16 }}>{created.password}</b><br /><Text type="secondary">Podrá entrar en secretaria.mundoworld.school con ellas.</Text></div>} />
+            {created.replication && (
+              <Alert
+                type={created.replication.failed ? 'warning' : 'success'}
+                showIcon
+                message={created.replication.failed
+                  ? 'Ficha de MW Panel pendiente'
+                  : 'Ficha docente replicada también en MW Panel'}
+                description={created.replication.failed
+                  ? 'La cuenta funciona en Secretaría. Puedes completar la réplica desde Organización → Profesores sin crear otra cuenta.'
+                  : 'Se ha reutilizado la misma identidad; no se ha creado una cuenta duplicada.'}
+              />
+            )}
+          </Space>
         ) : (
           <Form form={form} layout="vertical" onFinish={createAcct}>
             <Alert type="info" showIcon style={{ marginBottom: 12 }} message="Se crea una cuenta de plataforma para entrar a Secretaría. Si no indicas contraseña, se genera una automáticamente." />
@@ -4484,8 +4675,12 @@ function Asistencia({ user }: { user?: any }) {
 }
 
 // ----------------------------- PROFESORES + PANEL DOCENTE -----------------------------
-function Profesores() {
+function Profesores({ user }: { user?: any }) {
+  const canReplicate = (user?.secretariaRoles || []).includes('secretaria_admin');
   const [rows, setRows] = useState<any[]>([]);
+  const [replicationStatuses, setReplicationStatuses] = useState<any[]>([]);
+  const [replicationLoading, setReplicationLoading] = useState(false);
+  const [replicationUnavailable, setReplicationUnavailable] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [form] = Form.useForm();
@@ -4494,8 +4689,25 @@ function Profesores() {
   const [mwOpen, setMwOpen] = useState(false);
   const [mwList, setMwList] = useState<any[]>([]);
   const [grantAccess, setGrantAccess] = useState(true);
-  const load = async () => { const { data } = await api.get('/teachers'); setRows(data); };
+  const load = async () => {
+    const { data } = await api.get('/teachers');
+    setRows(data);
+    if (!canReplicate) {
+      setReplicationStatuses([]);
+      setReplicationUnavailable(false);
+      return;
+    }
+    try {
+      const statusResponse = await api.get('/teacher-replication/status');
+      setReplicationStatuses(statusResponse.data || []);
+      setReplicationUnavailable(false);
+    } catch {
+      setReplicationStatuses([]);
+      setReplicationUnavailable(true);
+    }
+  };
   useEffect(() => { load(); }, []);
+  useLiveQuery(['teachers'], load);
   const openMw = async () => { const { data } = await api.get('/teachers/mwpanel'); setMwList(data); setMwOpen(true); };
   const importMw = async (mwpanelTeacherId: string) => {
     try { const { data } = await api.post('/teachers/import-mwpanel', { mwpanelTeacherId, grantAccess });
@@ -4511,12 +4723,75 @@ function Profesores() {
   };
   const remove = async (id: string) => { try { await api.delete(`/teachers/${id}`); message.success('Profesor eliminado'); if (sel?.id === id) setSel(null); load(); } catch { message.error('Error'); } };
   const openPanel = async (t: any) => { setSel(t); const { data } = await api.get(`/teachers/${t.id}/panel`); setPanel(data); };
+  const replicationByTeacher = useMemo(
+    () => new Map(replicationStatuses.map((status) => [status.localTeacherId, status])),
+    [replicationStatuses],
+  );
+  const readyForReplication = replicationStatuses.filter((status) => status.state === 'ready');
+  const replicationLabel = (status: any) => {
+    if (!status) return <Tag>Sin comprobar</Tag>;
+    if (status.state === 'linked') return <Tag color="green">Sincronizado</Tag>;
+    if (status.state === 'ready') return <Tag color="blue">Listo para replicar</Tag>;
+    if (status.state === 'no_account') return <Tag>Sin cuenta vinculada</Tag>;
+    return <Tag color="orange">Revisión manual</Tag>;
+  };
+  const reconcileTeachers = async (teacherIds: string[]) => {
+    if (!teacherIds.length) return;
+    setReplicationLoading(true);
+    try {
+      const preview = await api.post('/teacher-replication/preview', {
+        teacherIds,
+        correlationId: crypto.randomUUID(),
+      });
+      const accepted = await new Promise<boolean>((resolve) => {
+        Modal.confirm({
+          title: teacherIds.length === 1 ? 'Replicar profesor en MW Panel' : 'Replicar profesores en MW Panel',
+          content: (
+            <div>
+              <p>Se reutilizarán las cuentas ya vinculadas. No se crearán identidades ni contraseñas nuevas.</p>
+              <p><b>{preview.data.actionable}</b> ficha/s se pueden completar y <b>{preview.data.blocked}</b> requieren revisión manual.</p>
+            </div>
+          ),
+          okText: 'Confirmar réplica',
+          cancelText: 'Cancelar',
+          onOk: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      });
+      if (!accepted) return;
+      const result = await api.post('/teacher-replication/reconcile', {
+        teacherIds,
+        correlationId: preview.data.correlationId,
+        mode: 'manual',
+      });
+      if (result.data.failed) {
+        message.warning(`${result.data.succeeded} completados; ${result.data.failed} requieren revisión manual.`);
+      } else {
+        message.success(teacherIds.length === 1 ? 'Profesor replicado en MW Panel' : 'Profesores replicados en MW Panel');
+      }
+      await load();
+    } catch (e: any) {
+      message.error(e?.response?.data?.message || 'No se pudo completar la réplica. No se aplicaron cambios parciales.');
+    } finally {
+      setReplicationLoading(false);
+    }
+  };
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <Title level={3} style={{ margin: 0 }}>Profesores</Title>
-        <Space>
+        <Space wrap>
+          {canReplicate && (
+            <Button
+              icon={<SyncOutlined />}
+              loading={replicationLoading}
+              disabled={!readyForReplication.length || replicationUnavailable}
+              onClick={() => reconcileTeachers(readyForReplication.map((status) => status.localTeacherId))}
+            >
+              Replicar a MW Panel{readyForReplication.length ? ` (${readyForReplication.length})` : ''}
+            </Button>
+          )}
           <Button onClick={openMw}>Importar de MW Panel</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openNew}>Nuevo profesor</Button>
         </Space>
@@ -4525,6 +4800,15 @@ function Profesores() {
         Da de alta a los <b>profesores</b> (o <b>impórtalos desde MW Panel</b> con un clic) y asígnalos a sus <b>grupos</b> (en la sección Grupos).
         Al pulsar un profesor verás su <b>panel</b>: los grupos que imparte y todos los <b>alumnos matriculados</b> en ellos.
       </Ayuda>
+      {canReplicate && replicationUnavailable && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="No se puede comprobar ahora la réplica con MW Panel"
+          description="La gestión local sigue disponible. No crees otra cuenta: vuelve a intentarlo cuando la conexión esté restablecida."
+        />
+      )}
       <Row gutter={16}>
         <Col xs={24} md={9}>
           <Card title="Listado" size="small">
@@ -4533,7 +4817,25 @@ function Profesores() {
               columns={[
                 { title: 'Profesor', dataIndex: 'fullName' },
                 { title: 'Grupos', dataIndex: 'groupCount' },
-                { title: '', render: (_, r) => <Space><Button size="small" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>Editar</Button><Popconfirm title="¿Eliminar profesor?" onConfirm={() => remove(r.id)}><Button size="small" danger onClick={(e) => e.stopPropagation()}>Quitar</Button></Popconfirm></Space> },
+                ...(canReplicate ? [{ title: 'MW Panel', key: 'replication', render: (_: any, r: any) => {
+                  const status: any = replicationByTeacher.get(r.id);
+                  return <Tooltip title={status?.message}>{replicationLabel(status)}</Tooltip>;
+                } }] : []),
+                { title: '', render: (_: any, r: any) => {
+                  const status: any = replicationByTeacher.get(r.id);
+                  return <Space>
+                    {canReplicate && status?.state === 'ready' && (
+                      <Button
+                        size="small"
+                        icon={<SyncOutlined />}
+                        loading={replicationLoading}
+                        onClick={(e) => { e.stopPropagation(); reconcileTeachers([r.id]); }}
+                      >Replicar</Button>
+                    )}
+                    <Button size="small" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>Editar</Button>
+                    <Popconfirm title="¿Eliminar profesor?" onConfirm={() => remove(r.id)}><Button size="small" danger onClick={(e) => e.stopPropagation()}>Quitar</Button></Popconfirm>
+                  </Space>;
+                } },
               ]} />
           </Card>
         </Col>
@@ -5088,169 +5390,626 @@ function BackfillMwPanel() {
   );
 }
 
-// ----------------------------- HORARIO POR AULAS (estilo Excel, arrastrable) -----------------------------
+// ----------------------------- HORARIO POR AULAS (línea temporal libre) -----------------------------
 const HA_DAYS = [1, 2, 3, 4, 5];
 const HA_DAYNAMES = ['', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
-const HA_DEF_TIMES = ['16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '19:30'];
 
-function HorarioAulas() {
+type RoomScheduleBlock = {
+  id: string;
+  groupId: string;
+  weekday: number;
+  start: string;
+  end: string;
+  room?: string;
+  groupName: string;
+  teacherId?: string;
+  teacherName?: string;
+  color?: string;
+  serviceName?: string;
+  serviceColor?: string;
+  programName?: string;
+  version?: string;
+};
+
+type RoomSchedulePosition = { weekday: number; room: string; start: string; end: string };
+type RoomScheduleGesture = {
+  kind: 'move' | 'resize';
+  pointerId: number;
+  block: RoomScheduleBlock;
+  grabOffsetMinutes: number;
+  preview: RoomSchedulePosition;
+};
+
+const roomScheduleColumnKey = (weekday: number, room: string) => `${weekday}\u001f${room}`;
+
+function HorarioAulas({ canEdit }: { canEdit: boolean }) {
   const [rooms, setRooms] = useState<string[]>([]);
-  const [blocks, setBlocks] = useState<any[]>([]);
+  const [blocks, setBlocks] = useState<RoomScheduleBlock[]>([]);
   const [groups, setGroups] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
-  const [drag, setDrag] = useState<any>(null);
-  const [overKey, setOverKey] = useState<string | null>(null);
   const [newRoom, setNewRoom] = useState('');
   const [filterServices, setFilterServices] = useState<string[]>([]);
   const [filterRooms, setFilterRooms] = useState<string[]>([]);
-  const [assignCell, setAssignCell] = useState<any>(null); // {weekday, room, time}
-  const [assignForm] = Form.useForm();
-  const [teacherFor, setTeacherFor] = useState<any>(null); // block
+  const [assignCell, setAssignCell] = useState<RoomSchedulePosition | null>(null);
+  const [editingBlock, setEditingBlock] = useState<RoomScheduleBlock | null>(null);
+  const [teacherFor, setTeacherFor] = useState<RoomScheduleBlock | null>(null);
   const [teacherSel, setTeacherSel] = useState<string | undefined>();
+  const [gesture, setGesture] = useState<RoomScheduleGesture | null>(null);
+  const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
+  const [assignSaving, setAssignSaving] = useState(false);
+  const [liveStatus, setLiveStatus] = useState('');
+  const gestureRef = useRef<RoomScheduleGesture | null>(null);
+  const savingIdsRef = useRef<Set<string>>(new Set());
+  const assignSavingRef = useRef(false);
+  const loadRequestRef = useRef(0);
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const [assignForm] = Form.useForm();
+  const [editForm] = Form.useForm();
+
+  const setActiveGesture = (value: RoomScheduleGesture | null) => {
+    gestureRef.current = value;
+    setGesture(value);
+  };
 
   const load = async () => {
+    const requestId = ++loadRequestRef.current;
     setLoading(true);
-    try { const { data } = await api.get('/schedule/grid'); setRooms(data.rooms || []); setBlocks(data.blocks || []); } finally { setLoading(false); }
+    try {
+      const { data } = await api.get('/schedule/grid');
+      if (requestId === loadRequestRef.current) {
+        setRooms(data.rooms || []);
+        setBlocks(data.blocks || []);
+      }
+    } finally {
+      if (requestId === loadRequestRef.current) setLoading(false);
+    }
   };
   useLiveQuery(['schedule_slots', 'groups'], load);
-  useEffect(() => { load(); api.get('/catalog/groups').then(r => setGroups(r.data)); api.get('/teachers').then(r => setTeachers(r.data)); }, []);
+  useEffect(() => {
+    load();
+    api.get('/catalog/groups').then(r => setGroups(r.data));
+    api.get('/teachers').then(r => setTeachers(r.data));
+  }, []);
 
-  // Filtros (servicio / aula). Vacío = sin filtrar. serviceName y serviceColor vienen ya en cada bloque.
-  const serviceNames = Array.from(new Set(blocks.map(b => b.serviceName).filter(Boolean))).sort();
-  const shownBlocks = blocks.filter(b => filterServices.length === 0 || filterServices.includes(b.serviceName));
-  const shownRooms = rooms.filter(r => filterRooms.length === 0 || filterRooms.includes(r));
-  const times = Array.from(new Set([...HA_DEF_TIMES, ...shownBlocks.map(b => b.start)])).filter(Boolean).sort();
+  const serviceNames = Array.from(new Set(blocks.map(block => block.serviceName).filter(Boolean) as string[])).sort();
+  const schedulableGroups = groups.filter(isSecretariaScheduleGroup);
+  const schoolGroupCount = groups.length - schedulableGroups.length;
+  const shownBlocks = blocks.filter(block => filterServices.length === 0 || filterServices.includes(block.serviceName || ''));
+  const shownRooms = rooms.filter(room => filterRooms.length === 0 || filterRooms.includes(room));
+  const visibleBlocks = shownBlocks.filter(block => shownRooms.includes(block.room || ''));
+  const columns = HA_DAYS.flatMap((weekday, dayIndex) => shownRooms.map((room, roomIndex) => ({
+    weekday,
+    room,
+    dayIndex,
+    roomIndex,
+    key: roomScheduleColumnKey(weekday, room),
+  })));
+  const timeline = useMemo(
+    () => buildScheduleTimeline(visibleBlocks.map(block => ({ start: block.start, end: block.end }))),
+    [visibleBlocks],
+  );
+  const ticks = useMemo(() => scheduleTimelineTicks(timeline), [timeline]);
+  const collisionBlocks = visibleBlocks.map(block => gesture?.block.id === block.id ? { ...block, ...gesture.preview } : block);
 
-  // Plan de ocupación: cada bloque abarca (rowSpan) todas las franjas de su duración.
-  const colKeys: { d: number; r: string; key: string }[] = [];
-  HA_DAYS.forEach(d => shownRooms.forEach(r => colKeys.push({ d, r, key: `${d}-${r}` })));
-  const plan: Record<string, any[]> = {};
-  for (const { d, r, key } of colKeys) {
-    const arr: any[] = times.map(() => ({ type: 'empty' }));
-    const colBlocks = shownBlocks.filter(b => b.weekday === d && (b.room || '') === r)
-      .sort((a, b) => toMin(a.start) - toMin(b.start) || (toMin(b.end) - toMin(b.start)) - (toMin(a.end) - toMin(a.start)));
-    for (const b of colBlocks) {
-      const si = times.indexOf(b.start);
-      if (si < 0) continue;
-      let span = 0; for (let i = si; i < times.length; i++) { if (toMin(times[i]) < toMin(b.end)) span++; else break; }
-      span = Math.max(1, span);
-      if (arr[si].type === 'skip') {
-        let j = si - 1; while (j >= 0 && arr[j].type === 'skip') j--;
-        if (j >= 0 && arr[j].type === 'block') arr[j].blocks.push(b);
-        continue;
+  const roomCollisionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (let firstIndex = 0; firstIndex < collisionBlocks.length; firstIndex++) {
+      for (let secondIndex = firstIndex + 1; secondIndex < collisionBlocks.length; secondIndex++) {
+        const first = collisionBlocks[firstIndex];
+        const second = collisionBlocks[secondIndex];
+        if (first.weekday !== second.weekday || (first.room || '') !== (second.room || '')) continue;
+        if (scheduleIntervalsOverlap(
+          parseScheduleTime(first.start), parseScheduleTime(first.end),
+          parseScheduleTime(second.start), parseScheduleTime(second.end),
+        )) {
+          ids.add(first.id);
+          ids.add(second.id);
+        }
       }
-      if (arr[si].type === 'block') { arr[si].blocks.push(b); arr[si].span = Math.max(arr[si].span, span); }
-      else arr[si] = { type: 'block', blocks: [b], span };
-      for (let i = si + 1; i < si + arr[si].span && i < times.length; i++) { if (arr[i].type === 'empty') arr[i] = { type: 'skip' }; }
     }
-    plan[key] = arr;
-  }
+    return ids;
+  }, [collisionBlocks]);
 
-  const dropOn = async (wd: number, room: string, t: string) => {
-    const b = drag; setDrag(null); setOverKey(null);
-    if (!b) return;
-    const dur = Math.max(30, toMin(b.end) - toMin(b.start));
-    try { await api.patch(`/schedule/${b.id}`, { weekday: wd, room, startTime: t, endTime: hhmm(toMin(t) + dur) }); load(); }
-    catch { message.error('No se pudo mover'); }
+  const setBlockSaving = (id: string, saving: boolean) => {
+    if (saving) savingIdsRef.current.add(id);
+    else savingIdsRef.current.delete(id);
+    setSavingIds(new Set(savingIdsRef.current));
   };
-  const addRoom = async () => { if (!newRoom.trim()) return; try { await api.post('/schedule/rooms', { name: newRoom.trim() }); setNewRoom(''); load(); } catch { message.error('Error'); } };
-  const delBlock = async (id: string) => { try { await api.delete(`/schedule/${id}`); load(); } catch { message.error('Error'); } };
-  const openAssign = (wd: number, room: string, t: string) => { setAssignCell({ weekday: wd, room, time: t }); assignForm.resetFields(); assignForm.setFieldsValue({ durationMin: 60 }); };
-  const doAssign = async (v: any) => {
+
+  const persistPosition = async (
+    block: RoomScheduleBlock,
+    next: RoomSchedulePosition,
+    successText: string,
+  ): Promise<boolean> => {
+    const intervalError = validateScheduleInterval(next.start, next.end);
+    if (intervalError) { message.error(intervalError); return false; }
+    if (savingIdsRef.current.has(block.id)) return false;
+    setBlockSaving(block.id, true);
+    const previous = { weekday: block.weekday, room: block.room || '', start: block.start, end: block.end };
+    setBlocks(current => current.map(item => item.id === block.id ? { ...item, ...next } : item));
     try {
-      await api.post('/schedule', { groupId: v.groupId, weekday: assignCell.weekday, room: assignCell.room, startTime: assignCell.time, endTime: hhmm(toMin(assignCell.time) + (v.durationMin || 60)) });
-      setAssignCell(null); load();
-    } catch { message.error('Error'); }
+      const { data } = await api.patch(`/schedule/${block.id}`, {
+        weekday: next.weekday,
+        room: next.room,
+        startTime: next.start,
+        endTime: next.end,
+        ...(block.version ? { expectedVersion: block.version } : {}),
+      });
+      if (data?.version) {
+        setBlocks(current => current.map(item => item.id === block.id ? { ...item, version: data.version } : item));
+      }
+      setLiveStatus(`${successText}: ${HA_DAYNAMES[next.weekday]}, ${next.room}, ${next.start} a ${next.end}.`);
+      message.success(successText);
+      await load();
+      return true;
+    } catch (error: any) {
+      setBlocks(current => current.map(item => item.id === block.id ? { ...item, ...previous } : item));
+      if (error?.response?.status === 409 || error?.response?.data?.code === 'VERSION_CONFLICT') {
+        message.warning('Otro usuario modificó esta clase. Se ha recargado el horario antes de volver a intentarlo.');
+        await load();
+      } else {
+        message.error(error?.response?.data?.message || 'No se pudo guardar el horario');
+      }
+      return false;
+    } finally {
+      setBlockSaving(block.id, false);
+    }
   };
-  const openTeacher = (b: any) => { setTeacherFor(b); setTeacherSel(b.teacherId || undefined); };
-  const saveTeacher = async () => { try { await api.patch(`/catalog/groups/${teacherFor.groupId}`, { teacherId: teacherSel || null }); message.success('Profesor actualizado'); setTeacherFor(null); load(); } catch { message.error('Error'); } };
+
+  const addRoom = async () => {
+    if (!canEdit || !newRoom.trim()) return;
+    try {
+      await api.post('/schedule/rooms', { name: newRoom.trim() });
+      setNewRoom('');
+      await load();
+    } catch { message.error('No se pudo añadir el aula'); }
+  };
+
+  const delBlock = async (block: RoomScheduleBlock) => {
+    try {
+      await api.delete(`/schedule/${block.id}`);
+      setLiveStatus(`Se ha quitado ${block.groupName} del horario.`);
+      await load();
+    } catch { message.error('No se pudo quitar la clase'); }
+  };
+
+  const confirmDelete = (block: RoomScheduleBlock) => Modal.confirm({
+    title: 'Quitar clase del horario',
+    content: `${block.groupName} · ${HA_DAYNAMES[block.weekday]} · ${block.start}–${block.end}`,
+    okText: 'Quitar',
+    okButtonProps: { danger: true },
+    cancelText: 'Cancelar',
+    onOk: () => delBlock(block),
+  });
+
+  const openAssign = (weekday: number, room: string, minute: number) => {
+    if (!canEdit) return;
+    const start = Math.max(timeline.firstMinute, Math.min(timeline.lastMinute - 60, minute));
+    const position = {
+      weekday,
+      room,
+      start: formatScheduleTime(start),
+      end: formatScheduleTime(start + 60),
+    };
+    setAssignCell(position);
+    assignForm.resetFields();
+    assignForm.setFieldsValue(position);
+  };
+
+  const doAssign = async (values: any) => {
+    const intervalError = validateScheduleInterval(values.start, values.end);
+    if (intervalError) { message.error(intervalError); return; }
+    if (assignSavingRef.current) return;
+    assignSavingRef.current = true;
+    setAssignSaving(true);
+    try {
+      await api.post('/schedule', {
+        groupId: values.groupId,
+        weekday: values.weekday,
+        room: values.room,
+        startTime: values.start,
+        endTime: values.end,
+      });
+      setAssignCell(null);
+      setLiveStatus(`Clase colocada el ${HA_DAYNAMES[values.weekday]}, de ${values.start} a ${values.end}.`);
+      message.success('Clase colocada');
+      await load();
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'No se pudo colocar la clase');
+    } finally {
+      assignSavingRef.current = false;
+      setAssignSaving(false);
+    }
+  };
+
+  const openExactEdit = (block: RoomScheduleBlock) => {
+    setEditingBlock(block);
+    editForm.setFieldsValue({ weekday: block.weekday, room: block.room || '', start: block.start, end: block.end });
+  };
+
+  const saveExactEdit = async (values: any) => {
+    if (!editingBlock) return;
+    const intervalError = validateScheduleInterval(values.start, values.end);
+    if (intervalError) { message.error(intervalError); return; }
+    const saved = await persistPosition(editingBlock, values, 'Horario actualizado');
+    if (saved) setEditingBlock(null);
+  };
+
+  const openTeacher = (block: RoomScheduleBlock) => {
+    setTeacherFor(block);
+    setTeacherSel(block.teacherId || undefined);
+  };
+  const saveTeacher = async () => {
+    if (!teacherFor) return;
+    try {
+      await api.patch(`/catalog/groups/${teacherFor.groupId}`, { teacherId: teacherSel || null });
+      message.success('Profesor actualizado');
+      setTeacherFor(null);
+      await load();
+    } catch { message.error('No se pudo cambiar el profesor'); }
+  };
+
+  const nearestColumnAt = (clientX: number) => {
+    const elements = Array.from(boardRef.current?.querySelectorAll<HTMLElement>('[data-room-schedule-column="true"]') || []);
+    return elements.reduce<HTMLElement | null>((nearest, element) => {
+      if (!nearest) return element;
+      const rect = element.getBoundingClientRect();
+      const nearestRect = nearest.getBoundingClientRect();
+      const distance = clientX < rect.left ? rect.left - clientX : clientX > rect.right ? clientX - rect.right : 0;
+      const nearestDistance = clientX < nearestRect.left ? nearestRect.left - clientX : clientX > nearestRect.right ? clientX - nearestRect.right : 0;
+      return distance < nearestDistance ? element : nearest;
+    }, null);
+  };
+
+  const beginPointerGesture = (
+    event: React.PointerEvent<HTMLElement>,
+    block: RoomScheduleBlock,
+    kind: 'move' | 'resize',
+  ) => {
+    if (!canEdit || event.button !== 0) return;
+    if (savingIdsRef.current.has(block.id)) return;
+    // Dropdown menus are rendered in a React portal. Their synthetic pointer
+    // events still bubble through this component even though the menu is not a
+    // DOM descendant of the card. Never capture those events as a drag.
+    const target = event.target as Node;
+    if (!event.currentTarget.contains(target)) return;
+    const targetElement = target instanceof Element ? target : target.parentElement;
+    if (kind === 'move' && targetElement?.closest('[data-schedule-control="true"], button, a, [role="menuitem"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const column = event.currentTarget.closest<HTMLElement>('[data-room-schedule-column="true"]');
+    const pointerMinute = column
+      ? scheduleYToMinute(timeline, event.clientY - column.getBoundingClientRect().top).minute
+      : parseScheduleTime(block.start);
+    setActiveGesture({
+      kind,
+      pointerId: event.pointerId,
+      block,
+      grabOffsetMinutes: kind === 'move' ? pointerMinute - parseScheduleTime(block.start) : 0,
+      preview: { weekday: block.weekday, room: block.room || '', start: block.start, end: block.end },
+    });
+  };
+
+  const updatePointerGesture = (event: React.PointerEvent<HTMLElement>) => {
+    const active = gestureRef.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    const hoveredColumn = nearestColumnAt(event.clientX);
+    const targetColumn = active.kind === 'resize'
+      ? Array.from(boardRef.current?.querySelectorAll<HTMLElement>('[data-room-schedule-column="true"]') || []).find(
+          column => Number(column.dataset.weekday) === active.block.weekday
+            && (column.dataset.room || '') === (active.block.room || ''),
+        ) || hoveredColumn
+      : hoveredColumn;
+    if (!targetColumn) return;
+    const hit = scheduleYToMinute(timeline, event.clientY - targetColumn.getBoundingClientRect().top);
+    const column = resolveScheduleGestureColumn(
+      active.kind,
+      { weekday: active.block.weekday, room: active.block.room || '' },
+      {
+        weekday: Number(targetColumn.dataset.weekday || active.preview.weekday),
+        room: targetColumn.dataset.room || active.preview.room,
+      },
+    );
+    const { weekday, room } = column;
+    let start = parseScheduleTime(active.preview.start);
+    let end = parseScheduleTime(active.preview.end);
+    if (active.kind === 'move') {
+      const moved = moveScheduleInterval(
+        parseScheduleTime(active.block.start),
+        parseScheduleTime(active.block.end),
+        hit.minute - active.grabOffsetMinutes,
+      );
+      start = moved.start;
+      end = moved.end;
+    } else {
+      const resized = resizeScheduleInterval(parseScheduleTime(active.block.start), hit.minute);
+      start = resized.start;
+      end = resized.end;
+    }
+    const next: RoomScheduleGesture = {
+      ...active,
+      preview: { weekday, room, start: formatScheduleTime(start), end: formatScheduleTime(end) },
+    };
+    setActiveGesture(next);
+    setLiveStatus(`${active.kind === 'move' ? 'Moviendo' : 'Cambiando duración'}: ${HA_DAYNAMES[weekday]}, ${room}, ${next.preview.start} a ${next.preview.end}.`);
+  };
+
+  const finishPointerGesture = async (event: React.PointerEvent<HTMLElement>) => {
+    const active = gestureRef.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    setActiveGesture(null);
+    const original = active.block;
+    const changed = original.weekday !== active.preview.weekday || (original.room || '') !== active.preview.room
+      || original.start !== active.preview.start || original.end !== active.preview.end;
+    if (changed) await persistPosition(original, active.preview, active.kind === 'move' ? 'Clase movida' : 'Duración actualizada');
+  };
+
+  const cancelPointerGesture = (event: React.PointerEvent<HTMLElement>) => {
+    if (gestureRef.current?.pointerId !== event.pointerId) return;
+    setActiveGesture(null);
+    setLiveStatus('Cambio cancelado.');
+  };
+
+  const moveWithKeyboard = async (event: React.KeyboardEvent<HTMLElement>, block: RoomScheduleBlock) => {
+    if (!canEdit || (event.target as HTMLElement) !== event.currentTarget) return;
+    if (savingIdsRef.current.has(block.id)) return;
+    const step = event.shiftKey ? 15 : ROOM_SCHEDULE_SNAP_MINUTES;
+    const currentColumn = columns.findIndex(column => column.weekday === block.weekday && column.room === (block.room || ''));
+    let next: RoomSchedulePosition | null = null;
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const delta = event.key === 'ArrowUp' ? -step : step;
+      const moved = moveScheduleInterval(parseScheduleTime(block.start), parseScheduleTime(block.end), parseScheduleTime(block.start) + delta);
+      next = { weekday: block.weekday, room: block.room || '', start: formatScheduleTime(moved.start), end: formatScheduleTime(moved.end) };
+    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && currentColumn >= 0) {
+      const targetIndex = Math.max(0, Math.min(columns.length - 1, currentColumn + (event.key === 'ArrowLeft' ? -1 : 1)));
+      const target = columns[targetIndex];
+      next = { weekday: target.weekday, room: target.room, start: block.start, end: block.end };
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openExactEdit(block);
+      return;
+    }
+    if (!next) return;
+    event.preventDefault();
+    await persistPosition(block, next, 'Clase movida');
+  };
+
+  const resizeWithKeyboard = async (event: React.KeyboardEvent<HTMLElement>, block: RoomScheduleBlock) => {
+    if (!canEdit || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    if (savingIdsRef.current.has(block.id)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = event.shiftKey ? 15 : ROOM_SCHEDULE_SNAP_MINUTES;
+    const requestedEnd = parseScheduleTime(block.end) + (event.key === 'ArrowUp' ? -step : step);
+    const resized = resizeScheduleInterval(parseScheduleTime(block.start), requestedEnd);
+    await persistPosition(block, {
+      weekday: block.weekday,
+      room: block.room || '',
+      start: block.start,
+      end: formatScheduleTime(resized.end),
+    }, 'Duración actualizada');
+  };
 
   return (
     <Card size="small" styles={{ body: { padding: 12 } }} style={{ marginBottom: 16 }}
       title={<span><DashboardOutlined /> Horario por aulas</span>}
       extra={<Space wrap>
-        <Select mode="multiple" allowClear size="small" placeholder="Servicio" style={{ minWidth: 150 }}
+        <Select mode="multiple" allowClear size="small" placeholder="Servicio" aria-label="Filtrar por servicio" style={{ minWidth: 150 }}
           value={filterServices} onChange={setFilterServices} maxTagCount="responsive"
-          options={serviceNames.map(n => ({ value: n, label: n }))} />
-        <Select mode="multiple" allowClear size="small" placeholder="Aula" style={{ minWidth: 130 }}
+          options={serviceNames.map(name => ({ value: name, label: name }))} />
+        <Select mode="multiple" allowClear size="small" placeholder="Aula" aria-label="Filtrar por aula" style={{ minWidth: 130 }}
           value={filterRooms} onChange={setFilterRooms} maxTagCount="responsive"
-          options={rooms.map(r => ({ value: r, label: r }))} />
-        <Input size="small" placeholder="Nueva aula" value={newRoom} onChange={e => setNewRoom(e.target.value)} onPressEnter={addRoom} style={{ width: 110 }} />
-        <Button size="small" onClick={addRoom}>+ Aula</Button>
+          options={rooms.map(room => ({ value: room, label: room }))} />
+        {canEdit && <>
+          <Input size="small" aria-label="Nombre de la nueva aula" placeholder="Nueva aula" value={newRoom} onChange={event => setNewRoom(event.target.value)} onPressEnter={addRoom} style={{ width: 110 }} />
+          <Button size="small" onClick={addRoom}>+ Aula</Button>
+        </>}
         <Button size="small" onClick={load} loading={loading}>Actualizar</Button>
       </Space>}>
-      <div style={{ fontSize: 12, color: '#6B6B7B', marginBottom: 8 }}>
-        Arrastra las clases entre <b>aulas</b>, <b>días</b> y <b>horas</b>; el cambio actualiza el grupo (día, hora, aula).
-        Pulsa una celda vacía para <b>colocar un grupo</b>. Menú <b>⋯</b> de cada clase para cambiar profesor o quitarla.
-        Usa los filtros de <b>servicio</b> y <b>aula</b> (arriba a la derecha) para ver sólo lo que te interese.
+      <div id="room-schedule-help" className="mw-room-schedule-help">
+        Arrastra las clases entre <b>aulas</b>, <b>días</b> y <b>horas</b>. Pulsa una celda vacía para <b>colocar un grupo</b> y usa el menú <b>⋯</b> para editarlo.
+        Arrastra su borde inferior para cambiar la duración; pulsa Intro para indicar horas exactas. Las líneas de 30 minutos son solo una guía.
       </div>
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse', fontSize: 11 }}>
-          <thead>
-            <tr>
-              <th rowSpan={2} style={{ position: 'sticky', left: 0, background: '#F5F2ED', border: '1px solid #E2DDD8', padding: 4, minWidth: 46 }}>Hora</th>
-              {HA_DAYS.map(d => <th key={d} colSpan={shownRooms.length || 1} style={{ border: '1px solid #E2DDD8', borderLeft: '3px solid #8a8174', background: '#EEF5FA', padding: 4, fontFamily: "'Lora',serif" }}>{HA_DAYNAMES[d]}</th>)}
-            </tr>
-            <tr>
-              {HA_DAYS.map(d => shownRooms.map((r, ri) => <th key={d + r} style={{ border: '1px solid #E2DDD8', borderLeft: ri === 0 ? '3px solid #8a8174' : '1px solid #E2DDD8', background: '#F5F2ED', padding: '2px 4px', fontWeight: 500, minWidth: 96 }}>{r}</th>))}
-            </tr>
-          </thead>
-          <tbody>
-            {times.map((t, ri) => (
-              <tr key={t}>
-                <td style={{ position: 'sticky', left: 0, background: '#fff', border: '1px solid #EDE9E4', padding: 4, fontWeight: 600, color: '#6B6B7B', textAlign: 'right' }}>{t}</td>
-                {colKeys.map(({ d, r, key }) => {
-                  const cp = plan[key][ri];
-                  if (cp.type === 'skip') return null; // cubierta por el rowSpan del bloque de arriba
-                  const k = `${d}-${r}-${t}`;
-                  if (cp.type === 'block') {
-                    return (
-                      <td key={k} rowSpan={cp.span} onDragOver={e => { e.preventDefault(); setOverKey(k); }} onDrop={() => dropOn(d, r, t)}
-                        style={{ border: '1px solid #EDE9E4', verticalAlign: 'top', padding: 2, minWidth: 96, background: overKey === k ? '#EEF5FA' : '#fff', borderLeft: r === shownRooms[0] ? '3px solid #8a8174' : undefined }}>
-                        {cp.blocks.map((b: any) => (
-                          <div key={b.id} draggable onDragStart={(e) => { e.stopPropagation(); setDrag(b); }} onDragEnd={() => { setDrag(null); setOverKey(null); }}
-                            style={{ minHeight: cp.blocks.length === 1 ? cp.span * 38 - 6 : 36, borderLeft: `3px solid ${effGroupColor(b.color, b.groupName, b.programName) || b.serviceColor || '#579172'}`, background: pastel(effGroupColor(b.color, b.groupName, b.programName) ?? undefined, 0.86) || '#F5F2ED', borderRadius: 4, padding: '2px 4px', marginBottom: 2, cursor: 'grab' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 2, alignItems: 'center' }}>
-                              <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.groupName}</b>
-                              <Dropdown trigger={['click']} menu={{ items: [{ key: 'p', label: 'Cambiar profesor' }, { key: 'd', label: 'Quitar del horario' }], onClick: ({ key }: any) => key === 'p' ? openTeacher(b) : delBlock(b.id) }}>
-                                <a onClick={e => { e.stopPropagation(); e.preventDefault(); }} style={{ color: '#9B9BAB', flexShrink: 0 }}>⋯</a>
-                              </Dropdown>
-                            </div>
-                            <div style={{ color: '#6B6B7B' }}>{b.start}–{b.end}</div>
-                            {b.teacherName && <div style={{ color: '#6B6B7B' }}>👤 {b.teacherName}</div>}
-                          </div>
-                        ))}
-                      </td>
-                    );
-                  }
-                  return (
-                    <td key={k} onDragOver={e => { e.preventDefault(); setOverKey(k); }} onDrop={() => dropOn(d, r, t)}
-                      onClick={() => openAssign(d, r, t)}
-                      style={{ border: '1px solid #EDE9E4', verticalAlign: 'top', padding: 2, minWidth: 96, height: 38, background: overKey === k ? '#EEF5FA' : '#fcfcfb', cursor: 'pointer', borderLeft: r === shownRooms[0] ? '3px solid #8a8174' : undefined }} />
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {shownRooms.length === 0 && <Text type="secondary">{rooms.length === 0 ? 'Añade aulas para empezar.' : 'Ningún aula coincide con el filtro.'}</Text>}
-      </div>
+      {schoolGroupCount > 0 && <Alert type="info" showIcon style={{ marginBottom: 8 }}
+        message="El horario escolar se gestiona en MW Panel"
+        description={`${schoolGroupCount} grupo(s) del servicio ESCUELA no aparecen aquí para evitar mantener dos horarios distintos. Esta vista corresponde exclusivamente a la academia.`} />}
+      {roomCollisionIds.size > 0 && <Alert type="warning" showIcon style={{ marginBottom: 8 }}
+        message={`${roomCollisionIds.size} clase(s) se solapan en la misma aula`} />}
+      <div className="mw-visually-hidden" aria-live="polite">{liveStatus}</div>
 
-      <Modal title="Colocar grupo en el horario" open={!!assignCell} onCancel={() => setAssignCell(null)} onOk={() => assignForm.submit()} okText="Colocar">
-        {assignCell && <Alert type="info" showIcon style={{ marginBottom: 12 }} message={`${HA_DAYNAMES[assignCell.weekday]} · ${assignCell.time} · ${assignCell.room}`} />}
+      {shownRooms.length > 0 ? (
+        <div className="mw-room-schedule-scroll" ref={boardRef} aria-describedby="room-schedule-help">
+          <div className="mw-room-schedule-grid" style={{
+            gridTemplateColumns: `46px repeat(${columns.length}, 96px)`,
+            gridTemplateRows: '27px 23px auto',
+            minWidth: 46 + columns.length * 96,
+            width: 'max-content',
+          }}>
+            <div className="mw-room-schedule-time-header" style={{ gridColumn: 1, gridRow: '1 / span 2' }}>Hora</div>
+            {HA_DAYS.map((weekday, dayIndex) => (
+              <div className="mw-room-schedule-day-header" key={weekday} style={{
+                gridColumn: `${2 + dayIndex * shownRooms.length} / span ${shownRooms.length}`,
+                gridRow: 1,
+              }}>
+                {HA_DAYNAMES[weekday]}
+              </div>
+            ))}
+            {columns.map((column, columnIndex) => (
+              <div className={`mw-room-schedule-room-header${column.roomIndex === 0 ? ' is-day-start' : ''}`} key={column.key} style={{
+                gridColumn: columnIndex + 2,
+                gridRow: 2,
+              }}>
+                {column.room}
+              </div>
+            ))}
+
+            <div className="mw-room-schedule-time-axis" style={{ height: timeline.height, gridColumn: 1, gridRow: 3 }} aria-hidden="true">
+              {ticks.filter(tick => tick.minute < timeline.lastMinute).map(tick => <span key={tick.minute} style={{
+                top: tick.top + ROOM_SCHEDULE_MINUTE_HEIGHT * 15,
+              }}>{formatScheduleTime(tick.minute)}</span>)}
+            </div>
+            {columns.map((column, columnIndex) => {
+              // Keep the source DOM mounted while Pointer Events own capture.
+              // The moving/resizing position is painted as a non-interactive ghost.
+              const columnBlocks = visibleBlocks.filter(block => block.weekday === column.weekday && (block.room || '') === column.room);
+              const placed = positionScheduleBlocks(columnBlocks);
+              return (
+                <div key={column.key}
+                  className={`mw-room-schedule-column${column.roomIndex === 0 ? ' is-day-start' : ''}${gesture?.preview.weekday === column.weekday && gesture.preview.room === column.room ? ' is-pointer-target' : ''}`}
+                  style={{ height: timeline.height, gridColumn: columnIndex + 2, gridRow: 3 }}
+                  data-room-schedule-column="true" data-weekday={column.weekday} data-room={column.room}
+                  aria-label={`${HA_DAYNAMES[column.weekday]}, ${column.room}`}
+                  onClick={event => {
+                    if (!canEdit || event.target !== event.currentTarget || gestureRef.current) return;
+                    const hit = scheduleYToMinute(timeline, event.clientY - event.currentTarget.getBoundingClientRect().top);
+                    openAssign(column.weekday, column.room, hit.minute);
+                  }}>
+                  {ticks.map(tick => <span className="mw-room-schedule-guide" aria-hidden="true" key={tick.minute} style={{ top: tick.top }} />)}
+                  {timeline.segments.filter(segment => segment.type === 'gap').map(segment => (
+                    <div className="mw-room-schedule-gap" key={`${segment.start}-${segment.end}`} style={{ top: segment.top, height: segment.height }}>
+                      Salto sin clases · {formatScheduleTime(segment.start)}–{formatScheduleTime(segment.end)}
+                    </div>
+                  ))}
+                  {placed.map(({ block, lane, lanes }) => {
+                    const start = parseScheduleTime(block.start);
+                    const end = parseScheduleTime(block.end);
+                    const top = scheduleMinuteToY(timeline, start);
+                    const height = scheduleMinuteToY(timeline, end) - top;
+                    const width = 100 / lanes;
+                    const color = effGroupColor(block.color, block.groupName, block.programName) || block.serviceColor || '#579172';
+                    const compact = end - start < 35;
+                    const hasCollision = roomCollisionIds.has(block.id);
+                    const isGestureSource = gesture?.block.id === block.id;
+                    const isSaving = savingIds.has(block.id);
+                    const continuesBefore = columnBlocks.some(other => other.id !== block.id && other.end === block.start);
+                    const continuesAfter = columnBlocks.some(other => other.id !== block.id && other.start === block.end);
+                    const label = `${block.groupName}, ${HA_DAYNAMES[block.weekday]}, ${block.room || 'sin aula'}, de ${block.start} a ${block.end}${block.teacherName ? `, ${block.teacherName}` : ''}`;
+                    return (
+                      <div key={block.id} role={canEdit ? 'button' : 'group'} tabIndex={canEdit ? 0 : -1}
+                        data-schedule-block-id={block.id}
+                        data-schedule-start={block.start}
+                        data-schedule-end={block.end}
+                        aria-label={`${label}. ${isSaving ? 'Guardando cambios.' : canEdit ? 'Flechas para mover; Intro para editar.' : ''}`}
+                        aria-disabled={isSaving || undefined}
+                        aria-describedby="room-schedule-help"
+                        className={`mw-room-schedule-block${compact ? ' is-compact' : ''}${hasCollision ? ' has-collision' : ''}${isGestureSource ? ' is-gesture-source' : ''}${isSaving ? ' is-saving' : ''}${continuesBefore ? ' continues-before' : ''}${continuesAfter ? ' continues-after' : ''}`}
+                        style={{
+                          top,
+                          height,
+                          left: `calc(${lane * width}% + 2px)`,
+                          width: `calc(${width}% - 4px)`,
+                          borderLeftColor: color,
+                          background: pastel(color, 0.86) || '#F5F2ED',
+                        }}
+                        title={label}
+                        onClick={event => event.stopPropagation()}
+                        onDoubleClick={() => canEdit && openExactEdit(block)}
+                        onKeyDown={event => moveWithKeyboard(event, block)}
+                        onPointerDown={event => beginPointerGesture(event, block, 'move')}
+                        onPointerMove={updatePointerGesture}
+                        onPointerUp={finishPointerGesture}
+                        onPointerCancel={cancelPointerGesture}>
+                        <div className="mw-room-schedule-block-heading">
+                          <b>{block.groupName}</b>
+                          {canEdit && <Dropdown trigger={['click']} overlayClassName="mw-room-schedule-menu" menu={{
+                            items: [
+                              { key: 'e', label: 'Editar día, aula y horas', disabled: isSaving },
+                              { key: 'p', label: 'Cambiar profesor', disabled: isSaving },
+                              { type: 'divider' },
+                              { key: 'd', danger: true, label: 'Quitar del horario', disabled: isSaving },
+                            ],
+                            onClick: ({ key, domEvent }: any) => {
+                              domEvent?.stopPropagation?.();
+                              if (key === 'e') openExactEdit(block);
+                              else if (key === 'p') openTeacher(block);
+                              else if (key === 'd') confirmDelete(block);
+                            },
+                          }}>
+                            <Button data-schedule-control="true" type="text" size="small" aria-label={`Opciones de ${block.groupName}`}
+                              onPointerDown={event => event.stopPropagation()}
+                              onDoubleClick={event => event.stopPropagation()}
+                              onClick={event => event.stopPropagation()}>⋯</Button>
+                          </Dropdown>}
+                        </div>
+                        <div className="mw-room-schedule-block-time">{block.start}–{block.end}</div>
+                        {!compact && block.teacherName && <div className="mw-room-schedule-block-teacher">👤 {block.teacherName}</div>}
+                        {hasCollision && <span className="mw-room-schedule-conflict"><WarningOutlined /> Solape</span>}
+                        {canEdit && <span role="separator" aria-orientation="horizontal" tabIndex={0}
+                          aria-label={`Cambiar duración de ${block.groupName}. Fin actual ${block.end}`}
+                          aria-valuetext={`Finaliza a las ${block.end}`}
+                          data-schedule-control="true"
+                          className="mw-room-schedule-resize"
+                          onClick={event => event.stopPropagation()}
+                          onKeyDown={event => resizeWithKeyboard(event, block)}
+                          onPointerDown={event => beginPointerGesture(event, block, 'resize')}
+                          onPointerMove={updatePointerGesture}
+                          onPointerUp={finishPointerGesture}
+                          onPointerCancel={cancelPointerGesture} />}
+                      </div>
+                    );
+                  })}
+                  {gesture && gesture.preview.weekday === column.weekday && gesture.preview.room === column.room && (() => {
+                    const previewStart = parseScheduleTime(gesture.preview.start);
+                    const previewEnd = parseScheduleTime(gesture.preview.end);
+                    const previewTop = scheduleMinuteToY(timeline, previewStart);
+                    const previewHeight = scheduleMinuteToY(timeline, previewEnd) - previewTop;
+                    const color = effGroupColor(gesture.block.color, gesture.block.groupName, gesture.block.programName) || gesture.block.serviceColor || '#579172';
+                    return <div className={`mw-room-schedule-block mw-room-schedule-preview${roomCollisionIds.has(gesture.block.id) ? ' has-collision' : ''}`}
+                      data-schedule-preview-id={gesture.block.id}
+                      style={{ top: previewTop, height: previewHeight, left: 2, width: 'calc(100% - 4px)', borderLeftColor: color, background: pastel(color, 0.82) || '#F5F2ED' }}
+                      aria-hidden="true">
+                      <div className="mw-room-schedule-block-heading"><b>{gesture.block.groupName}</b></div>
+                      <div className="mw-room-schedule-block-time">{gesture.preview.start}–{gesture.preview.end}</div>
+                    </div>;
+                  })()}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : <Text type="secondary">{rooms.length === 0 ? 'Añade aulas para empezar.' : 'Ningún aula coincide con el filtro.'}</Text>}
+
+      <Modal title="Colocar grupo en el horario" open={!!assignCell} onCancel={() => !assignSaving && setAssignCell(null)} onOk={() => assignForm.submit()} okText="Colocar" confirmLoading={assignSaving} okButtonProps={{ disabled: assignSaving }} cancelButtonProps={{ disabled: assignSaving }}>
         <Form form={assignForm} layout="vertical" onFinish={doAssign}>
-          <Form.Item name="groupId" label="Grupo" rules={[{ required: true }]}>
-            <Select showSearch optionFilterProp="label" options={groups.map(g => ({ value: g.id, label: g.name }))} />
+          <Form.Item name="groupId" label="Grupo" rules={[{ required: true, message: 'Selecciona un grupo' }]}>
+            <Select showSearch optionFilterProp="label" options={schedulableGroups.map(group => ({ value: group.id, label: group.name }))} />
           </Form.Item>
-          <Form.Item name="durationMin" label="Duración (minutos)"><InputNumber min={15} step={15} style={{ width: '100%' }} /></Form.Item>
+          <Row gutter={12}>
+            <Col span={12}><Form.Item name="weekday" label="Día" rules={[{ required: true }]}><Select options={HA_DAYS.map(day => ({ value: day, label: HA_DAYNAMES[day] }))} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="room" label="Aula" rules={[{ required: true }]}><Select options={rooms.map(room => ({ value: room, label: room }))} /></Form.Item></Col>
+          </Row>
+          <Row gutter={12}>
+            <Col span={12}><Form.Item name="start" label="Hora de inicio" rules={[{ required: true }]}><Input type="time" step={60} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="end" label="Hora de fin" rules={[{ required: true }]}><Input type="time" step={60} /></Form.Item></Col>
+          </Row>
+          <Text type="secondary">Duración libre desde {ROOM_SCHEDULE_MIN_DURATION_MINUTES} minutos; no está limitada a las líneas de 30 minutos.</Text>
+        </Form>
+      </Modal>
+
+      <Modal title={`Editar horario · ${editingBlock?.groupName || ''}`} open={!!editingBlock} onCancel={() => editingBlock && !savingIds.has(editingBlock.id) && setEditingBlock(null)} onOk={() => editForm.submit()} okText="Guardar" confirmLoading={!!editingBlock && savingIds.has(editingBlock.id)} okButtonProps={{ disabled: !!editingBlock && savingIds.has(editingBlock.id) }} cancelButtonProps={{ disabled: !!editingBlock && savingIds.has(editingBlock.id) }}>
+        <Form form={editForm} layout="vertical" onFinish={saveExactEdit}>
+          <Row gutter={12}>
+            <Col span={12}><Form.Item name="weekday" label="Día" rules={[{ required: true }]}><Select options={HA_DAYS.map(day => ({ value: day, label: HA_DAYNAMES[day] }))} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="room" label="Aula" rules={[{ required: true }]}><Select options={rooms.map(room => ({ value: room, label: room }))} /></Form.Item></Col>
+          </Row>
+          <Row gutter={12}>
+            <Col span={12}><Form.Item name="start" label="Hora de inicio" rules={[{ required: true }]}><Input type="time" step={60} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="end" label="Hora de fin" rules={[{ required: true }]}><Input type="time" step={60} /></Form.Item></Col>
+          </Row>
+          <Alert type="info" showIcon message="Las horas se guardan al minuto" description="Las líneas de media hora son únicamente una referencia visual." />
         </Form>
       </Modal>
 
       <Modal title="Cambiar profesor del grupo" open={!!teacherFor} onCancel={() => setTeacherFor(null)} onOk={saveTeacher} okText="Guardar">
         {teacherFor && <Alert type="info" showIcon style={{ marginBottom: 12 }} message={`Grupo: ${teacherFor.groupName}`} description="El cambio afecta al grupo en toda la plataforma." />}
         <Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }} placeholder="Sin profesor" value={teacherSel} onChange={setTeacherSel}
-          options={teachers.map(t => ({ value: t.id, label: t.fullName }))} />
+          options={teachers.map(teacher => ({ value: teacher.id, label: teacher.fullName }))} />
       </Modal>
     </Card>
   );
@@ -5338,8 +6097,8 @@ const fmtSlots = (slots: any[]) => (slots && slots.length)
   ? slots.map((s: any) => `${DOW_SHORT[s.weekday]} ${s.start}–${s.end}${s.room ? ` (${s.room})` : ''}`).join(' · ')
   : 'Sin horario';
 
-function Organizacion({ onSearchChange, canEditEnrollments }:
-  { onSearchChange: (value: string) => void; canEditEnrollments: boolean }) {
+function Organizacion({ onSearchChange, canEditEnrollments, canEditSchedule }:
+  { onSearchChange: (value: string) => void; canEditEnrollments: boolean; canEditSchedule: boolean }) {
   const q = useSearch();
   const [services, setServices] = useState<any[]>([]);
   const [serviceId, setServiceId] = useState<string | undefined>();
@@ -5353,8 +6112,9 @@ function Organizacion({ onSearchChange, canEditEnrollments }:
 
   const load = async () => {
     if (!serviceId) return;
-    // Danza tiene su propio modelo (asignaciones por día); cuando se elige, se muestra su tablero (DanzaBoard) en vez del kanban genérico.
-    if (services.find((s: any) => s.id === serviceId)?.code === 'DANZA') return;
+    // Apoyo y Danza tienen pertenencias por día/franja. Se muestran con sus
+    // tableros especializados para no desincronizar su detalle al mover alumnos.
+    if (['APOYO', 'DANZA'].includes(services.find((s: any) => s.id === serviceId)?.code)) return;
     setLoading(true);
     try { const { data } = await api.get('/enrollments/board', { params: { serviceId } }); setData(data); }
     finally { setLoading(false); }
@@ -5363,7 +6123,10 @@ function Organizacion({ onSearchChange, canEditEnrollments }:
   // Todos los servicios (incluida Danza) aparecen en el selector; Danza renderiza su tablero por días.
   useEffect(() => { api.get('/catalog/services').then(r => { const svc = r.data; setServices(svc); const ing = svc.find((s: any) => s.code === 'INGLES'); setServiceId(ing?.id || svc[0]?.id); }); }, []);
   useEffect(() => { if (serviceId) load(); }, [serviceId]);
-  const isDanza = services.find((s: any) => s.id === serviceId)?.code === 'DANZA';
+  const selectedServiceCode = services.find((s: any) => s.id === serviceId)?.code;
+  const isDanza = selectedServiceCode === 'DANZA';
+  const isApoyo = selectedServiceCode === 'APOYO';
+  const usesDetailedAssignments = isDanza || isApoyo;
 
   const move = async (enrollmentId: string, targetGroupId: string | null) => {
     const st = data.students.find((s: any) => s.enrollmentId === enrollmentId);
@@ -5467,6 +6230,13 @@ function Organizacion({ onSearchChange, canEditEnrollments }:
           },
         });
         };
+        const groupAges = g._unassigned ? [] : data.students
+          .filter((s: any) => (s.groupId || null) === g.id && s.ageAtDec31 != null)
+          .map((s: any) => s.ageAtDec31);
+        const ageLabel = g._unassigned ? null
+          : groupAges.length === 0 ? 'Edad: —'
+          : Math.min(...groupAges) === Math.max(...groupAges) ? `${Math.min(...groupAges)} años`
+          : `${Math.min(...groupAges)}-${Math.max(...groupAges)} años`;
         return (
           <div key={String(g.id)}
             onDragOver={(e) => { e.preventDefault(); setOverCol(String(g.id)); }}
@@ -5498,11 +6268,18 @@ function Organizacion({ onSearchChange, canEditEnrollments }:
                   ? <Tag style={{ marginLeft: 4 }}>{list.length}</Tag>
                   : <><Tag style={{ marginLeft: 4 }} color={over ? 'red' : undefined}>{occupied}{g.capacity ? `/${g.capacity}` : ''}</Tag>{waiting > 0 ? <Tag color="orange" title="En lista de espera (no ocupan plaza)">+{waiting} espera</Tag> : null}</>}
               </div>
+              {!g._unassigned && ageLabel && (
+                <div style={{ marginTop: 2 }}>
+                  <Tag style={{ fontSize: 11 }}>{ageLabel}</Tag>
+                </div>
+              )}
               {!g._unassigned && (
                 <div style={{ fontSize: 11, color: '#6B6B7B' }}>
                   {g.programName ? <div>{g.programName}</div> : null}
                   <div>{fmtSlots(g.schedule)}</div>
-                  {g.teacherName && <div>👤 {g.teacherName}</div>}
+                  {(g.teacherName || g.additionalTeacherNames?.length > 0) && (
+                    <div>👤 {[g.teacherName, ...(g.additionalTeacherNames || [])].filter(Boolean).join(', ')}</div>
+                  )}
                 </div>
               )}
               {g._unassigned && <div style={{ fontSize: 11, color: '#722ed1' }}>Preinscritos (amarillo) y alumnos sin grupo. Arrástralos a un grupo.</div>}
@@ -5569,9 +6346,9 @@ function Organizacion({ onSearchChange, canEditEnrollments }:
     <div>
       <Title level={3} style={{ marginTop: 0 }}>Organización del centro</Title>
       {/* Horario por aulas (estilo Excel) en la parte superior */}
-      <HorarioAulas />
+      <HorarioAulas canEdit={canEditSchedule} />
       <Title level={4} style={{ marginTop: 8 }}>Grupos y alumnos</Title>
-      {!isDanza && <Ayuda title="Tablero de grupos (arrastra alumnos)">
+      {!usesDetailedAssignments && <Ayuda title="Tablero de grupos (arrastra alumnos)">
         Elige un <b>servicio</b>. La primera columna <b>«Sin grupo / Bolsa»</b> contiene los <b>preinscritos</b> y los alumnos sin grupo, listos para colocar.
         <b>Arrastra un alumno</b> a un grupo (o usa el menú <b>⋯</b>) y se refleja en <b>Matrículas, Asistencia, panel del profesor y pagos</b>.
         Colores por estado: <Tag color="green">✓ Matriculado</Tag> <Tag color="gold">Preinscrito</Tag> <Tag color="orange">Lista de espera</Tag> <Tag color="blue">Pendiente</Tag>.
@@ -5585,7 +6362,7 @@ function Organizacion({ onSearchChange, canEditEnrollments }:
         <Space wrap>
           <Text>Servicio:</Text>
           <Select value={serviceId} onChange={setServiceId} style={{ width: 220 }} options={services.map((s: any) => ({ value: s.id, label: s.name }))} />
-          {!isDanza && <Button onClick={load} loading={loading}>Actualizar</Button>}
+          {!usesDetailedAssignments && <Button onClick={load} loading={loading}>Actualizar</Button>}
         </Space>
         <Input
           allowClear
@@ -5597,7 +6374,11 @@ function Organizacion({ onSearchChange, canEditEnrollments }:
           style={{ width: 280, maxWidth: '100%' }}
         />
       </div>
-      {isDanza ? <DanzaKanban canEditEnrollments={canEditEnrollments} /> : kanban}
+      {isDanza
+        ? <DanzaKanban canEditEnrollments={canEditEnrollments} />
+        : isApoyo
+          ? <ApoyoBoard />
+          : kanban}
       <EnrollmentBajaModal
         target={bajaTarget}
         saving={bajaSaving}
@@ -5627,19 +6408,21 @@ function ApoyoSlotsModal({ group, student, originGroupId, open, onClose, onDone 
   const toggle = (k: string) => setChecked(c => { const n = new Set(c); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const confirm = async () => {
     setSaving(true);
-    const cur = (student.assignments || []).filter((a: any) => a.groupId === group.id);
     try {
-      for (const slot of (group.schedule || [])) {
-        const k = key(slot);
-        if (checked.has(k)) {
-          const r = await api.post('/apoyo/assign', { enrollmentId: student.enrollmentId, groupId: group.id, weekday: slot.weekday, slotTime: slot.startTime, hours: hours[k] || 1, room: slot.room || group.room });
-          if (r.data?.ok === false) message.warning(r.data.error);
-        }
-      }
-      for (const a of cur) if (!checked.has(key(a))) await api.delete(`/apoyo/assignment/${a.id}`);
-      if (originGroupId && originGroupId !== group.id) {
-        await api.delete('/apoyo/assignments', { params: { enrollmentId: student.enrollmentId, groupId: originGroupId } });
-      }
+      const slots = (group.schedule || [])
+        .filter((slot: any) => checked.has(key(slot)))
+        .map((slot: any) => ({
+          weekday: slot.weekday,
+          slotTime: slot.startTime,
+          hours: hours[key(slot)] || 1,
+          room: slot.room || group.room,
+        }));
+      await api.post('/apoyo/assignments/replace', {
+        enrollmentId: student.enrollmentId,
+        groupId: group.id,
+        originGroupId: originGroupId || undefined,
+        slots,
+      });
       message.success('Franjas actualizadas'); onDone();
     } catch { message.error('Error al actualizar las franjas'); }
     finally { setSaving(false); }
@@ -5667,18 +6450,25 @@ function ApoyoSlotsModal({ group, student, originGroupId, open, onClose, onDone 
   );
 }
 function ApoyoBoard() {
+  const q = useSearch();
   const DOW = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
   const LEVELS = [{ value: 'primaria', label: 'Primaria' }, { value: 'secundaria', label: 'Secundaria' }, { value: 'bachillerato', label: 'Bachillerato' }];
   const [years, setYears] = useState<any[]>([]);
   const [data, setData] = useState<any>({ groups: [], students: [] });
+  const [loading, setLoading] = useState(false);
   const [drag, setDrag] = useState<{ enrollmentId: string; fromGroupId: string | null } | null>(null);
+  const [dragCol, setDragCol] = useState<string | null>(null);
   const [slotsModal, setSlotsModal] = useState<{ group: any; student: any; originGroupId: string | null } | null>(null);
   const [moveOrAdd, setMoveOrAdd] = useState<{ group: any; student: any; fromGroupId: string } | null>(null);
+  const [pickGroup, setPickGroup] = useState<{ student: any; fromGroupId: string | null } | null>(null);
+  const [pickTargetId, setPickTargetId] = useState<string | undefined>();
+  const [pickMode, setPickMode] = useState<'mover' | 'anadir'>('mover');
   const [overCol, setOverCol] = useState<string | null>(null);
   const activeYear = () => years.find(y => y.isActive);
   const load = async () => {
     const y = activeYear(); if (!y) return;
-    try { const { data } = await api.get('/apoyo/board', { params: { academicYearId: y.id } }); setData(data); } catch {}
+    setLoading(true);
+    try { const { data } = await api.get('/apoyo/board', { params: { academicYearId: y.id } }); setData(data); } catch {} finally { setLoading(false); }
   };
   useEffect(() => { api.get('/catalog/years').then(r => setYears(r.data)); }, []);
   useEffect(() => { if (years.length) load(); }, [years]);
@@ -5689,16 +6479,45 @@ function ApoyoBoard() {
   const setLevel = async (enrollmentId: string, apoyoLevel: string) => { try { await api.patch(`/enrollments/${enrollmentId}`, { apoyoLevel }); load(); } catch { message.error('Error'); } };
   const quitarGrupo = async (enrollmentId: string, groupId: string) => { try { await api.delete('/apoyo/assignments', { params: { enrollmentId, groupId } }); load(); } catch { message.error('Error'); } };
   const openSlots = (group: any, student: any, originGroupId: string | null) => setSlotsModal({ group, student, originGroupId });
+  const openPickGroup = (student: any, fromGroupId: string | null) => {
+    setPickTargetId(undefined);
+    setPickMode('mover');
+    setPickGroup({ student, fromGroupId });
+  };
+  const confirmPickGroup = () => {
+    if (!pickGroup || !pickTargetId) return;
+    const target = (data.groups || []).find((group: any) => group.id === pickTargetId);
+    if (!target) return;
+    const origin = pickGroup.fromGroupId && pickMode === 'mover' ? pickGroup.fromGroupId : null;
+    const student = pickGroup.student;
+    setPickGroup(null);
+    openSlots(target, student, origin);
+  };
 
-  const bolsa = (data.students || []).filter((s: any) => (s.assignments || []).length === 0);
-  const inGroup = (g: any) => (data.students || []).filter((s: any) => (s.assignments || []).some((a: any) => a.groupId === g.id));
+  const reorderTo = async (targetGroupId: string | null) => {
+    if (!dragCol || dragCol === targetGroupId) return;
+    const ids = data.groups.map((group: any) => group.id);
+    const from = ids.indexOf(dragCol);
+    if (from < 0) return;
+    ids.splice(from, 1);
+    const to = targetGroupId ? ids.indexOf(targetGroupId) : 0;
+    ids.splice(to < 0 ? ids.length : to, 0, dragCol);
+    const groupsById: any = Object.fromEntries(data.groups.map((group: any) => [group.id, group]));
+    setData((current: any) => ({ ...current, groups: ids.map((id: string) => groupsById[id]) }));
+    try { await api.post('/catalog/groups/reorder', { ids }); } catch { message.error('No se pudo reordenar'); load(); }
+  };
+
+  const matches = (student: any) => matchesText(student, q);
+  const bolsa = (data.students || []).filter((s: any) => (s.assignments || []).length === 0 && matches(s));
+  const inGroup = (g: any) => (data.students || []).filter((s: any) => (s.assignments || []).some((a: any) => a.groupId === g.id) && matches(s));
   const slotsOf = (s: any, g: any) => (s.assignments || []).filter((a: any) => a.groupId === g.id).map((a: any) => `${DOW[a.weekday]} ${a.startTime} (${Number(a.hours)}h)`).join(', ');
 
-  const card = (s: any, g: any | null) => {
+  const card = (s: any, g: any | null, suffix = '') => {
     const st = orgStat(s.status);
     const menu = {
       items: [
         { key: 'comment', label: s.comment ? 'Editar comentario' : 'Añadir comentario' },
+        { key: 'assignGroup', label: g ? 'Mover / asignar a otro grupo…' : 'Asignar a grupo…' },
         ...(g ? [{ key: 'slots', label: 'Editar franjas' }, { key: 'quit', label: 'Quitar del grupo' }] : []),
         { type: 'divider' as const },
         { key: 'st_matriculado', label: '✓ Matricular' },
@@ -5707,13 +6526,14 @@ function ApoyoBoard() {
       ],
       onClick: ({ key }: any) => {
         if (key === 'comment') setComment(s);
+        else if (key === 'assignGroup') openPickGroup(s, g ? g.id : null);
         else if (key === 'slots' && g) openSlots(g, s, null);
         else if (key === 'quit' && g) quitarGrupo(s.enrollmentId, g.id);
         else if (key.startsWith('st_')) setStatus(s.enrollmentId, key.slice(3));
       },
     };
     return (
-      <div key={s.enrollmentId + (g ? ':' + g.id : ':pool')} draggable
+      <div key={s.enrollmentId + (g ? ':' + g.id : ':pool') + (suffix ? ':' + suffix : '')} draggable
         onDragStart={() => setDrag({ enrollmentId: s.enrollmentId, fromGroupId: g ? g.id : null })}
         onDragEnd={() => setDrag(null)}
         style={{ background: st.bg, border: `1px solid ${st.border}`, borderRadius: 6, padding: '4px 8px', marginBottom: 4, cursor: 'grab' }}>
@@ -5730,53 +6550,157 @@ function ApoyoBoard() {
     );
   };
 
-  const colStyle = { maxHeight: '70vh', overflowY: 'auto' as const };
+  const slotKey = (weekday: number, startTime: string) => `${weekday}|${startTime}`;
+  const groupSlots = (group: any, students: any[]) => {
+    const slots = new Map<string, any>();
+    for (const slot of (group.schedule || [])) {
+      slots.set(slotKey(slot.weekday, slot.startTime), slot);
+    }
+    for (const student of students) {
+      for (const assignment of (student.assignments || [])) {
+        if (assignment.groupId !== group.id) continue;
+        const key = slotKey(assignment.weekday, assignment.startTime);
+        if (!slots.has(key)) slots.set(key, assignment);
+      }
+    }
+    return Array.from(slots.values()).sort((left, right) =>
+      left.weekday - right.weekday || String(left.startTime).localeCompare(String(right.startTime))
+    );
+  };
+  const studentsInSlot = (group: any, slot: any, students: any[]) =>
+    students.filter((student: any) => (student.assignments || []).some((assignment: any) =>
+      assignment.groupId === group.id &&
+      assignment.weekday === slot.weekday &&
+      assignment.startTime === slot.startTime
+    ));
+  const renderList = (students: any[], group: any | null, suffix: string, emptyText: string) => {
+    const assigned = students.filter((student: any) => student.status !== 'lista_espera');
+    const waiting = students.filter((student: any) => student.status === 'lista_espera');
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 30 }}>
+        {assigned.map((student: any) => card(student, group, suffix))}
+        {waiting.length > 0 && (
+          <div style={{ fontSize: 11, fontWeight: 600, color: '#b45309', borderTop: '1px dashed #f0c078', marginTop: 2, paddingTop: 4 }}>
+            Lista de espera ({waiting.length})
+          </div>
+        )}
+        {waiting.map((student: any) => card(student, group, suffix))}
+        {!students.length && <Text type="secondary" style={{ fontSize: 11 }}>{emptyText}</Text>}
+      </div>
+    );
+  };
+  const renderColumn = (group: any) => {
+    const isPool = group._pool === true;
+    const students = isPool ? bolsa : inGroup(group);
+    const slots = isPool ? [] : groupSlots(group, students);
+    const groupColor = isPool ? null : effGroupColor(group.color, group.name, undefined);
+    const background = isPool ? '#ece1fb' : (pastel(groupColor ?? undefined, 0.85) || '#fff');
+    const isOver = overCol === String(group.id);
+    return (
+      <div
+        key={String(group.id)}
+        data-testid={isPool ? 'apoyo-pool-column' : `apoyo-group-column-${group.id}`}
+        onDragOver={(event) => { event.preventDefault(); setOverCol(String(group.id)); }}
+        onDragLeave={() => setOverCol(null)}
+        onDrop={() => {
+          if (isPool) {
+            if (drag?.fromGroupId) quitarGrupo(drag.enrollmentId, drag.fromGroupId);
+          } else if (dragCol) {
+            reorderTo(group.id);
+          } else if (drag) {
+            const student = data.students.find((item: any) => item.enrollmentId === drag.enrollmentId);
+            if (student) {
+              if (drag.fromGroupId && drag.fromGroupId !== group.id) {
+                setMoveOrAdd({ group, student, fromGroupId: drag.fromGroupId });
+              } else openSlots(group, student, null);
+            }
+          }
+          setDrag(null); setDragCol(null); setOverCol(null);
+        }}
+        style={{
+          minWidth: isPool ? 184 : Math.max(184, slots.length * 158 + 10),
+          maxWidth: isPool ? 184 : undefined,
+          flexShrink: 0,
+          alignSelf: 'stretch',
+          padding: 8,
+          overflowY: isPool ? 'auto' : undefined,
+          border: isOver ? '2px dashed #579172' : '1px solid #E2DDD8',
+          borderTop: groupColor ? `3px solid ${groupColor}` : undefined,
+          borderRadius: 10,
+          background,
+          boxShadow: isPool ? '6px 0 12px -2px rgba(0,0,0,0.18)' : undefined,
+          opacity: dragCol === group.id ? 0.5 : 1,
+        }}
+      >
+        <div
+          draggable={!isPool}
+          onDragStart={!isPool ? ((event) => { event.stopPropagation(); setDragCol(group.id); }) : undefined}
+          onDragEnd={() => { setDragCol(null); setOverCol(null); }}
+          style={{
+            position: 'sticky', top: 0, zIndex: 2, background,
+            margin: '-8px -8px 8px', padding: '8px 8px 6px',
+            borderRadius: '9px 9px 0 0', boxShadow: '0 4px 6px -4px rgba(0,0,0,0.28)',
+          }}
+        >
+          <div style={{ fontWeight: 700, fontFamily: "'Lora', serif", fontSize: 13.5, lineHeight: 1.2, cursor: isPool ? 'default' : 'move' }}>
+            {!isPool && <span style={{ color: '#9B9BAB', marginRight: 4 }} title="Arrastra para reordenar">⠿</span>}
+            {group.name} <Tag style={{ marginLeft: 4 }}>{students.length}</Tag>
+          </div>
+          <div style={{ fontSize: 11, color: isPool ? '#722ed1' : '#6B6B7B', marginTop: 3 }}>
+            {isPool
+              ? 'Alumnado de apoyo sin franja. Arrástralo a un grupo.'
+              : group.room ? `🏫 ${group.room}` : 'Apoyo escolar'}
+          </div>
+        </div>
+        {isPool
+          ? renderList(students, null, 'pool', 'Todos asignados')
+          : !slots.length
+            ? <Text type="secondary" style={{ fontSize: 12 }}>Sin franjas — defínelas en Horarios</Text>
+            : (
+              <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                {slots.map((slot: any) => {
+                  const key = slotKey(slot.weekday, slot.startTime);
+                  const slotStudents = studentsInSlot(group, slot, students);
+                  return (
+                    <div key={key} style={{ width: 152, flexShrink: 0, padding: 6, border: '1px solid #E2DDD8', borderRadius: 8, background: 'rgba(255,255,255,0.58)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 4, alignItems: 'center', marginBottom: 6, color: '#4B4B5B', fontSize: 11, fontWeight: 600 }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {DOW[slot.weekday]} {slot.startTime}{slot.room ? ` · ${slot.room}` : ''}
+                        </span>
+                        <Tag style={{ margin: 0 }}>{slotStudents.length}</Tag>
+                      </div>
+                      {renderList(slotStudents, group, key, '—')}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+      </div>
+    );
+  };
+  const horizontalBoard = (
+    <div data-testid="apoyo-horizontal-board" style={{ display: 'flex', gap: 8, alignItems: 'stretch', maxHeight: '72vh' }}>
+      {renderColumn({ id: 'pool', _pool: true, name: 'Sin asignar' })}
+      <div style={{ overflow: 'auto', flex: 1, minWidth: 0 }}>
+        {!data.groups.length && !loading
+          ? <Empty description="No hay grupos de Apoyo. Créalos en Grupos." />
+          : (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'stretch', width: 'max-content', paddingBottom: 8 }}>
+              {data.groups.map(renderColumn)}
+            </div>
+          )}
+      </div>
+    </div>
+  );
   return (
     <div>
       <Title level={3}>Apoyo</Title>
       <Ayuda title="Organización de Apoyo por grupos (kanban)">
-        Arrastra alumnos de <b>Sin asignar</b> a un grupo: te preguntará a qué <b>franjas</b> viene y cuántas <b>horas</b> en cada una. Arrastrar de un grupo a otro te pregunta si <b>mover</b> o <b>añadir</b> (un alumno puede estar en <b>varios grupos</b>, de varios días). El menú <b>⋯</b> cambia el estado, añade comentario o lo quita del grupo. La <b>tarifa</b> sale del <b>nivel</b> (Primaria/Secundaria/Bachillerato) y el <b>total de horas</b> de todos sus grupos. Las franjas de cada grupo se definen en Horarios y los tramos en Tarifas.
+        La bolsa queda fija a la izquierda y los grupos de Apoyo se disponen horizontalmente, igual que en Danza/Ballet. Dentro de cada grupo, cada día y hora tiene su columna. Arrastra un alumno y elige una o varias <b>franjas</b> y sus <b>horas</b>; al pasar entre grupos podrás <b>moverlo</b> o <b>añadirlo</b> conservando los anteriores.
       </Ayuda>
       <Card>
-        <Space style={{ marginBottom: 12 }} wrap><Button onClick={load}>Actualizar</Button></Space>
-        <Row gutter={12}>
-          <Col xs={24} md={6}>
-            <Card size="small" title={`Sin asignar (${bolsa.length})`} style={{ background: '#FAFAF8' }} styles={{ body: colStyle }}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => { setOverCol(null); if (drag && drag.fromGroupId) { quitarGrupo(drag.enrollmentId, drag.fromGroupId); } setDrag(null); }}>
-              {bolsa.map((s: any) => card(s, null))}
-              {!bolsa.length && <Text type="secondary">Todos asignados</Text>}
-            </Card>
-          </Col>
-          <Col xs={24} md={18}>
-            <Row gutter={[12, 12]}>
-              {data.groups.map((g: any) => (
-                <Col xs={24} lg={12} key={g.id}>
-                  <Card size="small" style={{ outline: overCol === g.id ? '2px solid #579172' : 'none' }}
-                    title={<span>{g.name} <Text type="secondary" style={{ fontSize: 11 }}>{(g.schedule || []).map((sl: any) => `${DOW[sl.weekday]} ${sl.startTime}`).join(' · ')}</Text></span>}
-                    styles={{ body: colStyle }}
-                    onDragOver={(e) => { e.preventDefault(); setOverCol(g.id); }}
-                    onDragLeave={() => setOverCol(null)}
-                    onDrop={() => {
-                      setOverCol(null);
-                      if (drag) {
-                        const s = data.students.find((x: any) => x.enrollmentId === drag.enrollmentId);
-                        if (s) {
-                          if (drag.fromGroupId && drag.fromGroupId !== g.id) setMoveOrAdd({ group: g, student: s, fromGroupId: drag.fromGroupId });
-                          else openSlots(g, s, null);
-                        }
-                      }
-                      setDrag(null);
-                    }}>
-                    {(g.schedule || []).length === 0 && <Text type="secondary" style={{ fontSize: 12 }}>Sin franjas — defínelas en Horarios</Text>}
-                    {inGroup(g).map((s: any) => card(s, g))}
-                    {!inGroup(g).length && (g.schedule || []).length > 0 && <Text type="secondary" style={{ fontSize: 11 }}>(arrastra alumnos aquí)</Text>}
-                  </Card>
-                </Col>
-              ))}
-            </Row>
-          </Col>
-        </Row>
+        <Space style={{ marginBottom: 12 }} wrap><Button onClick={load} loading={loading}>Actualizar</Button></Space>
+        {horizontalBoard}
         <Card size="small" title="Resumen: horas y tarifa" style={{ marginTop: 12 }}>
           <SearchableTable rowKey="enrollmentId" dataSource={data.students} size="small" pagination={{ pageSize: 15 }}
             columns={[
@@ -5790,6 +6714,22 @@ function ApoyoBoard() {
       </Card>
       <ApoyoSlotsModal open={!!slotsModal} group={slotsModal?.group} student={slotsModal?.student} originGroupId={slotsModal?.originGroupId ?? null}
         onClose={() => setSlotsModal(null)} onDone={() => { setSlotsModal(null); load(); }} />
+      <Modal title={`Asignar a grupo — ${pickGroup?.student?.studentName || ''}`} open={!!pickGroup}
+        onCancel={() => setPickGroup(null)} onOk={confirmPickGroup} okText="Continuar" cancelText="Cancelar"
+        okButtonProps={{ disabled: !pickTargetId }}>
+        <div style={{ marginBottom: 12 }}>
+          <Text>Grupo de destino</Text>
+          <Select style={{ width: '100%', marginTop: 4 }} placeholder="Elige un grupo" value={pickTargetId} onChange={setPickTargetId}
+            options={(data.groups || []).filter((group: any) => group.id !== pickGroup?.fromGroupId).map((group: any) => ({ value: group.id, label: group.name }))} />
+        </div>
+        {pickGroup?.fromGroupId && (
+          <Radio.Group value={pickMode} onChange={(event) => setPickMode(event.target.value)}>
+            <Radio value="mover">Mover y quitar sus franjas del grupo anterior</Radio>
+            <Radio value="anadir">Añadir conservando los demás grupos</Radio>
+          </Radio.Group>
+        )}
+        <Alert type="info" showIcon style={{ marginTop: 12 }} message="Después elegirás uno o varios días y las horas de cada franja" />
+      </Modal>
       <Modal open={!!moveOrAdd} title={`${moveOrAdd?.student?.studentName || ''} → ${moveOrAdd?.group?.name || ''}`}
         onCancel={() => setMoveOrAdd(null)}
         footer={[
@@ -5860,20 +6800,20 @@ function DanzaDaysModal({ group, student, originGroupId, open, onClose, onDone }
   const toggle = (k: string) => setChecked(c => { const n = new Set(c); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const confirm = async () => {
     setSaving(true);
-    const cur = (student.assignments || []).filter((a: any) => a.groupId === group.id);
-    const curKeys = new Set(cur.map((a: any) => key(a)));
     try {
-      for (const slot of (group.schedule || [])) {
-        const k = key(slot);
-        if (checked.has(k) && !curKeys.has(k)) {
-          const r = await api.post('/danza/assign', { enrollmentId: student.enrollmentId, groupId: group.id, weekday: slot.weekday, startTime: slot.startTime, room: slot.room || group.room });
-          if (r.data?.ok === false) message.warning(r.data.error);
-        }
-      }
-      for (const a of cur) if (!checked.has(key(a))) await api.delete(`/danza/assignment/${a.id}`);
-      if (originGroupId && originGroupId !== group.id) {
-        await api.delete('/danza/assignments', { params: { enrollmentId: student.enrollmentId, groupId: originGroupId } });
-      }
+      const days = (group.schedule || [])
+        .filter((slot: any) => checked.has(key(slot)))
+        .map((slot: any) => ({
+          weekday: slot.weekday,
+          startTime: slot.startTime,
+          room: slot.room || group.room,
+        }));
+      await api.post('/danza/assignments/replace', {
+        enrollmentId: student.enrollmentId,
+        groupId: group.id,
+        originGroupId: originGroupId || undefined,
+        days,
+      });
       message.success('Días actualizados'); onDone();
     } catch { message.error('Error al actualizar los días'); }
     finally { setSaving(false); }
@@ -6858,7 +7798,7 @@ export default function App() {
           </div>
         )}
         <Content style={{ padding: isMobile ? '12px 8px' : 20, background: '#FAFAF8' }}>
-          {safeView === 'organizacion' && <Organizacion onSearchChange={setSearch} canEditEnrollments={canEditEnrollments} />}
+          {safeView === 'organizacion' && <Organizacion onSearchChange={setSearch} canEditEnrollments={canEditEnrollments} canEditSchedule={roles.some(role => ['secretaria_admin', 'secretaria_staff'].includes(role))} />}
           {safeView === 'dashboard' && <Dashboard user={user} />}
           {safeView === 'alumnos' && <Alumnos user={user} />}
           {safeView === 'bajas' && <Bajas user={user} />}
@@ -6871,7 +7811,7 @@ export default function App() {
           {safeView === 'grupos' && <Grupos user={user} />}
           {safeView === 'apoyo' && <ApoyoBoard />}
           {safeView === 'danza' && <DanzaBoard />}
-          {safeView === 'profesores' && <Profesores />}
+          {safeView === 'profesores' && <Profesores user={user} />}
           {safeView === 'asistencia' && <Asistencia user={user} />}
           {safeView === 'tareas' && <Tareas />}
           {safeView === 'examenes' && <Examenes user={user} />}

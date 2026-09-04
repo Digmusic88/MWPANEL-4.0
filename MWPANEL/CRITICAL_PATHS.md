@@ -122,7 +122,7 @@ nginx/ssl/
 ## 📋 PROTOCOLO PARA MODIFICAR RUTAS CRÍTICAS
 
 ### ✅ ANTES DE MODIFICAR:
-1. **Backup Completo**: Ejecutar `./scripts/backup.sh`
+1. **Backup Completo**: Ejecutar `./backup.sh`
 2. **Documentar Cambios**: Crear issue detallado
 3. **Testing Extensivo**: Probar en ambiente de desarrollo
 4. **Review Obligatorio**: Revisión por otro desarrollador

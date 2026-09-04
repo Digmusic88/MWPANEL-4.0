@@ -430,21 +430,23 @@ export class ConversationsService {
 
       const studentIds = familyStudents.map(fs => fs.student_id);
 
-      // 2. Obtener TUTORES de los hijos (de grupos de tutoría)
+      // 2. Obtener tutores desde la relación canónica del grupo de clase.
+      // tutoring_groups se conserva solo como histórico de 2025-2026.
       const tutors = await this.userRepository.query(`
         SELECT DISTINCT
           tu.id as tutor_id,
           tu.email as tutor_email,
           tup."firstName" as tutor_firstname,
           tup."lastName" as tutor_lastname
-        FROM tutoring_students ts
-        LEFT JOIN tutoring_groups tg ON ts."tutoringGroupId" = tg.id
-        LEFT JOIN teachers t ON tg."tutorId" = t.id
+        FROM class_students cs
+        INNER JOIN class_groups cg ON cs."classId" = cg.id
+        INNER JOIN academic_years ay ON cg."academicYearId" = ay.id
+        LEFT JOIN teachers t ON cg."tutorId" = t.id
         LEFT JOIN users tu ON t."userId" = tu.id
         LEFT JOIN user_profiles tup ON tu.id = tup."userId"
-        WHERE ts."studentId" = ANY($1::uuid[])
-          AND ts."isActive" = true
-          AND tg."isActive" = true
+        WHERE cs."studentId" = ANY($1::uuid[])
+          AND ay."isCurrent" = true
+          AND ay."isArchived" = false
           AND tu."isActive" = true
       `, [studentIds]);
 
@@ -455,17 +457,16 @@ export class ConversationsService {
           tu.email as teacher_email,
           tup."firstName" as teacher_firstname,
           tup."lastName" as teacher_lastname
-        FROM subject_assignments sa
-        LEFT JOIN students s ON sa."groupId" IN (
-          SELECT cg.id FROM class_groups cg
-          LEFT JOIN class_group_students cgs ON cg.id = cgs."classGroupId"
-          WHERE cgs."studentId" = s.id AND cgs."isActive" = true
-        )
+        FROM class_students cs
+        INNER JOIN class_groups cg ON cs."classId" = cg.id
+        INNER JOIN academic_years ay ON cg."academicYearId" = ay.id
+        INNER JOIN subject_assignments sa ON sa."classGroupId" = cg.id
         LEFT JOIN teachers t ON sa."teacherId" = t.id
         LEFT JOIN users tu ON t."userId" = tu.id
         LEFT JOIN user_profiles tup ON tu.id = tup."userId"
-        WHERE s.id = ANY($1::uuid[])
-          AND sa."isActive" = true
+        WHERE cs."studentId" = ANY($1::uuid[])
+          AND ay."isCurrent" = true
+          AND ay."isArchived" = false
           AND tu."isActive" = true
       `, [studentIds]);
 

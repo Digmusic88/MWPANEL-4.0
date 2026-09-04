@@ -5,7 +5,7 @@ import apiClient from '@services/apiClient'
 
 interface Props { studentId: string; recordId: string }
 interface DocumentRow { id: string; type: string; status: string; templateVersion: string; snapshotHash: string; signatures: any[]; createdAt: string; deliveredTo?: string }
-const typeLabels: Record<string, string> = { official_record: 'Expediente académico', academic_history: 'Historial académico', academic_certificate: 'Certificación académica', final_stage_report: 'Informe final de etapa', transfer_report: 'Informe por traslado', evaluation_minutes: 'Acta de evaluación' }
+const typeLabels: Record<string, string> = { official_record: 'Expediente académico', academic_history: 'Historial académico', academic_certificate: 'Certificación académica', final_stage_report: 'Informe final de etapa', transfer_report: 'Informe personal por traslado' }
 const statusLabels: Record<string, string> = { draft: 'Borrador', pending_signatures: 'Pendiente de firma', final: 'Final', delivered: 'Entregado', revoked: 'Revocado' }
 const statusColors: Record<string, string> = { draft: 'default', pending_signatures: 'orange', final: 'blue', delivered: 'green', revoked: 'red' }
 

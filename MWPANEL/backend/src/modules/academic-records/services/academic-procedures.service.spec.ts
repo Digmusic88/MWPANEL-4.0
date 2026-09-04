@@ -19,4 +19,23 @@ describe('AcademicProceduresService', () => {
     expect(saved.notificationAcknowledgement).toBe('acuse-123');
     expect(governance.appendAudit).toHaveBeenCalled();
   });
+
+  it('cierra de forma explícita un procedimiento notificado', async () => {
+    procedures.findOne.mockResolvedValue({
+      id: 'p1',
+      status: AcademicProcedureStatus.NOTIFIED,
+      academicYearId: 'y1',
+    });
+    const saved = await service.close(
+      'p1',
+      'Finalizado tras notificación acreditada.',
+      { id: 'admin-1', role: 'admin' },
+    );
+    expect(saved).toMatchObject({
+      status: AcademicProcedureStatus.CLOSED,
+      closedByUserId: 'admin-1',
+      closureReason: 'Finalizado tras notificación acreditada.',
+    });
+    expect(saved.closedAt).toBeInstanceOf(Date);
+  });
 });

@@ -28,19 +28,23 @@ describe('IntegrationApiKeysController', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('returns only the public list contract', async () => {
-    service.listForTeacher.mockResolvedValue([{ ...metadata, secretHash: 'never-serialize' }]);
+    service.listForTeacher.mockResolvedValue([
+      { ...metadata, secretHash: 'never-serialize' },
+    ]);
 
     await expect(controller.list(request)).resolves.toEqual({
-      data: [{
-        id: metadata.id,
-        name: metadata.name,
-        prefix: metadata.keyPrefix,
-        scopes: metadata.scopes,
-        createdAt: now,
-        lastUsedAt: null,
-        expiresAt: null,
-        revokedAt: null,
-      }],
+      data: [
+        {
+          id: metadata.id,
+          name: metadata.name,
+          prefix: metadata.keyPrefix,
+          scopes: metadata.scopes,
+          createdAt: now,
+          lastUsedAt: null,
+          expiresAt: null,
+          revokedAt: null,
+        },
+      ],
     });
   });
 
@@ -67,10 +71,10 @@ describe('IntegrationApiKeysController', () => {
     };
 
     await expect(controller.list(impersonatedRequest)).rejects.toThrow(
-      'durante una impersonación',
+      'durante una impersonación'
     );
     await expect(
-      controller.create(impersonatedRequest, { name: metadata.name }),
+      controller.create(impersonatedRequest, { name: metadata.name })
     ).rejects.toThrow('durante una impersonación');
   });
 });

@@ -71,6 +71,10 @@ export class EnrollmentsController {
     const yid = yearId || (await this.ds.query(`SELECT id FROM secretaria.academic_years WHERE is_active=true LIMIT 1`).then(r => r[0]?.id));
     const groups = await this.ds.query(`
       SELECT g.id, g.name, g.room, g.color AS "color", g.capacity, pr.name AS "programName", t.full_name AS "teacherName",
+             COALESCE((SELECT json_agg(t2.full_name ORDER BY t2.full_name)
+               FROM secretaria.group_teachers gt2
+               JOIN secretaria.teachers t2 ON t2.id=gt2.teacher_id
+               WHERE gt2.group_id=g.id), '[]') AS "additionalTeacherNames",
              COALESCE((SELECT json_agg(json_build_object(
                  'weekday', ss.weekday, 'start', to_char(ss.start_time,'HH24:MI'),
                  'end', to_char(ss.end_time,'HH24:MI'), 'room', ss.room) ORDER BY ss.weekday, ss.start_time)
@@ -84,6 +88,9 @@ export class EnrollmentsController {
       SELECT e.id AS "enrollmentId", e.student_id AS "studentId", e.group_id AS "groupId",
              e.status, e.notes AS "comment",
              COALESCE(NULLIF(TRIM(COALESCE(st.first_name,'')||' '||COALESCE(st.last_name,'')),''), va.first_name||' '||va.last_name) AS "studentName",
+             CASE WHEN COALESCE(st.birth_date, va.birth_date) IS NOT NULL
+               THEN (EXTRACT(YEAR FROM ay.start_date) - EXTRACT(YEAR FROM COALESCE(st.birth_date, va.birth_date)))::int
+               ELSE NULL END AS "ageAtDec31",
              COALESCE((
                SELECT json_agg(json_build_object(
                         'id', ea.id,
@@ -121,6 +128,7 @@ export class EnrollmentsController {
       FROM secretaria.enrollments e
       JOIN secretaria.students st ON st.id=e.student_id
       LEFT JOIN secretaria.v_alumnos_escuela va ON va.mwpanel_student_id=st.mwpanel_student_id
+      JOIN secretaria.academic_years ay ON ay.id=$1
       WHERE e.academic_year_id=$1 AND e.service_id=$2 AND e.status IN ('matriculado','preinscrito','lista_espera','pendiente')
       ORDER BY "studentName"`, [yid, serviceId]);
     return { groups, students };

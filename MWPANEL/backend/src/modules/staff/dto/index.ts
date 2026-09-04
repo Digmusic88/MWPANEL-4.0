@@ -11,3 +11,4 @@ export * from './update-staff-meeting.dto';
 export * from './staff-filters.dto';
 export * from './staff-tag.dto';
 export * from './staff-comment.dto';
+export * from './agenda-comment.dto';

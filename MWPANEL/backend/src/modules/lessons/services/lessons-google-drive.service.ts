@@ -42,6 +42,14 @@ export interface LessonsUploadResult {
   folderId: string;
 }
 
+export interface LessonsDriveStream {
+  stream: NodeJS.ReadableStream;
+  status: number;
+  contentLength?: string;
+  contentRange?: string;
+  contentType?: string;
+}
+
 @Injectable()
 export class LessonsGoogleDriveService {
   private readonly logger = new Logger(LessonsGoogleDriveService.name);
@@ -373,22 +381,6 @@ export class LessonsGoogleDriveService {
       const webViewLink = fileData.webViewLink;
       const downloadLink = fileData.webContentLink || `https://drive.google.com/file/d/${fileId}/view?usp=drivesdk`;
 
-      // Set public permissions for the file
-      try {
-        await this.drive.permissions.create({
-          fileId: fileId,
-          requestBody: {
-            role: 'reader',
-            type: 'anyone'
-          },
-          supportsAllDrives: true,
-          supportsTeamDrives: true
-        });
-        this.logger.log(`[Lessons] Public permissions set for file: ${sanitizedFileName} (${fileId})`);
-      } catch (permissionError) {
-        this.logger.warn(`[Lessons] Failed to set public permissions for file ${sanitizedFileName}: ${permissionError.message}`);
-      }
-
       this.logger.log(`[Lessons] File uploaded successfully: ${sanitizedFileName} (${fileId})`);
 
       return {
@@ -437,6 +429,30 @@ export class LessonsGoogleDriveService {
     } catch (error) {
       this.logger.error(`[Lessons] Failed to get file info for ${fileId}:`, error.message);
       throw new NotFoundException(`File not found: ${fileId}`);
+    }
+  }
+
+  async getFileStream(fileId: string, range?: string): Promise<LessonsDriveStream> {
+    if (!this.drive) throw new BadRequestException('El almacenamiento de materiales no está disponible');
+
+    try {
+      const response = await this.drive.files.get(
+        { fileId, alt: 'media', supportsAllDrives: true },
+        {
+          responseType: 'stream',
+          headers: range ? { Range: range } : undefined,
+        },
+      );
+      return {
+        stream: response.data,
+        status: response.status,
+        contentLength: response.headers?.['content-length'],
+        contentRange: response.headers?.['content-range'],
+        contentType: response.headers?.['content-type'],
+      };
+    } catch (error) {
+      this.logger.error(`[Lessons] Failed to stream file ${fileId}: ${error.message}`);
+      throw new BadRequestException('No se pudo reproducir el material');
     }
   }
 

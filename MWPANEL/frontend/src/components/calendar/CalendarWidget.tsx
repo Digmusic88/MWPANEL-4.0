@@ -128,6 +128,7 @@ import useClassGroups from '../../hooks/useClassGroups';
 import useSubjects from '../../hooks/useSubjects';
 import { useAuthStore } from '@store/authStore';
 import { parseLocalDate } from '../../utils/dateUtils';
+import './calendar-modern.css';
 
 const { Text, Title } = Typography;
 
@@ -155,6 +156,8 @@ interface CalendarEvent {
     studentName?: string;
     assignmentType?: string;
   };
+  source?: 'secretaria';
+  sourceKind?: 'event' | 'non_class_day';
 }
 
 interface CalendarWidgetProps {
@@ -239,7 +242,9 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
       metadata: {
         subjectName: apiEvent.eventSubjects?.[0]?.subject?.name,
         className: apiEvent.eventGroups?.[0]?.classGroup?.name,
-      }
+      },
+      source: apiEvent.source,
+      sourceKind: apiEvent.sourceKind,
     };
   };
 
@@ -472,21 +477,15 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
     setTouchEnd(null);
   };
 
-  // Handle date cell click to create event
+  // Selecting a day only changes the agenda. Event creation is deliberately
+  // restricted to the explicit button to avoid accidental touch activation.
   const handleDateClick = (date: Dayjs) => {
-    const dateEvents = events.filter(event => 
-      dayjs(getEventDate(event)).isSame(date, 'day')
-    );
+    setSelectedDate(date);
+  };
 
-    // Si hay eventos y no se puede crear eventos, mostrar lista de eventos
-    if (dateEvents.length > 0 && getAllowedEventTypes(userRole).length === 0) {
-      // Para roles que no pueden crear eventos, mostrar lista de eventos del día
-      setSelectedDate(date);
-      return;
-    }
-
-    // Si puede crear eventos o no hay eventos, abrir modal de creación
-    setSelectedDateForEvent(date);
+  const openCreateEvent = () => {
+    setEditingEvent(null);
+    setSelectedDateForEvent(selectedDate);
     setShowEventModal(true);
   };
 
@@ -661,15 +660,15 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
 
   const getEventTypeIcon = (type: string) => {
     switch (type) {
-      case 'class': return <BookOutlined style={{ color: '#1890ff' }} />;
-      case 'exam': return <FileTextOutlined style={{ color: '#ff4d4f' }} />;
-      case 'meeting': return <TeamOutlined style={{ color: '#6D9F83' }} />;
-      case 'event': return <CalendarOutlined style={{ color: '#52c41a' }} />;
-      case 'assignment': return <EditOutlined style={{ color: '#faad14' }} />;
-      case 'holiday': return <CalendarOutlined style={{ color: '#eb2f96' }} />;
-      case 'reminder': return <BellOutlined style={{ color: '#13c2c2' }} />;
-      case 'maintenance': return <ExclamationCircleOutlined style={{ color: '#ff7a45' }} />;
-      default: return <CalendarOutlined style={{ color: '#d9d9d9' }} />;
+      case 'class': return <BookOutlined style={{ color: '#2C5F8A' }} />;
+      case 'exam': return <FileTextOutlined style={{ color: '#C46A5A' }} />;
+      case 'meeting': return <TeamOutlined style={{ color: '#5B93C4' }} />;
+      case 'event': return <CalendarOutlined style={{ color: '#579172' }} />;
+      case 'assignment': return <EditOutlined style={{ color: '#B98645' }} />;
+      case 'holiday': return <CalendarOutlined style={{ color: '#8B6FA8' }} />;
+      case 'reminder': return <BellOutlined style={{ color: '#3D7E78' }} />;
+      case 'maintenance': return <ExclamationCircleOutlined style={{ color: '#B45309' }} />;
+      default: return <CalendarOutlined style={{ color: '#9B9BAB' }} />;
     }
   };
 
@@ -709,30 +708,15 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
     const padding = isMobile ? '1px 2px' : '1px 4px';
 
     return (
-      <div 
+      <div
+        className="calendar-widget-cell-content"
         style={{ 
           minHeight: cellHeight, 
           position: 'relative',
-          cursor: 'pointer',
           borderRadius: '4px',
           transition: 'background-color 0.2s ease'
         }}
-        onClick={(e) => {
-          // Only handle click if not clicking on an event
-          if ((e.target as HTMLElement).closest('.calendar-event')) return;
-          handleDateClick(value);
-        }}
-        onMouseEnter={(e) => {
-          if (!isMobile && !isTablet) {
-            (e.currentTarget as HTMLElement).style.backgroundColor = 'rgba(24, 144, 255, 0.1)';
-          }
-        }}
-        onMouseLeave={(e) => {
-          if (!isMobile && !isTablet) {
-            (e.currentTarget as HTMLElement).style.backgroundColor = 'transparent';
-          }
-        }}
-        title={`${getAllowedEventTypes(userRole).length > 0 ? `Haz clic para crear evento el ${value.format('DD/MM/YYYY')}` : `Ver eventos del ${value.format('DD/MM/YYYY')}`}`}
+        title={`Consultar eventos del ${value.format('DD/MM/YYYY')}`}
       >
         {dateEvents.slice(0, maxEventsToShow).map(event => {
           const displayProps = getEventDisplayProps(event);
@@ -754,9 +738,8 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
                 zIndex: 2,
                 position: 'relative'
               }}
-              onClick={(e) => {
+              onClick={isMobile ? undefined : (e) => {
                 e.stopPropagation();
-                // Convert to local format for modal
                 const localEvent = isApiEvent(event) ? convertApiEventToLocal(event) : event;
                 setSelectedEvent(localEvent);
                 setModalVisible(true);
@@ -785,31 +768,6 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
             +{dateEvents.length - maxEventsToShow}
           </div>
         )}
-        {/* Add event indicator on hover for desktop */}
-        {!isMobile && !isTablet && (
-          <div 
-            className="add-event-indicator"
-            style={{
-              position: 'absolute',
-              top: '2px',
-              right: '2px',
-              width: '12px',
-              height: '12px',
-              borderRadius: '50%',
-              backgroundColor: '#1890ff',
-              color: 'white',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '10px',
-              opacity: 0,
-              transition: 'opacity 0.2s ease',
-              zIndex: 1
-            }}
-          >
-            +
-          </div>
-        )}
       </div>
     );
   };
@@ -831,6 +789,10 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
       dayjs(getEventDate(event)).isSame(dayjs(), 'day')
     ).slice(0, maxEvents);
   };
+
+  const getSelectedDateEvents = () => events.filter(event =>
+    dayjs(getEventDate(event)).isSame(selectedDate, 'day')
+  ).slice(0, responsiveMaxEvents);
 
   const getUpcomingEvents = () => {
     return events
@@ -905,54 +867,31 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
           <Space size={isMobile ? 'small' : 'middle'}>
             <CalendarOutlined />
             <span className={isMobile ? 'text-sm' : ''}>{getWidgetTitle()}</span>
-            <Tag color="blue" className={isMobile ? 'text-xs' : ''}>{events.length} eventos</Tag>
           </Space>
         }
-        extra={
-          <Space>
-            {(isMobile || isTablet) && (
-              <div className="text-xs text-gray-500" style={{ marginRight: 8 }}>
-                👆 Desliza para navegar
-              </div>
-            )}
-            {getAllowedEventTypes(userRole).length > 0 && (
-              <Button
-                icon={<PlusOutlined />}
-                type="primary"
-                size={isMobile ? 'small' : 'middle'}
-                onClick={() => {
-                  setSelectedDateForEvent(dayjs());
-                  setShowEventModal(true);
-                }}
-                title={
-                  userRole === 'family' ? 'Crear recordatorio familiar' : 
-                  userRole === 'student' ? 'Crear recordatorio personal' : 
-                  'Crear nuevo evento'
-                }
-              >
-                {isMobile ? '' : 
-                  userRole === 'family' ? 'Recordatorio' : 
-                  userRole === 'student' ? 'Recordatorio' : 
-                  'Nuevo'
-                }
-              </Button>
-            )}
-          </Space>
-        }
+        extra={<Tag color="green">{events.length} eventos</Tag>}
         style={{ height: responsiveHeight }}
         className={`calendar-widget ${isMobile ? 'mobile-calendar' : ''}`}
       >
+        {getAllowedEventTypes(userRole).length > 0 && (
+          <div className="calendar-widget-toolbar">
+            <Button
+              className="calendar-widget-create-button"
+              icon={<PlusOutlined />}
+              type="primary"
+              onClick={openCreateEvent}
+            >
+              {userRole === 'family' || userRole === 'student' ? 'Crear recordatorio' : 'Crear evento'}
+            </Button>
+          </div>
+        )}
         {isMobile ? (
           // Layout mobile: Calendar + Collapse para eventos
           <div className="mobile-calendar-layout">
-            <div 
-              className="mobile-calendar-container"
-              onTouchStart={handleTouchStart}
-              onTouchMove={handleTouchMove}
-              onTouchEnd={handleTouchEnd}
-            >
+            <div className="mobile-calendar-container">
               <Calendar
-                cellRender={calendarMode === 'month' ? dateCellRender : monthCellRender}
+                fullscreen={false}
+                cellRender={undefined}
                 mode={calendarMode}
                 value={selectedDate}
                 onSelect={handleDateClick}
@@ -971,13 +910,13 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
                     label: (
                       <Space>
                         <ClockCircleOutlined />
-                        <span>Hoy ({getTodayEvents().length})</span>
+                        <span>{selectedDate.format('D [de] MMMM')} ({getSelectedDateEvents().length})</span>
                       </Space>
                     ),
-                    children: getTodayEvents().length > 0 ? (
+                    children: getSelectedDateEvents().length > 0 ? (
                       <List
                         size="small"
-                        dataSource={getTodayEvents()}
+                        dataSource={getSelectedDateEvents()}
                         renderItem={(event) => {
                           const displayProps = getEventDisplayProps(event);
                           return (
@@ -1000,7 +939,7 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
                         }}
                       />
                     ) : (
-                      <Text type="secondary" className="text-sm">No hay eventos para hoy</Text>
+                      <Text type="secondary" className="text-sm">No hay eventos para este día</Text>
                     )
                   },
                   {
@@ -1094,12 +1033,9 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
               lg={showEventListResponsive ? (isMobile || isTablet ? 24 : 17) : (isMobile || isTablet ? 24 : 23)}
               style={{ height: '100%' }}
             >
-              <div 
+              <div
                 className="calendar-scroll-container"
                 style={{ height: '100%', position: 'relative' }}
-                onTouchStart={handleTouchStart}
-                onTouchMove={handleTouchMove}
-                onTouchEnd={handleTouchEnd}
               >
                 <Calendar
                   cellRender={calendarMode === 'month' ? dateCellRender : monthCellRender}
@@ -1505,22 +1441,24 @@ const CalendarWidget: React.FC<CalendarWidgetProps> = ({
             {/* Solo mostrar botones de editar/eliminar si el usuario tiene permisos */}
             {/* Admin y Teacher pueden editar/eliminar cualquier evento */}
             {/* Student y Family solo pueden editar/eliminar sus propios eventos (recordatorios personales) */}
-            {(userRole === 'admin' || userRole === 'teacher' ||
+            {(userRole === 'admin' || (userRole === 'teacher' && !selectedEvent?.id.startsWith('secretaria-')) ||
               (selectedEvent && selectedEvent.type === 'reminder' &&
                (userRole === 'student' || userRole === 'family'))) && (
               <div className={`flex ${isMobile ? 'flex-col gap-2' : 'gap-2'}`}>
-                <Button
-                  danger
-                  icon={<DeleteOutlined />}
-                  onClick={() => {
-                    if (selectedEvent) {
-                      handleDeleteEvent(selectedEvent.id);
-                    }
-                  }}
-                  block={isMobile}
-                >
-                  Eliminar
-                </Button>
+                {!selectedEvent?.id.startsWith('secretaria-') && (
+                  <Button
+                    danger
+                    icon={<DeleteOutlined />}
+                    onClick={() => {
+                      if (selectedEvent) {
+                        handleDeleteEvent(selectedEvent.id);
+                      }
+                    }}
+                    block={isMobile}
+                  >
+                    Eliminar
+                  </Button>
+                )}
                 <Button
                   type="primary"
                   icon={<EditOutlined />}

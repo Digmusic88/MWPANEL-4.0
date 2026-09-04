@@ -6,17 +6,29 @@
 
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, MoreThanOrEqual, Brackets } from 'typeorm';
+import { Repository, In, Brackets, SelectQueryBuilder } from 'typeorm';
 import { StaffMeeting, StaffMeetingStatus } from '../entities/staff-meeting.entity';
 import { StaffMeetingAgenda } from '../entities/staff-meeting-agenda.entity';
+import { StaffMeetingAgendaComment } from '../entities/staff-meeting-agenda-comment.entity';
 import { User, UserRole } from '../../users/entities/user.entity';
 import { CreateStaffMeetingDto, CreateAgendaItemDto } from '../dto/create-staff-meeting.dto';
 import { UpdateStaffMeetingDto, UpdateMeetingNotesDto, UpdateAgendaItemDto } from '../dto/update-staff-meeting.dto';
 import { StaffMeetingFiltersDto } from '../dto/staff-filters.dto';
-import { resolveMeetingStatusFilter, statusChangeRequiresAdmin, buildAgendaReorder, attachLiveState, getMeetingLiveState } from '../utils/staff-meeting.utils';
+import { resolveMeetingStatusFilter, statusChangeRequiresAdmin, buildAgendaReorder, attachLiveState, getMeetingLiveState, canViewStaffMeeting } from '../utils/staff-meeting.utils';
 import { EmailService } from '../../communications/services/email.service';
 import { EmailPriority } from '../../communications/entities/email-notification.entity';
 import { PUBLIC_PLATFORM_URL } from '../../../common/utils/platform-url';
+import { CreateAgendaCommentDto, UpdateAgendaCommentDto } from '../dto/agenda-comment.dto';
+
+export type AgendaCommentThread = StaffMeetingAgendaComment & {
+  replies: AgendaCommentThread[];
+};
+
+type HydratedStaffMeeting = StaffMeeting & {
+  liveState: ReturnType<typeof getMeetingLiveState>;
+  endsAt: Date;
+  durationMinutes: number;
+};
 
 @Injectable()
 export class StaffMeetingsService {
@@ -27,10 +39,87 @@ export class StaffMeetingsService {
     private readonly meetingRepository: Repository<StaffMeeting>,
     @InjectRepository(StaffMeetingAgenda)
     private readonly agendaRepository: Repository<StaffMeetingAgenda>,
+    @InjectRepository(StaffMeetingAgendaComment)
+    private readonly agendaCommentRepository: Repository<StaffMeetingAgendaComment>,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly emailService: EmailService,
   ) {}
+
+  /** Aplica el alcance de lectura sin recortar la relación completa de asistentes. */
+  private applyViewerScope(
+    query: SelectQueryBuilder<StaffMeeting>,
+    userId: string,
+    userRole: UserRole,
+  ): SelectQueryBuilder<StaffMeeting> {
+    if (userRole === UserRole.ADMIN) return query;
+    return query.andWhere(
+      `(meeting.createdById = :viewerId OR EXISTS (
+        SELECT 1 FROM staff_meeting_attendees visibility
+        WHERE visibility.meeting_id = meeting.id AND visibility.user_id = :viewerId
+      ))`,
+      { viewerId: userId },
+    );
+  }
+
+  private async findOneInternal(id: string): Promise<StaffMeeting> {
+    const meeting = await this.meetingRepository.findOne({
+      where: { id },
+      relations: [
+        'createdBy',
+        'createdBy.profile',
+        'attendees',
+        'attendees.profile',
+        'agendaItems',
+        'tasks',
+        'tasks.createdBy',
+        'tasks.createdBy.profile',
+        'tasks.assignments',
+        'tasks.assignments.assignedTo',
+        'tasks.assignments.assignedTo.profile',
+      ],
+    });
+
+    if (!meeting) throw new NotFoundException(`Meeting with ID ${id} not found`);
+    meeting.agendaItems?.sort((a, b) => a.orderIndex - b.orderIndex);
+    return attachLiveState(meeting);
+  }
+
+  /**
+   * Hidrata relaciones después de paginar por reuniones. Paginar una consulta
+   * que une asistentes, agenda y tareas recorta filas de esas relaciones y
+   * puede hacer desaparecer reuniones completas de la página.
+   */
+  private async hydrateMeetingList(meetings: StaffMeeting[]): Promise<HydratedStaffMeeting[]> {
+    if (!meetings.length) return [];
+    const ids = meetings.map((meeting) => meeting.id);
+    const hydrated = await this.meetingRepository.find({
+      where: { id: In(ids) },
+      relations: [
+        'createdBy',
+        'createdBy.profile',
+        'attendees',
+        'attendees.profile',
+        'agendaItems',
+        'tasks',
+      ],
+    });
+    const byId = new Map(hydrated.map((meeting) => [meeting.id, meeting]));
+    const now = new Date();
+    return meetings.map((meeting) => {
+      const fullMeeting = byId.get(meeting.id) || meeting;
+      fullMeeting.agendaItems?.sort((a, b) => a.orderIndex - b.orderIndex);
+      return attachLiveState(fullMeeting, now);
+    });
+  }
+
+  private async assertAgendaAccess(meeting: StaffMeeting, userId: string): Promise<void> {
+    if (meeting.createdById === userId || meeting.attendees?.some((attendee) => attendee.id === userId)) return;
+    const user = await this.userRepository.findOne({ where: { id: userId } });
+    if (user?.role !== UserRole.ADMIN) {
+      throw new ForbiddenException('Solo los participantes de la reunión pueden modificar el orden del día');
+    }
+  }
 
   /**
    * Construye el HTML detallado del email de una reunión de claustro,
@@ -230,18 +319,12 @@ export class StaffMeetingsService {
       }
     }
 
-    return this.findOne(savedMeeting.id);
+    return this.findOneInternal(savedMeeting.id);
   }
 
-  async findAll(filters: StaffMeetingFiltersDto) {
-    const query = this.meetingRepository
-      .createQueryBuilder('meeting')
-      .leftJoinAndSelect('meeting.createdBy', 'createdBy')
-      .leftJoinAndSelect('createdBy.profile', 'creatorProfile')
-      .leftJoinAndSelect('meeting.attendees', 'attendees')
-      .leftJoinAndSelect('attendees.profile', 'attendeeProfile')
-      .leftJoinAndSelect('meeting.agendaItems', 'agendaItems')
-      .leftJoinAndSelect('meeting.tasks', 'tasks');
+  async findAll(filters: StaffMeetingFiltersDto, userId: string, userRole: UserRole) {
+    const query = this.applyViewerScope(this.meetingRepository
+      .createQueryBuilder('meeting'), userId, userRole);
 
     // Apply filters. `status` (estado exacto) manda sobre la pestaña archived.
     if (filters.status) {
@@ -297,17 +380,13 @@ export class StaffMeetingsService {
     const sortOrder = filters.sortOrder || 'ASC';
     query.orderBy(`meeting.${sortBy}`, sortOrder as 'ASC' | 'DESC');
 
-    // Sort agenda items by order
-    query.addOrderBy('agendaItems.orderIndex', 'ASC');
-
     // Pagination
     const page = filters.page || 1;
     const limit = filters.limit || 20;
     query.skip((page - 1) * limit).take(limit);
 
-    const [meetings, total] = await query.getManyAndCount();
-    const now = new Date();
-    let data = meetings.map((m) => attachLiveState(m, now));
+    const [meetingPage, total] = await query.getManyAndCount();
+    let data = await this.hydrateMeetingList(meetingPage);
     if (filters.pendingClose) {
       data = data.filter((m) => m.liveState === 'pending_close');
     }
@@ -323,61 +402,32 @@ export class StaffMeetingsService {
     };
   }
 
-  async findUpcoming(limit: number = 5) {
+  async findUpcoming(limit: number = 5, userId: string, userRole: UserRole) {
     // Ensure limit is a valid number (query params come as strings)
     const takeLimit = Math.min(Math.max(Number(limit) || 5, 1), 50);
+    const query = this.applyViewerScope(this.meetingRepository
+      .createQueryBuilder('meeting')
+      .where('meeting.status IN (:...statuses)', {
+        statuses: [StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS],
+      }), userId, userRole)
+      .orderBy('meeting.scheduledDate', 'ASC')
+      .take(takeLimit);
 
-    const meetings = await this.meetingRepository.find({
-      where: {
-        status: In([StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS]),
-      },
-      relations: [
-        'createdBy',
-        'createdBy.profile',
-        'attendees',
-        'attendees.profile',
-        'agendaItems',
-      ],
-      order: { scheduledDate: 'ASC' },
-      take: takeLimit,
-    });
-
-    const now = new Date();
-    return meetings.map((m) => attachLiveState(m, now));
+    const meetings = await query.getMany();
+    return this.hydrateMeetingList(meetings);
   }
 
-  async findOne(id: string): Promise<StaffMeeting> {
-    const meeting = await this.meetingRepository.findOne({
-      where: { id },
-      relations: [
-        'createdBy',
-        'createdBy.profile',
-        'attendees',
-        'attendees.profile',
-        'agendaItems',
-        'tasks',
-        'tasks.createdBy',
-        'tasks.createdBy.profile',
-        'tasks.assignments',
-        'tasks.assignments.assignedTo',
-        'tasks.assignments.assignedTo.profile',
-      ],
-    });
-
-    if (!meeting) {
+  async findOne(id: string, userId: string, userRole: UserRole): Promise<StaffMeeting> {
+    const meeting = await this.findOneInternal(id);
+    if (!canViewStaffMeeting(userId, userRole, meeting)) {
+      // 404 evita confirmar a terceros la existencia de reuniones privadas.
       throw new NotFoundException(`Meeting with ID ${id} not found`);
     }
-
-    // Sort agenda items
-    if (meeting.agendaItems) {
-      meeting.agendaItems.sort((a, b) => a.orderIndex - b.orderIndex);
-    }
-
-    return attachLiveState(meeting);
+    return meeting;
   }
 
   async update(id: string, dto: UpdateStaffMeetingDto, userId: string): Promise<StaffMeeting> {
-    const meeting = await this.findOne(id);
+    const meeting = await this.findOneInternal(id);
 
     // Check permission
     const user = await this.userRepository.findOne({
@@ -391,6 +441,39 @@ export class StaffMeetingsService {
     // Track changes for notifications
     const oldStatus = meeting.status;
     const oldAttendeeIds = meeting.attendees.map(a => a.id);
+    const agendaItemsById = new Map(meeting.agendaItems.map((item) => [item.id, item]));
+    const targetNextOrder = new Map<string, number>();
+
+    // Validar todo el traslado antes de guardar ningún cambio de la reunión. Así,
+    // una selección inválida no deja título, asistentes o puntos actualizados a medias.
+    if (dto.agendaItems) {
+      const updatedIds = dto.agendaItems.filter((item) => item.id).map((item) => item.id as string);
+      const foreignIds = updatedIds.filter((agendaId) => !agendaItemsById.has(agendaId));
+      if (foreignIds.length) {
+        throw new BadRequestException('Hay puntos del orden del día que no pertenecen a esta reunión');
+      }
+
+      for (const item of dto.agendaItems) {
+        const targetMeetingId = item.targetMeetingId || id;
+        if (!item.id || targetMeetingId === id) continue;
+
+        const agendaItem = agendaItemsById.get(item.id)!;
+        if (agendaItem.isCompleted) {
+          throw new BadRequestException('Solo se pueden trasladar puntos que todavía estén pendientes');
+        }
+
+        if (!targetNextOrder.has(targetMeetingId)) {
+          const targetMeeting = await this.findOneInternal(targetMeetingId);
+          await this.assertAgendaAccess(targetMeeting, userId);
+          if (![StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS].includes(targetMeeting.status)) {
+            throw new BadRequestException('La reunión de destino debe estar activa');
+          }
+          const nextOrder = (targetMeeting.agendaItems || [])
+            .reduce((max, current) => Math.max(max, current.orderIndex), -1) + 1;
+          targetNextOrder.set(targetMeetingId, nextOrder);
+        }
+      }
+    }
 
     // Update basic fields
     if (dto.title) meeting.title = dto.title;
@@ -425,7 +508,7 @@ export class StaffMeetingsService {
     if (dto.agendaItems) {
       // Get existing agenda IDs
       const existingIds = meeting.agendaItems.map(a => a.id);
-      const updatedIds = dto.agendaItems.filter(a => a.id).map(a => a.id);
+      const updatedIds = dto.agendaItems.filter(a => a.id).map(a => a.id as string);
 
       // Delete removed items
       const toDelete = existingIds.filter(id => !updatedIds.includes(id));
@@ -437,15 +520,33 @@ export class StaffMeetingsService {
       for (let i = 0; i < dto.agendaItems.length; i++) {
         const item = dto.agendaItems[i];
         if (item.id) {
-          // Update existing
-          await this.agendaRepository.update(item.id, {
-            ...item,
-            orderIndex: item.orderIndex ?? i,
-          });
+          const agendaItem = agendaItemsById.get(item.id)!;
+          const targetMeetingId = item.targetMeetingId || id;
+
+          if (targetMeetingId !== id) {
+            agendaItem.meetingId = targetMeetingId;
+            const nextOrder = targetNextOrder.get(targetMeetingId)!;
+            agendaItem.orderIndex = nextOrder;
+            targetNextOrder.set(targetMeetingId, nextOrder + 1);
+          } else {
+            agendaItem.orderIndex = item.orderIndex ?? i;
+          }
+
+          if (item.title !== undefined) agendaItem.title = item.title;
+          if (item.description !== undefined) agendaItem.description = item.description;
+          if (item.durationMinutes !== undefined) agendaItem.durationMinutes = item.durationMinutes;
+          if (item.isCompleted !== undefined) agendaItem.isCompleted = item.isCompleted;
+          if (item.notes !== undefined) agendaItem.notes = item.notes;
+          await this.agendaRepository.save(agendaItem);
         } else {
           // Create new
+          if (!item.title) throw new BadRequestException('El título del punto es obligatorio');
           const newItem = this.agendaRepository.create({
-            ...item,
+            title: item.title,
+            description: item.description,
+            durationMinutes: item.durationMinutes,
+            isCompleted: item.isCompleted,
+            notes: item.notes,
             orderIndex: item.orderIndex ?? i,
             meetingId: id,
           });
@@ -515,11 +616,11 @@ export class StaffMeetingsService {
       this.logger.error('Failed to send meeting update notification:', error);
     }
 
-    return this.findOne(id);
+    return this.findOneInternal(id);
   }
 
   async updateNotes(id: string, dto: UpdateMeetingNotesDto, userId: string): Promise<StaffMeeting> {
-    const meeting = await this.findOne(id);
+    const meeting = await this.findOneInternal(id);
 
     // Any attendee or creator can update notes
     const isAttendee = meeting.attendees.some(a => a.id === userId);
@@ -535,11 +636,12 @@ export class StaffMeetingsService {
     meeting.notes = dto.notes;
     await this.meetingRepository.save(meeting);
 
-    return this.findOne(id);
+    return this.findOneInternal(id);
   }
 
   async addAgendaItem(meetingId: string, dto: CreateAgendaItemDto, userId: string): Promise<StaffMeetingAgenda> {
-    const meeting = await this.findOne(meetingId);
+    const meeting = await this.findOneInternal(meetingId);
+    await this.assertAgendaAccess(meeting, userId);
 
     // Get next order index
     const maxOrder = meeting.agendaItems.reduce((max, item) => Math.max(max, item.orderIndex), -1);
@@ -559,15 +661,160 @@ export class StaffMeetingsService {
     dto: UpdateAgendaItemDto,
     userId: string,
   ): Promise<StaffMeetingAgenda> {
-    const meeting = await this.findOne(meetingId);
+    const meeting = await this.findOneInternal(meetingId);
+    await this.assertAgendaAccess(meeting, userId);
     const agendaItem = meeting.agendaItems.find(a => a.id === agendaId);
 
     if (!agendaItem) {
       throw new NotFoundException(`Agenda item with ID ${agendaId} not found`);
     }
 
-    Object.assign(agendaItem, dto);
+    const { targetMeetingId: _ignored, ...changes } = dto;
+    Object.assign(agendaItem, changes);
     return this.agendaRepository.save(agendaItem);
+  }
+
+  private async findVisibleAgendaItem(
+    meetingId: string,
+    agendaId: string,
+    userId: string,
+    userRole: UserRole,
+  ): Promise<StaffMeetingAgenda> {
+    const meeting = await this.findOne(meetingId, userId, userRole);
+    const agendaItem = meeting.agendaItems.find(item => item.id === agendaId);
+    if (!agendaItem) {
+      throw new NotFoundException(`Agenda item with ID ${agendaId} not found`);
+    }
+    return agendaItem;
+  }
+
+  async getAgendaComments(
+    meetingId: string,
+    agendaId: string,
+    userId: string,
+    userRole: UserRole,
+  ): Promise<AgendaCommentThread[]> {
+    await this.findVisibleAgendaItem(meetingId, agendaId, userId, userRole);
+
+    const comments = await this.agendaCommentRepository.find({
+      where: { agendaId },
+      relations: ['author', 'author.profile'],
+      order: { createdAt: 'ASC' },
+    });
+
+    const nodes = comments.map(comment => {
+      comment.replies = [];
+      return comment as AgendaCommentThread;
+    });
+    const byId = new Map(nodes.map(comment => [comment.id, comment]));
+    const roots: AgendaCommentThread[] = [];
+
+    for (const comment of nodes) {
+      const parent = comment.parentCommentId ? byId.get(comment.parentCommentId) : undefined;
+      if (parent) parent.replies.push(comment);
+      else roots.push(comment);
+    }
+    return roots;
+  }
+
+  async createAgendaComment(
+    meetingId: string,
+    agendaId: string,
+    dto: CreateAgendaCommentDto,
+    userId: string,
+    userRole: UserRole,
+  ): Promise<StaffMeetingAgendaComment> {
+    await this.findVisibleAgendaItem(meetingId, agendaId, userId, userRole);
+
+    if (dto.parentCommentId) {
+      const parent = await this.agendaCommentRepository.findOne({
+        where: { id: dto.parentCommentId, agendaId },
+      });
+      if (!parent || parent.deletedAt) {
+        throw new BadRequestException('El comentario al que intentas responder no pertenece a este punto');
+      }
+    }
+
+    const comment = this.agendaCommentRepository.create({
+      agendaId,
+      authorId: userId,
+      parentCommentId: dto.parentCommentId || null,
+      content: dto.content.trim(),
+    });
+    const saved = await this.agendaCommentRepository.save(comment);
+    return this.agendaCommentRepository.findOneOrFail({
+      where: { id: saved.id },
+      relations: ['author', 'author.profile'],
+    });
+  }
+
+  private async findAgendaComment(
+    agendaId: string,
+    commentId: string,
+  ): Promise<StaffMeetingAgendaComment> {
+    const comment = await this.agendaCommentRepository.findOne({
+      where: { id: commentId, agendaId },
+      relations: ['author', 'author.profile'],
+    });
+    if (!comment) {
+      throw new NotFoundException(`Agenda comment with ID ${commentId} not found`);
+    }
+    return comment;
+  }
+
+  async updateAgendaComment(
+    meetingId: string,
+    agendaId: string,
+    commentId: string,
+    dto: UpdateAgendaCommentDto,
+    userId: string,
+    userRole: UserRole,
+  ): Promise<StaffMeetingAgendaComment> {
+    await this.findVisibleAgendaItem(meetingId, agendaId, userId, userRole);
+    const comment = await this.findAgendaComment(agendaId, commentId);
+    if (comment.deletedAt) {
+      throw new BadRequestException('No se puede editar un comentario eliminado');
+    }
+    if (comment.authorId !== userId && userRole !== UserRole.ADMIN) {
+      throw new ForbiddenException('Solo el autor o un administrador puede editar este comentario');
+    }
+
+    comment.content = dto.content.trim();
+    await this.agendaCommentRepository.save(comment);
+    return this.agendaCommentRepository.findOneOrFail({
+      where: { id: comment.id },
+      relations: ['author', 'author.profile'],
+    });
+  }
+
+  async deleteAgendaComment(
+    meetingId: string,
+    agendaId: string,
+    commentId: string,
+    userId: string,
+    userRole: UserRole,
+  ): Promise<void> {
+    await this.findVisibleAgendaItem(meetingId, agendaId, userId, userRole);
+    const comment = await this.findAgendaComment(agendaId, commentId);
+    if (comment.deletedAt) return;
+    if (comment.authorId !== userId) {
+      throw new ForbiddenException('Solo el autor puede eliminar este comentario');
+    }
+
+    const replyCount = await this.agendaCommentRepository.count({
+      where: { parentCommentId: comment.id },
+    });
+    if (replyCount > 0) {
+      // Se elimina el contenido y la autoría, pero se conserva el nodo para no
+      // borrar en cascada respuestas escritas por otras personas.
+      comment.content = '[Comentario eliminado]';
+      comment.authorId = null;
+      comment.author = null;
+      comment.deletedAt = new Date();
+      await this.agendaCommentRepository.save(comment);
+      return;
+    }
+    await this.agendaCommentRepository.remove(comment);
   }
 
   async reorderAgendaItems(
@@ -575,13 +822,14 @@ export class StaffMeetingsService {
     orderedIds: string[],
     userId: string,
   ): Promise<StaffMeeting> {
-    const meeting = await this.findOne(meetingId);
+    const meeting = await this.findOneInternal(meetingId);
+    await this.assertAgendaAccess(meeting, userId);
     const updates = buildAgendaReorder(meeting.agendaItems.map((a) => a.id), orderedIds);
     if (!updates) {
       throw new BadRequestException('Los puntos enviados no coinciden con los de la reunión');
     }
     await Promise.all(updates.map((u) => this.agendaRepository.update(u.id, { orderIndex: u.orderIndex })));
-    return this.findOne(meetingId);
+    return this.findOneInternal(meetingId);
   }
 
   async deleteAgendaItem(
@@ -589,7 +837,7 @@ export class StaffMeetingsService {
     agendaId: string,
     userId: string,
   ): Promise<void> {
-    const meeting = await this.findOne(meetingId);
+    const meeting = await this.findOneInternal(meetingId);
 
     // Check permission - only creator or admin can delete agenda items
     const user = await this.userRepository.findOne({ where: { id: userId } });
@@ -606,7 +854,7 @@ export class StaffMeetingsService {
   }
 
   async delete(id: string, userId: string): Promise<void> {
-    const meeting = await this.findOne(id);
+    const meeting = await this.findOneInternal(id);
 
     const user = await this.userRepository.findOne({ where: { id: userId } });
     if (meeting.createdById !== userId && user?.role !== UserRole.ADMIN) {
@@ -616,28 +864,20 @@ export class StaffMeetingsService {
     await this.meetingRepository.remove(meeting);
   }
 
-  async getStats() {
+  async getStats(userId: string, userRole: UserRole) {
     const now = new Date();
+    const meetings = await this.applyViewerScope(this.meetingRepository
+      .createQueryBuilder('meeting')
+      .leftJoinAndSelect('meeting.agendaItems', 'agendaItems'), userId, userRole)
+      .getMany();
 
-    const [total, upcoming, scheduled, completed, cancelled, activeMeetings] = await Promise.all([
-      this.meetingRepository.count(),
-      this.meetingRepository.count({
-        where: {
-          scheduledDate: MoreThanOrEqual(now),
-          status: In([StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS]),
-        },
-      }),
-      this.meetingRepository.count({
-        where: { status: In([StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS]) },
-      }),
-      this.meetingRepository.count({ where: { status: StaffMeetingStatus.COMPLETED } }),
-      this.meetingRepository.count({ where: { status: StaffMeetingStatus.CANCELLED } }),
-      // Conjunto activo (pequeño) para calcular estados en vivo con el orden del día.
-      this.meetingRepository.find({
-        where: { status: In([StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS]) },
-        relations: ['agendaItems'],
-      }),
-    ]);
+    const total = meetings.length;
+    const activeMeetings = meetings.filter((meeting) =>
+      [StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS].includes(meeting.status));
+    const upcoming = activeMeetings.filter((meeting) => meeting.scheduledDate >= now).length;
+    const scheduled = activeMeetings.length;
+    const completed = meetings.filter((meeting) => meeting.status === StaffMeetingStatus.COMPLETED).length;
+    const cancelled = meetings.filter((meeting) => meeting.status === StaffMeetingStatus.CANCELLED).length;
 
     let inProgress = 0;
     let pendingClose = 0;

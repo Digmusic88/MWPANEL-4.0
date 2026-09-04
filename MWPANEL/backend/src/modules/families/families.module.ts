@@ -27,6 +27,8 @@ import { FamilyNotificationPreferencesController } from './controllers/family-no
 import { EmailNotification } from '../communications/entities/email-notification.entity';
 import { EmailTemplate } from '../communications/entities/email-template.entity';
 import { EmailAutomation } from '../communications/entities/email-automation.entity';
+import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
+import { FamilyAccessModule } from '../../common/family-access/family-access.module';
 
 @Module({
   imports: [
@@ -51,7 +53,9 @@ import { EmailAutomation } from '../communications/entities/email-automation.ent
     forwardRef(() => GradesModule),
     forwardRef(() => TasksModule),
     forwardRef(() => AttendanceModule),
-    forwardRef(() => CommunicationsModule)
+    forwardRef(() => CommunicationsModule),
+    TeacherAccessModule,
+    FamilyAccessModule,
   ],
   controllers: [FamilyAlertsController, FamilyNotificationPreferencesController, FamiliesController],
   providers: [FamiliesService, FamilyAlertsService, FamilyEmailNotificationsService, FamilyNotificationPreferencesService, FamilySettingsService],

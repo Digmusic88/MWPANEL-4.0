@@ -27,5 +27,12 @@
     }
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "dist-backup", "coverage", "test", "temp_migrations"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "dist-backup",
+    "coverage",
+    "test",
+    "temp_migrations"
+  ]
 }

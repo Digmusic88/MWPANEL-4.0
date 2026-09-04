@@ -4,6 +4,7 @@ dist/
 frontend-dist/
 frontend-dist.backup-*/
 frontend-dist-pre-*/
+/frontend-dist*/
 build/
 coverage/
 test-results/
@@ -48,6 +49,7 @@ ssl/
 
 # Datos personales / copias — NO publicar
 backups/
+visual-evidence/
 *.xlsx
 *.pem
 *.key

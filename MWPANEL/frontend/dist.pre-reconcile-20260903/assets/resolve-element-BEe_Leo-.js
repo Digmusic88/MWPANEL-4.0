@@ -1,0 +1,1 @@
+function y(r,u,o){var f;if(typeof r=="string"){let i=document;o?((f=o[r])!==null&&f!==void 0||(o[r]=i.querySelectorAll(r)),r=o[r]):r=i.querySelectorAll(r)}else r instanceof Element&&(r=[r]);return Array.from(r||[])}export{y as r};

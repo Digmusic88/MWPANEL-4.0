@@ -20,18 +20,21 @@ export interface StaffTaskCounts {
 }
 
 export function useStaffTaskCounts() {
-  const { user } = useAuthStore();
+  const { user, isAuthenticated, accessToken } = useAuthStore();
 
   // Solo ejecutar para admin y teacher
   const isStaffMember = user?.role === UserRole.ADMIN || user?.role === UserRole.TEACHER;
+  const canFetch = isAuthenticated && !!accessToken && isStaffMember && !!user?.id;
 
   const query = useQuery<StaffTaskCounts>({
     queryKey: [QUERY_KEY, user?.id],
     queryFn: () => staffTasksApi.getMyTaskCounts(),
-    enabled: isStaffMember && !!user?.id,
+    enabled: canFetch,
     staleTime: 30000, // 30 segundos
-    refetchInterval: 60000, // Refrescar cada minuto
+    refetchInterval: canFetch ? 30000 : false, // Respaldo si no llega un evento en tiempo real
     refetchOnWindowFocus: true,
+    retry: (failureCount, error: any) =>
+      error?.response?.status !== 401 && failureCount < 1,
   });
 
   // Retornar valores seguros (0 si no hay datos)

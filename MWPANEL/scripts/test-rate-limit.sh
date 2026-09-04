@@ -22,16 +22,16 @@ echo "Making 7 login attempts..."
 
 for i in {1..7}; do
     echo -n "Attempt $i: "
-
+    
     response=$(curl -s -w "\n%{http_code}" -X POST "$BASE_URL/auth/login" \
         -H "Content-Type: application/json" \
         -d '{"email":"test@test.com","password":"wrong"}' 2>/dev/null)
-
+    
     http_code=$(echo "$response" | tail -n1)
     headers=$(curl -sI -X POST "$BASE_URL/auth/login" \
         -H "Content-Type: application/json" \
         -d '{"email":"test@test.com","password":"wrong"}' 2>/dev/null)
-
+    
     if [ "$http_code" = "429" ]; then
         echo -e "${RED}Rate limited! (429)${NC}"
         echo "$headers" | grep -E "X-RateLimit|Retry-After" | sed 's/^/  /'
@@ -40,7 +40,7 @@ for i in {1..7}; do
     else
         echo -e "${YELLOW}Status: $http_code${NC}"
     fi
-
+    
     sleep 0.5
 done
 
@@ -53,7 +53,7 @@ limited=0
 
 for i in {1..20}; do
     response=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/health/status" 2>/dev/null)
-
+    
     if [ "$response" = "429" ]; then
         ((limited++))
     else
@@ -91,12 +91,12 @@ for endpoint_config in "${endpoints[@]}"; do
     IFS=':' read -r endpoint limit ttl name <<< "$endpoint_config"
     echo -e "\n${BLUE}Testing $name endpoint ($limit requests per $ttl seconds)${NC}"
     echo "Endpoint: $endpoint"
-
+    
     # Make a request and check headers
     response=$(curl -sI -X POST "$BASE_URL$endpoint" \
         -H "Content-Type: application/json" \
         -d '{}' 2>/dev/null | head -n 20)
-
+    
     echo "$response" | grep -E "HTTP|X-RateLimit" | head -5
 done
 

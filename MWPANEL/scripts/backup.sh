@@ -1,81 +1,69 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-# MW Panel Database Backup Script
+set -Eeuo pipefail
+umask 077
 
-set -e
+readonly BACKUP_ROOT="/opt/backups/mw-panel"
+readonly DAILY_DIR="${BACKUP_ROOT}/daily"
+readonly WEEKLY_DIR="${BACKUP_ROOT}/weekly"
+readonly PROJECT_ROOT="/opt/mw-panel"
+readonly DB_CONTAINER="mw-panel-db-prod"
+readonly DB_USER="mwpanel"
+readonly DB_NAME="mwpanel"
+readonly RETENTION_DAYS=14
+readonly WEEKLY_RETENTION_DAYS=14
+readonly STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+readonly DUMP_PATH="${DAILY_DIR}/mwpanel-${STAMP}.dump"
+readonly TMP_DUMP="${DUMP_PATH}.partial"
+readonly LOCK_FILE="/run/lock/mw-panel-backup.lock"
+readonly SUCCESS_MARKER="${PROJECT_ROOT}/backend/manuals/.last-backup-success"
 
-# Configuration
-BACKUP_DIR="/opt/mw-panel/backups"
-DATE=$(date +%Y%m%d_%H%M%S)
-BACKUP_FILE="mwpanel_backup_$DATE.sql"
-RETENTION_DAYS=30
-
-# Colors
-GREEN='\033[0;32m'
-RED='\033[0;31m'
-BLUE='\033[0;34m'
-NC='\033[0m'
-
-print_info() {
-    echo -e "${BLUE}[INFO]${NC} $1"
-}
-
-print_success() {
-    echo -e "${GREEN}[SUCCESS]${NC} $1"
-}
-
-print_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
-}
-
-# Create backup directory if it doesn't exist
-mkdir -p "$BACKUP_DIR"
-
-print_info "Starting backup process..."
-
-# Get database connection details from .env
-if [ -f .env ]; then
-    source .env
-else
-    print_error ".env file not found"
-    exit 1
+mkdir -p "$DAILY_DIR" "$WEEKLY_DIR" "$(dirname "$SUCCESS_MARKER")"
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  echo "[INFO] Ya hay una copia en ejecución; no se inicia otra."
+  exit 0
 fi
 
-# Create database backup
-print_info "Creating database backup..."
-docker-compose exec -T postgres pg_dump \
-    -U "${DB_USER:-mwpanel}" \
-    -d "${DB_NAME:-mwpanel}" \
-    --clean --if-exists --create \
-    > "$BACKUP_DIR/$BACKUP_FILE"
+cleanup_partial() {
+  if [[ -f "$TMP_DUMP" ]]; then rm -f -- "$TMP_DUMP"; fi
+}
+trap cleanup_partial EXIT
 
-if [ $? -eq 0 ]; then
-    print_success "Database backup created: $BACKUP_FILE"
-else
-    print_error "Database backup failed"
-    exit 1
+if ! docker inspect "$DB_CONTAINER" >/dev/null 2>&1; then
+  echo "[ERROR] No se encuentra el contenedor de PostgreSQL esperado."
+  exit 1
 fi
 
-# Compress backup
-print_info "Compressing backup..."
-gzip "$BACKUP_DIR/$BACKUP_FILE"
-BACKUP_FILE="$BACKUP_FILE.gz"
+echo "[INFO] Creando copia PostgreSQL ${STAMP}..."
+docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc > "$TMP_DUMP"
+if [[ ! -s "$TMP_DUMP" ]]; then
+  echo "[ERROR] PostgreSQL generó un fichero vacío."
+  exit 1
+fi
 
-# Calculate backup size
-BACKUP_SIZE=$(du -h "$BACKUP_DIR/$BACKUP_FILE" | cut -f1)
-print_success "Backup compressed: $BACKUP_FILE ($BACKUP_SIZE)"
+# Una copia no cuenta como válida si pg_restore no puede leer su catálogo.
+docker exec -i "$DB_CONTAINER" pg_restore --list < "$TMP_DUMP" >/dev/null
+mv -- "$TMP_DUMP" "$DUMP_PATH"
+sha256sum "$DUMP_PATH" > "${DUMP_PATH}.sha256"
 
-# Remove old backups
-print_info "Cleaning up old backups (older than $RETENTION_DAYS days)..."
-find "$BACKUP_DIR" -name "mwpanel_backup_*.sql.gz" -mtime +$RETENTION_DAYS -delete
+# Copia semanal de ficheros persistentes. Se valida leyendo el índice del tar.
+weekday="$(date -u +%u)"
+if [[ "$weekday" == "7" || "${MW_BACKUP_INCLUDE_FILES:-0}" == "1" ]]; then
+  weekly_path="${WEEKLY_DIR}/mwpanel-files-${STAMP}.tar.gz"
+  tar -C "$PROJECT_ROOT" -czf "${weekly_path}.partial" \
+    --ignore-failed-read \
+    backend/uploads backend/manuals backend/reports .env docker-compose.yml nginx 2>/dev/null
+  tar -tzf "${weekly_path}.partial" >/dev/null
+  mv -- "${weekly_path}.partial" "$weekly_path"
+  sha256sum "$weekly_path" > "${weekly_path}.sha256"
+fi
 
-# Count remaining backups
-BACKUP_COUNT=$(find "$BACKUP_DIR" -name "mwpanel_backup_*.sql.gz" | wc -l)
-print_success "Backup completed. Total backups retained: $BACKUP_COUNT"
+# Solo se purgan artefactos con nuestros prefijos y después de conservar 14 días.
+find "$DAILY_DIR" -maxdepth 1 -type f \( -name 'mwpanel-*.dump' -o -name 'mwpanel-*.dump.sha256' \) -mtime +"$RETENTION_DAYS" -delete
+find "$WEEKLY_DIR" -maxdepth 1 -type f \( -name 'mwpanel-files-*.tar.gz' -o -name 'mwpanel-files-*.tar.gz.sha256' \) -mtime +"$WEEKLY_RETENTION_DAYS" -delete
 
-# Optional: Upload to cloud storage (uncomment and configure as needed)
-# print_info "Uploading to cloud storage..."
-# aws s3 cp "$BACKUP_DIR/$BACKUP_FILE" s3://your-backup-bucket/mw-panel/
-# print_success "Backup uploaded to cloud storage"
-
-print_success "Backup process completed successfully"
+size="$(du -h "$DUMP_PATH" | awk '{print $1}')"
+printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SUCCESS_MARKER"
+chmod 644 "$SUCCESS_MARKER"
+echo "[SUCCESS] Copia verificada: ${DUMP_PATH} (${size})"

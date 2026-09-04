@@ -28,6 +28,7 @@ export class EvaluationSession {
   @Column({ type: 'uuid', nullable: true }) directorApprovedByUserId: string | null;
   @Column({ type: 'timestamp', nullable: true }) directorApprovedAt: Date | null;
   @Column({ type: 'timestamp', nullable: true }) closedAt: Date | null;
+  @Column({ type: 'text', nullable: true }) closureReason: string | null;
   @CreateDateColumn() createdAt: Date;
   @UpdateDateColumn() updatedAt: Date;
 }

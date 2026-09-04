@@ -8,6 +8,7 @@ import type {
   LessonResource,
   LessonResourceShare,
   CreateLessonWorkspaceRequest,
+  UpdateLessonWorkspaceRequest,
   CreateLessonFolderRequest,
   UpdateLessonFolderRequest,
   CreateLessonResourceRequest,
@@ -66,6 +67,19 @@ export const useLessonsWorkspace = (query?: LessonWorkspaceQuery): UseLessonsWor
     },
   });
 
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateLessonWorkspaceRequest }) =>
+      lessonsApi.workspace.update(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['lessons-workspaces'] });
+      queryClient.invalidateQueries({ queryKey: ['lessons-folders'] });
+      queryClient.invalidateQueries({ queryKey: ['lessons-resources'] });
+    },
+    onError: (error: any) => {
+      message.error(`No se pudo actualizar la biblioteca: ${error.response?.data?.message || error.message}`);
+    },
+  });
+
   const archiveMutation = useMutation({
     mutationFn: lessonsApi.workspace.archive,
     onSuccess: () => {
@@ -114,6 +128,13 @@ export const useLessonsWorkspace = (query?: LessonWorkspaceQuery): UseLessonsWor
     [deleteMutation]
   );
 
+  const updateWorkspace = useCallback(
+    async (id: string, data: UpdateLessonWorkspaceRequest): Promise<LessonWorkspace> => {
+      return updateMutation.mutateAsync({ id, data });
+    },
+    [updateMutation]
+  );
+
   const archiveWorkspace = useCallback(
     async (id: string): Promise<LessonWorkspace> => {
       return archiveMutation.mutateAsync(id);
@@ -140,6 +161,7 @@ export const useLessonsWorkspace = (query?: LessonWorkspaceQuery): UseLessonsWor
     loading,
     error: error?.message || null,
     createWorkspace,
+    updateWorkspace,
     deleteWorkspace,
     archiveWorkspace,
     unarchiveWorkspace,

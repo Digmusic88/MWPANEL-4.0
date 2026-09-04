@@ -16,6 +16,7 @@ import {
   StaffTaskHistory,
   StaffMeeting,
   StaffMeetingAgenda,
+  StaffMeetingAgendaComment,
   StaffTag,
 } from './entities';
 
@@ -29,7 +30,6 @@ import { CommunicationsModule } from '../communications/communications.module';
 import { StaffTasksService } from './services/staff-tasks.service';
 import { StaffMeetingsService } from './services/staff-meetings.service';
 import { StaffTagsService } from './services/staff-tags.service';
-import { StaffMeetingAutoCloseService } from './services/staff-meeting-autoclose.service';
 import { StaffMeetingRemindersService } from './services/staff-meeting-reminders.service';
 
 // Controllers
@@ -48,6 +48,7 @@ import { StaffDashboardController } from './controllers/staff-dashboard.controll
       StaffTaskHistory,
       StaffMeeting,
       StaffMeetingAgenda,
+      StaffMeetingAgendaComment,
       StaffTag,
       User,
     ]),
@@ -63,7 +64,6 @@ import { StaffDashboardController } from './controllers/staff-dashboard.controll
     StaffTasksService,
     StaffMeetingsService,
     StaffTagsService,
-    StaffMeetingAutoCloseService,
     StaffMeetingRemindersService,
   ],
   exports: [

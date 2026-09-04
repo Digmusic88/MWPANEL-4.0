@@ -181,7 +181,7 @@ export class ReportGeneratorService {
 
     // Obtener todos los estudiantes de la clase
     const students = await this.studentsRepository.find({
-      where: { classGroups: { id: classGroupId } },
+      where: { classGroups: { id: classGroupId }, user: { isActive: true } },
       relations: [
         'user',
         'user.profile',

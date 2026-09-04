@@ -191,10 +191,22 @@ export class ActivitiesController {
   @Get('teacher/subject-assignments')
   @Roles(UserRole.TEACHER, UserRole.ADMIN)
   @ApiOperation({ summary: 'Obtener asignaciones de asignaturas del profesor' })
+  @ApiQuery({
+    name: 'academicYearId',
+    required: false,
+    description:
+      'Año histórico solicitado expresamente. Si se omite, solo se devuelve el año académico actual no archivado.',
+  })
   @ApiResponse({ status: 200, description: 'Lista de asignaciones con estudiantes', type: [SubjectAssignmentWithStudentsDto] })
-  async getTeacherSubjectAssignments(@Request() req: any): Promise<SubjectAssignmentWithStudentsDto[]> {
+  async getTeacherSubjectAssignments(
+    @Request() req: any,
+    @Query('academicYearId') academicYearId?: string,
+  ): Promise<SubjectAssignmentWithStudentsDto[]> {
     const userId = req.user.sub;
-    return this.activitiesService.getTeacherSubjectAssignmentsByUserId(userId);
+    return this.activitiesService.getTeacherSubjectAssignmentsByUserId(
+      userId,
+      academicYearId,
+    );
   }
 
   @Get('subject/:subjectAssignmentId')

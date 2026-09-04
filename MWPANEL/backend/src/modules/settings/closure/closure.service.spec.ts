@@ -33,6 +33,30 @@ describe('ClosureService', () => {
     expect(allowed).toEqual(expect.arrayContaining(['blog', 'perfil', 'comunicaciones']));
   });
 
+  it('keeps teacher schedule and group management open during closure', async () => {
+    store['closure_allowed_sections_teacher'] = ['blog'];
+    const allowed = await service.getAllowedSections('teacher');
+    expect(allowed).toEqual(
+      expect.arrayContaining([
+        'blog',
+        'perfil',
+        'comunicaciones',
+        'organizacion_docente',
+      ])
+    );
+  });
+
+  it('does not grant teacher organization to students or families', async () => {
+    store['closure_allowed_sections_student'] = ['blog'];
+    store['closure_allowed_sections_family'] = ['blog'];
+    expect(await service.getAllowedSections('student')).not.toContain(
+      'organizacion_docente'
+    );
+    expect(await service.getAllowedSections('family')).not.toContain(
+      'organizacion_docente'
+    );
+  });
+
   it('falls back to defaults when no list stored', async () => {
     const allowed = await service.getAllowedSections('family');
     expect(allowed).toEqual(expect.arrayContaining(['comunicaciones', 'blog', 'calendario', 'perfil']));

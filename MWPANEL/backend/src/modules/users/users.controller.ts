@@ -15,6 +15,8 @@ import {
   UploadedFile,
   BadRequestException,
   Res,
+  Request,
+  ForbiddenException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import * as multer from 'multer';
@@ -37,13 +39,21 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { User, UserRole } from './entities/user.entity';
+import { TeacherAccessService } from '../../common/teacher-access/teacher-access.service';
 
 @ApiTags('Usuarios')
 @Controller('users')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiBearerAuth()
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly teacherAccess: TeacherAccessService,
+  ) {}
+
+  private userId(user: any): string {
+    return user?.sub || user?.userId || user?.id;
+  }
 
   @Post()
   @Roles(UserRole.ADMIN)
@@ -68,6 +78,7 @@ export class UsersController {
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
     @Query('role') role?: UserRole,
     @Query('search') search?: string,
+    @Request() req?: any,
   ): Promise<{
     users: User[];
     total: number;
@@ -75,7 +86,10 @@ export class UsersController {
     limit: number;
     totalPages: number;
   }> {
-    return this.usersService.findAll(page, limit, role, search);
+    const allowedUserIds = req?.user?.role === UserRole.TEACHER
+      ? await this.teacherAccess.getAccessibleUserIds(this.userId(req.user))
+      : undefined;
+    return this.usersService.findAll(page, limit, role, search, allowedUserIds);
   }
 
   @Get('stats')
@@ -116,8 +130,11 @@ export class UsersController {
   @ApiOperation({ summary: 'Obtener usuarios por rol' })
   @ApiParam({ name: 'role', enum: UserRole })
   @ApiResponse({ status: 200, description: 'Usuarios obtenidos exitosamente' })
-  async getUsersByRole(@Param('role') role: UserRole): Promise<User[]> {
-    return this.usersService.getUsersByRole(role);
+  async getUsersByRole(@Param('role') role: UserRole, @Request() req: any): Promise<User[]> {
+    const allowedUserIds = req.user?.role === UserRole.TEACHER
+      ? await this.teacherAccess.getAccessibleUserIds(this.userId(req.user))
+      : undefined;
+    return this.usersService.getUsersByRole(role, allowedUserIds);
   }
 
   @Get('profile')
@@ -133,7 +150,13 @@ export class UsersController {
   @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Usuario obtenido exitosamente' })
   @ApiResponse({ status: 404, description: 'Usuario no encontrado' })
-  async findOne(@Param('id', ParseUUIDPipe) id: string): Promise<User> {
+  async findOne(@Param('id', ParseUUIDPipe) id: string, @Request() req: any): Promise<User> {
+    if (
+      req.user?.role === UserRole.TEACHER &&
+      !(await this.teacherAccess.canTeacherAccessUser(this.userId(req.user), id))
+    ) {
+      throw new ForbiddenException('No tienes acceso a este usuario');
+    }
     return this.usersService.findOne(id);
   }
 

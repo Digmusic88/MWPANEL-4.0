@@ -1018,9 +1018,19 @@ export class ActivitiesService {
 
   // ==================== MÉTODOS POR ASIGNATURA ====================
 
-  async getTeacherSubjectAssignments(teacherId: string): Promise<SubjectAssignmentWithStudentsDto[]> {
+  async getTeacherSubjectAssignments(
+    teacherId: string,
+    academicYearId?: string,
+  ): Promise<SubjectAssignmentWithStudentsDto[]> {
+    const resolvedAcademicYearId =
+      academicYearId || (await this.currentAcademicYearService.getCurrentId());
+    if (!resolvedAcademicYearId) return [];
+
     const assignments = await this.subjectAssignmentsRepository.find({
-      where: { teacher: { id: teacherId } },
+      where: {
+        teacher: { id: teacherId },
+        academicYear: { id: resolvedAcademicYearId },
+      },
       relations: [
         'subject',
         'classGroup',
@@ -1065,7 +1075,10 @@ export class ActivitiesService {
     });
   }
 
-  async getTeacherSubjectAssignmentsByUserId(userId: string): Promise<SubjectAssignmentWithStudentsDto[]> {
+  async getTeacherSubjectAssignmentsByUserId(
+    userId: string,
+    academicYearId?: string,
+  ): Promise<SubjectAssignmentWithStudentsDto[]> {
     // Check if user is admin
     const user = await this.usersRepository.findOne({ where: { id: userId } });
     if (!user) {
@@ -1073,8 +1086,13 @@ export class ActivitiesService {
     }
 
     if (user.role === 'admin') {
+      const resolvedAcademicYearId =
+        academicYearId || (await this.currentAcademicYearService.getCurrentId());
+      if (!resolvedAcademicYearId) return [];
+
       // Admin can see all subject assignments
       const assignments = await this.subjectAssignmentsRepository.find({
+        where: { academicYear: { id: resolvedAcademicYearId } },
         relations: [
           'subject',
           'classGroup',
@@ -1124,7 +1142,7 @@ export class ActivitiesService {
     } else {
       // Regular teacher flow
       const teacherId = await this.getTeacherIdFromUserId(userId);
-      return this.getTeacherSubjectAssignments(teacherId);
+      return this.getTeacherSubjectAssignments(teacherId, academicYearId);
     }
   }
 

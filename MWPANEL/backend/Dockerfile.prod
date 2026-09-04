@@ -37,7 +37,7 @@ COPY src/ ./src/
 RUN npm run build
 
 # Limpiar devDependencies
-RUN npm prune --production && npm cache clean --force
+RUN npm prune --omit=dev --no-audit --no-fund && npm cache clean --force
 
 # =============================================================================
 # Etapa 2: Runtime

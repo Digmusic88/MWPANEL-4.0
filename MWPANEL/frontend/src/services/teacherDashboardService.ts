@@ -11,6 +11,7 @@ export interface RecentEvaluation {
 
 export interface TeacherOverview {
   teacher: { firstName: string; department: string; position: string; employeeNumber?: string; specialties: string[] };
+  academicYear: string | null;
   kpis: { totalClasses: number; totalStudents: number; totalSubjects: number; weeklyHours: number };
   pending: { grading: number; attendance: number };
   recentEvaluations: RecentEvaluation[];

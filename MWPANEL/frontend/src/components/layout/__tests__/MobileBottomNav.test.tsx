@@ -98,4 +98,18 @@ describe('MobileBottomNav', () => {
       'Notificaciones: 120 pendientes'
     );
   });
+
+  it('puede mostrar los nombres bajo los iconos sin cambiar la variante por defecto', () => {
+    const { rerender } = render(
+      <MobileBottomNav items={createItems()} onNavigate={vi.fn()} showLabels />
+    );
+
+    const navigation = screen.getByRole('navigation', {
+      name: 'Navegación principal móvil',
+    });
+    expect(navigation).toHaveClass('mw-mobile-bottom-nav--labels');
+
+    rerender(<MobileBottomNav items={createItems()} onNavigate={vi.fn()} />);
+    expect(navigation).not.toHaveClass('mw-mobile-bottom-nav--labels');
+  });
 });

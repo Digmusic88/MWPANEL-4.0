@@ -1,5 +1,16 @@
 # Auditoría de expedientes y evaluación (31-07-2026)
 
+> **Actualización de implantación: 4 de septiembre de 2026.** La relación de
+> carencias que aparece más abajo es la foto inicial de la auditoría. Desde
+> entonces se han implantado sesiones de evaluación colegiada, relación
+> obligatoria del equipo evaluador, firma de cada asistente, visto bueno de
+> dirección, acta PDF con huella, cierre inmutable, procedimientos de
+> reclamación/rectificación/traslado, convocatorias y documentos académicos
+> diferenciados. La sección **Estado actualizado** al final prevalece sobre el
+> diagnóstico histórico. No se debe presentar todavía el PDF interno como
+> documento oficial certificado hasta homologar cada plantilla autonómica y,
+> cuando corresponda, integrar firma electrónica cualificada y custodia legal.
+
 ## Alcance y criterio
 
 Revisión estática del frontend, API, entidades y pruebas de MW Panel, contrastada con la normativa básica estatal vigente para Primaria, ESO y Bachillerato. El repositorio configura currículos y semillas de **Navarra**, por lo que se ha usado la Comunidad Foral como marco autonómico. Si la autorización administrativa del centro corresponde a otro territorio, esta matriz deberá sustituirse antes de producir documentos oficiales.
@@ -122,3 +133,21 @@ La ruta administrativa de Expedientes ahora ofrece:
 ## Criterio de aceptación antes de denominarlo “expediente oficial”
 
 No debe presentarse un documento como oficial hasta que una prueba por etapa demuestre: campos obligatorios, expresión correcta de resultados, norma curricular, decisiones, adaptaciones/medidas, firmas requeridas, visto bueno, cierre inmutable, trazabilidad, custodia, descarga autorizada y modelo autonómico vigente.
+
+## Estado actualizado (04-09-2026)
+
+| Capacidad | Estado implantado | Límite pendiente |
+|---|---|---|
+| Sesiones de evaluación colegiada | El servidor deriva el equipo evaluador real del grupo y rechaza actas con miembros omitidos. | Completar pruebas reales por cada etapa y casuística autonómica. |
+| Actas firmadas | Firma individual de asistentes, verificación de huellas, visto bueno de dirección y descarga de acta PDF autenticada. | La firma actual es una evidencia interna; no sustituye una firma electrónica cualificada cuando legalmente se exija. |
+| Cierre inmutable | Curso, actas cerradas, documentos finalizados/entregados y procedimientos cerrados quedan protegidos por restricciones y triggers de PostgreSQL. | Definir el procedimiento administrativo extraordinario de rectificación mediante diligencia, sin reabrir ni sobrescribir el original. |
+| Reclamaciones | Procedimientos tipados, notificación, responsable, motivo de cierre, auditoría e inmutabilidad tras el cierre. | Parametrizar plazos, órganos y modelos exactos de Navarra por etapa. |
+| Convocatorias | Periodos final/extraordinario y llamadas ordinaria/extraordinaria conectables al expediente. | Validar la expresión oficial y los supuestos concretos de cada enseñanza. |
+| Traslados | Informe de traslado diferenciado con destino y fecha obligatorios, entrega y trazabilidad. | Incorporar acuse/interoperabilidad con el sistema receptor y modelo administrativo homologado. |
+| Documentos diferenciados | Tipos separados para expediente, historial, informe final, traslado y otros documentos; esquema/plantilla/norma/snapshot/hash versionados. El acta grupal solo se genera desde la sesión colegiada. | Homologación formal de plantillas por etapa y administración educativa. |
+| Cierre de año | Requiere año no activo, motivo, responsable y cobertura completa de expedientes; finaliza registros en transacción. | Ensayo documental completo con un curso real antes del siguiente cierre ordinario. |
+
+La migración aplicada es
+`1793130000000-HardenOfficialAcademicWorkflows`. Las restricciones se probaron
+en producción intentando modificar un curso cerrado: PostgreSQL rechazó la
+operación y el estado permaneció intacto.

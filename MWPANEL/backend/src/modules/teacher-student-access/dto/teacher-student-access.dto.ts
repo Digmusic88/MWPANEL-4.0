@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsBoolean, IsIn, IsUUID, IsDateString, IsArray, ArrayMinSize } from 'class-validator';
+import { IsString, IsOptional, IsBoolean, IsIn, IsUUID, IsDateString, IsArray, ArrayMinSize, ArrayUnique } from 'class-validator';
 import { AccessType, AccessReason } from '../entities/teacher-student-access.entity';
 
 const ACCESS_TYPES: AccessType[] = ['read', 'write', 'full'];
@@ -87,7 +87,8 @@ export class BulkAssignDto {
 
   @IsArray()
   @ArrayMinSize(1)
-  @IsString({ each: true })
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
   studentIds: string[];
 
   @IsOptional()

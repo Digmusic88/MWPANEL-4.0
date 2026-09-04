@@ -68,14 +68,18 @@ describe('CentralizedGradesService assignment roster', () => {
     ]);
     const innerJoin = jest.fn().mockReturnThis();
     const leftJoinAndSelect = jest.fn().mockReturnThis();
-    const createQueryBuilder = jest.fn().mockReturnValue({ innerJoin, leftJoinAndSelect, where, getMany });
+    const andWhere = jest.fn().mockReturnThis();
+    const createQueryBuilder = jest.fn().mockReturnValue({ innerJoin, leftJoinAndSelect, where, andWhere, getMany });
     const service = Object.create(CentralizedGradesService.prototype) as CentralizedGradesService;
     Object.assign(service as any, {
       subjectAssignmentRepository: {
         findOne: jest.fn().mockResolvedValue({
           classGroup: { id: 'group-legacy' },
           classGroups: [{ id: 'group-legacy' }, { id: 'group-flexible' }],
-          students: [{ id: 'student-direct' }, { id: 'student-shared' }],
+          students: [
+            { id: 'student-direct', user: { isActive: true } },
+            { id: 'student-shared', user: { isActive: true } },
+          ],
         }),
       },
       studentRepository: { createQueryBuilder },
@@ -103,7 +107,7 @@ describe('CentralizedGradesService assignment roster', () => {
         findOne: jest.fn().mockResolvedValue({
           classGroup: null,
           classGroups: [],
-          students: [{ id: 'student-direct' }],
+          students: [{ id: 'student-direct', user: { isActive: true } }],
         }),
       },
       studentRepository: { createQueryBuilder },
@@ -111,7 +115,7 @@ describe('CentralizedGradesService assignment roster', () => {
     });
 
     await expect(service.getStudentsForSubjectAssignment('assignment-1'))
-      .resolves.toEqual([{ id: 'student-direct' }]);
+      .resolves.toEqual([{ id: 'student-direct', user: { isActive: true } }]);
     expect(createQueryBuilder).not.toHaveBeenCalled();
   });
 

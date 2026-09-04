@@ -42,6 +42,7 @@ import useGrades from '../../hooks/useGrades';
 import useEducationalLevels from '../../hooks/useEducationalLevels';
 import useCourses from '../../hooks/useCourses';
 import useClassGroups from '../../hooks/useClassGroups';
+import apiClient from '../../services/apiClient';
 import { useResponsive } from '../../hooks/useResponsive';
 import { Column, Line } from '@ant-design/plots'; // Removed Pie to fix shape errors
 import UnifiedGradingManager from '../../components/grades/UnifiedGradingManager';
@@ -55,6 +56,12 @@ const { Option } = Select;
 const { TabPane } = Tabs;
 
 interface SchoolOverview {
+  academicYear: {
+    id: string;
+    name: string;
+    isCurrent: boolean;
+    isArchived: boolean;
+  } | null;
   overview: Array<{
     classGroup: {
       id: string;
@@ -75,11 +82,21 @@ interface SchoolOverview {
   };
 }
 
+interface AcademicYearOption {
+  id: string;
+  name: string;
+  isCurrent: boolean;
+  isArchived: boolean;
+  closedAt?: string;
+}
+
 const AdminGradesPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState('traditional');
   const [viewMode, setViewMode] = useState<'overview' | 'levels' | 'classes'>('overview');
   const [viewTransitioning, setViewTransitioning] = useState(false);
   const [selectedLevelId, setSelectedLevelId] = useState<string | undefined>();
+  const [academicYears, setAcademicYears] = useState<AcademicYearOption[]>([]);
+  const [selectedAcademicYearId, setSelectedAcademicYearId] = useState<string | undefined>();
   const [selectedCourseId, setSelectedCourseId] = useState<string | undefined>();
   const [selectedClassId, setSelectedClassId] = useState<string | undefined>();
   const [schoolOverview, setSchoolOverview] = useState<SchoolOverview | null>(null);
@@ -92,11 +109,20 @@ const AdminGradesPage: React.FC = () => {
   const { isMobile, isTablet } = useResponsive();
 
   useEffect(() => {
-    fetchSchoolOverview();
-  }, [selectedLevelId, selectedCourseId, selectedClassId]);
+    apiClient.get('/academic-years').then(response => {
+      const years: AcademicYearOption[] = response.data?.data ?? response.data ?? [];
+      setAcademicYears(years);
+      setSelectedAcademicYearId(current => current || years.find(year => year.isCurrent)?.id || years[0]?.id);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (selectedAcademicYearId) fetchSchoolOverview();
+  }, [selectedAcademicYearId, selectedLevelId, selectedCourseId, selectedClassId]);
 
   const fetchSchoolOverview = async () => {
     const overview = await getSchoolGradesOverview({
+      academicYearId: selectedAcademicYearId,
       levelId: selectedLevelId,
       courseId: selectedCourseId,
       classGroupId: selectedClassId,
@@ -319,7 +345,7 @@ const AdminGradesPage: React.FC = () => {
       <PageHeader
         icon={<DashboardOutlined />}
         title="Panel de Calificaciones"
-        subtitle="Sistema completo de gestión de calificaciones"
+        subtitle="Resultados reales del curso activo y evaluación LOMLOE integrada"
         actions={
           <Space>
             <Tooltip title="La exportación global estará disponible cuando exista un informe consolidado real">
@@ -343,12 +369,20 @@ const AdminGradesPage: React.FC = () => {
           tab={
             <span>
               <BarChartOutlined />
-              Sistema Tradicional
+              Resumen en vivo
             </span>
           } 
           key="traditional"
         >
           {/* Contenido del sistema tradicional */}
+
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message="Datos del curso activo"
+        description="La media usa evidencias reales publicadas del cuaderno: tareas, actividades, Test Yourself y evaluación competencial. La pestaña Evaluación LOMLOE integrada incorpora además criterios, saberes, rúbricas y ponderaciones configuradas."
+      />
 
       {/* View Mode Selector */}
       <Card style={{ marginBottom: 24 }}>
@@ -378,6 +412,21 @@ const AdminGradesPage: React.FC = () => {
           </Col>
           <Col xs={24} lg={16}>
             <FilterBar>
+              <Select
+                style={{ width: 210 }}
+                placeholder="Curso académico"
+                value={selectedAcademicYearId}
+                onChange={(value) => {
+                  setSelectedAcademicYearId(value);
+                  setSelectedClassId(undefined);
+                }}
+              >
+                {academicYears.map(year => (
+                  <Option key={year.id} value={year.id}>
+                    {year.name}{year.isCurrent ? ' · actual' : year.closedAt ? ' · cerrado' : ''}
+                  </Option>
+                ))}
+              </Select>
               <Select
                 style={{ width: 200 }}
                 placeholder="Nivel educativo"
@@ -413,7 +462,10 @@ const AdminGradesPage: React.FC = () => {
                 allowClear
                 value={selectedClassId}
                 onChange={setSelectedClassId}
-                disabled={!selectedLevelId && !selectedCourseId}
+                disabled={
+                  (!selectedLevelId && !selectedCourseId)
+                  || !academicYears.find(year => year.id === selectedAcademicYearId)?.isCurrent
+                }
               >
                 {classGroups
                   .filter(group => {
@@ -483,6 +535,7 @@ const AdminGradesPage: React.FC = () => {
                 value={schoolOverview.totals.totalStudents}
                 icon={<UserOutlined />}
                 tone="green"
+                subLabel={`${schoolOverview.totals.gradedStudents} con evidencias calificadas`}
               />
             </Col>
           </Row>
@@ -829,7 +882,7 @@ const AdminGradesPage: React.FC = () => {
           tab={
             <span>
               <SwapOutlined />
-              Sistema Unificado
+              Evaluación LOMLOE integrada
             </span>
           } 
           key="unified"

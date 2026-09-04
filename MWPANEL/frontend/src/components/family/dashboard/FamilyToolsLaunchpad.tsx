@@ -1,5 +1,5 @@
 import React from 'react'
-import { Row, Col, Badge } from 'antd'
+import { Row, Col } from 'antd'
 import { useNavigate } from 'react-router-dom'
 import { SectionCard } from '@/components/ui'
 import {
@@ -29,25 +29,15 @@ const FamilyToolsLaunchpad: React.FC<FamilyToolsLaunchpadProps> = ({ messagesBad
       <Row gutter={[12, 12]}>
         {tiles.map((t) => (
           <Col xs={12} sm={8} lg={6} key={t.to}>
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
+              className="mw-dashboard-action"
               onClick={() => go(t.to)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(t.to) } }}
-              style={{
-                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8,
-                padding: '16px 8px', borderRadius: 'var(--mw-radius-md)', cursor: 'pointer',
-                border: '1px solid var(--mw-border-light)', background: 'var(--mw-surface)',
-                transition: 'background 0.15s',
-              }}
-              onMouseEnter={(e) => { (e.currentTarget as HTMLDivElement).style.background = 'var(--mw-surface-hover)' }}
-              onMouseLeave={(e) => { (e.currentTarget as HTMLDivElement).style.background = 'var(--mw-surface)' }}
             >
-              <Badge count={t.badge ?? 0} size="small">
-                <span style={{ fontSize: 22, color: 'var(--mw-primary)' }}>{t.icon}</span>
-              </Badge>
-              <span style={{ fontSize: 13, textAlign: 'center' }}>{t.label}</span>
-            </div>
+              {!!t.badge && <span className="mw-dashboard-action__badge" aria-label={`${t.badge} sin leer`}>{t.badge}</span>}
+              <span className="mw-dashboard-action__icon">{t.icon}</span>
+              <span className="mw-dashboard-action__label">{t.label}</span>
+            </button>
           </Col>
         ))}
       </Row>

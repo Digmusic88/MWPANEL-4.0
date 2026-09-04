@@ -1622,6 +1622,11 @@ de otro menor es un fallo crítico aunque visualmente parezca terminada.
   conservado en
   `/opt/mw-panel/frontend-dist.rollback-20260904-1018-afternoon-classes`.
   Entrada activa: `assets/index-C4r_3eiM.js`.
+- `/teacher/schedule` utiliza el mismo cálculo combinado. Sus cuatro tarjetas
+  incluyen la tarde: total de sesiones, materias y grupos, días con clase y
+  carga semanal. Cada tarjeta muestra el desglose mañana/tarde para evitar que
+  el total resulte ambiguo. La utilidad compartida deduplica sesiones antes de
+  contar y sumar.
 
 ---
 

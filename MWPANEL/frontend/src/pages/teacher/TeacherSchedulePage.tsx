@@ -40,6 +40,7 @@ import {
   academicScheduleGroupLabel,
   teacherAcademicGroupHref,
 } from '@/pages/shared/academicOrganizationPresentation';
+import { teacherScheduleStats } from '@/utils/teacherScheduleStats';
 
 dayjs.locale('es');
 
@@ -365,18 +366,17 @@ const TeacherSchedulePage: React.FC = () => {
     );
   }
 
-  const totalMinutes = schedule.reduce((total, session) => {
-      const start = scheduleTimeToMinutes(scheduleSessionStart(session));
-      const end = scheduleTimeToMinutes(scheduleSessionEnd(session));
-      return start !== null && end !== null && end > start
-        ? total + end - start
-        : total;
-    }, 0);
-  const weeklyDuration = `${Math.floor(totalMinutes / 60)} h${totalMinutes % 60 ? ` ${totalMinutes % 60} min` : ''}`;
-  const subjectCount = new Set(
-    schedule.map(session => session.subjectAssignment.subject.id)
-  ).size;
-  const teachingDays = new Set(schedule.map(session => session.dayOfWeek)).size;
+  const stats = teacherScheduleStats(schedule, academiaSlots);
+  const weeklyDuration = `${Math.floor(stats.totalMinutes / 60)} h${stats.totalMinutes % 60 ? ` ${stats.totalMinutes % 60} min` : ''}`;
+  const sessionBreakdown = stats.afternoonSessionCount
+    ? `${stats.morningSessionCount} mañana · ${stats.afternoonSessionCount} tarde`
+    : 'Horario académico';
+  const unitBreakdown = stats.afternoonGroupCount
+    ? `${stats.morningSubjectCount} materias · ${stats.afternoonGroupCount} grupos de tarde`
+    : 'Materias académicas';
+  const loadBreakdown = stats.afternoonMinutes
+    ? `${Math.floor(stats.morningMinutes / 60)} h ${stats.morningMinutes % 60 ? `${stats.morningMinutes % 60} min ` : ''}mañana · ${Math.floor(stats.afternoonMinutes / 60)} h ${stats.afternoonMinutes % 60 ? `${stats.afternoonMinutes % 60} min ` : ''}tarde`
+    : 'Cada semana';
   const selectedContextLinks = selectedSession
     ? teacherScheduleContextLinks(selectedSession)
     : null;
@@ -410,16 +410,16 @@ const TeacherSchedulePage: React.FC = () => {
 
         <Row gutter={[12, 12]} className='mw-dashboard-kpis'>
           <Col xs={12} lg={6}>
-            <StatCard title='Sesiones' value={schedule.length} icon={<BookOutlined />} tone='blue' />
+            <StatCard title='Sesiones' value={stats.sessionCount} icon={<BookOutlined />} tone='blue' subLabel={sessionBreakdown} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatCard title='Asignaturas' value={subjectCount} icon={<BookOutlined />} tone='green' />
+            <StatCard title='Materias y grupos' value={stats.teachingUnitCount} icon={<BookOutlined />} tone='green' subLabel={unitBreakdown} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatCard title='Días con clase' value={teachingDays} icon={<CalendarOutlined />} tone='amber' />
+            <StatCard title='Días con clase' value={stats.teachingDays} icon={<CalendarOutlined />} tone='amber' subLabel={stats.afternoonSessionCount ? 'Mañana y tarde' : 'Horario académico'} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatCard title='Carga semanal' value={weeklyDuration} icon={<ClockCircleOutlined />} tone='blue' />
+            <StatCard title='Carga semanal' value={weeklyDuration} icon={<ClockCircleOutlined />} tone='blue' subLabel={loadBreakdown} />
           </Col>
         </Row>
 

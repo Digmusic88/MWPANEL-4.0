@@ -20,11 +20,18 @@ import {
   EyeOutlined,
   UserOutlined,
   CalendarOutlined,
+  ClockCircleOutlined,
   FileTextOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '@services/apiClient';
+import {
+  academiaService,
+  academiaWeeklyMinutes,
+  type AcademiaGroup,
+  type AcademiaSlot,
+} from '@services/academiaService';
 import { useResponsive } from '../../hooks/useResponsive';
 import { Page, PageHeader, StatCard, DataTable, SectionCard } from '@/components/ui';
 
@@ -87,6 +94,63 @@ interface ClassGroup {
   updatedAt: string;
 }
 
+interface AfternoonClass extends AcademiaGroup {
+  slots: AcademiaSlot[];
+  weeklyMinutes: number;
+}
+
+const afternoonDays: Record<number, string> = {
+  1: 'Lun',
+  2: 'Mar',
+  3: 'Mié',
+  4: 'Jue',
+  5: 'Vie',
+  6: 'Sáb',
+  7: 'Dom',
+};
+
+export const buildAfternoonClasses = (
+  groups: AcademiaGroup[],
+  slots: AcademiaSlot[],
+): AfternoonClass[] => {
+  const byGroup = new Map<string, AfternoonClass>();
+  (Array.isArray(groups) ? groups : []).forEach(group => {
+    if (!group?.id) return;
+    byGroup.set(group.id, { ...group, slots: [], weeklyMinutes: 0 });
+  });
+  (Array.isArray(slots) ? slots : []).forEach(slot => {
+    if (!slot?.groupId) return;
+    const current = byGroup.get(slot.groupId) || {
+      id: slot.groupId,
+      name: slot.groupName || slot.serviceName || 'Grupo de tarde',
+      programName: slot.programName,
+      serviceName: slot.serviceName,
+      room: slot.room,
+      slots: [],
+      weeklyMinutes: 0,
+    };
+    if (!current.slots.some(item => item.id === slot.id)) current.slots.push(slot);
+    byGroup.set(slot.groupId, current);
+  });
+  return Array.from(byGroup.values())
+    .map(group => ({
+      ...group,
+      slots: group.slots.sort(
+        (left, right) =>
+          left.weekday - right.weekday || left.startTime.localeCompare(right.startTime),
+      ),
+      weeklyMinutes: academiaWeeklyMinutes(group.slots, group.id),
+    }))
+    .sort((left, right) => left.name.localeCompare(right.name, 'es'));
+};
+
+const durationLabel = (minutes: number) => {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!minutes) return 'Sin horario';
+  return `${hours ? `${hours} h` : ''}${hours && rest ? ' ' : ''}${rest ? `${rest} min` : ''}`;
+};
+
 const TeacherClassesPage: React.FC = () => {
   const { isMobile, isTablet } = useResponsive();
   const navigate = useNavigate();
@@ -108,6 +172,7 @@ const TeacherClassesPage: React.FC = () => {
   const [myClasses, setMyClasses] = useState<ClassGroup[]>([]);
   const [mySubjectAssignments, setMySubjectAssignments] = useState<any[]>([]);
   const [allClasses, setAllClasses] = useState<ClassGroup[]>([]);
+  const [afternoonClasses, setAfternoonClasses] = useState<AfternoonClass[]>([]);
 
   // Fetch teacher profile and classes
   useEffect(() => {
@@ -146,6 +211,18 @@ const TeacherClassesPage: React.FC = () => {
         // Fetch all classes for overview (optional)
         const allClassesResponse = await apiClient.get('/class-groups');
         setAllClasses(allClassesResponse.data);
+
+        // La tarde vive en Secretaría. Un fallo temporal de ese sistema no
+        // debe ocultar ni bloquear las clases académicas de la mañana.
+        const [groupsResult, slotsResult] = await Promise.allSettled([
+          academiaService.myGroups(),
+          academiaService.schedule(),
+        ]);
+        const groups = groupsResult.status === 'fulfilled'
+          ? groupsResult.value.groups || []
+          : [];
+        const slots = slotsResult.status === 'fulfilled' ? slotsResult.value : [];
+        setAfternoonClasses(buildAfternoonClasses(groups, slots));
       } else {
         message.error('No se encontró el perfil de profesor para este usuario');
       }
@@ -503,6 +580,103 @@ const TeacherClassesPage: React.FC = () => {
     </Card>
   );
 
+  const afternoonColumns: ColumnsType<AfternoonClass> = [
+    {
+      title: 'Clase de tarde',
+      key: 'name',
+      render: (_, group) => (
+        <div>
+          <Text strong>{group.name}</Text>
+          <br />
+          <Text type='secondary'>{group.programName || group.serviceName || 'Academia'}</Text>
+        </div>
+      ),
+    },
+    {
+      title: 'Horario',
+      key: 'schedule',
+      render: (_, group) => group.slots.length ? (
+        <Space direction='vertical' size={2}>
+          {group.slots.map(slot => (
+            <Text key={slot.id} style={{ fontSize: 12 }}>
+              {afternoonDays[slot.weekday] || `Día ${slot.weekday}`} · {slot.startTime}–{slot.endTime}
+            </Text>
+          ))}
+        </Space>
+      ) : <Text type='secondary'>Sin horario asignado</Text>,
+    },
+    {
+      title: 'Aula',
+      key: 'room',
+      render: (_, group) => group.room || group.slots.find(slot => slot.room)?.room || 'Sin aula',
+    },
+    {
+      title: 'Estudiantes',
+      key: 'students',
+      render: (_, group) => group.studentCount === undefined ? (
+        <Text type='secondary'>Consultar grupo</Text>
+      ) : (
+        <Tag color='cyan' icon={<TeamOutlined />}>
+          {Number(group.studentCount) || 0} estudiantes
+        </Tag>
+      ),
+    },
+    {
+      title: 'Carga semanal',
+      key: 'weeklyMinutes',
+      render: (_, group) => (
+        <Tag color='orange' icon={<ClockCircleOutlined />}>
+          {durationLabel(group.weeklyMinutes)}
+        </Tag>
+      ),
+    },
+    {
+      title: 'Acciones',
+      key: 'actions',
+      render: () => (
+        <Space wrap>
+          <Button size='small' icon={<CalendarOutlined />} onClick={() => safeNavigate('/teacher/schedule')}>
+            Horario
+          </Button>
+          <Button size='small' icon={<TeamOutlined />} onClick={() => safeNavigate('/teacher/attendance')}>
+            Asistencia
+          </Button>
+          <Button size='small' icon={<BookOutlined />} onClick={() => safeNavigate('/teacher/planificacion')}>
+            Planificación
+          </Button>
+        </Space>
+      ),
+    },
+  ];
+
+  const renderAfternoonMobileCard = (group: AfternoonClass) => (
+    <Card key={group.id} size='small' style={{ marginBottom: 12 }} bodyStyle={{ padding: 12 }}>
+      <Text strong style={{ display: 'block', fontSize: 14 }}>{group.name}</Text>
+      <Text type='secondary' style={{ display: 'block', marginBottom: 8 }}>
+        {group.programName || group.serviceName || 'Academia'}
+      </Text>
+      <Space wrap size={[4, 6]}>
+        <Tag color='orange' icon={<ClockCircleOutlined />}>{durationLabel(group.weeklyMinutes)}/semana</Tag>
+        {group.studentCount !== undefined && (
+          <Tag color='cyan' icon={<TeamOutlined />}>{Number(group.studentCount) || 0} estudiantes</Tag>
+        )}
+      </Space>
+      <div style={{ marginTop: 8 }}>
+        {group.slots.length ? group.slots.map(slot => (
+          <Text key={slot.id} style={{ display: 'block', fontSize: 12 }}>
+            {afternoonDays[slot.weekday] || `Día ${slot.weekday}`} · {slot.startTime}–{slot.endTime}
+            {slot.room ? ` · ${slot.room}` : ''}
+          </Text>
+        )) : <Text type='secondary'>Sin horario asignado</Text>}
+      </div>
+      <Space wrap size='small' style={{ marginTop: 12 }}>
+        <Button size='small' onClick={() => safeNavigate('/teacher/schedule')}>Horario</Button>
+        <Button size='small' onClick={() => safeNavigate('/teacher/attendance')}>Asistencia</Button>
+        <Button size='small' onClick={() => safeNavigate('/teacher/planificacion')}>Planificación</Button>
+      </Space>
+    </Card>
+  );
+
   // Calculate statistics
   const totalStudents = myClasses.reduce((total, classGroup) => total + classGroup.students.length, 0);
   const totalCourses = myClasses.reduce((total, classGroup) => total + (classGroup.courses?.length || 0), 0);
@@ -611,6 +785,34 @@ const TeacherClassesPage: React.FC = () => {
           </>
         )}
       </SectionCard>
+
+      {afternoonClasses.length > 0 && (
+        <SectionCard
+          icon={<ClockCircleOutlined style={{ color: '#B45309' }} />}
+          title={
+            <>
+              <span>Mis clases de tarde</span>
+              <Tag color='orange' style={{ marginLeft: 8 }}>{afternoonClasses.length}</Tag>
+            </>
+          }
+          extra={
+            <Button onClick={() => safeNavigate('/teacher/schedule')}>
+              Ver horario de tarde
+            </Button>
+          }
+        >
+          {isMobile || isTablet ? (
+            <div>{afternoonClasses.map(renderAfternoonMobileCard)}</div>
+          ) : (
+            <DataTable
+              columns={afternoonColumns}
+              dataSource={afternoonClasses}
+              rowKey='id'
+              pagination={false}
+            />
+          )}
+        </SectionCard>
+      )}
 
       {/* Subject Assignments Table/Cards */}
       <SectionCard

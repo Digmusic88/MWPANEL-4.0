@@ -14,7 +14,14 @@ export default function DashboardKpiStrip({ kpis }: { kpis: TeacherOverview['kpi
     { title: 'Grupos docentes', value: kpis.totalClasses, icon: <ReadOutlined />, tone: 'green', to: '/teacher/classes', subLabel: 'Curso actual' },
     { title: 'Alumnos actuales', value: kpis.totalStudents, icon: <TeamOutlined />, tone: 'blue', to: '/teacher/students', subLabel: 'Sin duplicados' },
     { title: 'Materias', value: kpis.totalSubjects, icon: <BookOutlined />, tone: 'purple', to: '/teacher/subject-students', subLabel: 'Curso actual' },
-    { title: 'Horas programadas', value: hoursLabel, icon: <ClockCircleOutlined />, tone: 'amber', to: '/teacher/classes', subLabel: 'Cada semana' },
+    {
+      title: 'Horas programadas',
+      value: hoursLabel,
+      icon: <ClockCircleOutlined />,
+      tone: 'amber',
+      to: '/teacher/classes',
+      subLabel: kpis.afternoonWeeklyHours > 0 ? 'Mañana y tarde · cada semana' : 'Cada semana',
+    },
   ];
   return (
     <Row gutter={[16, 16]} className="mw-dashboard-kpis">

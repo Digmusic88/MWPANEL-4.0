@@ -1579,6 +1579,52 @@ de otro menor es un fallo crítico aunque visualmente parezca terminada.
 
 ---
 
+## 37. Release 2026-09-04: reproducción de YouTube en modo aula
+
+- Los vídeos de YouTube de Biblioteca docente utilizan el dominio de privacidad
+  mejorada `youtube-nocookie.com` y los parámetros oficiales disponibles para
+  reducir distracciones: sin pantalla completa, sin atajos de teclado, sin
+  anotaciones, reproducción integrada y relacionados limitados al canal.
+- Se retiraron del permiso del iframe Picture-in-Picture y acceso al
+  portapapeles; se mantiene `strict-origin-when-cross-origin` para identificar
+  correctamente el cliente incrustado.
+- No se ocultan mediante capas el título, la marca ni los enlaces nativos de
+  YouTube. YouTube ya no soporta `showinfo`/`modestbranding` para ese fin y sus
+  políticas prohíben ocultar o bloquear elementos del reproductor.
+- El formulario docente lo explica de forma visible. Para actividades cerradas
+  o evaluables se debe elegir `Archivo` y subir un vídeo propio o autorizado;
+  ese flujo usa el reproductor privado de Mundo World y no expone una salida a
+  YouTube.
+- `youtubeClassroom.ts` centraliza la URL y dispone de una prueba de regresión
+  sobre los parámetros admitidos. Pasan las 23 pruebas focales de Biblioteca
+  docente y el build completo de Vite.
+- Frontend anterior conservado en
+  `/opt/mw-panel/frontend-dist.rollback-20260904-1005-before-youtube-classroom`.
+  Bundles activos: `LessonsMainPage-Cchiu9Uu.js` y
+  `LessonsResourceViewer-BcAz0sXy.js`.
+
+## 38. Release 2026-09-04: clases y carga lectiva de tarde
+
+- `Mis clases` dispone de un bloque independiente `Mis clases de tarde`. Sus
+  datos proceden del horario real de Academia en Secretaría y muestran grupo,
+  programa o servicio, alumnado cuando está disponible, aula, días, horas y
+  carga semanal.
+- La carga semanal del panel principal del profesor suma ahora las sesiones
+  académicas de MW Panel y las franjas de Academia. La duración se calcula con
+  los intervalos reales, por lo que admite sesiones de 30, 45, 60 minutos o
+  cualquier otra duración válida; no usa el número de grupos como aproximación.
+- Las franjas se deduplican por identificador antes de sumarlas. Si Secretaría
+  no está temporalmente disponible, el panel conserva el recuento académico y
+  no inventa ni reutiliza datos de tarde antiguos.
+- Comprobación con el horario vigente de Diego León León: 190 minutos de mañana
+  y 240 minutos de tarde, total 430 minutos (7 h 10 min) por semana.
+- Pruebas focales: 3/3 superadas. Build Vite correcto. Frontend anterior
+  conservado en
+  `/opt/mw-panel/frontend-dist.rollback-20260904-1018-afternoon-classes`.
+  Entrada activa: `assets/index-C4r_3eiM.js`.
+
+---
+
 ### Mantenimiento de este handoff
 
 Actualizar este documento después de cada release que cambie arquitectura,

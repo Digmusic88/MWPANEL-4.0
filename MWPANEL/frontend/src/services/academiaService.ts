@@ -12,6 +12,37 @@ export interface AcademiaSlot {
   programName?: string; serviceName?: string; serviceColor?: string;
 }
 
+const clockMinutes = (value?: string): number | null => {
+  const match = /^(\d{1,2}):(\d{2})/.exec(value || '');
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+};
+
+/**
+ * Suma la carga semanal real de Academia a partir de sus franjas. Se deduplica
+ * por id para que una respuesta repetida de Secretaría no infle el indicador.
+ */
+export const academiaWeeklyMinutes = (
+  slots: AcademiaSlot[],
+  groupId?: string,
+): number => {
+  const seen = new Set<string>();
+  return (Array.isArray(slots) ? slots : []).reduce((total, slot) => {
+    if (!slot?.id || seen.has(slot.id) || (groupId && slot.groupId !== groupId)) {
+      return total;
+    }
+    seen.add(slot.id);
+    const start = clockMinutes(slot.startTime);
+    const end = clockMinutes(slot.endTime);
+    return start !== null && end !== null && end > start
+      ? total + end - start
+      : total;
+  }, 0);
+};
+
 export const academiaService = {
   async myGroups(): Promise<{ hasAcademia: boolean; groups: AcademiaGroup[] }> {
     const { data } = await apiClient.get('/teacher/academia/my-groups');

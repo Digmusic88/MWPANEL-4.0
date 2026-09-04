@@ -555,10 +555,10 @@ export class CommunicationsService {
         `(
           message.subject ILIKE :search
           OR message.content ILIKE :search
-          OR CONCAT_WS(' ', senderProfile."firstName", senderProfile."lastName") ILIKE :search
-          OR CONCAT_WS(' ', recipientProfile."firstName", recipientProfile."lastName") ILIKE :search
-          OR targetGroup.name ILIKE :search
-          OR CONCAT_WS(' ', studentProfile."firstName", studentProfile."lastName") ILIKE :search
+          OR CONCAT_WS(' ', "senderProfile"."firstName", "senderProfile"."lastName") ILIKE :search
+          OR CONCAT_WS(' ', "recipientProfile"."firstName", "recipientProfile"."lastName") ILIKE :search
+          OR "targetGroup".name ILIKE :search
+          OR CONCAT_WS(' ', "studentProfile"."firstName", "studentProfile"."lastName") ILIKE :search
         )`,
         { search: `%${normalizedSearch}%` }
       );
@@ -670,10 +670,10 @@ export class CommunicationsService {
         `(
           message.subject ILIKE :search
           OR message.content ILIKE :search
-          OR CONCAT_WS(' ', senderProfile."firstName", senderProfile."lastName") ILIKE :search
-          OR CONCAT_WS(' ', recipientProfile."firstName", recipientProfile."lastName") ILIKE :search
-          OR targetGroup.name ILIKE :search
-          OR CONCAT_WS(' ', studentProfile."firstName", studentProfile."lastName") ILIKE :search
+          OR CONCAT_WS(' ', "senderProfile"."firstName", "senderProfile"."lastName") ILIKE :search
+          OR CONCAT_WS(' ', "recipientProfile"."firstName", "recipientProfile"."lastName") ILIKE :search
+          OR "targetGroup".name ILIKE :search
+          OR CONCAT_WS(' ', "studentProfile"."firstName", "studentProfile"."lastName") ILIKE :search
         )`,
         { search: `%${normalizedSearch}%` }
       );

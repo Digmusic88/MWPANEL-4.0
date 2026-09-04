@@ -33,10 +33,14 @@ describe('CommunicationsService — búsqueda histórica de mensajes', () => {
     const clauses = queryBuilder.andWhere.mock.calls.map((call: any[]) => call[0]).join('\n');
     expect(clauses).toContain('message.senderId = :userId');
     expect(clauses).toContain('message.content ILIKE :search');
-    expect(clauses).toContain('senderProfile."firstName"');
-    expect(clauses).toContain('recipientProfile."firstName"');
-    expect(clauses).toContain('targetGroup.name');
-    expect(clauses).toContain('studentProfile."firstName"');
+    // TypeORM preserves camelCase aliases with double quotes in PostgreSQL.
+    // Every raw search condition must quote them too or PostgreSQL lowercases
+    // the alias and raises `missing FROM-clause entry`.
+    expect(clauses).toContain('"senderProfile"."firstName"');
+    expect(clauses).toContain('"recipientProfile"."firstName"');
+    expect(clauses).toContain('"targetGroup".name');
+    expect(clauses).toContain('"studentProfile"."firstName"');
+    expect(clauses).not.toMatch(/(?<!")senderProfile\."firstName"/);
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
       expect.stringContaining('message.subject ILIKE :search'),
       { search: '%mensaje antiguo%' },

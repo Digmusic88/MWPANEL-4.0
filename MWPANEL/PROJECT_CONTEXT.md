@@ -1682,6 +1682,30 @@ de otro menor es un fallo crítico aunque visualmente parezca terminada.
   `assets/LessonsMainPage-Da2PSSqy.js`. Rollback:
   `/opt/mw-panel/frontend-dist.rollback-20260904-historical-lessons`.
 
+## 41. Hotfix 2026-09-04: búsqueda global de conversaciones
+
+- La primera publicación de la búsqueda histórica generaba un 500 únicamente
+  al introducir un término. TypeORM creó alias camelCase entre comillas
+  (`"senderProfile"`, `"recipientProfile"`, `"targetGroup"` y
+  `"studentProfile"`), pero la condición SQL escrita manualmente los usaba sin
+  comillas. PostgreSQL los convertía a minúsculas y devolvía
+  `missing FROM-clause entry for table senderprofile`.
+- Todos los alias de búsqueda están ahora citados de forma coherente tanto en
+  la bandeja general como en los modos `direct` y `supervision` de
+  administración. No cambió la matriz de acceso ni el filtrado por rol.
+- Verificación real en producción con el término `adriana`: profesor 200 con 13
+  resultados autorizados; administración directa 200 con 182 resultados
+  paginados; supervisión 200 con 57 resultados paginados.
+- Las 2 pruebas focales de búsqueda y la compilación Nest pasan. La prueba
+  comprueba explícitamente la sintaxis de alias para evitar la regresión.
+- Backend activo: `mw-panel-backend:message-search-alias-20260904-1`, saludable
+  y con 0 reinicios. Rollback:
+  `mw-panel-backend-rollback-20260904-searchalias`.
+- El aviso CSP sobre un script `blob:` procede de la extensión MozBar
+  (`content.js`/`toolbar.js`) y no del bundle de MW Panel. La política de la
+  plataforma lo bloquea correctamente; no se relajó CSP para acomodar código
+  inyectado por extensiones.
+
 ---
 
 ### Mantenimiento de este handoff

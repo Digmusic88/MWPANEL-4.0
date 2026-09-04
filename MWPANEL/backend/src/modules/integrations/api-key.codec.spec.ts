@@ -34,20 +34,26 @@ describe('integration API-key codec', () => {
   it('extracts X-API-Key, Bearer and ApiKey headers without accepting query params', () => {
     const generated = generateIntegrationApiKey().raw;
 
-    expect(extractIntegrationApiKey({ 'x-api-key': generated })).toBe(generated);
-    expect(extractIntegrationApiKey({ authorization: `Bearer ${generated}` })).toBe(generated);
-    expect(extractIntegrationApiKey({ authorization: `ApiKey ${generated}` })).toBe(generated);
+    expect(extractIntegrationApiKey({ 'x-api-key': generated })).toBe(
+      generated
+    );
+    expect(
+      extractIntegrationApiKey({ authorization: `Bearer ${generated}` })
+    ).toBe(generated);
+    expect(
+      extractIntegrationApiKey({ authorization: `ApiKey ${generated}` })
+    ).toBe(generated);
     expect(
       extractIntegrationApiKey({
         'x-api-key': generated,
         authorization: `Bearer ${generated}`,
-      }),
+      })
     ).toBe(generated);
     expect(
       extractIntegrationApiKey({
         'x-api-key': generated,
         authorization: `Bearer ${generateIntegrationApiKey().raw}`,
-      }),
+      })
     ).toBeNull();
     expect(extractIntegrationApiKey({ authorization: 'Basic abc' })).toBeNull();
     expect(extractIntegrationApiKey({})).toBeNull();

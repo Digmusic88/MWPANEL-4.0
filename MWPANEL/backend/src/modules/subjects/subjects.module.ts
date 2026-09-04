@@ -12,6 +12,9 @@ import { Course } from '../students/entities/course.entity';
 import { AcademicYear } from '../students/entities/academic-year.entity';
 import { GradebookStructureModule } from '../gradebook-structure/gradebook-structure.module';
 import { SchedulesModule } from '../schedules/schedules.module';
+import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
+import { FamilyAccessModule } from '../../common/family-access/family-access.module';
+import { CommunicationsModule } from '../communications/communications.module';
 // import { EducationalResourcesModule } from '../educational-resources/educational-resources.module';
 
 @Module({
@@ -28,6 +31,9 @@ import { SchedulesModule } from '../schedules/schedules.module';
     ]),
     GradebookStructureModule,
     SchedulesModule,
+    TeacherAccessModule,
+    FamilyAccessModule,
+    CommunicationsModule,
     // EducationalResourcesModule,
   ],
   controllers: [SubjectsController],

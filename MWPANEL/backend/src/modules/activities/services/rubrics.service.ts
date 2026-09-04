@@ -276,6 +276,9 @@ export class RubricsService {
           'criteria',
           'levels',
           'cells',
+          'subjectAssignment',
+          'subjectAssignment.subject',
+          'subjectAssignment.classGroup',
           'teacher',
           'teacher.user',
           'teacher.user.profile'
@@ -296,7 +299,10 @@ export class RubricsService {
         relations: [
           'criteria',
           'levels',
-          'cells'
+          'cells',
+          'subjectAssignment',
+          'subjectAssignment.subject',
+          'subjectAssignment.classGroup'
         ],
         order: { createdAt: 'DESC' }
       });
@@ -422,6 +428,29 @@ export class RubricsService {
       const teacher = await this.getTeacherByUserId(userId);
       if (rubric.teacherId !== teacher.id) {
         throw new ForbiddenException('No tienes permisos para editar esta rúbrica');
+      }
+    }
+
+    // La asignatura es una relación académica real, no una etiqueta enviada
+    // por el cliente. Validarla también al editar evita que un profesor pueda
+    // vincular su rúbrica a una asignación ajena manipulando la petición.
+    if (updateRubricDto.subjectAssignmentId !== undefined) {
+      const assignment = await this.subjectAssignmentsRepository.findOne({
+        where: { id: updateRubricDto.subjectAssignmentId },
+      });
+      if (!assignment) {
+        throw new BadRequestException('La asignatura seleccionada no existe');
+      }
+      if (assignment.teacherId !== rubric.teacherId) {
+        throw new ForbiddenException(
+          'La rúbrica solo puede vincularse a una asignatura de su profesor propietario',
+        );
+      }
+      if (user.role !== 'admin') {
+        await this.verifyTeacherSubjectAssignmentAccess(
+          rubric.teacherId,
+          updateRubricDto.subjectAssignmentId,
+        );
       }
     }
 
@@ -1077,6 +1106,9 @@ export class RubricsService {
             'criteria',
             'levels', 
             'cells',
+            'subjectAssignment',
+            'subjectAssignment.subject',
+            'subjectAssignment.classGroup',
             'teacher',
             'teacher.user',
             'teacher.user.profile'
@@ -1106,6 +1138,9 @@ export class RubricsService {
           'criteria',
           'levels', 
           'cells',
+          'subjectAssignment',
+          'subjectAssignment.subject',
+          'subjectAssignment.classGroup',
           'teacher',
           'teacher.user',
           'teacher.user.profile'

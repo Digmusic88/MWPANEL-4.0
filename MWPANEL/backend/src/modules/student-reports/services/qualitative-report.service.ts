@@ -58,7 +58,7 @@ export class QualitativeReportService {
     let academicYearId = dto.academicYearId;
     if (!academicYearId) {
       const activeYear = await this.academicYearRepo.findOne({
-        where: { isCurrent: true },
+        where: { isCurrent: true, isArchived: false },
       });
       if (!activeYear) {
         throw new BadRequestException('No hay año académico activo');

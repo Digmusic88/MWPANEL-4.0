@@ -14,10 +14,11 @@ describe('LessonsService permissions', () => {
     resources: [],
   };
   const folderRepository = { findOne: jest.fn() };
+  const workspaceRepository = { find: jest.fn() };
   const assignmentRepository = { findOne: jest.fn() };
   const userRepository = { findOne: jest.fn(), exist: jest.fn() };
   const service = new LessonsService(
-    {} as any,
+    workspaceRepository as any,
     folderRepository as any,
     {} as any,
     {} as any,
@@ -62,5 +63,47 @@ describe('LessonsService permissions', () => {
 
     await expect(service.getFolderById(folder.id, 'student-user'))
       .resolves.toBe(folder);
+  });
+
+  it('conserva visibles las lecciones históricas para su profesor propietario', async () => {
+    const historicalFolder = {
+      id: 'historical-folder',
+      workspaceId: 'historical-workspace',
+      workspace: {
+        id: 'historical-workspace',
+        subjectAssignmentId: null,
+        ownerUserId: 'teacher-user',
+        isHistorical: true,
+      },
+      resources: [],
+    };
+
+    (folderRepository as any).find = jest.fn().mockResolvedValue([historicalFolder]);
+    workspaceRepository.find.mockImplementation(async (options: any) => {
+      const selectedOwner = options?.select?.includes('ownerUserId');
+      return [{
+        id: 'historical-workspace',
+        subjectAssignmentId: null,
+        ...(selectedOwner ? { ownerUserId: 'teacher-user' } : {}),
+      }];
+    });
+    userRepository.findOne.mockResolvedValue({
+      id: 'teacher-user',
+      role: 'teacher',
+      isActive: true,
+    });
+
+    const result = await service.getFolders({
+      workspaceId: 'historical-workspace',
+      isActive: true,
+      sortBy: 'orderIndex',
+      sortOrder: 'ASC',
+    } as any, 'teacher-user');
+
+    expect(result).toEqual([historicalFolder]);
+    expect(workspaceRepository.find).toHaveBeenCalledWith({
+      select: ['id', 'subjectAssignmentId', 'ownerUserId'],
+    });
+    expect(assignmentRepository.findOne).not.toHaveBeenCalled();
   });
 });

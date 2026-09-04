@@ -46,6 +46,19 @@ export interface Rubric {
   originalImportData?: string;
   teacherId: string;
   subjectAssignmentId?: string;
+  subjectAssignment?: {
+    id: string;
+    subjectId?: string;
+    subject?: {
+      id: string;
+      name: string;
+      code?: string;
+    };
+    classGroup?: {
+      id: string;
+      name: string;
+    };
+  };
   folderId?: string; // Campo para organización por carpetas
   sharedWith?: string[];
   criteria: RubricCriterion[];

@@ -87,6 +87,10 @@ interface SystemStats {
   activeUsers24h: number;
   storageUsed: number;
   storageTotal: number;
+  academicYear?: string | null;
+  pendingEvaluations?: number;
+  averageGrade?: number | null;
+  gradedStudents?: number;
 }
 
 interface ModuleStatus {
@@ -153,7 +157,7 @@ const AdminProfilePage: React.FC = () => {
           id: userData.id,
           // No hay campo de número de empleado para administradores en el backend;
           // se deja sin definir en vez de mostrar un valor inventado.
-          department: 'Administración',
+          department: undefined,
           user: {
             id: userData.id,
             email: userData.email,
@@ -333,7 +337,7 @@ const AdminProfilePage: React.FC = () => {
           {/* Profile Header */}
           <Col span={24}>
             <Card>
-              <Space size="large">
+              <Space size="large" wrap align="start">
                 <Avatar
                   size={100}
                   icon={<UserOutlined />}
@@ -341,10 +345,10 @@ const AdminProfilePage: React.FC = () => {
                 />
                 <div>
                   <Title level={3} style={{ margin: 0 }}>
-                    {profile?.user?.profile?.firstName || 'Admin'} {profile?.user?.profile?.lastName || 'User'}
+                    {[profile?.user?.profile?.firstName, profile?.user?.profile?.lastName].filter(Boolean).join(' ') || 'Nombre no disponible'}
                   </Title>
                   <Text type="secondary" style={{ fontSize: '16px' }}>
-                    Administrador del Sistema {profile.department && `- ${profile.department}`}
+                    Administrador del sistema
                   </Text>
                   <br />
                   {profile.employeeNumber && (
@@ -376,7 +380,7 @@ const AdminProfilePage: React.FC = () => {
                   <Col xs={24} sm={12} md={6}>
                     <StatCard
                       tone="blue"
-                      title="Total Usuarios"
+                      title="Usuarios activos"
                       value={systemStats.totalUsers}
                       icon={<TeamOutlined />}
                     />
@@ -384,7 +388,7 @@ const AdminProfilePage: React.FC = () => {
                   <Col xs={24} sm={12} md={6}>
                     <StatCard
                       tone="green"
-                      title="Profesores"
+                      title="Profesorado activo"
                       value={systemStats.totalTeachers}
                       icon={<UserOutlined />}
                     />
@@ -392,7 +396,7 @@ const AdminProfilePage: React.FC = () => {
                   <Col xs={24} sm={12} md={6}>
                     <StatCard
                       tone="amber"
-                      title="Estudiantes"
+                      title="Alumnado activo"
                       value={systemStats.totalStudents}
                       icon={<BookOutlined />}
                     />
@@ -400,9 +404,47 @@ const AdminProfilePage: React.FC = () => {
                   <Col xs={24} sm={12} md={6}>
                     <StatCard
                       tone="green"
-                      title="Familias"
+                      title="Familias activas"
                       value={systemStats.totalFamilies}
                       icon={<HomeOutlined />}
+                    />
+                  </Col>
+                </Row>
+                <Divider />
+                <Text type="secondary">
+                  Datos académicos de {systemStats.academicYear || 'curso activo'}
+                </Text>
+                <Row gutter={[16, 16]} style={{ marginTop: 12 }}>
+                  <Col xs={24} sm={12} md={6}>
+                    <StatCard
+                      tone="blue"
+                      title="Grupos del curso"
+                      value={systemStats.totalClassGroups}
+                      icon={<TeamOutlined />}
+                    />
+                  </Col>
+                  <Col xs={24} sm={12} md={6}>
+                    <StatCard
+                      tone="teal"
+                      title="Asignaturas impartidas"
+                      value={systemStats.totalSubjects}
+                      icon={<BookOutlined />}
+                    />
+                  </Col>
+                  <Col xs={24} sm={12} md={6}>
+                    <StatCard
+                      tone="amber"
+                      title="Evaluaciones pendientes"
+                      value={systemStats.pendingEvaluations ?? 0}
+                      icon={<ClockCircleOutlined />}
+                    />
+                  </Col>
+                  <Col xs={24} sm={12} md={6}>
+                    <StatCard
+                      tone="green"
+                      title="Media del centro"
+                      value={systemStats.averageGrade == null ? '—' : systemStats.averageGrade}
+                      icon={<BarChartOutlined />}
                     />
                   </Col>
                 </Row>
@@ -411,7 +453,7 @@ const AdminProfilePage: React.FC = () => {
                   <Col xs={24} sm={12} md={6}>
                     <StatCard
                       tone="teal"
-                      title="Mensajes"
+                      title="Mensajes conservados"
                       value={systemStats.totalMessages}
                       icon={<MessageOutlined />}
                     />
@@ -419,7 +461,7 @@ const AdminProfilePage: React.FC = () => {
                   <Col xs={24} sm={12} md={6}>
                     <StatCard
                       tone="red"
-                      title="Actividades"
+                      title="Actividades del curso actual"
                       value={systemStats.totalActivities}
                       icon={<CalendarOutlined />}
                     />
@@ -468,13 +510,13 @@ const AdminProfilePage: React.FC = () => {
             >
               <Descriptions column={1} size="small">
                 <Descriptions.Item label="Nombre Completo">
-                  {profile?.user?.profile?.firstName || 'Admin'} {profile?.user?.profile?.lastName || 'User'}
+                  {[profile?.user?.profile?.firstName, profile?.user?.profile?.lastName].filter(Boolean).join(' ') || 'Nombre no disponible'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Número de Empleado">
                   {profile.employeeNumber || 'No asignado'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Departamento">
-                  {profile.department || 'Administración General'}
+                  {profile.department || 'No especificado'}
                 </Descriptions.Item>
                 <Descriptions.Item 
                   label={<><MailOutlined /> Email</>}
@@ -660,7 +702,9 @@ const AdminProfilePage: React.FC = () => {
         open={editModalVisible}
         onCancel={handleCancelEdit}
         footer={null}
-        width={600}
+        width={640}
+        style={{ maxWidth: 'calc(100vw - 24px)' }}
+        styles={{ body: { maxHeight: 'calc(100dvh - 140px)', overflowY: 'auto' } }}
       >
         <Form
           form={editForm}
@@ -669,7 +713,7 @@ const AdminProfilePage: React.FC = () => {
           style={{ marginTop: 16 }}
         >
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="firstName"
                 label="Nombre"
@@ -681,7 +725,7 @@ const AdminProfilePage: React.FC = () => {
                 <Input placeholder="Ingrese el nombre" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="lastName"
                 label="Apellidos"
@@ -707,7 +751,7 @@ const AdminProfilePage: React.FC = () => {
           </Form.Item>
 
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="phone"
                 label="Teléfono"
@@ -718,7 +762,7 @@ const AdminProfilePage: React.FC = () => {
                 <Input placeholder="Ingrese el teléfono" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="documentNumber"
                 label="Documento de Identidad"

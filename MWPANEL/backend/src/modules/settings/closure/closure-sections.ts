@@ -10,6 +10,16 @@ export interface ClosureSection {
 
 // Secciones que el admin puede dejar abiertas durante el cierre.
 export const CLOSURE_SECTIONS: ClosureSection[] = [
+  {
+    key: 'organizacion_docente',
+    label: 'Horario y grupos docentes',
+    // Mantener el alcance deliberadamente estrecho: permite al profesorado
+    // gestionar la composición de sus grupos durante el cierre, pero no abre
+    // escrituras de sesiones, calendario, asistencia ni administración académica.
+    apiPrefixes: ['/api/academic-organization/groups'],
+    menuKeys: ['schedule', 'classes', 'groups'],
+    routePrefixes: ['/schedule', '/classes', '/groups'],
+  },
   { key: 'comunicaciones', label: 'Comunicaciones', apiPrefixes: ['/api/communications', '/api/messages'], menuKeys: ['communications', 'resources-communication', 'messages', 'group-chats'], routePrefixes: ['/communications', '/messages'] },
   { key: 'blog', label: 'Blog', apiPrefixes: ['/api/blog'], menuKeys: ['blog', 'blog-view'], routePrefixes: ['/blog'] },
   { key: 'calendario', label: 'Calendario', apiPrefixes: ['/api/calendar'], menuKeys: ['calendar'], routePrefixes: ['/calendar'] },
@@ -45,6 +55,14 @@ export const CLOSURE_ALWAYS_OPEN_API_PREFIXES: string[] = [
 
 // Secciones forzadas a abierto aunque no estén en la lista almacenada.
 export const CLOSURE_SAFETY_FLOOR_SECTIONS: string[] = ['perfil', 'comunicaciones'];
+
+// Capacidades operativas que no pueden desaparecer del perfil durante el
+// cambio de curso. No se aplican a alumnado ni familias.
+export const CLOSURE_ROLE_SAFETY_FLOOR_SECTIONS: Partial<
+  Record<ClosureRole, string[]>
+> = {
+  teacher: ['organizacion_docente'],
+};
 
 export const CLOSURE_ROLES: ClosureRole[] = ['teacher', 'student', 'family'];
 

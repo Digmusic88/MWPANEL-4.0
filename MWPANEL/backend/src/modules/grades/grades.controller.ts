@@ -235,6 +235,7 @@ export class GradesController {
   @Get('admin/overview')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Get grades overview for the entire school' })
+  @ApiQuery({ name: 'academicYearId', required: false, description: 'Academic year to inspect; defaults to current' })
   @ApiQuery({ name: 'levelId', required: false, description: 'Filter by educational level' })
   @ApiQuery({ name: 'courseId', required: false, description: 'Filter by course' })
   @ApiQuery({ name: 'classGroupId', required: false, description: 'Filter by class group' })
@@ -244,11 +245,13 @@ export class GradesController {
   })
   async getSchoolGradesOverview(
     @Request() req,
+    @Query('academicYearId') academicYearId?: string,
     @Query('levelId') levelId?: string,
     @Query('courseId') courseId?: string,
     @Query('classGroupId') classGroupId?: string,
   ) {
     return this.gradesService.getSchoolGradesOverview({
+      academicYearId,
       levelId,
       courseId,
       classGroupId,

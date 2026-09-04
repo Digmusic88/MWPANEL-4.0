@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Table, Tag, Input, Select, Button, Empty, Space, Modal, Popconfirm, message, Spin } from 'antd';
+import { Table, Tag, Input, Select, Button, Empty, Space, Modal, Popconfirm, message, Spin, Dropdown } from 'antd';
 import { ReloadOutlined, PlusOutlined, EditOutlined, PaperClipOutlined, FileTextOutlined, SendOutlined, StopOutlined, DeleteOutlined, BulbOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import apiClient from '@services/apiClient';
@@ -23,6 +23,7 @@ interface TaskRow {
   assignedDate?: string;
   submissions: Array<{ status: string }>;
   rubricId?: string | null;
+  recurrenceSeriesId?: string | null;
   subjectAssignment: {
     id: string;
     subject: { id: string; name: string; code: string };
@@ -118,8 +119,30 @@ const TrabajosTab: React.FC<TrabajosTabProps> = ({ initialSubjectAssignmentId })
     }
   };
 
+  const handleDeleteScope = async (taskId: string, seriesId: string, scope: 'this' | 'future' | 'all') => {
+    try {
+      if (scope === 'this') {
+        await handleDelete(taskId);
+        return;
+      }
+      await apiClient.delete(`/tasks/recurrence/${seriesId}?scope=${scope}&fromTaskId=${taskId}`);
+      message.success('Tareas eliminadas');
+      fetchAll();
+    } catch {
+      message.error('No se pudieron eliminar las tareas');
+    }
+  };
+
   const columns = [
-    { title: 'Título', dataIndex: 'title', key: 'title' },
+    {
+      title: 'Título', key: 'title',
+      render: (_: unknown, r: TaskRow) => (
+        <span>
+          {r.title}
+          {r.recurrenceSeriesId && <Tag color="blue" style={{ marginLeft: 6 }}>🔁 Serie</Tag>}
+        </span>
+      ),
+    },
     {
       title: 'Asignatura', key: 'subject', width: 160,
       render: (_: unknown, r: TaskRow) => (
@@ -149,6 +172,7 @@ const TrabajosTab: React.FC<TrabajosTabProps> = ({ initialSubjectAssignmentId })
           <Button size="small" icon={<EditOutlined />} onClick={() => setEditTask({
             id: r.id, title: r.title, status: r.status, description: r.description,
             teachernotes: r.teachernotes, assignedDate: r.assignedDate || r.dueDate, dueDate: r.dueDate,
+            recurrenceSeriesId: r.recurrenceSeriesId,
           })}>
             Editar
           </Button>
@@ -182,9 +206,29 @@ const TrabajosTab: React.FC<TrabajosTabProps> = ({ initialSubjectAssignmentId })
               Cerrar
             </Button>
           )}
-          <Popconfirm title="¿Eliminar esta tarea? No se puede deshacer." onConfirm={() => handleDelete(r.id)}>
-            <Button size="small" danger icon={<DeleteOutlined />}>Eliminar</Button>
-          </Popconfirm>
+          {r.recurrenceSeriesId ? (
+            <Dropdown
+              menu={{
+                items: [
+                  { key: 'this', label: 'Eliminar solo esta' },
+                  { key: 'future', label: 'Eliminar esta y futuras' },
+                  { key: 'all', label: 'Eliminar toda la serie' },
+                ],
+                onClick: ({ key }) => {
+                  Modal.confirm({
+                    title: '¿Eliminar tarea(s)? No se puede deshacer.',
+                    onOk: () => handleDeleteScope(r.id, r.recurrenceSeriesId as string, key as 'this' | 'future' | 'all'),
+                  });
+                },
+              }}
+            >
+              <Button size="small" danger icon={<DeleteOutlined />}>Eliminar ▾</Button>
+            </Dropdown>
+          ) : (
+            <Popconfirm title="¿Eliminar esta tarea? No se puede deshacer." onConfirm={() => handleDelete(r.id)}>
+              <Button size="small" danger icon={<DeleteOutlined />}>Eliminar</Button>
+            </Popconfirm>
+          )}
         </Space>
       ),
     },

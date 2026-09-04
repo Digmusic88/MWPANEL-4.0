@@ -21,16 +21,21 @@ export interface IntegrationResourceDescriptor {
 export class IntegrationResourcesService {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
-  descriptors(principal: IntegrationPrincipal): IntegrationResourceDescriptor[] {
+  descriptors(
+    principal: IntegrationPrincipal
+  ): IntegrationResourceDescriptor[] {
     const descriptions: Record<IntegrationResourceName, string> = {
-      tasks: 'Tareas academicas creadas por el profesor, con contadores agregados de entregas.',
-      'staff-tasks': 'Tareas de claustro creadas por el profesor o asignadas a el.',
+      tasks:
+        'Tareas academicas creadas por el profesor, con contadores agregados de entregas.',
+      'staff-tasks':
+        'Tareas de claustro creadas por el profesor o asignadas a el.',
       'calendar-events': 'Eventos de calendario visibles para el profesor.',
       schedule: 'Horario lectivo del profesor.',
     };
 
-    return INTEGRATION_RESOURCES.map((resource) => {
-      const requiresTeacherProfile = resource === 'tasks' || resource === 'schedule';
+    return INTEGRATION_RESOURCES.map(resource => {
+      const requiresTeacherProfile =
+        resource === 'tasks' || resource === 'schedule';
       return {
         resource,
         description: descriptions[resource],
@@ -44,10 +49,12 @@ export class IntegrationResourcesService {
   async read(
     resource: string,
     principal: IntegrationPrincipal,
-    query: IntegrationResourceQueryDto,
+    query: IntegrationResourceQueryDto
   ) {
     if (!INTEGRATION_RESOURCES.includes(resource as IntegrationResourceName)) {
-      throw new NotFoundException(`Recurso de integracion desconocido: ${resource}`);
+      throw new NotFoundException(
+        `Recurso de integracion desconocido: ${resource}`
+      );
     }
 
     const typedResource = resource as IntegrationResourceName;
@@ -56,16 +63,32 @@ export class IntegrationResourcesService {
 
     switch (typedResource) {
       case 'tasks':
-        data = await this.readTasks(principal.teacherId, query.updatedSince, limit);
+        data = await this.readTasks(
+          principal.teacherId,
+          query.updatedSince,
+          limit
+        );
         break;
       case 'staff-tasks':
-        data = await this.readStaffTasks(principal.id, query.updatedSince, limit);
+        data = await this.readStaffTasks(
+          principal.id,
+          query.updatedSince,
+          limit
+        );
         break;
       case 'calendar-events':
-        data = await this.readCalendarEvents(principal, query.updatedSince, limit);
+        data = await this.readCalendarEvents(
+          principal,
+          query.updatedSince,
+          limit
+        );
         break;
       case 'schedule':
-        data = await this.readSchedule(principal.teacherId, query.updatedSince, limit);
+        data = await this.readSchedule(
+          principal.teacherId,
+          query.updatedSince,
+          limit
+        );
         break;
     }
 
@@ -85,7 +108,11 @@ export class IntegrationResourcesService {
     };
   }
 
-  private async readTasks(teacherId: string | null, updatedSince: string | undefined, limit: number) {
+  private async readTasks(
+    teacherId: string | null,
+    updatedSince: string | undefined,
+    limit: number
+  ) {
     if (!teacherId) return [];
     const params: any[] = [teacherId];
     const since = this.sinceClause('t."updatedAt"', updatedSince, params);
@@ -119,11 +146,15 @@ export class IntegrationResourcesService {
          ${since}
        ORDER BY t."updatedAt" DESC, t.id DESC
        LIMIT $${params.length}`,
-      params,
+      params
     );
   }
 
-  private async readStaffTasks(userId: string, updatedSince: string | undefined, limit: number) {
+  private async readStaffTasks(
+    userId: string,
+    updatedSince: string | undefined,
+    limit: number
+  ) {
     const params: any[] = [userId];
     const since = this.sinceClause('st."updatedAt"', updatedSince, params);
     params.push(limit);
@@ -155,14 +186,14 @@ export class IntegrationResourcesService {
        ${since}
        ORDER BY st."updatedAt" DESC, st.id DESC
        LIMIT $${params.length}`,
-      params,
+      params
     );
   }
 
   private async readCalendarEvents(
     principal: IntegrationPrincipal,
     updatedSince: string | undefined,
-    limit: number,
+    limit: number
   ) {
     const params: any[] = [principal.id, principal.teacherId];
     const since = this.sinceClause('ce."updatedAt"', updatedSince, params);
@@ -225,11 +256,15 @@ export class IntegrationResourcesService {
          ${since}
        ORDER BY ce."updatedAt" DESC, ce.id DESC
        LIMIT $${params.length}`,
-      params,
+      params
     );
   }
 
-  private async readSchedule(teacherId: string | null, updatedSince: string | undefined, limit: number) {
+  private async readSchedule(
+    teacherId: string | null,
+    updatedSince: string | undefined,
+    limit: number
+  ) {
     if (!teacherId) return [];
     const params: any[] = [teacherId];
     const since = this.sinceClause('ss."updatedAt"', updatedSince, params);
@@ -239,8 +274,8 @@ export class IntegrationResourcesService {
       `SELECT
          ss.id,
          ss."dayOfWeek" AS "dayOfWeek",
-         ts."startTime" AS "startTime",
-         ts."endTime" AS "endTime",
+         COALESCE(ss."startTime", ts."startTime") AS "startTime",
+         COALESCE(ss."endTime", ts."endTime") AS "endTime",
          ss."startDate" AS "validFrom",
          ss."endDate" AS "validUntil",
          ss.notes,
@@ -263,13 +298,18 @@ export class IntegrationResourcesService {
        WHERE sa."teacherId" = $1
          AND ss."isActive" = true
          ${since}
-       ORDER BY ss."dayOfWeek" ASC, ts."startTime" ASC, ss.id ASC
+       ORDER BY ss."dayOfWeek" ASC,
+                COALESCE(ss."startTime", ts."startTime") ASC, ss.id ASC
        LIMIT $${params.length}`,
-      params,
+      params
     );
   }
 
-  private sinceClause(column: string, updatedSince: string | undefined, params: any[]): string {
+  private sinceClause(
+    column: string,
+    updatedSince: string | undefined,
+    params: any[]
+  ): string {
     if (!updatedSince) return '';
     params.push(updatedSince);
     return `AND ${column} >= $${params.length}::timestamptz`;

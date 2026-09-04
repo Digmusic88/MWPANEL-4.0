@@ -47,3 +47,327 @@ h1.ant-typography, h2.ant-typography, h3.ant-typography, h4.ant-typography {
   box-shadow: none !important;
 }
 .ant-layout-sider { border-right: 1px solid var(--mw-border-light) !important; }
+
+.mw-visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+.mw-room-schedule-help {
+  margin-bottom: 8px;
+  color: #6b6b7b;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.mw-room-schedule-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.mw-room-schedule-grid {
+  display: grid;
+  align-items: start;
+  isolation: isolate;
+  font-size: 11px;
+}
+
+.mw-room-schedule-time-header,
+.mw-room-schedule-day-header,
+.mw-room-schedule-room-header {
+  position: sticky;
+  z-index: 8;
+  border: 1px solid var(--mw-border);
+}
+
+.mw-room-schedule-time-header {
+  top: 0;
+  left: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 50px;
+  padding: 4px;
+  background: #f5f2ed;
+  color: var(--mw-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mw-room-schedule-day-header {
+  top: 0;
+  display: flex;
+  height: 27px;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-left: 3px solid #8a8174;
+  background: #eef5fa;
+  color: var(--mw-text);
+  font-family: var(--mw-font-display);
+  font-weight: 700;
+  text-align: center;
+}
+
+.mw-room-schedule-room-header {
+  top: 27px;
+  z-index: 9;
+  height: 23px;
+  padding: 2px 4px;
+  background: #f5f2ed;
+  color: var(--mw-text);
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+}
+
+.mw-room-schedule-room-header {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mw-room-schedule-room-header.is-day-start,
+.mw-room-schedule-column.is-day-start {
+  border-left: 3px solid #8a8174;
+}
+
+.mw-room-schedule-time-axis {
+  position: sticky;
+  left: 0;
+  z-index: 6;
+  border-right: 1px solid var(--mw-border-light);
+  border-bottom: 1px solid var(--mw-border-light);
+  border-left: 1px solid var(--mw-border-light);
+  background: #fff;
+}
+
+.mw-room-schedule-time-axis > span {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  color: #6b6b7b;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.mw-room-schedule-column {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--mw-border-light);
+  border-bottom: 1px solid var(--mw-border-light);
+  background: #fcfcfb;
+  cursor: pointer;
+  transition: background-color .12s ease;
+}
+
+.mw-room-schedule-column.is-pointer-target {
+  background: #f2f8f4;
+}
+
+.mw-room-schedule-guide {
+  position: absolute;
+  z-index: 0;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--mw-border-light);
+  pointer-events: none;
+}
+
+.mw-room-schedule-gap {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-block: 1px dashed #c9c3bc;
+  background: repeating-linear-gradient(-45deg, #faf9f7, #faf9f7 5px, #f1efeb 5px, #f1efeb 10px);
+  color: #6b6b7b;
+  font-size: 9px;
+  pointer-events: none;
+}
+
+.mw-room-schedule-block {
+  position: absolute;
+  z-index: 2;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 4px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 4px;
+  color: var(--mw-text);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  box-shadow: inset 0 -1px rgba(255, 255, 255, .78);
+  transition: box-shadow .12s ease, opacity .12s ease;
+}
+
+.mw-room-schedule-block:hover {
+  z-index: 4;
+  box-shadow: inset 0 -1px rgba(255, 255, 255, .78), 0 3px 10px rgba(30, 30, 48, .14);
+}
+
+.mw-room-schedule-block:focus-visible,
+.mw-room-schedule-resize:focus-visible,
+.mw-room-schedule-block button:focus-visible {
+  z-index: 5;
+  outline: 3px solid #246bce;
+  outline-offset: 1px;
+}
+
+.mw-room-schedule-block.is-gesture-source {
+  opacity: .28;
+  cursor: grabbing;
+}
+
+.mw-room-schedule-block.is-saving {
+  cursor: wait;
+  opacity: .72;
+}
+
+.mw-room-schedule-preview {
+  z-index: 7;
+  opacity: .9;
+  pointer-events: none;
+  box-shadow: 0 7px 18px rgba(30, 30, 48, .2);
+}
+
+.mw-room-schedule-block.continues-before {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.mw-room-schedule-block.continues-after {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.mw-room-schedule-block.has-collision {
+  border-color: #d4380d;
+  background: #fff2e8 !important;
+}
+
+.mw-room-schedule-block-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  font-size: 11px;
+  line-height: 1.15;
+}
+
+.mw-room-schedule-block-heading b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mw-room-schedule-block-heading .ant-btn {
+  width: 20px;
+  min-width: 20px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #9b9bab;
+  font-size: 15px;
+  line-height: 12px;
+}
+
+.mw-room-schedule-block-time,
+.mw-room-schedule-block-teacher {
+  overflow: hidden;
+  color: #6b6b7b;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mw-room-schedule-block-teacher {
+  color: #6b6b7b;
+}
+
+.mw-room-schedule-block.is-compact {
+  padding-top: 1px;
+  padding-bottom: 5px;
+}
+
+.mw-room-schedule-block.is-compact .mw-room-schedule-block-time,
+.mw-room-schedule-block.is-compact .mw-room-schedule-block-teacher,
+.mw-room-schedule-block.is-compact .mw-room-schedule-conflict {
+  display: none;
+}
+
+.mw-room-schedule-conflict {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: #ad2102;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.mw-room-schedule-resize {
+  position: absolute;
+  z-index: 6;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.mw-room-schedule-resize::after {
+  position: absolute;
+  right: 30%;
+  bottom: 2px;
+  left: 30%;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(30, 30, 48, .42);
+  content: '';
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+
+.mw-room-schedule-block:hover .mw-room-schedule-resize::after,
+.mw-room-schedule-resize:focus-visible::after,
+.mw-room-schedule-block.is-gesture-source .mw-room-schedule-resize::after {
+  opacity: 1;
+}
+
+@media (max-width: 768px) {
+  .mw-room-schedule-help {
+    font-size: 11px;
+  }
+
+  .mw-room-schedule-time-header,
+  .mw-room-schedule-day-header,
+  .mw-room-schedule-room-header {
+    position: sticky;
+  }
+
+  .mw-room-schedule-column {
+    scroll-snap-align: start;
+  }
+}

@@ -2,7 +2,7 @@ import { Controller, Get, Query, UseGuards, Res } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
-import ExcelJS from 'exceljs';
+import * as XLSX from 'xlsx';
 
 const CONCEPT_LABEL: Record<string, string> = {
   matricula: 'Matrícula', mensualidad: 'Mensualidad', material: 'Material', maillot: 'Maillot',
@@ -149,7 +149,7 @@ export class ReportsController {
         AND NOT EXISTS (SELECT 1 FROM secretaria.payment_allocations pa WHERE pa.payment_id=p.id)
       ORDER BY 1, 4`, [f, t]);
 
-    const wb = new ExcelJS.Workbook();
+    const wb = XLSX.utils.book_new();
 
     // --- Hoja 1: Cobros (detalle) ---
     const head = ['Fecha', 'Familia', 'Alumno', 'Servicio', 'Concepto', 'Periodo', 'Método', 'Importe (€)'];
@@ -163,22 +163,16 @@ export class ReportsController {
       ...body,
       [], ['', '', '', '', '', '', 'TOTAL', Number(total.toFixed(2))],
     ];
-    const ws = wb.addWorksheet('Cobros');
-    ws.addRows(aoa);
-    ws.columns = [12, 28, 26, 18, 14, 9, 14, 12].map((width) => ({ width }));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{ wch: 12 }, { wch: 28 }, { wch: 26 }, { wch: 18 }, { wch: 14 }, { wch: 9 }, { wch: 14 }, { wch: 12 }];
     // Formato € en la columna de importe (col H = índice 7)
-    for (let row = 4; row <= ws.rowCount; row++) {
-      const cell = ws.getCell(row, 8);
-      if (typeof cell.value === 'number') cell.numFmt = '#,##0.00';
+    const range = XLSX.utils.decode_range(ws['!ref']!);
+    for (let R = 3; R <= range.e.r; R++) {
+      const cell = ws[XLSX.utils.encode_cell({ r: R, c: 7 })];
+      if (cell && typeof cell.v === 'number') cell.z = '#,##0.00';
     }
-    ws.autoFilter = 'A3:H3';
-
-    // Descuento por hermanos REALMENTE aplicado en el rango (registros sibling_discounts aplicados).
-    const discRow = await this.ds.query(`
-      SELECT COALESCE(SUM(amount), 0) AS total
-        FROM secretaria.sibling_discounts
-       WHERE status='aplicado' AND applied_at BETWEEN $1 AND $2`, [f, t]);
-    const discTotal = Number(discRow[0]?.total || 0);
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 2, c: 0 }, e: { r: 2, c: 7 } }) };
+    XLSX.utils.book_append_sheet(wb, ws, 'Cobros');
 
     // --- Hoja 2: Resumen ---
     const sumBy = (keyFn: (r: any) => string) => {
@@ -194,17 +188,12 @@ export class ReportsController {
       ...block('Por concepto', sumBy(r => CONCEPT_LABEL[r.concepto] || r.concepto)),
       ...block('Por método de pago', sumBy(r => METHOD_LABEL[r.metodo] || r.metodo)),
       ...block('Por servicio', sumBy(r => r.servicio)),
-      ['Descuento por hermanos aplicado', ''],
-      [`Descuentos aplicados (${f} a ${t})`, -Number(discTotal.toFixed(2))],
-      ['Total cobrado (sin descuento)', Number(total.toFixed(2))],
-      ['Total neto (con descuento)', Number((total - discTotal).toFixed(2))],
-      [],
     ];
-    const ws2 = wb.addWorksheet('Resumen');
-    ws2.addRows(resumen);
-    ws2.columns = [{ width: 26 }, { width: 14 }];
+    const ws2 = XLSX.utils.aoa_to_sheet(resumen);
+    ws2['!cols'] = [{ wch: 26 }, { wch: 14 }];
+    XLSX.utils.book_append_sheet(wb, ws2, 'Resumen');
 
-    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="cobros-gestoria-${f}_a_${t}.xlsx"`);
     res.send(buf);

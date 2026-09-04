@@ -1,4 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import AcademicYearsPage from '../AcademicYearsPage';
 import { MemoryRouter } from 'react-router-dom';
@@ -63,8 +69,12 @@ const sampleYears = [
 describe('AcademicYearsPage', () => {
   const renderPage = () => render(<MemoryRouter><AcademicYearsPage /></MemoryRouter>);
   beforeEach(async () => {
+    vi.clearAllMocks();
     const apiClient = (await import('../../../services/apiClient')).default as any;
     apiClient.get.mockResolvedValue({ data: sampleYears });
+    apiClient.put.mockResolvedValue({
+      data: { archived: true, expediente: { students: 1, records: 4 } },
+    });
   });
 
   it('muestra el badge "Actual" para el año isCurrent', async () => {
@@ -72,9 +82,9 @@ describe('AcademicYearsPage', () => {
     expect(await screen.findByText('Actual')).toBeInTheDocument();
   });
 
-  it('muestra el badge "Archivado" para el año isArchived', async () => {
+  it('distingue el archivo temporal del cierre académico definitivo', async () => {
     renderPage();
-    expect(await screen.findByText('Archivado')).toBeInTheDocument();
+    expect(await screen.findByText('Archivado temporal')).toBeInTheDocument();
   });
 
   it('el botón Archivar del año isCurrent está deshabilitado', async () => {
@@ -86,5 +96,44 @@ describe('AcademicYearsPage', () => {
     // It renders as a Button with disabled=true; query all disabled buttons
     const disabledButtons = document.querySelectorAll('button[disabled]');
     expect(disabledButtons.length).toBeGreaterThan(0);
+  });
+
+  it('ofrece cerrar un curso anterior sin borrar su histórico', async () => {
+    renderPage();
+    const apiClient = (await import('../../../services/apiClient')).default as any;
+
+    const draftStatus = await screen.findByText('Borrador');
+    const draftRow = draftStatus.closest('tr') || draftStatus.closest('.ant-card');
+    expect(draftRow).not.toBeNull();
+    fireEvent.click(within(draftRow as HTMLElement).getByText('Cerrar'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Cerrar y archivar' }),
+    );
+
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith('/academic-years/3/close', { reason: 'Cierre ordinario del curso académico 2026-2027 confirmado por administración' }),
+    );
+  });
+
+  it('permite desarchivar expresamente un curso histórico', async () => {
+    renderPage();
+    const apiClient = (await import('../../../services/apiClient')).default as any;
+
+    const unarchiveButtons = await screen.findAllByRole('button', {
+      name: /Desarchivar/,
+    });
+    const unarchiveTrigger = unarchiveButtons.find(
+      button => button.textContent?.trim() === 'Desarchivar',
+    );
+    expect(unarchiveTrigger).toBeDefined();
+    fireEvent.click(unarchiveTrigger!);
+    const confirmButtons = await screen.findAllByRole('button', {
+      name: /Desarchivar/,
+    });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith('/academic-years/2/unarchive'),
+    );
   });
 });

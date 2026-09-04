@@ -23,13 +23,18 @@ export function isIntegrationApiKey(raw: string): boolean {
   return parseIntegrationApiKey(raw) !== null;
 }
 
-export function parseIntegrationApiKey(raw: string): ParsedIntegrationApiKey | null {
+export function parseIntegrationApiKey(
+  raw: string
+): ParsedIntegrationApiKey | null {
   const match = raw.match(INTEGRATION_API_KEY_PATTERN);
   if (!match) return null;
   return { id: match[1].toLowerCase() };
 }
 
-export function verifyIntegrationApiKeyHash(raw: string, expectedHash: string): boolean {
+export function verifyIntegrationApiKeyHash(
+  raw: string,
+  expectedHash: string
+): boolean {
   if (!/^[0-9a-f]{64}$/i.test(expectedHash || '')) return false;
   const actual = Buffer.from(hashIntegrationApiKey(raw), 'hex');
   const expected = Buffer.from(expectedHash, 'hex');
@@ -50,14 +55,16 @@ export function generateIntegrationApiKey(): GeneratedIntegrationApiKey {
   };
 }
 
-export function extractIntegrationApiKey(headers: Record<string, unknown>): string | null {
+export function extractIntegrationApiKey(
+  headers: Record<string, unknown>
+): string | null {
   const xApiKey = headers['x-api-key'];
   const headerKey =
     typeof xApiKey === 'string'
       ? xApiKey.trim() || null
       : Array.isArray(xApiKey) && typeof xApiKey[0] === 'string'
-        ? xApiKey[0].trim() || null
-        : null;
+      ? xApiKey[0].trim() || null
+      : null;
 
   const authorization = headers.authorization;
   const authorizationMatch =
@@ -66,6 +73,7 @@ export function extractIntegrationApiKey(headers: Record<string, unknown>): stri
       : null;
   const authorizationKey = authorizationMatch?.[1]?.trim() || null;
 
-  if (headerKey && authorizationKey && headerKey !== authorizationKey) return null;
+  if (headerKey && authorizationKey && headerKey !== authorizationKey)
+    return null;
   return headerKey || authorizationKey;
 }

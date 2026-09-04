@@ -38,6 +38,7 @@ const TABLE_TO_TOPIC: Record<string, ChangeTopic> = {
   taper_usage: 'taper',
   danza_assignments: 'danza',
   danza_fee_tiers: 'danza',
+  teacher_replication_audit: 'teachers',
 };
 
 export const ALL_TOPICS: readonly string[] = Array.from(new Set(Object.values(TABLE_TO_TOPIC)));

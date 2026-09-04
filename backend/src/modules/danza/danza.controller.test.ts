@@ -44,3 +44,46 @@ test('board incluye alumno y todas sus matrículas activas con grupos deduplicad
   assert.match(studentsSql, /da_active\.enrollment_id=ea\.id/);
   assert.match(studentsSql, /UNION/);
 });
+
+test('replaceAssignments guarda varios días de Danza y mueve el origen en una sola transacción', async () => {
+  const enrollmentId = '33333333-3333-4333-8333-333333333333';
+  const targetGroupId = '44444444-4444-4444-8444-444444444444';
+  const originGroupId = '55555555-5555-4555-8555-555555555555';
+  const calls: Array<{ sql: string; params?: unknown[] }> = [];
+  const manager = {
+    query: async (sql: string, params?: unknown[]) => {
+      calls.push({ sql, params });
+      if (sql.includes('SELECT se.code')) return [{ enrollmentService: 'DANZA', groupService: 'DANZA' }];
+      if (sql.includes('FROM secretaria.schedule_slots')) {
+        return [
+          { weekday: 2, startTime: '17:00', room: 'Sala 1' },
+          { weekday: 4, startTime: '17:00', room: 'Sala 1' },
+        ];
+      }
+      return [];
+    },
+  };
+  let transactions = 0;
+  const ds = {
+    transaction: async (run: (value: typeof manager) => Promise<unknown>) => {
+      transactions += 1;
+      return run(manager);
+    },
+  } as unknown as DataSource;
+
+  const result = await new DanzaController(ds).replaceAssignments({
+    enrollmentId,
+    groupId: targetGroupId,
+    originGroupId,
+    days: [
+      { weekday: 2, startTime: '17:00' },
+      { weekday: 4, startTime: '17:00' },
+    ],
+  } as any);
+
+  assert.equal(transactions, 1);
+  assert.deepEqual(result, { ok: true, assignedDays: 2 });
+  assert.equal(calls.filter(call => call.sql.includes('INSERT INTO secretaria.danza_assignments')).length, 2);
+  assert.ok(calls.some(call => call.sql.includes('DELETE FROM secretaria.danza_assignments') && call.params?.[1] === originGroupId));
+  assert.ok(calls.some(call => call.sql.includes('UPDATE secretaria.enrollments')));
+});

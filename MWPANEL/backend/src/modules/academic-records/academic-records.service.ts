@@ -55,7 +55,9 @@ export class AcademicRecordsService {
    */
   private async getCurrentYearNameAndId(): Promise<{ id: string; name: string } | null> {
     try {
-      const y = await this.academicYearEntityRepo.findOne({ where: { isCurrent: true } });
+      const y = await this.academicYearEntityRepo.findOne({
+        where: { isCurrent: true, isArchived: false },
+      });
       return y ? { id: y.id, name: y.name } : null;
     } catch {
       return null;

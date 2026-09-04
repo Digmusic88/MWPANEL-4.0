@@ -61,18 +61,19 @@ jest.mock('jsonwebtoken', () => ({
   decode: jest.fn().mockReturnValue({ sub: '1', email: 'test@example.com' }),
 }));
 
-// Multer itself is callable; Nest instantiates it while creating upload
-// interceptors, even when a controller test never handles a file.
+// @nestjs/platform-express invoca multer como función y nuestros controladores
+// importan también diskStorage/memoryStorage. El doble debe respetar ambos
+// contratos para que las pruebas de subida no fallen antes de crear el módulo.
 jest.mock('multer', () => {
-  const multer = jest.fn(() => ({
-    array: jest.fn(),
+  const multer: any = jest.fn(() => ({
     single: jest.fn(),
+    array: jest.fn(),
     fields: jest.fn(),
     any: jest.fn(),
-    none: jest.fn(),
   }));
-  (multer as any).diskStorage = jest.fn();
-  (multer as any).memoryStorage = jest.fn();
+  multer.diskStorage = jest.fn();
+  multer.memoryStorage = jest.fn();
+  multer.MulterError = class MulterError extends Error {};
   return multer;
 });
 

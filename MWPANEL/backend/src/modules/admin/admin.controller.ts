@@ -6,6 +6,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
 import { AdminService } from './admin.service';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @ApiTags('Admin Operations')
 @ApiBearerAuth()
@@ -50,8 +51,8 @@ export class AdminController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Get system statistics' })
   @ApiResponse({ status: 200, description: 'System statistics retrieved successfully' })
-  async getSystemStats() {
-    return this.adminService.getSystemStats();
+  async getSystemStats(@CurrentUser() user: any) {
+    return this.adminService.getSystemStats(user.id);
   }
 
   @Get('modules-status')

@@ -47,6 +47,9 @@ export class AcademicProcedure {
   @Column({ type: 'timestamp', nullable: true }) notifiedAt: Date | null;
   @Column({ type: 'varchar', length: 255, nullable: true }) notificationAcknowledgement: string | null;
   @Column({ type: 'text', nullable: true }) diligence: string | null;
+  @Column({ type: 'timestamp', nullable: true }) closedAt: Date | null;
+  @Column('uuid', { nullable: true }) closedByUserId: string | null;
+  @Column({ type: 'text', nullable: true }) closureReason: string | null;
   @CreateDateColumn() createdAt: Date;
   @UpdateDateColumn() updatedAt: Date;
 }

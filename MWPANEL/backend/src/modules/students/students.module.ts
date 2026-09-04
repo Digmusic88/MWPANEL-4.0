@@ -26,6 +26,8 @@ import { GradesModule } from '../grades/grades.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { AttendanceModule } from '../attendance/attendance.module';
 import { StudentDashboardService } from './services/student-dashboard.service';
+import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
+import { FamilyAccessModule } from '../../common/family-access/family-access.module';
 
 @Module({
   imports: [
@@ -51,6 +53,8 @@ import { StudentDashboardService } from './services/student-dashboard.service';
     GradesModule,
     TasksModule,
     AttendanceModule,
+    TeacherAccessModule,
+    FamilyAccessModule,
   ],
   controllers: [StudentsController, EducationalLevelsController],
   providers: [StudentsService, EnrollmentNumberService, EducationalLevelsService, RecentActivityService, SecretariaFichaService, StudentDashboardService],

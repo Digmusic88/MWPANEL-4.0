@@ -90,6 +90,8 @@ import {
   SubmissionAttachmentStatus,
   ExamGrade,
   TaskSubjectAssignment,
+  TaskRecurrenceSeries,
+  TaskRecurrenceFrequency,
 } from './entities';
 import {
   CreateTaskDto,
@@ -106,6 +108,8 @@ import {
   StudentTaskStatisticsDto,
   SubjectTaskSummaryDto,
   AttachStudentNoteDto,
+  CreateRecurringTaskDto,
+  UpdateRecurrenceSeriesDto,
 } from './dto';
 import { Teacher } from '../teachers/entities/teacher.entity';
 import { Student } from '../students/entities/student.entity';
@@ -130,6 +134,27 @@ import { SaberAutoEvaluationService } from '../criterion-assessment/services/sab
 import { CurrentAcademicYearService } from '../academic-years/current-academic-year.service';
 import { PUBLIC_PLATFORM_URL } from '../../common/utils/platform-url';
 import { EvaluationGovernanceService } from '../evaluations/services/evaluation-governance.service';
+import { LessonResource } from '../lessons/entities/lesson-resource.entity';
+import { GradebookTab } from '../gradebook-structure/entities/gradebook-tab.entity';
+import { GradebookCategory } from '../gradebook-structure/entities/gradebook-category.entity';
+
+export function assertTaskLessonResources(
+  resources: LessonResource[],
+  requestedIds: string[],
+  userId: string,
+  subjectAssignmentId: string,
+): void {
+  if (resources.length !== requestedIds.length) {
+    throw new BadRequestException('Alguno de los materiales seleccionados ya no está disponible');
+  }
+  const invalid = resources.some((resource) =>
+    resource.createdById !== userId ||
+    resource.lessonFolder?.workspace?.subjectAssignmentId !== subjectAssignmentId,
+  );
+  if (invalid) {
+    throw new ForbiddenException('Solo puedes vincular materiales de esta asignatura creados por ti');
+  }
+}
 
 @Injectable()
 export class TasksService {
@@ -178,6 +203,8 @@ export class TasksService {
     private taskSubjectAssignmentsRepository: Repository<TaskSubjectAssignment>,
     @InjectRepository(EvaluationCriterion)
     private readonly evaluationCriterionRepository: Repository<EvaluationCriterion>,
+    @InjectRepository(TaskRecurrenceSeries)
+    private recurrenceSeriesRepository: Repository<TaskRecurrenceSeries>,
     private dataSource: DataSource,
     private googleDriveService: GoogleDriveService,
     private emailService: EmailService,
@@ -193,6 +220,50 @@ export class TasksService {
   private async assertTaskGradeWritable(task: Task): Promise<void> {
     if (!this.evaluationGovernance) return;
     await this.evaluationGovernance.assertDateWritable(task.academicYearId, task.assignedDate || task.dueDate);
+  }
+
+  private async assertRubricAvailableForSubject(
+    rubricId: string,
+    subjectAssignmentId: string,
+    teacherId: string,
+  ): Promise<Rubric> {
+    const [rubric, targetAssignment] = await Promise.all([
+      this.rubricsRepository.findOne({
+        where: { id: rubricId, isActive: true },
+      }),
+      this.subjectAssignmentsRepository.findOne({
+        where: { id: subjectAssignmentId },
+      }),
+    ]);
+
+    if (!rubric || rubric.status !== 'active') {
+      throw new BadRequestException('La rúbrica seleccionada no está disponible');
+    }
+    if (!targetAssignment) {
+      throw new BadRequestException('La asignatura seleccionada no existe');
+    }
+    const canUseRubric =
+      rubric.teacherId === teacherId || rubric.sharedWith?.includes(teacherId);
+    if (!canUseRubric) {
+      throw new ForbiddenException('No tienes acceso a la rúbrica seleccionada');
+    }
+
+    // Las rúbricas legacy sin asignatura siguen siendo utilizables para no
+    // romper evaluaciones existentes. En cuanto tienen una asignatura, se
+    // exige que la materia coincida aunque se trate de otro grupo del mismo
+    // profesor.
+    if (rubric.subjectAssignmentId) {
+      const rubricAssignment = await this.subjectAssignmentsRepository.findOne({
+        where: { id: rubric.subjectAssignmentId },
+      });
+      if (!rubricAssignment || rubricAssignment.subjectId !== targetAssignment.subjectId) {
+        throw new BadRequestException(
+          'La rúbrica seleccionada corresponde a otra asignatura',
+        );
+      }
+    }
+
+    return rubric;
   }
 
   /**
@@ -270,6 +341,43 @@ export class TasksService {
 
   // ==================== CRUD TAREAS (PROFESORES) ====================
 
+  private async ensureAutomaticQuizCategory(subjectAssignmentId: string): Promise<string> {
+    return this.dataSource.transaction(async (manager) => {
+      // Serializa únicamente la preparación del cuaderno de esta asignación para
+      // que dos cuestionarios creados a la vez no generen columnas duplicadas.
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`quiz-category:${subjectAssignmentId}`]);
+      const tabRepo = manager.getRepository(GradebookTab);
+      const categoryRepo = manager.getRepository(GradebookCategory);
+      let tab = await tabRepo.findOne({
+        where: { subjectAssignmentId, type: 'evaluation' } as any,
+        order: { isDefault: 'DESC', sortOrder: 'ASC' },
+      });
+      if (!tab) {
+        tab = await tabRepo.save(tabRepo.create({
+          subjectAssignmentId,
+          name: 'Notas',
+          type: 'evaluation',
+          isDefault: true,
+          isDeletable: false,
+          sortOrder: 0,
+        }));
+      }
+      let category = await categoryRepo.findOne({
+        where: { tabId: tab.id, name: 'Cuestionarios autocorregibles' },
+      });
+      if (!category) {
+        const sortOrder = await categoryRepo.count({ where: { tabId: tab.id } });
+        category = await categoryRepo.save(categoryRepo.create({
+          tabId: tab.id,
+          name: 'Cuestionarios autocorregibles',
+          calculationMode: 'average_ignore_empty',
+          sortOrder,
+        }));
+      }
+      return category.id;
+    });
+  }
+
   async create(createTaskDto: CreateTaskDto, userId: string): Promise<Task> {
     // Obtener el teacher ID a partir del user ID
     const teacher = await this.teachersRepository.findOne({
@@ -281,10 +389,39 @@ export class TasksService {
     }
 
     // SP-D3a: extraer criterionIds para que no contamine el objeto de entidad
-    const { criterionIds, ...taskData } = createTaskDto;
+    const { criterionIds, lessonResourceIds, ...taskData } = createTaskDto;
 
     // Verificar que el profesor tiene acceso a la asignación de asignatura
     await this.verifyTeacherSubjectAssignmentAccess(teacher.id, createTaskDto.subjectAssignmentId);
+
+    const selectedRubric = createTaskDto.rubricId
+      ? await this.assertRubricAvailableForSubject(
+          createTaskDto.rubricId,
+          createTaskDto.subjectAssignmentId,
+          teacher.id,
+        )
+      : null;
+
+    let lessonResources: LessonResource[] = [];
+    if (lessonResourceIds?.length) {
+      const uniqueIds = [...new Set(lessonResourceIds)];
+      lessonResources = await this.dataSource.getRepository(LessonResource).find({
+        where: { id: In(uniqueIds), isActive: true },
+        relations: ['lessonFolder', 'lessonFolder.workspace'],
+      });
+      assertTaskLessonResources(
+        lessonResources,
+        uniqueIds,
+        userId,
+        createTaskDto.subjectAssignmentId,
+      );
+    }
+
+    const categoryId = createTaskDto.categoryId || (
+      createTaskDto.taskType === TaskType.QUIZ && lessonResources.length > 0
+        ? await this.ensureAutomaticQuizCategory(createTaskDto.subjectAssignmentId)
+        : undefined
+    );
 
     // Validar fechas
     const assignedDate = new Date(createTaskDto.assignedDate);
@@ -296,19 +433,16 @@ export class TasksService {
 
     // Auto-correct maxPoints for rubric-based tasks
     let correctedMaxPoints = createTaskDto.maxPoints;
-    if (createTaskDto.rubricId && (!createTaskDto.maxPoints || createTaskDto.maxPoints <= 0)) {
-      // Get rubric to use its maxScore
-      const rubric = await this.rubricsRepository.findOne({
-        where: { id: createTaskDto.rubricId }
-      });
-      if (rubric && rubric.maxScore) {
-        correctedMaxPoints = rubric.maxScore;
+    if (selectedRubric && (!createTaskDto.maxPoints || createTaskDto.maxPoints <= 0)) {
+      if (selectedRubric.maxScore) {
+        correctedMaxPoints = selectedRubric.maxScore;
       }
     }
     
     // Crear la tarea
     const task = this.tasksRepository.create({
       ...taskData,
+      categoryId,
       maxPoints: correctedMaxPoints,
       teacherId: teacher.id,
       assignedDate,
@@ -319,6 +453,14 @@ export class TasksService {
     });
 
     const savedTask = await this.tasksRepository.save(task);
+
+    if (lessonResources.length) {
+      await this.tasksRepository
+        .createQueryBuilder()
+        .relation(Task, 'lessonResources')
+        .of(savedTask)
+        .add(lessonResources);
+    }
 
     // Guardar asignaturas adicionales (para Test Yourself multi-grupo)
     if (createTaskDto.additionalSubjectAssignmentIds && createTaskDto.additionalSubjectAssignmentIds.length > 0) {
@@ -377,6 +519,15 @@ export class TasksService {
     const page = parseInt(query.page || '1');
     const limit = parseInt(query.limit || '10');
     const offset = (page - 1) * limit;
+    const academicYearId =
+      query.academicYearId ||
+      (await this.currentAcademicYearService.getCurrentId());
+
+    // Las vistas operativas nunca deben mezclar cursos. Si el centro no tiene
+    // un curso vigente configurado, se devuelve un estado vacío y seguro.
+    if (!academicYearId) {
+      return { tasks: [], total: 0 };
+    }
 
     const queryBuilder = this.tasksRepository.createQueryBuilder('task')
       .leftJoinAndSelect('task.subjectAssignment', 'subjectAssignment')
@@ -387,8 +538,10 @@ export class TasksService {
       .leftJoinAndSelect('student.user', 'user')
       .leftJoinAndSelect('user.profile', 'profile')
       .leftJoinAndSelect('task.attachments', 'attachments')
+      .leftJoinAndSelect('task.lessonResources', 'lessonResources')
       .where('task.teacherId = :teacherId', { teacherId: teacher.id })
-      .andWhere('task.isActive = :isActive', { isActive: true });
+      .andWhere('task.isActive = :isActive', { isActive: true })
+      .andWhere('task.academicYearId = :academicYearId', { academicYearId });
 
     // Aplicar filtros
     if (query.classGroupId) {
@@ -429,10 +582,6 @@ export class TasksService {
       });
     }
 
-    if (query.academicYearId) {
-      queryBuilder.andWhere('task.academicYearId = :academicYearId', { academicYearId: query.academicYearId });
-    }
-
     queryBuilder.orderBy('task.createdAt', 'DESC');
 
     const [tasks, total] = await queryBuilder
@@ -459,6 +608,7 @@ export class TasksService {
         'submissions.student.user.profile',
         'submissions.attachments',
         'attachments',
+        'lessonResources',
         'additionalSubjectAssignments',
         'additionalSubjectAssignments.subjectAssignment',
         'additionalSubjectAssignments.subjectAssignment.subject',
@@ -503,6 +653,20 @@ export class TasksService {
     // Verificar que el profesor es el propietario
     if (task.teacherId !== teacher.id) {
       throw new ForbiddenException('No tienes permisos para editar esta tarea');
+    }
+
+    const effectiveRubricId =
+      updateTaskDto.rubricId !== undefined
+        ? updateTaskDto.rubricId
+        : task.rubricId;
+    const effectiveSubjectAssignmentId =
+      updateTaskDto.subjectAssignmentId || task.subjectAssignmentId;
+    if (effectiveRubricId) {
+      await this.assertRubricAvailableForSubject(
+        effectiveRubricId,
+        effectiveSubjectAssignmentId,
+        teacher.id,
+      );
     }
 
     // Si se está publicando, validar que tenga contenido mínimo
@@ -684,6 +848,274 @@ export class TasksService {
     }
   }
 
+  // ==================== TAREAS RECURRENTES ====================
+
+  /**
+   * Calcula las fechas de assignedDate de cada ocurrencia de una serie recurrente,
+   * desde `start` hasta `end` (ambos inclusive). No hace ninguna llamada a BD — es
+   * lógica pura para poder testearla sin mocks.
+   */
+  private computeRecurrenceOccurrences(start: Date, end: Date, frequency: TaskRecurrenceFrequency): Date[] {
+    const dates: Date[] = [];
+    let cursor = new Date(start);
+    // Día "ancla" del mes original (p.ej. 31). Para MONTHLY, cada ocurrencia se
+    // clampa contra ESTE día, no contra el día ya clampado de la ocurrencia
+    // anterior — así un mes corto (28/29/30) no deja la serie "atascada" en un
+    // día menor para siempre: en cuanto el mes destino tiene suficientes días,
+    // la ocurrencia vuelve al día ancla original (p.ej. 31 de enero → 28 de
+    // febrero → 31 de marzo, no 28 de marzo).
+    const monthlyAnchorDay = start.getDate();
+
+    const addDays = (d: Date, days: number): Date => {
+      const next = new Date(d);
+      next.setDate(next.getDate() + days);
+      return next;
+    };
+
+    const addMonthClamped = (d: Date, months: number): Date => {
+      const next = new Date(d);
+      next.setDate(1); // evita overflow de día al mover de mes (p.ej. 31 de enero + 1 mes)
+      next.setMonth(next.getMonth() + months);
+      const daysInTargetMonth = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
+      next.setDate(Math.min(monthlyAnchorDay, daysInTargetMonth));
+      next.setHours(d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds());
+      return next;
+    };
+
+    while (cursor.getTime() <= end.getTime()) {
+      const isWeekend = cursor.getDay() === 0 || cursor.getDay() === 6;
+      if (frequency !== TaskRecurrenceFrequency.DAILY_WEEKDAYS || !isWeekend) {
+        dates.push(new Date(cursor));
+      }
+      switch (frequency) {
+        case TaskRecurrenceFrequency.DAILY_WEEKDAYS:
+          cursor = addDays(cursor, 1);
+          break;
+        case TaskRecurrenceFrequency.WEEKLY:
+          cursor = addDays(cursor, 7);
+          break;
+        case TaskRecurrenceFrequency.BIWEEKLY:
+          cursor = addDays(cursor, 14);
+          break;
+        case TaskRecurrenceFrequency.MONTHLY:
+          cursor = addMonthClamped(cursor, 1);
+          break;
+      }
+    }
+    return dates;
+  }
+
+  /**
+   * Crea una serie de tareas recurrentes generando TODAS las ocurrencias de golpe.
+   * Reutiliza this.create() para cada ocurrencia — no reimplementa su lógica (auto-
+   * corrección de maxPoints, creación de submissions, notificaciones, criterios LOMLOE).
+   *
+   * NOTA: create() usa varios repositorios inyectados que no participan de una
+   * transacción externa, así que esto NO tiene atomicidad real de BD. Si falla una
+   * ocurrencia a mitad de generación, se revierte a mano (best-effort) borrando las
+   * tareas ya creadas de esta serie + la fila de la serie, y se relanza el error.
+   */
+  async createRecurringTaskSeries(dto: CreateRecurringTaskDto, userId: string): Promise<Task[]> {
+    const MAX_OCCURRENCES = 90;
+    const { frequency, endDate, ...taskDtoBase } = dto;
+
+    const assignedDate = new Date(taskDtoBase.assignedDate);
+    const dueDate = new Date(taskDtoBase.dueDate);
+    const seriesEndDate = new Date(endDate);
+
+    if (dueDate <= assignedDate) {
+      throw new BadRequestException('La fecha de entrega debe ser posterior a la fecha de asignación');
+    }
+    if (seriesEndDate < assignedDate) {
+      throw new BadRequestException('La fecha fin de la serie debe ser posterior o igual a la fecha de asignación');
+    }
+
+    const dueDateOffsetMs = dueDate.getTime() - assignedDate.getTime();
+    const occurrenceDates = this.computeRecurrenceOccurrences(assignedDate, seriesEndDate, frequency);
+
+    if (occurrenceDates.length === 0) {
+      throw new BadRequestException('No se generó ninguna ocurrencia con la frecuencia y el rango de fechas indicados');
+    }
+    if (occurrenceDates.length > MAX_OCCURRENCES) {
+      throw new BadRequestException(
+        `La serie generaría ${occurrenceDates.length} tareas, más del máximo permitido (${MAX_OCCURRENCES}). Acorta el rango de fechas.`,
+      );
+    }
+
+    const teacher = await this.teachersRepository.findOne({ where: { user: { id: userId } } });
+    if (!teacher) {
+      throw new NotFoundException('Profesor no encontrado');
+    }
+
+    const series = await this.recurrenceSeriesRepository.save(
+      this.recurrenceSeriesRepository.create({
+        teacherId: teacher.id,
+        subjectAssignmentId: taskDtoBase.subjectAssignmentId,
+        frequency,
+        startDate: assignedDate,
+        endDate: seriesEndDate,
+      }),
+    );
+
+    const createdTaskIds: string[] = [];
+    try {
+      for (let i = 0; i < occurrenceDates.length; i++) {
+        const occurrenceAssignedDate = occurrenceDates[i];
+        const occurrenceDueDate = new Date(occurrenceAssignedDate.getTime() + dueDateOffsetMs);
+        const occurrenceDto: CreateTaskDto = {
+          ...taskDtoBase,
+          assignedDate: occurrenceAssignedDate.toISOString(),
+          dueDate: occurrenceDueDate.toISOString(),
+        };
+        const createdTask = await this.create(occurrenceDto, userId);
+        await this.tasksRepository.update(createdTask.id, {
+          recurrenceSeriesId: series.id,
+          recurrenceIndex: i,
+        });
+        createdTaskIds.push(createdTask.id);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Fallo generando serie recurrente ${series.id}, revirtiendo ${createdTaskIds.length} tarea(s) ya creada(s): ${error.message}`,
+      );
+      for (const taskId of createdTaskIds) {
+        try {
+          await this.remove(taskId, userId);
+        } catch (cleanupError) {
+          this.logger.error(`No se pudo revertir la tarea ${taskId} tras fallo de la serie: ${cleanupError.message}`);
+        }
+      }
+      await this.recurrenceSeriesRepository.delete(series.id);
+      throw error;
+    }
+
+    return Promise.all(createdTaskIds.map((id) => this.findOne(id)));
+  }
+
+  /**
+   * Edita en bloque los campos compartidos (nunca fechas/status/alumnos individuales)
+   * de las ocurrencias de una serie recurrente. Reutiliza this.update() por tarea.
+   */
+  async updateRecurrenceSeries(
+    seriesId: string,
+    dto: UpdateRecurrenceSeriesDto,
+    userId: string,
+    scope: 'future' | 'all',
+    fromTaskId?: string,
+  ): Promise<Task[]> {
+    const teacher = await this.teachersRepository.findOne({ where: { user: { id: userId } } });
+    if (!teacher) {
+      throw new NotFoundException('Profesor no encontrado');
+    }
+
+    const series = await this.recurrenceSeriesRepository.findOne({ where: { id: seriesId } });
+    if (!series) {
+      throw new NotFoundException('Serie no encontrada');
+    }
+    if (series.teacherId !== teacher.id) {
+      throw new ForbiddenException('No tienes permisos sobre esta serie de tareas');
+    }
+
+    let fromIndex = 0;
+    if (scope === 'future') {
+      if (!fromTaskId) {
+        throw new BadRequestException('fromTaskId es obligatorio cuando scope=future');
+      }
+      const fromTask = await this.tasksRepository.findOne({ where: { id: fromTaskId } });
+      if (!fromTask || fromTask.recurrenceSeriesId !== seriesId) {
+        throw new NotFoundException('Tarea de referencia no encontrada en esta serie');
+      }
+      fromIndex = fromTask.recurrenceIndex ?? 0;
+    }
+
+    const tasksInSeries = await this.tasksRepository.find({ where: { recurrenceSeriesId: seriesId } });
+    const targetTasks = scope === 'all'
+      ? tasksInSeries
+      : tasksInSeries.filter((t) => (t.recurrenceIndex ?? 0) >= fromIndex);
+
+    const updated: Task[] = [];
+    for (const t of targetTasks) {
+      updated.push(await this.update(t.id, dto as UpdateTaskDto, userId));
+    }
+    return updated;
+  }
+
+  /**
+   * Borra en bloque las ocurrencias de una serie recurrente. Reutiliza this.remove()
+   * por tarea tal cual (conserva sus comprobaciones de permisos y recálculo de notas).
+   */
+  async deleteRecurrenceSeries(
+    seriesId: string,
+    userId: string,
+    scope: 'this' | 'future' | 'all',
+    fromTaskId?: string,
+  ): Promise<{ deletedCount: number }> {
+    const teacher = await this.teachersRepository.findOne({ where: { user: { id: userId } } });
+    if (!teacher) {
+      throw new NotFoundException('Profesor no encontrado');
+    }
+
+    const series = await this.recurrenceSeriesRepository.findOne({ where: { id: seriesId } });
+    if (!series) {
+      throw new NotFoundException('Serie no encontrada');
+    }
+    if (series.teacherId !== teacher.id) {
+      throw new ForbiddenException('No tienes permisos sobre esta serie de tareas');
+    }
+
+    if (scope === 'this') {
+      if (!fromTaskId) {
+        throw new BadRequestException('fromTaskId es obligatorio cuando scope=this');
+      }
+      await this.remove(fromTaskId, userId);
+      return { deletedCount: 1 };
+    }
+
+    let fromIndex = 0;
+    if (scope === 'future') {
+      if (!fromTaskId) {
+        throw new BadRequestException('fromTaskId es obligatorio cuando scope=future');
+      }
+      const fromTask = await this.tasksRepository.findOne({ where: { id: fromTaskId } });
+      if (!fromTask || fromTask.recurrenceSeriesId !== seriesId) {
+        throw new NotFoundException('Tarea de referencia no encontrada en esta serie');
+      }
+      fromIndex = fromTask.recurrenceIndex ?? 0;
+    }
+
+    const tasksInSeries = await this.tasksRepository.find({ where: { recurrenceSeriesId: seriesId } });
+    const targetTasks = scope === 'all'
+      ? tasksInSeries
+      : tasksInSeries.filter((t) => (t.recurrenceIndex ?? 0) >= fromIndex);
+
+    for (const t of targetTasks) {
+      await this.remove(t.id, userId);
+    }
+    if (scope === 'all') {
+      await this.recurrenceSeriesRepository.delete(seriesId);
+    }
+    return { deletedCount: targetTasks.length };
+  }
+
+  /**
+   * Lista las tareas de una serie recurrente, ordenadas por su posición en la serie.
+   */
+  async getRecurrenceSeriesTasks(seriesId: string, userId: string): Promise<Task[]> {
+    const teacher = await this.teachersRepository.findOne({ where: { user: { id: userId } } });
+    if (!teacher) {
+      throw new NotFoundException('Profesor no encontrado');
+    }
+    const series = await this.recurrenceSeriesRepository.findOne({ where: { id: seriesId } });
+    if (!series) {
+      throw new NotFoundException('Serie no encontrada');
+    }
+    if (series.teacherId !== teacher.id) {
+      throw new ForbiddenException('No tienes permisos sobre esta serie de tareas');
+    }
+    const tasks = await this.tasksRepository.find({ where: { recurrenceSeriesId: seriesId } });
+    return tasks.sort((a, b) => (a.recurrenceIndex ?? 0) - (b.recurrenceIndex ?? 0));
+  }
+
   // ==================== HELPER METHODS ====================
 
   async getStudentByUserId(userId: string): Promise<Student | null> {
@@ -735,6 +1167,16 @@ export class TasksService {
     // Verificar que no es una tarea tipo EXAM (Test Yourself)
     if (task.taskType === TaskType.EXAM) {
       throw new BadRequestException('Las tareas de tipo "Test Yourself" no requieren entrega digital. Son recordatorios de examen.');
+    }
+    if (task.taskType === TaskType.QUIZ && task.lessonResources?.length) {
+      const quizRows = await this.dataSource.query(
+        `SELECT 1 FROM lesson_resource_quizzes q
+         WHERE q.lesson_resource_id = ANY($1::uuid[]) AND q.is_active = true LIMIT 1`,
+        [task.lessonResources.map((resource) => resource.id)],
+      );
+      if (quizRows.length) {
+        throw new BadRequestException('Abre el material y completa allí el cuestionario autocorregible. Solo se admite un envío definitivo.');
+      }
     }
     const submission = await this.submissionsRepository.findOne({
       where: { taskId, studentId },
@@ -847,6 +1289,7 @@ export class TasksService {
       .innerJoinAndSelect('task.submissions', 'submissions', 'submissions.studentId = :studentId AND submissions.isActive = true')
       .leftJoinAndSelect('submissions.attachments', 'submissionAttachments')
       .leftJoinAndSelect('task.attachments', 'taskAttachments')
+      .leftJoinAndSelect('task.lessonResources', 'lessonResources')
       .where('task.status = :publishedStatus', { publishedStatus: TaskStatus.PUBLISHED })
       .andWhere('task.isActive = :isActive', { isActive: true })
       .andWhere('subjectAssignment.classGroupId IN (:...classGroupIds)', { classGroupIds })
@@ -912,6 +1355,11 @@ export class TasksService {
       if (!studentId) {
         return [];
       }
+
+      const academicYearId = await this.currentAcademicYearService.getCurrentId();
+      if (!academicYearId) {
+        return [];
+      }
       
       // Obtener class groups del estudiante usando query directo 
       const classGroupsQuery = await this.dataSource.query(`
@@ -936,6 +1384,7 @@ export class TasksService {
         .innerJoinAndSelect('task.submissions', 'submissions', 'submissions.studentId = :studentId AND submissions.isActive = true')
         .where('task.status = :status', { status: TaskStatus.PUBLISHED })
         .andWhere('task.isActive = :isActive', { isActive: true })
+        .andWhere('task.academicYearId = :academicYearId', { academicYearId })
         .andWhere('subjectAssignment.classGroupId IN (:...classGroupIds)', { classGroupIds })
         // EXCLUIR Test Yourself: Solo aparecen como eventos de calendario, no en dashboard de tareas pendientes
         .andWhere('task.isTestYourself = :notTestYourself', { notTestYourself: false })
@@ -1764,6 +2213,23 @@ export class TasksService {
       throw new NotFoundException('Profesor no encontrado');
     }
 
+    const academicYearId = await this.currentAcademicYearService.getCurrentId();
+    if (!academicYearId) {
+      return {
+        totalTasks: 0,
+        publishedTasks: 0,
+        draftTasks: 0,
+        closedTasks: 0,
+        overdueTasks: 0,
+        totalSubmissions: 0,
+        gradedSubmissions: 0,
+        pendingSubmissions: 0,
+        lateSubmissions: 0,
+        averageGrade: 0,
+        submissionRate: 0,
+      };
+    }
+
     // IMPORTANTE: Excluir Test Yourself de las estadísticas
     // Test Yourself son evaluaciones presenciales sin sistema de entregas
     const tasks = await this.tasksRepository
@@ -1772,6 +2238,7 @@ export class TasksService {
       .where('task.teacherId = :teacherId', { teacherId: teacher.id })
       .andWhere('task.isActive = :isActive', { isActive: true })
       .andWhere('task.isTestYourself = :isTestYourself', { isTestYourself: false })
+      .andWhere('task.academicYearId = :academicYearId', { academicYearId })
       .getMany();
 
     const totalTasks = tasks.length;
@@ -1813,10 +2280,26 @@ export class TasksService {
   async getStudentStatistics(userId: string): Promise<StudentTaskStatisticsDto> {
     // Resolver userId a studentId
     const studentId = await this.resolveStudentIdFromUserId(userId);
-    const submissions = await this.submissionsRepository.find({
-      where: { studentId },
-      relations: ['task'],
-    });
+    const academicYearId = await this.currentAcademicYearService.getCurrentId();
+    if (!academicYearId) {
+      return {
+        totalAssigned: 0,
+        submitted: 0,
+        pending: 0,
+        graded: 0,
+        lateSubmissions: 0,
+        averageGrade: 0,
+        submissionRate: 0,
+        nextDueDate: null,
+      };
+    }
+
+    const submissions = await this.submissionsRepository
+      .createQueryBuilder('submission')
+      .leftJoinAndSelect('submission.task', 'task')
+      .where('submission.studentId = :studentId', { studentId })
+      .andWhere('task.academicYearId = :academicYearId', { academicYearId })
+      .getMany();
 
     const totalAssigned = submissions.length;
     const submitted = submissions.filter(s => s.status !== SubmissionStatus.NOT_SUBMITTED).length;
@@ -2133,6 +2616,7 @@ export class TasksService {
       .leftJoinAndSelect('submissionStudentUser.profile', 'submissionStudentProfile')
       .leftJoinAndSelect('submissions.attachments', 'submissionAttachments')
       .leftJoinAndSelect('task.attachments', 'attachments')
+      .leftJoinAndSelect('task.lessonResources', 'lessonResources')
       .where('task.status = :publishedStatus', { publishedStatus: TaskStatus.PUBLISHED })
       .andWhere('task.isActive = :isActive', { isActive: true })
       // CRÍTICO: Solo mostrar tareas donde el profesor marcó notificar a familias
@@ -2329,7 +2813,11 @@ export class TasksService {
       throw new ForbiddenException('No tienes permisos para subir archivos a esta tarea');
     }
     
-    // Procesar archivos con Google Drive
+    const driveConfigured = this.googleDriveService.isConfigured();
+
+    // Drive es el destino preferente, pero el directorio local persistente es
+    // una alternativa real: una incidencia externa no debe impedir adjuntar
+    // material ni dejar una tarea con archivo obligatorio inutilizable.
     const attachmentPromises = files.map(async (file, index) => {
       try {
         // Convert string attachmentType to enum, or use mime-type detection
@@ -2352,38 +2840,59 @@ export class TasksService {
           taskTitle: task.title
         };
 
-        // Leer el archivo como buffer
         const fs = require('fs');
-        const fileBuffer = fs.readFileSync(file.path);
-
-        // Subir a Google Drive usando el método probado de recursos educativos
-        const driveResult = await this.googleDriveService.uploadFile(
-          fileBuffer,
-          file.originalname,
-          file.mimetype,
-          taskData.academicYear,
-          'Task Attachments', // Educational level equivalente
-          taskData.subject,
-          `${taskData.taskTitle}_${finalType}` // Subject equivalente con tipo
-        );
-
-        // Crear el attachment con información de Google Drive
-        return this.attachmentsRepository.create({
+        const baseAttachment = {
           taskId,
-          filename: file.filename, // Mantener el filename temporal para referencia
+          filename: file.filename,
           originalName: file.originalname,
           mimeType: file.mimetype,
           size: file.size,
-          path: null, // No path local ya que está en Google Drive
           type: finalType,
           description: descriptions?.[index] || `Archivo adjunto: ${file.originalname}`,
           downloadCount: 0,
-          // Campos de Google Drive
-          driveFileId: driveResult.fileId,
-          driveFolderId: driveResult.folderId,
-          driveWebViewLink: driveResult.webViewLink,
-          driveDownloadLink: driveResult.downloadLink,
-          driveFolderPath: JSON.stringify([taskData.academicYear, 'Task Attachments', taskData.subject, `${taskData.taskTitle}_${finalType}`]),
+        };
+
+        if (driveConfigured) {
+          try {
+            const fileBuffer = fs.readFileSync(file.path);
+            const driveResult = await this.googleDriveService.uploadFile(
+              fileBuffer,
+              file.originalname,
+              file.mimetype,
+              taskData.academicYear,
+              'Task Attachments',
+              taskData.subject,
+              `${taskData.taskTitle}_${finalType}`
+            );
+            try {
+              fs.unlinkSync(file.path);
+            } catch {
+              // Limpieza best-effort: el archivo ya quedó persistido en Drive.
+            }
+            return this.attachmentsRepository.create({
+              ...baseAttachment,
+              path: null,
+              driveFileId: driveResult.fileId,
+              driveFolderId: driveResult.folderId,
+              driveWebViewLink: driveResult.webViewLink,
+              driveDownloadLink: driveResult.downloadLink,
+              driveFolderPath: JSON.stringify([
+                taskData.academicYear,
+                'Task Attachments',
+                taskData.subject,
+                `${taskData.taskTitle}_${finalType}`,
+              ]),
+            });
+          } catch (driveError) {
+            this.logger.warn(
+              `Google Drive no disponible para ${file.originalname}; se conserva en almacenamiento local persistente: ${driveError.message}`
+            );
+          }
+        }
+
+        return this.attachmentsRepository.create({
+          ...baseAttachment,
+          path: file.path,
         });
 
       } catch (error) {
@@ -2391,7 +2900,7 @@ export class TasksService {
       }
     });
 
-    // Esperar que todos los archivos se suban a Google Drive
+    // Esperar a que todos los archivos queden persistidos en Drive o localmente.
     const attachments = await Promise.all(attachmentPromises);
 
     // Guardar los attachments en la base de datos
@@ -2449,7 +2958,16 @@ export class TasksService {
 
       const submission = await this.submissionsRepository.findOne({
         where: { id: submissionId },
-        relations: ['task'],
+        relations: [
+          'task',
+          'task.academicYear',
+          'task.subjectAssignment',
+          'task.subjectAssignment.subject',
+          'task.subjectAssignment.academicYear',
+          'task.subjectAssignment.classGroup',
+          'task.subjectAssignment.classGroup.courses',
+          'task.subjectAssignment.classGroup.academicYear',
+        ],
       });
 
       if (!submission) {
@@ -2458,7 +2976,8 @@ export class TasksService {
 
       // Look up student entity from userId
       const student = await this.studentsRepository.findOne({
-        where: { user: { id: userId } }
+        where: { user: { id: userId } },
+        relations: ['user', 'user.profile'],
       });
 
       if (!student) {
@@ -2484,25 +3003,90 @@ export class TasksService {
         maxVersion = 0;
       }
 
-      // Crear entidades de archivos adjuntos con validación adicional
-      const attachments = files.map((file, index) => {
+      // Datos para Google Drive (mismo patrón que uploadTaskAttachments, más abajo en este
+      // mismo fichero, para el material del profesor)
+      const task = submission.task;
+      const driveConfigured = this.googleDriveService.isConfigured();
+      let driveTaskData: { academicYear: string; courseName?: string; subject: string; taskTitle: string; studentName: string } | null = null;
+      if (driveConfigured) {
+        const academicYear = task.academicYear?.name
+          ?? task.subjectAssignment?.academicYear?.name
+          ?? task.subjectAssignment?.classGroup?.academicYear?.name
+          ?? await this.currentAcademicYearService.getCurrentName();
+        const profile = student.user?.profile;
+        const studentName = profile
+          ? `${profile.firstName || ''} ${profile.lastName || ''}`.trim() || student.id
+          : student.id;
+        driveTaskData = {
+          academicYear: academicYear || 'Sin curso',
+          courseName: task.subjectAssignment?.classGroup?.courses?.[0]?.name
+            ?? task.subjectAssignment?.classGroup?.name
+            ?? 'Sin_Curso',
+          subject: task.subjectAssignment?.subject?.name || 'Sin Asignatura',
+          taskTitle: task.title,
+          studentName,
+        };
+      }
+
+      // Crear entidades de archivos adjuntos, subiendo a Google Drive cuando está
+      // configurado (con fallback a guardado local si no lo está — nunca rompe nada
+      // donde Drive no esté disponible, p. ej. en desarrollo)
+      const fs = require('fs');
+      const attachments = await Promise.all(files.map(async (file, index) => {
         try {
-          return this.submissionAttachmentsRepository.create({
+          const base = {
             submissionId,
             filename: file.filename,
             originalName: file.originalname,
             mimeType: file.mimetype || 'application/octet-stream',
             size: file.size,
-            path: file.path,
             status: SubmissionAttachmentStatus.UPLOADED,
             description: descriptions?.[index] || `Archivo de entrega: ${file.originalname}`,
             isMainSubmission: index === 0 && !descriptions,
             version: maxVersion + 1,
+          };
+
+          if (driveConfigured && driveTaskData) {
+            try {
+              const fileBuffer = fs.readFileSync(file.path);
+              const driveResult = await this.googleDriveService.uploadTaskAttachment(
+                fileBuffer,
+                file.originalname,
+                file.mimetype,
+                'submission',
+                driveTaskData,
+              );
+              // El archivo ya está en Drive: borrar el temporal local, no hace falta conservarlo
+              try {
+                fs.unlinkSync(file.path);
+              } catch {
+                // best-effort: no bloquea la subida si falla el borrado del temporal
+              }
+              return this.submissionAttachmentsRepository.create({
+                ...base,
+                type: SubmissionAttachmentType.FILE,
+                path: null,
+                driveFileId: driveResult.fileId,
+                driveFolderId: driveResult.folderId,
+                driveWebViewLink: driveResult.webViewLink,
+                driveDownloadLink: driveResult.downloadLink,
+              });
+            } catch (driveError) {
+              this.logger.warn(
+                `Google Drive no disponible para la entrega ${file.originalname}; se conserva en almacenamiento local persistente: ${driveError.message}`
+              );
+            }
+          }
+
+          // Google Drive no configurado: mantener el guardado local (comportamiento actual)
+          return this.submissionAttachmentsRepository.create({
+            ...base,
+            path: file.path,
           });
         } catch (error) {
           throw new BadRequestException(`Error al procesar archivo ${file.originalname}: ${error.message}`);
         }
-      });
+      }));
 
       // Guardar en base de datos con manejo de errores mejorado
       try {
@@ -2512,14 +3096,14 @@ export class TasksService {
       }
 
     } catch (error) {
-      
+
       // Re-throw known exceptions
-      if (error instanceof NotFoundException || 
-          error instanceof ForbiddenException || 
+      if (error instanceof NotFoundException ||
+          error instanceof ForbiddenException ||
           error instanceof BadRequestException) {
         throw error;
       }
-      
+
       // Wrap unexpected errors
       throw new BadRequestException(`Error interno al subir archivos: ${error.message}`);
     }
@@ -2724,6 +3308,7 @@ export class TasksService {
         'subjectAssignment',
         'subjectAssignment.classGroup',
         'subjectAssignment.classGroup.students',
+        'subjectAssignment.classGroup.students.user',
       ],
     });
 
@@ -2731,7 +3316,9 @@ export class TasksService {
       throw new NotFoundException('Tarea no encontrada');
     }
 
-    const totalStudents = task.subjectAssignment?.classGroup?.students?.length || 0;
+    const totalStudents = task.subjectAssignment?.classGroup?.students?.filter(
+      (s) => s.user?.isActive === true,
+    ).length || 0;
     const submissions = task.submissions || [];
 
     // Análisis de entregas
@@ -2741,7 +3328,7 @@ export class TasksService {
       late: submissions.filter(s => s.isLate).length,
       graded: submissions.filter(s => s.isGraded).length,
       pending: submissions.filter(s => !s.isGraded).length,
-      notSubmitted: totalStudents - submissions.length,
+      notSubmitted: Math.max(0, totalStudents - submissions.length),
     };
 
     // Análisis de calificaciones
@@ -2845,14 +3432,17 @@ export class TasksService {
         'subjectAssignment',
         'subjectAssignment.classGroup',
         'subjectAssignment.classGroup.students',
+        'subjectAssignment.classGroup.students.user',
         'subjectAssignment.subject',
       ],
     });
 
     return overdueTasks.map(task => {
-      const totalStudents = task.subjectAssignment?.classGroup?.students?.length || 0;
+      const totalStudents = task.subjectAssignment?.classGroup?.students?.filter(
+        (s) => s.user?.isActive === true,
+      ).length || 0;
       const submittedCount = task.submissions?.length || 0;
-      const missingSubmissions = totalStudents - submittedCount;
+      const missingSubmissions = Math.max(0, totalStudents - submittedCount);
 
       return {
         id: task.id,
@@ -2891,6 +3481,7 @@ export class TasksService {
 
     for (const task of tasks) {
       const studentsToRemind = task.subjectAssignment?.classGroup?.students?.filter(student => {
+        if (student.user?.isActive !== true) return false;
         // Solo enviar recordatorio si no ha entregado la tarea
         return !task.submissions?.some(submission => submission.studentId === student.id);
       }) || [];
@@ -3093,6 +3684,11 @@ export class TasksService {
   }
 
   async getUpcomingDeadlines(teacherId: string) {
+    const academicYearId = await this.currentAcademicYearService.getCurrentId();
+    if (!academicYearId) {
+      return [];
+    }
+
     const startDate = new Date();
     const endDate = new Date();
     endDate.setDate(endDate.getDate() + 30); // Próximos 30 días
@@ -3100,6 +3696,7 @@ export class TasksService {
     const tasks = await this.tasksRepository.find({
       where: {
         teacherId,
+        academicYearId,
         dueDate: Between(startDate, endDate),
       },
       relations: [

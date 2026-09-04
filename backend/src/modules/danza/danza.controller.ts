@@ -1,8 +1,23 @@
 // backend/src/modules/danza/danza.controller.ts
-import { Controller, Get, Post, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
+import { Type } from 'class-transformer';
+import { IsArray, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
+
+class DanzaDaySelectionDto {
+  @IsInt() @Min(1) @Max(7) weekday: number;
+  @IsString() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/) startTime: string;
+  @IsOptional() @IsString() room?: string;
+}
+class ReplaceDanzaAssignmentsDto {
+  @IsUUID() enrollmentId: string;
+  @IsUUID() groupId: string;
+  @IsOptional() @IsUUID() originGroupId?: string | null;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => DanzaDaySelectionDto)
+  days: DanzaDaySelectionDto[];
+}
 
 @Controller('secretaria/danza')
 @UseGuards(SecretariaAuthGuard)
@@ -116,6 +131,67 @@ export class DanzaController {
     // mantener enrollments.group_id = grupo representativo (si está NULL)
     await this.ds.query(`UPDATE secretaria.enrollments SET group_id=$2 WHERE id=$1 AND group_id IS NULL`, [b.enrollmentId, b.groupId]);
     return { ok: true };
+  }
+
+  /** Sustituye de forma atómica todos los días elegidos en un grupo. */
+  @Post('assignments/replace') @Roles('secretaria_admin','secretaria_staff','direccion')
+  async replaceAssignments(@Body() b: ReplaceDanzaAssignmentsDto) {
+    return this.ds.transaction(async manager => {
+      const [scope] = await manager.query(`
+        SELECT se.code AS "enrollmentService", sg.code AS "groupService"
+        FROM secretaria.enrollments e
+        JOIN secretaria.services se ON se.id=e.service_id
+        JOIN secretaria.groups g ON g.id=$2
+        JOIN secretaria.programs p ON p.id=g.program_id
+        JOIN secretaria.services sg ON sg.id=p.service_id
+        WHERE e.id=$1 AND e.academic_year_id=g.academic_year_id`,
+        [b.enrollmentId, b.groupId]);
+      if (!scope || scope.enrollmentService !== 'DANZA' || scope.groupService !== 'DANZA') {
+        throw new BadRequestException('La matrícula y el grupo deben pertenecer a Danza y al mismo curso');
+      }
+
+      const schedule: Array<{ weekday: number; startTime: string; room?: string | null }> = await manager.query(`
+        SELECT weekday, to_char(start_time,'HH24:MI') AS "startTime", room
+        FROM secretaria.schedule_slots WHERE group_id=$1`, [b.groupId]);
+      const allowed = new Map(schedule.map(slot => [`${Number(slot.weekday)}|${slot.startTime}`, slot]));
+      const unique = new Set<string>();
+      for (const day of b.days || []) {
+        const key = `${Number(day.weekday)}|${day.startTime}`;
+        if (!allowed.has(key)) {
+          throw new BadRequestException(`El día ${day.weekday} ${day.startTime} no pertenece al horario del grupo`);
+        }
+        if (unique.has(key)) throw new BadRequestException('No se puede repetir el mismo día y hora');
+        unique.add(key);
+      }
+
+      await manager.query(
+        `DELETE FROM secretaria.danza_assignments WHERE enrollment_id=$1 AND group_id=$2`,
+        [b.enrollmentId, b.groupId],
+      );
+      for (const day of b.days || []) {
+        const scheduled = allowed.get(`${Number(day.weekday)}|${day.startTime}`)!;
+        await manager.query(`
+          INSERT INTO secretaria.danza_assignments(enrollment_id, group_id, weekday, start_time, room)
+          VALUES ($1,$2,$3,$4,$5)`,
+          [b.enrollmentId, b.groupId, day.weekday, day.startTime, day.room || scheduled.room || null]);
+      }
+      if (b.originGroupId && b.originGroupId !== b.groupId) {
+        await manager.query(
+          `DELETE FROM secretaria.danza_assignments WHERE enrollment_id=$1 AND group_id=$2`,
+          [b.enrollmentId, b.originGroupId],
+        );
+      }
+      await manager.query(`
+        UPDATE secretaria.enrollments e
+        SET group_id=(
+          SELECT a.group_id FROM secretaria.danza_assignments a
+          WHERE a.enrollment_id=e.id
+          ORDER BY CASE WHEN a.group_id=$2 THEN 0 ELSE 1 END, a.weekday, a.start_time, a.id
+          LIMIT 1
+        )
+        WHERE e.id=$1`, [b.enrollmentId, b.groupId]);
+      return { ok: true, assignedDays: (b.days || []).length };
+    });
   }
 
   @Delete('assignment/:id') @Roles('secretaria_admin','secretaria_staff','direccion')

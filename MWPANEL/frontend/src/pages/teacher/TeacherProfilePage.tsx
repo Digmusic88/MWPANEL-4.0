@@ -31,10 +31,20 @@ import {
 } from '@ant-design/icons';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
+import { useNavigate } from 'react-router-dom';
 import SafeBadge from '@components/common/SafeBadge';
 import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
+import PersonalWeeklySchedule from '@/components/schedule/PersonalWeeklySchedule';
 
 const { Title, Text } = Typography;
+
+const formatWeeklyHours = (hours: number) => {
+  const minutes = Math.round((Number(hours) || 0) * 60);
+  const wholeHours = Math.floor(minutes / 60);
+  const remaining = minutes % 60;
+  if (!wholeHours) return `${remaining} min`;
+  return remaining ? `${wholeHours} h ${remaining} min` : `${wholeHours} h`;
+};
 
 interface TeacherProfile {
   id: string;
@@ -48,6 +58,7 @@ interface TeacherProfile {
     profile: {
       firstName: string;
       lastName: string;
+      avatarUrl?: string;
       dateOfBirth?: string;
       documentNumber?: string;
       phone?: string;
@@ -77,33 +88,34 @@ interface TeacherStats {
 
 interface Schedule {
   id: string;
-  dayOfWeek: string;
-  startTime: string;
-  endTime: string;
-  subject: {
-    name: string;
-    code: string;
+  dayOfWeek: number;
+  startTime?: string;
+  endTime?: string;
+  timeSlot?: { startTime?: string; endTime?: string };
+  subjectAssignment: {
+    id: string;
+    subject: { id: string; name: string; code?: string; color?: string };
+    classGroup?: { name?: string };
   };
-  classGroup: {
-    name: string;
-  };
-  classroom?: {
-    name: string;
-  };
+  classroom?: { name?: string };
 }
 
 interface ScheduleSessionResponse {
   id: string;
   dayOfWeek: number | string;
+  startTime?: string;
+  endTime?: string;
   timeSlot?: { startTime?: string; endTime?: string };
   subjectAssignment?: {
-    subject?: { name: string; code: string };
+    id?: string;
+    subject?: { id?: string; name: string; code: string; color?: string };
     classGroup?: { name: string };
   };
   classroom?: { name: string };
 }
 
 const TeacherProfilePage: React.FC = () => {
+  const navigate = useNavigate();
   const [profile, setProfile] = useState<TeacherProfile | null>(null);
   const [stats, setStats] = useState<TeacherStats | null>(null);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
@@ -139,19 +151,21 @@ const TeacherProfilePage: React.FC = () => {
         });
       }
       
-      setSchedules((scheduleResponse.data || []).flatMap((session) => {
+      setSchedules((scheduleResponse.data || []).flatMap((session): Schedule[] => {
         const subject = session.subjectAssignment?.subject;
         const classGroup = session.subjectAssignment?.classGroup;
-        const startTime = session.timeSlot?.startTime;
-        const endTime = session.timeSlot?.endTime;
-        if (!subject || !classGroup || !startTime || !endTime) return [];
+        if (!subject?.id || !session.subjectAssignment?.id || !classGroup) return [];
         return [{
           id: session.id,
-          dayOfWeek: String(session.dayOfWeek),
-          startTime,
-          endTime,
-          subject,
-          classGroup,
+          dayOfWeek: Number(session.dayOfWeek),
+          startTime: session.startTime,
+          endTime: session.endTime,
+          timeSlot: session.timeSlot,
+          subjectAssignment: {
+            id: session.subjectAssignment.id,
+            subject: { ...subject, id: subject.id },
+            classGroup,
+          },
           classroom: session.classroom,
         }];
       }));
@@ -163,11 +177,6 @@ const TeacherProfilePage: React.FC = () => {
       setSchedules([]);
       setLoading(false);
     }
-  };
-
-  const getDayName = (dayNumber: string) => {
-    const days = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-    return days[parseInt(dayNumber)] || dayNumber;
   };
 
   const getUniqueSubjects = () => {
@@ -314,7 +323,7 @@ const TeacherProfilePage: React.FC = () => {
           {/* Profile Header */}
           <Col span={24}>
             <SectionCard>
-              <Space size="large">
+              <Space size="large" wrap align="start">
                 <ProfilePhotoUploader
                   currentPhotoUrl={profile.user.profile.avatarUrl}
                   size={100}
@@ -351,7 +360,7 @@ const TeacherProfilePage: React.FC = () => {
                   <Tag color="orange">
                     {getUniqueSubjects().length} Asignatura{getUniqueSubjects().length !== 1 ? 's' : ''}
                   </Tag>
-                  <Tag color="green">
+                  <Tag color="cyan">
                     {getUniqueClassGroups().length} Grupo{getUniqueClassGroups().length !== 1 ? 's' : ''}
                   </Tag>
                 </div>
@@ -382,7 +391,7 @@ const TeacherProfilePage: React.FC = () => {
                   </Col>
                   <Col xs={24} sm={12} md={6}>
                     <StatCard
-                      title="Grupos Tutorizados"
+                      title="Grupos docentes"
                       value={stats.totalClasses}
                       icon={<TeamOutlined />}
                       tone="green"
@@ -391,7 +400,7 @@ const TeacherProfilePage: React.FC = () => {
                   <Col xs={24} sm={12} md={6}>
                     <StatCard
                       title="Horas Semanales"
-                      value={stats.weeklyHours}
+                      value={formatWeeklyHours(stats.weeklyHours)}
                       icon={<CalendarOutlined />}
                       tone="amber"
                     />
@@ -507,26 +516,15 @@ const TeacherProfilePage: React.FC = () => {
 
           {/* Weekly Schedule */}
           <Col span={24}>
-            <SectionCard title="Horario Semanal" extra={<SafeBadge count={schedules.length} />}>
-              <List
-                size="small"
-                dataSource={schedules}
-                renderItem={(schedule) => (
-                  <List.Item>
-                    <List.Item.Meta
-                      avatar={<Avatar icon={<CalendarOutlined />} style={{ backgroundColor: '#faad14' }} />}
-                      title={`${getDayName(schedule.dayOfWeek)} ${schedule.startTime} - ${schedule.endTime}`}
-                      description={
-                        <Space wrap>
-                          <Tag color="blue">{schedule.subject.name}</Tag>
-                          <Tag color="green">{schedule.classGroup.name}</Tag>
-                          {schedule.classroom && <Tag color="orange">{schedule.classroom.name}</Tag>}
-                        </Space>
-                      }
-                    />
-                  </List.Item>
-                )}
-                locale={{ emptyText: 'No hay horarios programados' }}
+            <SectionCard title="Horario semanal activo" extra={<SafeBadge count={schedules.length} />}>
+              <PersonalWeeklySchedule
+                sessions={schedules}
+                getLabel={(schedule) => [
+                  schedule.subjectAssignment.subject.name,
+                  schedule.subjectAssignment.classGroup?.name,
+                ].filter(Boolean).join(' · ')}
+                onSelect={() => navigate('/teacher/schedule')}
+                emptyLabel="No hay clases programadas en el curso activo"
               />
             </SectionCard>
           </Col>
@@ -539,7 +537,9 @@ const TeacherProfilePage: React.FC = () => {
         open={editModalVisible}
         onCancel={handleCancelEdit}
         footer={null}
-        width={600}
+        width={640}
+        style={{ maxWidth: 'calc(100vw - 24px)' }}
+        styles={{ body: { maxHeight: 'calc(100dvh - 140px)', overflowY: 'auto' } }}
       >
         <Form
           form={editForm}
@@ -548,7 +548,7 @@ const TeacherProfilePage: React.FC = () => {
           style={{ marginTop: 16 }}
         >
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="firstName"
                 label="Nombre"
@@ -560,7 +560,7 @@ const TeacherProfilePage: React.FC = () => {
                 <Input placeholder="Ingrese el nombre" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="lastName"
                 label="Apellidos"
@@ -586,7 +586,7 @@ const TeacherProfilePage: React.FC = () => {
           </Form.Item>
 
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="phone"
                 label="Teléfono"
@@ -597,7 +597,7 @@ const TeacherProfilePage: React.FC = () => {
                 <Input placeholder="Ingrese el teléfono" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="documentNumber"
                 label="Documento de Identidad"

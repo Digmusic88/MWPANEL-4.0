@@ -44,6 +44,7 @@ import type {
   TsxSandboxResult,
   SandboxConfig 
 } from '../../types/lessons';
+import TsxSandboxRenderer from './TsxSandboxRenderer';
 
 // Import CodeMirror modes and themes
 import 'codemirror/lib/codemirror.css';
@@ -384,13 +385,13 @@ const TsxArtifactViewer: React.FC<TsxArtifactViewerProps> = ({
   };
 
   const renderPreview = () => {
-    if (!testResult || !testResult.success) {
+    if (validation && !validation.isValid) {
       return (
         <div className="h-64 border-2 border-dashed border-gray-300 rounded-lg flex items-center justify-center">
           <div className="text-center">
             <CodeOutlined className="text-4xl text-gray-400 mb-4" />
             <Text type="secondary">
-              {testResult?.error ? 'Error en el código' : 'Ejecuta el código para ver la vista previa'}
+              El archivo contiene errores que deben corregirse antes de ejecutarlo.
             </Text>
             {!testing && (
               <div className="mt-4">
@@ -409,48 +410,12 @@ const TsxArtifactViewer: React.FC<TsxArtifactViewerProps> = ({
       );
     }
 
-    return (
-      <div className="relative">
-        <div 
-          ref={sandboxRef}
-          className="border rounded-lg p-4 bg-white min-h-64"
-          style={{ 
-            maxHeight: fullscreen ? 'calc(100vh - 200px)' : '400px',
-            overflow: 'auto'
-          }}
-        >
-          {/* Aquí se renderizaría el componente React real */}
-          <div className="flex items-center justify-center h-32 bg-[#EEF7F1] rounded-lg">
-            <div className="text-center">
-              <CheckCircleOutlined className="text-green-500 text-3xl mb-2" />
-              <Text>Componente renderizado exitosamente</Text>
-              <div className="mt-2 text-xs text-gray-500">
-                Simulación - En producción se renderizará el componente real
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Overlay controls */}
-        <div className="absolute top-4 right-4 space-x-2">
-          <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            onClick={handleRunCode}
-            loading={testing}
-          >
-            Recargar
-          </Button>
-          <Button
-            size="small"
-            icon={<FullscreenOutlined />}
-            onClick={() => setFullscreen(!fullscreen)}
-          >
-            {fullscreen ? 'Minimizar' : 'Pantalla completa'}
-          </Button>
-        </div>
-      </div>
-    );
+    return <TsxSandboxRenderer
+      sourceCode={sourceCode}
+      componentProps={componentProps}
+      customStyles={resource.customStyles}
+      title={resource.name}
+    />;
   };
 
   return (

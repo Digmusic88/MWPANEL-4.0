@@ -55,6 +55,19 @@ export class TaskSubmissionAttachment {
   @Column({ type: 'uuid', nullable: true })
   studentNoteId: string;
 
+  // Campos para Google Drive (mismo naming que TaskAttachment)
+  @Column({ type: 'varchar', length: 255, nullable: true, name: 'drivefileid' })
+  driveFileId: string; // ID del archivo en Google Drive
+
+  @Column({ type: 'varchar', length: 255, nullable: true, name: 'drivefolderid' })
+  driveFolderId: string; // ID de la carpeta en Google Drive
+
+  @Column({ type: 'varchar', length: 1000, nullable: true, name: 'drivewebviewlink' })
+  driveWebViewLink: string; // URL de visualización en Google Drive
+
+  @Column({ type: 'varchar', length: 1000, nullable: true, name: 'drivedownloadlink' })
+  driveDownloadLink: string; // URL de descarga directa de Google Drive
+
   @Column({
     type: 'enum',
     enum: SubmissionAttachmentStatus,

@@ -65,6 +65,7 @@ interface AcademicYear {
   startDate: string;
   endDate: string;
   isCurrent: boolean;
+  isArchived: boolean;
 }
 
 const PERIOD_TYPE_LABELS = {
@@ -101,16 +102,30 @@ const EvaluationPeriodsPage: React.FC = () => {
   const [transition, setTransition] = useState<{ period: EvaluationPeriod; state: string; reopen?: boolean } | null>(null);
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
+  const [selectedAcademicYearId, setSelectedAcademicYearId] = useState<string>();
+
+  const selectedAcademicYear = academicYears.find(
+    year => year.id === selectedAcademicYearId,
+  );
 
   useEffect(() => {
-    fetchPeriods();
     fetchAcademicYears();
   }, []);
 
-  const fetchPeriods = async () => {
+  useEffect(() => {
+    if (selectedAcademicYearId) fetchPeriods(selectedAcademicYearId);
+  }, [selectedAcademicYearId]);
+
+  const fetchPeriods = async (academicYearId = selectedAcademicYearId) => {
+    if (!academicYearId) {
+      setPeriods([]);
+      return;
+    }
     try {
       setLoading(true);
-      const response = await apiClient.get('/evaluations/periods');
+      const response = await apiClient.get('/evaluations/periods', {
+        params: { academicYearId },
+      });
       setPeriods(response.data);
     } catch (error: any) {
       console.error('Error fetching periods:', error);
@@ -123,7 +138,13 @@ const EvaluationPeriodsPage: React.FC = () => {
   const fetchAcademicYears = async () => {
     try {
       const response = await apiClient.get('/academic-years');
-      setAcademicYears(response.data);
+      const years = response.data || [];
+      setAcademicYears(years);
+      setSelectedAcademicYearId(current =>
+        current && years.some((year: AcademicYear) => year.id === current)
+          ? current
+          : years.find((year: AcademicYear) => year.isCurrent && !year.isArchived)?.id,
+      );
     } catch (error: any) {
       console.error('Error fetching academic years:', error);
     }
@@ -326,17 +347,36 @@ const EvaluationPeriodsPage: React.FC = () => {
         subtitle="Gestiona los períodos de evaluación del centro educativo"
         actions={
           <Space>
+            <Select
+              style={{ minWidth: 220 }}
+              value={selectedAcademicYearId}
+              onChange={setSelectedAcademicYearId}
+              placeholder="Curso académico"
+            >
+              {academicYears.map(year => (
+                <Option key={year.id} value={year.id}>
+                  {year.name}
+                  {year.isCurrent ? ' · Actual' : ''}
+                  {year.isArchived ? ' · Archivado' : ''}
+                </Option>
+              ))}
+            </Select>
             <Button
               icon={<CalendarOutlined />}
               onClick={handleInitializePeriods}
               loading={loading}
+              disabled={!selectedAcademicYear?.isCurrent || selectedAcademicYear?.isArchived}
             >
               Inicializar Períodos
             </Button>
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              onClick={() => setModalVisible(true)}
+              onClick={() => {
+                form.setFieldValue('academicYearId', selectedAcademicYearId);
+                setModalVisible(true);
+              }}
+              disabled={selectedAcademicYear?.isArchived || !selectedAcademicYearId}
             >
               Nuevo Período
             </Button>
@@ -434,8 +474,9 @@ const EvaluationPeriodsPage: React.FC = () => {
               >
                 <Select placeholder="Seleccionar año académico">
                   {academicYears.map(year => (
-                    <Option key={year.id} value={year.id}>
+                    <Option key={year.id} value={year.id} disabled={year.isArchived}>
                       {year.name} {year.isCurrent && <Tag color="green">Actual</Tag>}
+                      {year.isArchived && <Tag>Archivado</Tag>}
                     </Option>
                   ))}
                 </Select>
@@ -527,8 +568,9 @@ const EvaluationPeriodsPage: React.FC = () => {
               >
                 <Select placeholder="Seleccionar año académico">
                   {academicYears.map(year => (
-                    <Option key={year.id} value={year.id}>
+                    <Option key={year.id} value={year.id} disabled={year.isArchived}>
                       {year.name} {year.isCurrent && <Tag color="green">Actual</Tag>}
+                      {year.isArchived && <Tag>Archivado</Tag>}
                     </Option>
                   ))}
                 </Select>

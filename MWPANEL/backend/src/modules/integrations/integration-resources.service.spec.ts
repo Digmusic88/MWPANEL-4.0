@@ -28,10 +28,18 @@ describe('IntegrationResourcesService', () => {
     const withoutTeacher = { ...principal, teacherId: null };
     const descriptors = service.descriptors(withoutTeacher);
 
-    expect(descriptors.find((item) => item.resource === 'tasks')?.available).toBe(false);
-    expect(descriptors.find((item) => item.resource === 'schedule')?.available).toBe(false);
-    expect(descriptors.find((item) => item.resource === 'staff-tasks')?.available).toBe(true);
-    expect(descriptors.find((item) => item.resource === 'calendar-events')?.available).toBe(true);
+    expect(descriptors.find(item => item.resource === 'tasks')?.available).toBe(
+      false
+    );
+    expect(
+      descriptors.find(item => item.resource === 'schedule')?.available
+    ).toBe(false);
+    expect(
+      descriptors.find(item => item.resource === 'staff-tasks')?.available
+    ).toBe(true);
+    expect(
+      descriptors.find(item => item.resource === 'calendar-events')?.available
+    ).toBe(true);
 
     const result = await service.read('tasks', withoutTeacher, { limit: 100 });
     expect(result.data).toEqual([]);
@@ -51,7 +59,7 @@ describe('IntegrationResourcesService', () => {
 
   it('rejects resources that were not explicitly allowlisted', async () => {
     await expect(
-      service.read('users', principal, { limit: 100 }),
+      service.read('users', principal, { limit: 100 })
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(dataSource.query).not.toHaveBeenCalled();
   });

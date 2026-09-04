@@ -1,5 +1,20 @@
 import { StaffMeetingStatus } from '../entities/staff-meeting.entity';
-import { resolveMeetingStatusFilter, statusChangeRequiresAdmin, isMeetingAutoCloseDue, AUTO_CLOSE_DAYS, buildAgendaReorder, deriveEndDate, getMeetingLiveState, attachLiveState, DEFAULT_MEETING_MINUTES } from './staff-meeting.utils';
+import { UserRole } from '../../users/entities/user.entity';
+import { resolveMeetingStatusFilter, statusChangeRequiresAdmin, buildAgendaReorder, deriveEndDate, getMeetingLiveState, attachLiveState, DEFAULT_MEETING_MINUTES, canViewStaffMeeting } from './staff-meeting.utils';
+
+describe('canViewStaffMeeting', () => {
+  const meeting = { createdById: 'creator', attendees: [{ id: 'selected' }] };
+
+  it('permite al administrador, al convocante y a los asistentes seleccionados', () => {
+    expect(canViewStaffMeeting('admin', UserRole.ADMIN, meeting)).toBe(true);
+    expect(canViewStaffMeeting('creator', UserRole.TEACHER, meeting)).toBe(true);
+    expect(canViewStaffMeeting('selected', UserRole.TEACHER, meeting)).toBe(true);
+  });
+
+  it('oculta la reunión al resto del profesorado', () => {
+    expect(canViewStaffMeeting('other-teacher', UserRole.TEACHER, meeting)).toBe(false);
+  });
+});
 
 describe('resolveMeetingStatusFilter', () => {
   it('maps "active" to scheduled + in_progress', () => {
@@ -37,32 +52,6 @@ describe('statusChangeRequiresAdmin', () => {
 
   it('does NOT require admin for active-to-active changes', () => {
     expect(statusChangeRequiresAdmin(StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS)).toBe(false);
-  });
-});
-
-describe('isMeetingAutoCloseDue', () => {
-  const now = new Date('2026-06-23T12:00:00Z');
-
-  it('is true for an active meeting older than 30 days', () => {
-    expect(isMeetingAutoCloseDue(StaffMeetingStatus.SCHEDULED, '2026-05-20T00:00:00Z', now)).toBe(true);
-    expect(isMeetingAutoCloseDue(StaffMeetingStatus.IN_PROGRESS, '2026-04-01T00:00:00Z', now)).toBe(true);
-  });
-
-  it('is false for an active meeting within 30 days', () => {
-    expect(isMeetingAutoCloseDue(StaffMeetingStatus.SCHEDULED, '2026-06-10T00:00:00Z', now)).toBe(false);
-  });
-
-  it('is false exactly at the 30-day boundary (not yet past)', () => {
-    expect(isMeetingAutoCloseDue(StaffMeetingStatus.IN_PROGRESS, '2026-05-24T12:00:00Z', now)).toBe(false);
-  });
-
-  it('is false for already archived meetings regardless of age', () => {
-    expect(isMeetingAutoCloseDue(StaffMeetingStatus.COMPLETED, '2025-01-01T00:00:00Z', now)).toBe(false);
-    expect(isMeetingAutoCloseDue(StaffMeetingStatus.CANCELLED, '2025-01-01T00:00:00Z', now)).toBe(false);
-  });
-
-  it('exposes AUTO_CLOSE_DAYS = 30', () => {
-    expect(AUTO_CLOSE_DAYS).toBe(30);
   });
 });
 
@@ -132,6 +121,10 @@ describe('getMeetingLiveState', () => {
 
   it('pasado el fin y sin cerrar → pending_close', () => {
     expect(getMeetingLiveState({ ...base, status: StaffMeetingStatus.IN_PROGRESS }, new Date('2026-06-24T18:30:00Z'))).toBe('pending_close');
+  });
+
+  it('sigue pendiente aunque hayan pasado meses, hasta un cierre manual', () => {
+    expect(getMeetingLiveState({ ...base, status: StaffMeetingStatus.SCHEDULED }, new Date('2027-06-24T18:30:00Z'))).toBe('pending_close');
   });
 });
 

@@ -136,8 +136,8 @@ export class EvaluationsController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY, UserRole.STUDENT)
   @ApiOperation({ summary: 'Obtener todos los períodos de evaluación' })
   @ApiResponse({ status: 200, description: 'Períodos obtenidos exitosamente' })
-  getAllPeriods() {
-    return this.evaluationsService.getAllPeriods();
+  getAllPeriods(@Query('academicYearId') academicYearId?: string) {
+    return this.evaluationsService.getAllPeriods(academicYearId);
   }
 
   @Get('periods/active')

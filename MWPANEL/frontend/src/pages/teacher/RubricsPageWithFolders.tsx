@@ -115,6 +115,7 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [templateFilter, setTemplateFilter] = useState<string>('all');
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'table' | 'folders'>('folders');
   const [showFoldersPanel, setShowFoldersPanel] = useState(true);
@@ -237,6 +238,16 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
       });
     }
 
+    // Filtro académico por asignatura. Para registros antiguos sin relación
+    // se mantiene una opción específica, evitando ocultarlos o reasignarlos
+    // automáticamente.
+    if (subjectFilter !== 'all') {
+      filtered = filtered.filter(rubric => {
+        if (subjectFilter === 'unassigned') return !rubric.subjectAssignmentId;
+        return rubric.subjectAssignment?.subject?.id === subjectFilter;
+      });
+    }
+
     // Filtro por estado
     if (statusFilter !== 'all') {
       filtered = filtered.filter(rubric => {
@@ -261,7 +272,7 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
     }
 
     setFilteredRubrics(filtered);
-  }, [rubrics, searchText, statusFilter, templateFilter, selectedFolderId, loading]);
+  }, [rubrics, searchText, statusFilter, templateFilter, subjectFilter, selectedFolderId, loading]);
 
   // Estadísticas calculadas
   const stats = {
@@ -459,6 +470,17 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
           )}
         </div>
       )
+    },
+    {
+      title: 'Asignatura',
+      key: 'subject',
+      width: 190,
+      render: (_, rubric: Rubric) =>
+        rubric.subjectAssignment?.subject ? (
+          <Tag color="geekblue">{rubric.subjectAssignment.subject.name}</Tag>
+        ) : (
+          <Text type="secondary">Sin asignatura</Text>
+        ),
     },
     {
       title: 'Estado',
@@ -685,6 +707,35 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
                 }}
               >
                 <Select
+                  aria-label="Filtrar rúbricas por asignatura"
+                  placeholder="Asignatura"
+                  value={subjectFilter}
+                  onChange={setSubjectFilter}
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ minWidth: 190 }}
+                  options={[
+                    { value: 'all', label: 'Todas las asignaturas' },
+                    ...Array.from(
+                      new Map(
+                        [
+                          ...subjectAssignments.map(assignment => assignment.subject),
+                          ...rubrics
+                            .map(rubric => rubric.subjectAssignment?.subject)
+                            .filter(Boolean),
+                        ].map(subject => [
+                          subject!.id,
+                          {
+                            value: subject!.id,
+                            label: subject!.name,
+                          },
+                        ]),
+                      ).values(),
+                    ).sort((a, b) => a.label.localeCompare(b.label, 'es')),
+                    { value: 'unassigned', label: 'Sin asignatura' },
+                  ]}
+                />
+                <Select
                   placeholder="Estado"
                   value={statusFilter}
                   onChange={setStatusFilter}
@@ -778,6 +829,15 @@ const RubricsPageWithFolders: React.FC<RubricsPageWithFoldersProps> = () => {
                                 </Text>
                               </div>
                             )}
+                            <div style={{ marginTop: 6 }}>
+                              {rubric.subjectAssignment?.subject ? (
+                                <Tag color="geekblue">
+                                  {rubric.subjectAssignment.subject.name}
+                                </Tag>
+                              ) : (
+                                <Tag>Sin asignatura</Tag>
+                              )}
+                            </div>
                           </div>
 
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

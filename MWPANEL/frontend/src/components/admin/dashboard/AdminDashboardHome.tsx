@@ -7,15 +7,14 @@
  * @crítico: SÍ - Primera pantalla del rol admin
  */
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Row, Col, Skeleton, Button, message } from 'antd'
 import { ExclamationCircleOutlined, DownloadOutlined } from '@ant-design/icons'
 import apiClient from '@services/apiClient'
-import dayjs from 'dayjs'
-import 'dayjs/locale/es'
 import BlogFeedPreview from '@/components/blog/BlogFeedPreview'
-import DynamicGreeting from '@components/common/DynamicGreeting'
-import { Page, PageHeader, EmptyState } from '@/components/ui'
+import { useAuth } from '@hooks/useAuth'
+import { Page, EmptyState } from '@/components/ui'
+import DashboardHero from '@/components/dashboard/DashboardHero'
 import {
   adminDashboardService, AdminStats, AdminBackupStatus, AdminRecentActivityItem,
 } from '../../../services/adminDashboardService'
@@ -26,9 +25,8 @@ import AdminToolsLaunchpad from './AdminToolsLaunchpad'
 import AdminRecentActivity from './AdminRecentActivity'
 import AdminUpcomingEvents from './AdminUpcomingEvents'
 
-dayjs.locale('es')
-
 const AdminDashboardHome: React.FC = () => {
+  const { user } = useAuth()
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [backup, setBackup] = useState<AdminBackupStatus | null>(null)
   const [activity, setActivity] = useState<AdminRecentActivityItem[]>([])
@@ -80,23 +78,16 @@ const AdminDashboardHome: React.FC = () => {
     return () => { alive = false }
   }, [reloadKey])
 
-  const subtitle = useMemo(() => {
-    const d = dayjs().format('dddd, D [de] MMMM [de] YYYY')
-    return d.charAt(0).toUpperCase() + d.slice(1)
-  }, [])
-
   if (loading) {
     return (
-      <Page>
-        <PageHeader title="Panel de Administración" subtitle={subtitle} />
+      <Page maxWidth={1440} className="mw-dashboard mw-dashboard--admin">
         <Skeleton active />
       </Page>
     )
   }
   if (error || !stats) {
     return (
-      <Page>
-        <PageHeader title="Panel de Administración" subtitle={subtitle} />
+      <Page maxWidth={1440} className="mw-dashboard mw-dashboard--admin">
         <EmptyState icon={<ExclamationCircleOutlined />} title="No se pudo cargar el panel"
           action={<Button onClick={() => setReloadKey((k) => k + 1)}>Reintentar</Button>} />
       </Page>
@@ -104,10 +95,13 @@ const AdminDashboardHome: React.FC = () => {
   }
 
   return (
-    <Page>
-      <PageHeader
-        title="Panel de Administración"
-        subtitle={subtitle}
+    <Page maxWidth={1440} className="mw-dashboard mw-dashboard--admin">
+      <DashboardHero
+        variant="admin"
+        name={user?.profile?.firstName || 'administrador'}
+        roleLabel="Centro de control"
+        description="Supervisa el curso actual, atiende incidencias y accede a la gestión principal del centro."
+        context={stats.academicYear ? `Curso ${stats.academicYear}` : 'Sin curso académico activo'}
         actions={
           <Button
             type="primary"
@@ -119,12 +113,11 @@ const AdminDashboardHome: React.FC = () => {
           </Button>
         }
       />
-      <DynamicGreeting fallbackText="Administrador" />
-      <AdminKpiStrip stats={stats} />
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}><AdminAttention stats={stats} backup={backup} /></Col>
         <Col xs={24} lg={12}><AdminLevelDistribution dist={stats.levelDistribution} /></Col>
       </Row>
+      <AdminKpiStrip stats={stats} />
       <AdminToolsLaunchpad />
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}><AdminRecentActivity items={activity} loading={activityLoading} /></Col>

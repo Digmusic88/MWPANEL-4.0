@@ -46,6 +46,7 @@ import {
   AuditOutlined,
   FolderOutlined,
   DeleteOutlined,
+  FormOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import apiClient from '@services/apiClient';
@@ -67,6 +68,9 @@ import AttachNotesModal from '../../components/tasks/AttachNotesModal';
 import tasksApi from '../../services/tasksApi';
 import { useResponsive } from '../../hooks/useResponsive';
 import { Page, PageHeader, StatCard } from '@/components/ui';
+import lessonsApi from '../../services/lessonsApi';
+import LessonsResourceViewer from '../../components/lessons/LessonsResourceViewer';
+import type { LessonResource } from '../../types/lessons';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -98,6 +102,8 @@ const StudentTasksPage: React.FC = () => {
   const [submitModalVisible, setSubmitModalVisible] = useState(false);
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [lessonResource, setLessonResource] = useState<LessonResource | null>(null);
+  const [lessonResourceLoading, setLessonResourceLoading] = useState<string | null>(null);
   const [selectedSubmission, setSelectedSubmission] = useState<TaskSubmission | null>(null);
   const [attachmentModalVisible, setAttachmentModalVisible] = useState(false);
   const [attachmentTaskId, setAttachmentTaskId] = useState<string | null>(null);
@@ -116,6 +122,18 @@ const StudentTasksPage: React.FC = () => {
 
   // Estado del selector de año académico (filtro de listado)
   const [selectedYearId, setSelectedYearId] = useState<string | undefined>(undefined);
+
+  const openLessonResource = async (resourceId: string, task?: Task) => {
+    if (task) setSelectedTask(task);
+    setLessonResourceLoading(resourceId);
+    try {
+      setLessonResource(await lessonsApi.resource.getById(resourceId));
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'No se pudo abrir el material');
+    } finally {
+      setLessonResourceLoading(null);
+    }
+  };
 
   // Estados para archivos
   const [fileList, setFileList] = useState<any[]>([]);
@@ -597,7 +615,17 @@ const StudentTasksPage: React.FC = () => {
             Ver Detalles
           </Button>,
           // Solo mostrar botón de entrega si NO es un Test Yourself (exam)
-          task.taskType !== 'exam' && (mySubmission?.status === 'not_submitted' || mySubmission?.needsRevision) ? (
+          task.taskType === 'quiz' && task.lessonResources?.length && (mySubmission?.status === 'not_submitted' || mySubmission?.needsRevision) ? (
+            <Button
+              key="quiz"
+              type="text"
+              icon={<FormOutlined />}
+              onClick={() => void openLessonResource(task.lessonResources![0].id, task)}
+              className="text-blue-600"
+            >
+              Abrir cuestionario
+            </Button>
+          ) : task.taskType !== 'exam' && (mySubmission?.status === 'not_submitted' || mySubmission?.needsRevision) ? (
             <Button
               key="submit"
               type="text"
@@ -1109,6 +1137,35 @@ const StudentTasksPage: React.FC = () => {
               </div>
             )}
 
+            {!!selectedTask.lessonResources?.length && (
+              <div className="mb-4">
+                <Title level={5}>Material para esta tarea:</Title>
+                <List
+                  size="small"
+                  dataSource={selectedTask.lessonResources}
+                  renderItem={(resource) => (
+                    <List.Item actions={[
+                      <Button
+                        key="open"
+                        type="link"
+                        icon={<EyeOutlined />}
+                        loading={lessonResourceLoading === resource.id}
+                        onClick={() => void openLessonResource(resource.id)}
+                      >
+                        Abrir material
+                      </Button>,
+                    ]}>
+                      <List.Item.Meta
+                        avatar={<Avatar icon={<BookOutlined />} />}
+                        title={resource.title}
+                        description={resource.description || 'Material preparado por tu profesor'}
+                      />
+                    </List.Item>
+                  )}
+                />
+              </div>
+            )}
+
             <Form
               form={submitForm}
               layout="vertical"
@@ -1283,6 +1340,29 @@ const StudentTasksPage: React.FC = () => {
                 <Text strong>Instrucciones:</Text>
                 <div>{selectedTask.instructions || 'Sin instrucciones específicas'}</div>
               </div>
+
+              {!!selectedTask.lessonResources?.length && (
+                <div>
+                  <Text strong>Materiales:</Text>
+                  <List
+                    size="small"
+                    dataSource={selectedTask.lessonResources}
+                    renderItem={(resource) => (
+                      <List.Item actions={[
+                        <Button
+                          key="open"
+                          type="link"
+                          icon={<EyeOutlined />}
+                          loading={lessonResourceLoading === resource.id}
+                          onClick={() => void openLessonResource(resource.id)}
+                        >Abrir</Button>,
+                      ]}>
+                        <List.Item.Meta title={resource.title} description={resource.description} />
+                      </List.Item>
+                    )}
+                  />
+                </div>
+              )}
 
               <div>
                 <Text strong>Fechas:</Text>
@@ -1624,6 +1704,14 @@ const StudentTasksPage: React.FC = () => {
         taskTitle={selectedTask?.title}
         loading={attachingNotes}
       />
+      {lessonResource && (
+        <LessonsResourceViewer
+          resource={lessonResource}
+          visible
+          taskId={selectedTask?.id}
+          onClose={() => setLessonResource(null)}
+        />
+      )}
     </Page>
   );
 };

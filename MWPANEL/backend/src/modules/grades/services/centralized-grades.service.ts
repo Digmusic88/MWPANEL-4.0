@@ -124,7 +124,7 @@ export class CentralizedGradesService {
 
     const studentsById = new Map<string, Student>();
     for (const student of subjectAssignment.students || []) {
-      studentsById.set(student.id, student);
+      if (student.user?.isActive === true) studentsById.set(student.id, student);
     }
 
     if (groupIds.size > 0) {
@@ -133,6 +133,7 @@ export class CentralizedGradesService {
         .innerJoin('student.classGroups', 'classGroup')
         .leftJoinAndSelect('student.user', 'user')
         .where('classGroup.id IN (:...groupIds)', { groupIds: [...groupIds] })
+        .andWhere('user.isActive = true')
         .getMany();
       for (const student of groupedStudents) studentsById.set(student.id, student);
     }
@@ -295,7 +296,8 @@ export class CentralizedGradesService {
         .leftJoinAndSelect('student.user', 'user')
         .leftJoinAndSelect('user.profile', 'profile')
         .leftJoinAndSelect('grade.subject', 'subject')
-        .where('grade.subjectAssignmentId = :subjectAssignmentId', { subjectAssignmentId });
+        .where('grade.subjectAssignmentId = :subjectAssignmentId', { subjectAssignmentId })
+        .andWhere('user.isActive = true');
 
       if (period) {
         queryBuilder.andWhere('grade.period = :period', { period });

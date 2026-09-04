@@ -28,6 +28,9 @@ import type {
   StaffDashboardStats,
   StaffMeetingAgenda,
   StaffArchiveStats,
+  StaffMeetingAgendaComment,
+  CreateAgendaCommentDto,
+  UpdateAgendaCommentDto,
 } from '@/types/staff';
 
 const BASE_URL = '/staff';
@@ -121,6 +124,27 @@ export const staffMeetingsApi = {
 
   reorderAgendaItems: (meetingId: string, orderedIds: string[]): Promise<StaffMeeting> =>
     apiClient.patch(`${BASE_URL}/meetings/${meetingId}/agenda/reorder`, { orderedIds }).then(r => r.data),
+
+  getAgendaComments: (meetingId: string, agendaId: string): Promise<StaffMeetingAgendaComment[]> =>
+    apiClient.get(`${BASE_URL}/meetings/${meetingId}/agenda/${agendaId}/comments`).then(r => r.data),
+
+  createAgendaComment: (
+    meetingId: string,
+    agendaId: string,
+    data: CreateAgendaCommentDto,
+  ): Promise<StaffMeetingAgendaComment> =>
+    apiClient.post(`${BASE_URL}/meetings/${meetingId}/agenda/${agendaId}/comments`, data).then(r => r.data),
+
+  updateAgendaComment: (
+    meetingId: string,
+    agendaId: string,
+    commentId: string,
+    data: UpdateAgendaCommentDto,
+  ): Promise<StaffMeetingAgendaComment> =>
+    apiClient.patch(`${BASE_URL}/meetings/${meetingId}/agenda/${agendaId}/comments/${commentId}`, data).then(r => r.data),
+
+  deleteAgendaComment: (meetingId: string, agendaId: string, commentId: string): Promise<void> =>
+    apiClient.delete(`${BASE_URL}/meetings/${meetingId}/agenda/${agendaId}/comments/${commentId}`).then(r => r.data),
 
   delete: (id: string): Promise<void> =>
     apiClient.delete(`${BASE_URL}/meetings/${id}`).then(r => r.data),

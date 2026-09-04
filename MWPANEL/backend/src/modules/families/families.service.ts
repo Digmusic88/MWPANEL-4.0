@@ -94,7 +94,7 @@
 
 import { Injectable, Logger, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, In } from 'typeorm';
 import { Family, FamilyStudent, FamilyRelationship } from '../users/entities/family.entity';
 import { User, UserRole } from '../users/entities/user.entity';
 import { UserProfile } from '../users/entities/user-profile.entity';
@@ -149,18 +149,70 @@ export class FamiliesService {
     const familiesWithStudents = await Promise.all(
       families.map(async (family) => {
         const familyStudents = await this.familyStudentRepository.find({
-          where: { family: { id: family.id } },
+          where: includeInactive
+            ? { family: { id: family.id } }
+            : { family: { id: family.id }, student: { user: { isActive: true } } },
           relations: ['student', 'student.user', 'student.user.profile'],
         });
 
         return {
           ...family,
+          secondaryContact:
+            includeInactive || family.secondaryContact?.isActive
+              ? family.secondaryContact
+              : null,
           students: familyStudents,
         } as any;
       })
     );
 
     return familiesWithStudents;
+  }
+
+  /** Familias relacionadas con una bolsa de alumnos, sin exponer hermanos ajenos. */
+  async findAllForStudentIds(studentIds: string[], includeInactive: boolean = false): Promise<Family[]> {
+    if (!studentIds.length) return [];
+    const qb = this.familiesRepository
+      .createQueryBuilder('family')
+      .leftJoinAndSelect('family.primaryContact', 'primaryContact')
+      .leftJoinAndSelect('primaryContact.profile', 'primaryProfile')
+      .leftJoinAndSelect('family.secondaryContact', 'secondaryContact')
+      .leftJoinAndSelect('secondaryContact.profile', 'secondaryProfile')
+      .where(
+        `EXISTS (
+          SELECT 1 FROM family_students scope_fs
+           WHERE scope_fs."familyId" = family.id
+             AND scope_fs."studentId" IN (:...studentIds)
+        )`,
+        { studentIds },
+      )
+      .orderBy('family.createdAt', 'DESC');
+    if (!includeInactive) qb.andWhere('primaryContact.isActive = :active', { active: true });
+
+    const families = await qb.getMany();
+    return Promise.all(
+      families.map(async (family) => {
+        const students = await this.familyStudentRepository.find({
+          where: {
+            family: { id: family.id },
+            student: { id: In(studentIds), user: { isActive: true } },
+          },
+          relations: ['student', 'student.user', 'student.user.profile'],
+        });
+        return { ...family, students } as any;
+      }),
+    );
+  }
+
+  async findOneForStudentIds(id: string, studentIds: string[]): Promise<Family> {
+    const family = await this.findOne(id);
+    const allowed = new Set(studentIds);
+    return {
+      ...family,
+      students: ((family as any).students || []).filter((relation: FamilyStudent) =>
+        allowed.has(relation.student?.id || relation.studentId),
+      ),
+    } as any;
   }
 
   private mapRelationshipValue(relationship: string): FamilyRelationship {
@@ -431,6 +483,13 @@ export class FamiliesService {
 
   // Get family dashboard data for logged in family user
   async getFamilyDashboard(userId: string) {
+    const [currentAcademicYear] = await this.dataSource.query(`
+      SELECT id, name
+      FROM academic_years
+      WHERE "isCurrent" = true AND "isArchived" = false
+      ORDER BY "startDate" DESC
+      LIMIT 1
+    `);
     // Find the family where this user is either primary or secondary contact
     const family = await this.familiesRepository.findOne({
       where: [
@@ -478,7 +537,7 @@ export class FamiliesService {
 
     // Get family students with their relationships and detailed info
     const familyStudents = await this.familyStudentRepository.find({
-      where: { family: { id: family.id } },
+      where: { family: { id: family.id }, student: { user: { isActive: true } } },
       relations: [
         'student', 
         'student.user', 
@@ -486,6 +545,7 @@ export class FamiliesService {
         'student.educationalLevel',
         'student.course',
         'student.classGroups',
+        'student.classGroups.academicYear',
         'student.evaluations',
         'student.evaluations.competencyEvaluations'
       ],
@@ -528,9 +588,9 @@ export class FamiliesService {
             COUNT(*) as total_days,
             SUM(CASE WHEN ar.status IN ('present', 'late') THEN 1 ELSE 0 END) as present_days
           FROM attendance_records ar
-          WHERE ar."studentId" = $1 
-          AND ar.date >= CURRENT_DATE - INTERVAL '30 days'
-        `, [student.id]);
+          WHERE ar."studentId" = $1
+            AND ($2::uuid IS NULL OR ar."academicYearId" = $2)
+        `, [student.id, currentAcademicYear?.id || null]);
         
         const attendanceData = attendanceStats[0];
         const totalAttendanceDays = parseInt(attendanceData?.total_days || '0');
@@ -539,6 +599,7 @@ export class FamiliesService {
         
         // Get recent evaluations (last 5)
         const recentEvaluations = student.evaluations
+          ?.filter((evaluation) => !currentAcademicYear?.id || evaluation.academicYearId === currentAcademicYear.id)
           ?.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
           .slice(0, 5)
           .map(evaluation => ({
@@ -563,11 +624,14 @@ export class FamiliesService {
             profile: {
               firstName: student.user.profile.firstName,
               lastName: student.user.profile.lastName,
+              dateOfBirth: student.birthDate || student.user.profile.dateOfBirth || null,
             }
           },
           educationalLevel: student.educationalLevel,
           course: student.course,
-          classGroups: student.classGroups || [],
+          classGroups: (student.classGroups || []).filter(
+            (group) => !currentAcademicYear?.id || group.academicYear?.id === currentAcademicYear.id,
+          ),
           stats: {
             totalEvaluations,
             completedEvaluations,
@@ -601,6 +665,7 @@ export class FamiliesService {
       },
       students: studentsData,
       summary: {
+        academicYear: currentAcademicYear?.name || null,
         totalStudents: studentsData.length,
         averageGrade: (() => {
           const grades = studentsData
@@ -640,20 +705,76 @@ export class FamiliesService {
 
     // Get family students with basic info needed for activities
     const familyStudents = await this.familyStudentRepository.find({
-      where: { family: { id: family.id } },
+      where: { family: { id: family.id }, student: { user: { isActive: true } } },
       relations: [
         'student', 
         'student.user', 
         'student.user.profile',
         'student.classGroups',
+        'student.classGroups.academicYear',
         'student.classGroups.courses',
         'student.educationalLevel',
         'student.course'
       ],
     });
 
+    const [currentAcademicYear] = await this.dataSource.query(`
+      SELECT id FROM academic_years
+      WHERE "isCurrent" = true AND "isArchived" = false
+      ORDER BY "startDate" DESC
+      LIMIT 1
+    `);
+
     // Return student data with expected structure for frontend
     return familyStudents.map(familyStudent => ({
+      id: familyStudent.student.id,
+      enrollmentNumber: familyStudent.student.enrollmentNumber,
+      birthDate: familyStudent.student.birthDate || null,
+      user: {
+        email: familyStudent.student.user.email,
+        profile: {
+          firstName: familyStudent.student.user.profile?.firstName || 'Sin nombre',
+          lastName: familyStudent.student.user.profile?.lastName || 'Sin apellido',
+          dateOfBirth: familyStudent.student.birthDate
+            || familyStudent.student.user.profile?.dateOfBirth
+            || null,
+        }
+      },
+      relationship: familyStudent.relationship,
+      educationalLevel: familyStudent.student.educationalLevel || { name: 'No asignado', code: 'UNKNOWN' },
+      course: familyStudent.student.course || { name: 'Sin curso' },
+      classGroups: familyStudent.student.classGroups
+        ?.filter((group) => !currentAcademicYear?.id || group.academicYear?.id === currentAcademicYear.id)
+        .map(cg => ({
+        id: cg.id,
+        name: cg.name,
+        courses: cg.courses?.map(course => course.name) || []
+        })) || [],
+      photoUrl: null // Add default photoUrl field
+    }));
+  }
+
+  async getChildrenByFamilyId(familyId: string, allowedStudentIds?: string[]) {
+    if (allowedStudentIds && !allowedStudentIds.length) return [];
+    const where: any = {
+      family: { id: familyId },
+      student: allowedStudentIds
+        ? { id: In(allowedStudentIds), user: { isActive: true } }
+        : { user: { isActive: true } },
+    };
+    const familyStudents = await this.familyStudentRepository.find({
+      where,
+      relations: [
+        'student',
+        'student.user',
+        'student.user.profile',
+        'student.classGroups',
+        'student.classGroups.courses',
+        'student.educationalLevel',
+        'student.course',
+      ],
+    });
+    return familyStudents.map((familyStudent) => ({
       id: familyStudent.student.id,
       enrollmentNumber: familyStudent.student.enrollmentNumber,
       user: {
@@ -661,17 +782,17 @@ export class FamiliesService {
         profile: {
           firstName: familyStudent.student.user.profile?.firstName || 'Sin nombre',
           lastName: familyStudent.student.user.profile?.lastName || 'Sin apellido',
-        }
+        },
       },
       relationship: familyStudent.relationship,
       educationalLevel: familyStudent.student.educationalLevel || { name: 'No asignado', code: 'UNKNOWN' },
       course: familyStudent.student.course || { name: 'Sin curso' },
-      classGroups: familyStudent.student.classGroups?.map(cg => ({
-        id: cg.id,
-        name: cg.name,
-        courses: cg.courses?.map(course => course.name) || []
+      classGroups: familyStudent.student.classGroups?.map((group) => ({
+        id: group.id,
+        name: group.name,
+        courses: group.courses?.map((course) => course.name) || [],
       })) || [],
-      photoUrl: null // Add default photoUrl field
+      photoUrl: null,
     }));
   }
 

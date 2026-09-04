@@ -29,7 +29,9 @@ export class IntegrationReadController {
   constructor(private readonly resourcesService: IntegrationResourcesService) {}
 
   @Get('manifest')
-  @ApiOperation({ summary: 'Descubrir la version y recursos disponibles para Hermes' })
+  @ApiOperation({
+    summary: 'Descubrir la version y recursos disponibles para Hermes',
+  })
   manifest(@Request() request: any) {
     const principal = this.principal(request);
     return {
@@ -80,7 +82,7 @@ export class IntegrationReadController {
   readResource(
     @Request() request: any,
     @Param('resource') resource: string,
-    @Query() query: IntegrationResourceQueryDto,
+    @Query() query: IntegrationResourceQueryDto
   ) {
     return this.resourcesService.read(resource, this.principal(request), query);
   }

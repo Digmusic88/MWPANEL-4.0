@@ -1,5 +1,5 @@
 // Workspace DTOs
-export { CreateLessonWorkspaceDto } from './create-lesson-workspace.dto';
+export { CreateLessonWorkspaceDto, UpdateLessonWorkspaceDto } from './create-lesson-workspace.dto';
 
 // Folder DTOs  
 export { 
@@ -19,7 +19,9 @@ export {
   CreateTsxArtifactResourceDto,
   UpdateLessonResourceDto,
   ReorderLessonResourcesDto,
-  ShareLessonResourceDto
+  ShareLessonResourceDto,
+  SetLessonResourceAudienceDto,
+  LessonResourceAudienceMode
 } from './create-lesson-resource.dto';
 
 // Query DTOs

@@ -81,13 +81,22 @@ import { SaberesSeedModule } from './modules/saberes-seed/saberes-seed.module';
 import { SubjectNotebookModule } from './modules/subject-notebook/subject-notebook.module';
 import { MonitoringModule } from './modules/monitoring/monitoring.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { AcademicOrganizationModule } from './modules/academic-organization/academic-organization.module';
 
 @Module({
   imports: [
     // Configuration
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [appConfig, databaseConfig, googleConfig, loggerConfig, rateLimitConfig, cacheConfig, prometheusConfig],
+      load: [
+        appConfig,
+        databaseConfig,
+        googleConfig,
+        loggerConfig,
+        rateLimitConfig,
+        cacheConfig,
+        prometheusConfig,
+      ],
       envFilePath: '.env',
       validate: validateEnvironment,
     }),
@@ -108,15 +117,19 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
-        throttlers: [{
-          name: 'global',
-          ttl: 60000, // 1 minute in milliseconds
-          limit: 5000, // 5000 requests per minute (very generous for production)
-        }],
-        skipIf: (context) => {
+        throttlers: [
+          {
+            name: 'global',
+            ttl: 60000, // 1 minute in milliseconds
+            limit: 5000, // 5000 requests per minute (very generous for production)
+          },
+        ],
+        skipIf: context => {
           const request = context.switchToHttp().getRequest();
           // Skip rate limiting for health checks and docs
-          return request.path.includes('/health') || request.path.includes('/docs');
+          return (
+            request.path.includes('/health') || request.path.includes('/docs')
+          );
         },
       }),
       inject: [ConfigService],
@@ -193,10 +206,9 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
     SubjectNotebookModule,
     MonitoringModule,
     IntegrationsModule,
+    AcademicOrganizationModule,
   ],
-  controllers: [
-    HealthController,
-  ],
+  controllers: [HealthController],
   providers: [
     LoggerService,
     DDoSProtectionService,

@@ -29,6 +29,15 @@ export class AcademicYear {
   @Column({ type: 'timestamptz', nullable: true })
   archivedAt: Date | null;
 
+  @Column({ type: 'timestamptz', nullable: true })
+  closedAt: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  closedByUserId: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  closureReason: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

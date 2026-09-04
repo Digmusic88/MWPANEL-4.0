@@ -11,6 +11,8 @@ test('mapea tablas conocidas a su topic', () => {
   assert.equal(topicForTable('meeting_item_assignees'), 'meetings');
   assert.equal(topicForTable('web_intake_submissions'), 'intake_notifications');
   assert.equal(topicForTable('web_intake_submission_students'), 'intake_notifications');
+  assert.equal(topicForTable('teacher_replication_audit'), 'teachers');
+  assert.equal(isValidTopic('teachers'), true);
 });
 
 test('devuelve null para tablas sin interes de UI', () => {

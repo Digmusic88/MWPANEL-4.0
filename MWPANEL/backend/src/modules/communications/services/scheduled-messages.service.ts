@@ -189,7 +189,12 @@ export class ScheduledMessagesService {
   /** Resuelve los IDs de destinatarios según el tipo. */
   private async resolveRecipientIds(scheduled: ScheduledMessage): Promise<string[]> {
     if (scheduled.targetType === ScheduledTargetType.INDIVIDUAL) {
-      return scheduled.recipientId ? [scheduled.recipientId] : [];
+      if (!scheduled.recipientId) return [];
+      const activeRecipient = await this.userRepository.findOne({
+        where: { id: scheduled.recipientId, isActive: true },
+        select: ['id'],
+      });
+      return activeRecipient ? [activeRecipient.id] : [];
     }
     if (scheduled.targetType === ScheduledTargetType.GROUPS) {
       const parents = await this.communicationsService.getParentsByClassGroups(scheduled.classGroupIds || []);

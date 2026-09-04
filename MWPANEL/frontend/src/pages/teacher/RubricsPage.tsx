@@ -74,6 +74,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [templateFilter, setTemplateFilter] = useState<string>('all');
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [subjectAssignments, setSubjectAssignments] = useState<Array<{ id: string; subject: { id: string; name: string; code: string } }>>([]);
   const [viewMode, setViewMode] = useState<'list' | 'cards'>('list');
   const [showFilters, setShowFilters] = useState(false);
@@ -161,6 +162,14 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
     }
 
     // Filtro por estado
+    if (subjectFilter !== 'all') {
+      filtered = filtered.filter(rubric => {
+        if (subjectFilter === 'unassigned') return !rubric.subjectAssignmentId;
+        return rubric.subjectAssignment?.subject?.id === subjectFilter;
+      });
+    }
+
+    // Filtro por estado
     if (statusFilter !== 'all') {
       filtered = filtered.filter(rubric => rubric.status === statusFilter);
     }
@@ -172,7 +181,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
     }
 
     setFilteredRubrics(filtered);
-  }, [rubrics, searchText, statusFilter, templateFilter]);
+  }, [rubrics, searchText, statusFilter, templateFilter, subjectFilter]);
 
   // Estadísticas
   const stats = {
@@ -465,6 +474,17 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
       )
     },
     {
+      title: 'Asignatura',
+      key: 'subject',
+      width: 190,
+      render: (_, rubric: Rubric) =>
+        rubric.subjectAssignment?.subject ? (
+          <Tag color="geekblue">{rubric.subjectAssignment.subject.name}</Tag>
+        ) : (
+          <Text type="secondary">Sin asignatura</Text>
+        ),
+    },
+    {
       title: 'Estado',
       dataIndex: 'status',
       key: 'status',
@@ -565,6 +585,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
   const activeFiltersCount = [
     statusFilter !== 'all',
     templateFilter !== 'all',
+    subjectFilter !== 'all',
     searchText !== ''
   ].filter(Boolean).length;
 
@@ -573,6 +594,7 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
     setSearchText('');
     setStatusFilter('all');
     setTemplateFilter('all');
+    setSubjectFilter('all');
   };
 
   // Renderizar tarjeta de rúbrica para vista cards
@@ -623,6 +645,13 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
 
           {/* Tags de estructura */}
           <div className="flex flex-wrap gap-1 mt-1">
+            {rubric.subjectAssignment?.subject ? (
+              <Tag color="geekblue" className="text-xs m-0">
+                {rubric.subjectAssignment.subject.name}
+              </Tag>
+            ) : (
+              <Tag className="text-xs m-0">Sin asignatura</Tag>
+            )}
             <Tag color="blue" className="text-xs m-0">{rubric.criteriaCount} criterios</Tag>
             <Tag color="green" className="text-xs m-0">{rubric.levelsCount} niveles</Tag>
             <Tag color="orange" className="text-xs m-0">{rubric.maxScore} pts</Tag>
@@ -1076,6 +1105,32 @@ const RubricsPage: React.FC<RubricsPageProps> = () => {
         }}
         onClear={activeFiltersCount > 0 ? clearFilters : undefined}
       >
+        <Select
+          aria-label="Filtrar rúbricas por asignatura"
+          placeholder="Asignatura"
+          value={subjectFilter}
+          onChange={setSubjectFilter}
+          showSearch
+          optionFilterProp="label"
+          style={{ minWidth: 190 }}
+          options={[
+            { value: 'all', label: 'Todas las asignaturas' },
+            ...Array.from(
+              new Map(
+                [
+                  ...subjectAssignments.map(assignment => assignment.subject),
+                  ...rubrics
+                    .map(rubric => rubric.subjectAssignment?.subject)
+                    .filter(Boolean),
+                ].map(subject => [
+                  subject!.id,
+                  { value: subject!.id, label: subject!.name },
+                ]),
+              ).values(),
+            ).sort((a, b) => a.label.localeCompare(b.label, 'es')),
+            { value: 'unassigned', label: 'Sin asignatura' },
+          ]}
+        />
         <Select
           placeholder="Estado"
           value={statusFilter}

@@ -4,6 +4,12 @@ import { ClockCircleOutlined, UserOutlined, HomeOutlined, BookOutlined } from '@
 import { getSubjectStyles } from '../utils/subjectColors';
 import { useResponsive } from '../hooks/useResponsive';
 import '../styles/print.css';
+import {
+  scheduleDisplayTime,
+  scheduleSessionEnd,
+  scheduleSessionStart,
+  scheduleTimeToMinutes,
+} from '../utils/scheduleTime';
 
 const { Title, Text } = Typography;
 
@@ -11,13 +17,15 @@ const { Title, Text } = Typography;
 export interface ScheduleSession {
   id: string;
   dayOfWeek: number;
-  timeSlot: {
+  startTime?: string;
+  endTime?: string;
+  timeSlot?: {
     id: string;
     name: string;
     startTime: string;
     endTime: string;
     order: number;
-  };
+  } | null;
   subjectAssignment: {
     id: string;
     subject: {
@@ -34,11 +42,11 @@ export interface ScheduleSession {
       };
     };
   };
-  classroom: {
+  classroom?: {
     id: string;
     name: string;
     code: string;
-  };
+  } | null;
   startDate: string;
   endDate: string;
   isActive: boolean;
@@ -75,6 +83,15 @@ const WEEKDAYS = [
   { key: 5, label: 'Viernes', short: 'V' },
 ];
 
+const exactStart = (session: ScheduleSession) =>
+  scheduleDisplayTime(scheduleSessionStart(session));
+const exactEnd = (session: ScheduleSession) =>
+  scheduleDisplayTime(scheduleSessionEnd(session));
+const exactIntervalKey = (session: ScheduleSession) =>
+  `${exactStart(session)}-${exactEnd(session)}`;
+const scheduleOrder = (session: ScheduleSession) =>
+  scheduleTimeToMinutes(scheduleSessionStart(session)) ?? 24 * 60;
+
 const ScheduleGrid: React.FC<ScheduleGridProps> = ({ 
   classGroup, 
   sessions, 
@@ -83,13 +100,17 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
   const { isMobile, isTablet, screenSize } = useResponsive();
   // Agrupar sesiones por día y franja horaria
   const scheduleMatrix = React.useMemo(() => {
-    const matrix: Record<number, Record<number, ScheduleSession>> = {};
+    const matrix: Record<number, Record<string, ScheduleSession[]>> = {};
     
     sessions.forEach(session => {
       if (!matrix[session.dayOfWeek]) {
         matrix[session.dayOfWeek] = {};
       }
-      matrix[session.dayOfWeek][session.timeSlot.order] = session;
+      const key = exactIntervalKey(session);
+      matrix[session.dayOfWeek][key] = [
+        ...(matrix[session.dayOfWeek][key] || []),
+        session,
+      ];
     });
     
     return matrix;
@@ -97,18 +118,28 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
 
   // Obtener todas las franjas horarias únicas y ordenarlas
   const timeSlots = React.useMemo(() => {
-    const slots = new Map();
+    const slots = new Map<
+      string,
+      { key: string; name: string; startTime: string; endTime: string; order: number }
+    >();
     sessions.forEach(session => {
-      slots.set(session.timeSlot.order, session.timeSlot);
+      const key = exactIntervalKey(session);
+      slots.set(key, {
+        key,
+        name: session.timeSlot?.name || 'Intervalo exacto',
+        startTime: exactStart(session),
+        endTime: exactEnd(session),
+        order: scheduleOrder(session),
+      });
     });
     return Array.from(slots.values()).sort((a, b) => a.order - b.order);
   }, [sessions]);
 
   // Función para renderizar una celda de la clase (modo desktop)
-  const renderScheduleCell = (dayOfWeek: number, timeSlotOrder: number) => {
-    const session = scheduleMatrix[dayOfWeek]?.[timeSlotOrder];
+  const renderScheduleCell = (dayOfWeek: number, intervalKey: string) => {
+    const cellSessions = scheduleMatrix[dayOfWeek]?.[intervalKey] || [];
     
-    if (!session) {
+    if (!cellSessions.length) {
       return (
         <div 
           style={{
@@ -126,45 +157,45 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
       );
     }
 
-    const subject = session.subjectAssignment.subject;
-    const teacher = session.subjectAssignment.teacher.user.profile;
-    const classroom = session.classroom;
-
     return (
-      <Tooltip
-        title={
-          <div>
-            <div><strong>{subject.name}</strong></div>
-            <div><UserOutlined /> {teacher.firstName} {teacher.lastName}</div>
-            <div><HomeOutlined /> {classroom.name} ({classroom.code})</div>
-            <div><ClockCircleOutlined /> {session.timeSlot.startTime} - {session.timeSlot.endTime}</div>
-            {session.notes && <div>📝 {session.notes}</div>}
-          </div>
-        }
-        placement="top"
-      >
-        <div 
-          className="schedule-cell"
-          style={{
-            ...getSubjectStyles(subject.name),
-            height: '80px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            overflow: 'hidden'
-          }}
-        >
-          <div style={{ fontWeight: '600', fontSize: '13px', lineHeight: '1.2' }}>
-            {subject.name}
-          </div>
-          <div style={{ fontSize: '11px', opacity: 0.8 }}>
-            {teacher.firstName} {teacher.lastName.charAt(0)}.
-          </div>
-          <div style={{ fontSize: '10px', opacity: 0.7 }}>
-            {classroom.code}
-          </div>
-        </div>
-      </Tooltip>
+      <Space direction="vertical" size={4} style={{ width: '100%' }}>
+        {cellSessions.map(session => {
+          const subject = session.subjectAssignment.subject;
+          const teacher = session.subjectAssignment.teacher.user.profile;
+          const classroom = session.classroom;
+          return (
+            <Tooltip
+              key={session.id}
+              title={
+                <div>
+                  <div><strong>{subject.name}</strong></div>
+                  <div><UserOutlined /> {teacher.firstName} {teacher.lastName}</div>
+                  <div><HomeOutlined /> {classroom?.name || 'Sin aula'}{classroom?.code ? ` (${classroom.code})` : ''}</div>
+                  <div><ClockCircleOutlined /> {exactStart(session)} - {exactEnd(session)}</div>
+                  {session.notes && <div>📝 {session.notes}</div>}
+                </div>
+              }
+              placement="top"
+            >
+              <div
+                className="schedule-cell"
+                style={{
+                  ...getSubjectStyles(subject.name),
+                  minHeight: '80px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  overflow: 'hidden'
+                }}
+              >
+                <div style={{ fontWeight: '600', fontSize: '13px', lineHeight: '1.2' }}>{subject.name}</div>
+                <div style={{ fontSize: '11px', opacity: 0.8 }}>{teacher.firstName} {teacher.lastName.charAt(0)}.</div>
+                <div style={{ fontSize: '10px', opacity: 0.7 }}>{classroom?.code || 'Sin aula'}</div>
+              </div>
+            </Tooltip>
+          );
+        })}
+      </Space>
     );
   };
 
@@ -206,7 +237,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                 />
               ) : (
                 <List
-                  dataSource={daySessions.sort((a, b) => a.timeSlot.order - b.timeSlot.order)}
+                  dataSource={daySessions.sort((a, b) => scheduleOrder(a) - scheduleOrder(b))}
                   renderItem={(session) => {
                     const subject = session.subjectAssignment.subject;
                     const teacher = session.subjectAssignment.teacher.user.profile;
@@ -237,7 +268,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                               textAlign: 'center',
                               lineHeight: '1.1'
                             }}>
-                              {session.timeSlot.startTime}
+                              {exactStart(session)}
                             </div>
                           }
                           title={
@@ -250,7 +281,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                             <Space direction="vertical" size="small" style={{ width: '100%' }}>
                               <div style={{ color: 'inherit', opacity: 0.9 }}>
                                 <ClockCircleOutlined style={{ marginRight: '6px' }} />
-                                {session.timeSlot.startTime} - {session.timeSlot.endTime}
+                                {exactStart(session)} - {exactEnd(session)}
                               </div>
                               <div style={{ color: 'inherit', opacity: 0.9 }}>
                                 <UserOutlined style={{ marginRight: '6px' }} />
@@ -258,7 +289,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                               </div>
                               <div style={{ color: 'inherit', opacity: 0.9 }}>
                                 <HomeOutlined style={{ marginRight: '6px' }} />
-                                {classroom.name} ({classroom.code})
+                                {classroom?.name || 'Sin aula'}{classroom?.code ? ` (${classroom.code})` : ''}
                               </div>
                             </Space>
                           }
@@ -282,7 +313,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
         <Row gutter={[16, 16]}>
           {WEEKDAYS.map(day => {
             const daySessions = sessions.filter(s => s.dayOfWeek === day.key)
-              .sort((a, b) => a.timeSlot.order - b.timeSlot.order);
+              .sort((a, b) => scheduleOrder(a) - scheduleOrder(b));
             
             return (
               <Col key={day.key} xs={24} sm={12} md={8} lg={8} xl={8}>
@@ -319,8 +350,8 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                                 <div>
                                   <div><strong>{subject.name}</strong></div>
                                   <div><UserOutlined /> {teacher.firstName} {teacher.lastName}</div>
-                                  <div><HomeOutlined /> {classroom.name} ({classroom.code})</div>
-                                  <div><ClockCircleOutlined /> {session.timeSlot.startTime} - {session.timeSlot.endTime}</div>
+                                  <div><HomeOutlined /> {classroom?.name || 'Sin aula'}{classroom?.code ? ` (${classroom.code})` : ''}</div>
+                                  <div><ClockCircleOutlined /> {exactStart(session)} - {exactEnd(session)}</div>
                                 </div>
                               }
                             >
@@ -334,13 +365,13 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                                 }}
                               >
                                 <div style={{ fontWeight: '600', marginBottom: '2px' }}>
-                                  {session.timeSlot.startTime} - {subject.name}
+                                  {exactStart(session)} - {subject.name}
                                 </div>
                                 <div style={{ opacity: 0.8 }}>
                                   {teacher.firstName} {teacher.lastName.charAt(0)}.
                                 </div>
                                 <div style={{ opacity: 0.7 }}>
-                                  {classroom.code}
+                                  {classroom?.code || 'Sin aula'}
                                 </div>
                               </div>
                             </Tooltip>
@@ -432,7 +463,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
               </thead>
               <tbody>
                 {timeSlots.map(timeSlot => (
-                  <tr key={timeSlot.order}>
+                  <tr key={timeSlot.key}>
                     <td style={{ 
                       textAlign: 'center',
                       padding: '8px',
@@ -449,13 +480,13 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                     </td>
                     {WEEKDAYS.map(day => (
                       <td 
-                        key={`${day.key}-${timeSlot.order}`}
+                        key={`${day.key}-${timeSlot.key}`}
                         style={{ 
                           verticalAlign: 'top',
                           padding: '4px'
                         }}
                       >
-                        {renderScheduleCell(day.key, timeSlot.order)}
+                        {renderScheduleCell(day.key, timeSlot.key)}
                       </td>
                     ))}
                   </tr>

@@ -43,6 +43,21 @@ export class AcademicCalendar {
   @Column({ default: true })
   affectsClasses: boolean;
 
+  @Column({ default: true })
+  isActive: boolean;
+
+  @Column({ type: 'int', default: 1 })
+  version: number;
+
+  @Column({ type: 'uuid', nullable: true })
+  createdByUserId: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  archivedByUserId: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  archivedAt: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

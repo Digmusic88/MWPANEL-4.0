@@ -20,6 +20,14 @@ export const StatCard: React.FC<StatCardProps> = ({
   <Card
     hoverable={!!onClick}
     onClick={onClick}
+    onKeyDown={(event) => {
+      if (onClick && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        onClick();
+      }
+    }}
+    role={onClick ? 'button' : undefined}
+    tabIndex={onClick ? 0 : undefined}
     loading={loading}
     className={`mw-stat-card mw-stat-card--${tone}`}
     styles={{ body: { padding: 16 } }}

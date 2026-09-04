@@ -632,13 +632,22 @@ const RubricEditor: React.FC<RubricEditorProps> = ({
                     </Col>
                   )}
                   <Col xs={24} sm={24} md={isAdmin && !editingRubric ? 24 : 12}>
-                    <Form.Item name="subjectAssignmentId" label="Asignatura">
-                      <Select placeholder="Seleccionar asignatura (opcional)" allowClear>
+                    <Form.Item
+                      name="subjectAssignmentId"
+                      label="Asignatura"
+                      extra="Asociarla permite encontrar esta rúbrica por asignatura al crear actividades y Test Yourself."
+                    >
+                      <Select
+                        placeholder="Seleccionar asignatura"
+                        allowClear
+                        showSearch
+                        optionFilterProp="children"
+                      >
                         {/* Mostrar la asignatura actual de la rúbrica si existe */}
                         {editingRubric?.subjectAssignmentId && 
                          !ownerAssignments.some(sa => sa.id === editingRubric.subjectAssignmentId) && (
                           <Option key={editingRubric.subjectAssignmentId} value={editingRubric.subjectAssignmentId}>
-                            Asignatura Existente
+                            {editingRubric.subjectAssignment?.subject?.name || 'Asignatura existente'}
                           </Option>
                         )}
                         {/* Mostrar asignaturas disponibles del profesor */}

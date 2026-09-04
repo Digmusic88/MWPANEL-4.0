@@ -8,6 +8,8 @@ import { TeacherTodoService } from './services/teacher-todo.service';
 import { TeacherTodoNotificationsService } from './services/teacher-todo-notifications.service';
 import { EmployeeNumberService } from './services/employee-number.service';
 import { TeacherSettingsService } from './services/teacher-settings.service';
+import { SecretariaTeacherReplicationController } from './controllers/secretaria-teacher-replication.controller';
+import { SecretariaTeacherReplicationService } from './services/secretaria-teacher-replication.service';
 import { UsersModule } from '../users/users.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { CommunicationsModule } from '../communications/communications.module';
@@ -22,6 +24,7 @@ import { AttendanceRequest } from '../attendance/entities/attendance-request.ent
 import { MeetingBooking } from '../meetings/entities/meeting-booking.entity';
 import { Notification } from '../communications/entities/notification.entity';
 import { AcademicYearsModule } from '../academic-years/academic-years.module';
+import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
 
 @Module({
   imports: [
@@ -41,14 +44,21 @@ import { AcademicYearsModule } from '../academic-years/academic-years.module';
     forwardRef(() => TasksModule),
     forwardRef(() => CommunicationsModule),
     AcademicYearsModule,
+    TeacherAccessModule,
   ],
-  controllers: [TeacherTodoController, TeacherNotificationsController, TeachersController],
+  controllers: [
+    SecretariaTeacherReplicationController,
+    TeacherTodoController,
+    TeacherNotificationsController,
+    TeachersController,
+  ],
   providers: [
     TeachersService,
     TeacherTodoService,
     TeacherTodoNotificationsService,
     EmployeeNumberService,
     TeacherSettingsService,
+    SecretariaTeacherReplicationService,
   ],
   exports: [TeachersService, TeacherTodoService],
 })

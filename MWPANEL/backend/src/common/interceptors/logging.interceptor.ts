@@ -18,10 +18,12 @@ export class LoggingInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest();
     const response = context.switchToHttp().getResponse();
     const method = request.method;
-    const url = request.url;
-    const userAgent = request.get('user-agent') || '';
-    const ip = request.ip || request.get('x-forwarded-for') || request.connection.remoteAddress;
-    const userId = request.user?.id || 'anonymous';
+    // Use the route template rather than the raw URL. The raw URL may contain
+    // student IDs, search terms or other personal data in path/query values.
+    const routePath = request.route?.path;
+    const url = routePath ? `${request.baseUrl || ''}${routePath}` : request.path;
+    const authenticated = Boolean(request.user);
+    const actorRole = request.user?.role || 'anonymous';
 
     const now = Date.now();
 
@@ -29,12 +31,8 @@ export class LoggingInterceptor implements NestInterceptor {
     this.logger.http(`Incoming ${method} ${url}`, {
       method,
       url,
-      ip,
-      userAgent,
-      userId,
-      body: this.sanitizeBody(request.body),
-      query: request.query,
-      params: request.params,
+      authenticated,
+      actorRole,
     });
 
     return next.handle().pipe(
@@ -55,7 +53,8 @@ export class LoggingInterceptor implements NestInterceptor {
               url,
               statusCode,
               duration,
-              userId,
+              authenticated,
+              actorRole,
               responseType: 'stream',
             });
           } else {
@@ -72,7 +71,8 @@ export class LoggingInterceptor implements NestInterceptor {
               url,
               statusCode,
               duration,
-              userId,
+              authenticated,
+              actorRole,
               responseSize,
             });
           }
@@ -82,7 +82,8 @@ export class LoggingInterceptor implements NestInterceptor {
             this.logger.performance(`Slow request: ${method} ${url}`, duration, {
               method,
               url,
-              userId,
+              authenticated,
+              actorRole,
             });
           }
         },
@@ -92,19 +93,20 @@ export class LoggingInterceptor implements NestInterceptor {
 
           // Log de error
           this.logger.error(
-            `Error ${method} ${url} ${statusCode} - ${duration}ms`,
-            error.stack,
+            `Error ${method} ${url} ${statusCode} - ${duration}ms (${error?.constructor?.name || 'Error'})`,
+            undefined,
             'HTTP',
           );
 
-          // Log de seguridad para errores de autenticación
+          // Authentication/authorization failures are logged without raw IP,
+          // user IDs, request bodies, query values or entity identifiers.
           if (statusCode === 401 || statusCode === 403) {
-            this.logger.security('Unauthorized access attempt', {
+            this.logger.security('Access denied', {
               method,
               url,
-              ip,
-              userId,
-              error: error.message,
+              authenticated,
+              actorRole,
+              statusCode,
             });
           }
         },
@@ -112,33 +114,4 @@ export class LoggingInterceptor implements NestInterceptor {
     );
   }
 
-  /**
-   * Sanitiza el body para evitar loggear información sensible
-   */
-  private sanitizeBody(body: any): any {
-    if (!body) return body;
-
-    const sanitized = { ...body };
-    const sensitiveFields = [
-      'password',
-      'currentPassword',
-      'newPassword',
-      'confirmPassword',
-      'token',
-      'refreshToken',
-      'accessToken',
-      'apiKey',
-      'secret',
-      'creditCard',
-      'cvv',
-    ];
-
-    for (const field of sensitiveFields) {
-      if (sanitized[field]) {
-        sanitized[field] = '[REDACTED]';
-      }
-    }
-
-    return sanitized;
-  }
 }

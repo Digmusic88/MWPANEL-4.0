@@ -51,8 +51,8 @@ export class LevelTestsController {
       WHERE ($1::uuid IS NULL OR lt.academic_year_id=$1)
         AND ($2::uuid IS NULL OR lt.evaluator_teacher_id=$2 OR EXISTS (
           SELECT 1 FROM secretaria.enrollments e
-          JOIN secretaria.groups g ON g.id=e.group_id
-          WHERE e.student_id=lt.student_id AND g.teacher_id=$2
+          JOIN secretaria.v_group_all_teachers vgt ON vgt.group_id=e.group_id
+          WHERE e.student_id=lt.student_id AND vgt.teacher_id=$2
         ))
       ORDER BY lt.test_date DESC NULLS LAST`, [yearId || null, teacherId]);
   }

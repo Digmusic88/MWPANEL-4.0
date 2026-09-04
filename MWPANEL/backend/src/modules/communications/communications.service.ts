@@ -549,10 +549,18 @@ export class CommunicationsService {
       }
     }
 
-    if (filters?.search) {
+    const normalizedSearch = String(filters?.search || '').trim().slice(0, 120);
+    if (normalizedSearch) {
       queryBuilder.andWhere(
-        '(message.subject ILIKE :search OR message.content ILIKE :search)',
-        { search: `%${filters.search}%` }
+        `(
+          message.subject ILIKE :search
+          OR message.content ILIKE :search
+          OR CONCAT_WS(' ', "senderProfile"."firstName", "senderProfile"."lastName") ILIKE :search
+          OR CONCAT_WS(' ', "recipientProfile"."firstName", "recipientProfile"."lastName") ILIKE :search
+          OR "targetGroup".name ILIKE :search
+          OR CONCAT_WS(' ', "studentProfile"."firstName", "studentProfile"."lastName") ILIKE :search
+        )`,
+        { search: `%${normalizedSearch}%` }
       );
     }
 
@@ -656,10 +664,18 @@ export class CommunicationsService {
         queryBuilder.andWhere('message.isRead = :isRead', { isRead: true });
       }
     }
-    if (filters?.search) {
+    const normalizedSearch = String(filters?.search || '').trim().slice(0, 120);
+    if (normalizedSearch) {
       queryBuilder.andWhere(
-        '(message.subject ILIKE :search OR message.content ILIKE :search)',
-        { search: `%${filters.search}%` }
+        `(
+          message.subject ILIKE :search
+          OR message.content ILIKE :search
+          OR CONCAT_WS(' ', "senderProfile"."firstName", "senderProfile"."lastName") ILIKE :search
+          OR CONCAT_WS(' ', "recipientProfile"."firstName", "recipientProfile"."lastName") ILIKE :search
+          OR "targetGroup".name ILIKE :search
+          OR CONCAT_WS(' ', "studentProfile"."firstName", "studentProfile"."lastName") ILIKE :search
+        )`,
+        { search: `%${normalizedSearch}%` }
       );
     }
 
@@ -1626,7 +1642,9 @@ export class CommunicationsService {
 
     const students = group.students || [];
     for (const student of students) {
-      if (student.user) usersById.set(student.user.id, student.user);
+      if (student.user && student.user.isActive) {
+        usersById.set(student.user.id, student.user);
+      }
     }
 
     const studentIds = students.map((student) => student.id).filter(Boolean);
@@ -2028,7 +2046,14 @@ export class CommunicationsService {
       // 2. Obtener los estudiantes de esta familia
       const familyStudents = await this.familyStudentRepository.find({
         where: { familyId: family.id },
-        relations: ['student', 'student.classGroups', 'student.classGroups.tutor', 'student.classGroups.tutor.user']
+        relations: [
+          'student',
+          'student.user',
+          'student.classGroups',
+          'student.classGroups.academicYear',
+          'student.classGroups.tutor',
+          'student.classGroups.tutor.user',
+        ]
       });
 
       if (familyStudents.length === 0) {
@@ -2041,20 +2066,28 @@ export class CommunicationsService {
       // 3. Para cada estudiante, obtener sus profesores
       for (const familyStudent of familyStudents) {
         const student = familyStudent.student;
+
+        if (!student.user?.isActive) {
+          continue;
+        }
         
         if (!student.classGroups) {
           continue;
         }
 
         // 3a. Obtener tutores de las clases del estudiante
-        for (const classGroup of student.classGroups) {
-          if (classGroup.tutor && classGroup.tutor.user) {
+        const currentClassGroups = student.classGroups.filter(
+          classGroup => classGroup.academicYear?.isCurrent && !classGroup.academicYear?.isArchived,
+        );
+
+        for (const classGroup of currentClassGroups) {
+          if (classGroup.tutor?.user?.isActive) {
             teacherIds.add(classGroup.tutor.user.id);
           }
         }
 
         // 3b. Obtener profesores de las materias en las clases del estudiante
-        const classGroupIds = student.classGroups.map(cg => cg.id);
+        const classGroupIds = currentClassGroups.map(cg => cg.id);
 
         if (classGroupIds.length > 0) {
           const subjectAssignments = await this.subjectAssignmentRepository.find({
@@ -2063,7 +2096,7 @@ export class CommunicationsService {
           });
 
           for (const assignment of subjectAssignments) {
-            if (assignment.teacher && assignment.teacher.user) {
+            if (assignment.teacher?.user?.isActive) {
               teacherIds.add(assignment.teacher.user.id);
             }
           }
@@ -2291,6 +2324,7 @@ export class CommunicationsService {
         where: { user: { id: studentUserId } },
         relations: [
           'classGroups',
+          'classGroups.academicYear',
           'classGroups.tutor',
           'classGroups.tutor.user',
           'classGroups.tutor.user.profile'
@@ -2305,15 +2339,19 @@ export class CommunicationsService {
       this.logger.debug(`Student found: ${student.id}, class groups: ${student.classGroups?.length || 0}`);
 
       // Add teachers from subject assignments in all class groups
-      if (student.classGroups && student.classGroups.length > 0) {
-        const classGroupIds = student.classGroups.map(cg => cg.id);
+      const currentClassGroups = (student.classGroups || []).filter(
+        group => group.academicYear?.isCurrent && !group.academicYear?.isArchived,
+      );
+
+      if (currentClassGroups.length > 0) {
+        const classGroupIds = currentClassGroups.map(cg => cg.id);
         const subjectAssignments = await this.subjectAssignmentRepository.find({
           where: { classGroupId: In(classGroupIds) },
           relations: ['teacher', 'teacher.user', 'teacher.user.profile', 'subject']
         });
 
         subjectAssignments.forEach(assignment => {
-          if (assignment.teacher?.user) {
+          if (assignment.teacher?.user?.isActive) {
             recipients.push({
               id: assignment.teacher.user.id,
               role: 'teacher',
@@ -2328,8 +2366,8 @@ export class CommunicationsService {
       }
 
       // Add class tutors if different from subject teachers
-      student.classGroups?.forEach(classGroup => {
-        if (classGroup.tutor?.user) {
+      currentClassGroups.forEach(classGroup => {
+        if (classGroup.tutor?.user?.isActive) {
           const tutorExists = recipients.find(r => r.id === classGroup.tutor.user.id);
           if (!tutorExists) {
             recipients.push({
@@ -2342,44 +2380,6 @@ export class CommunicationsService {
               context: 'Tutor/a de clase'
             });
           }
-        }
-      });
-
-      // 4. Add tutors from tutoring groups (NEW: BIDIRECTIONAL TUTORING SYSTEM)
-
-      const tutoringGroupTutors = await this.userRepository.query(`
-        SELECT DISTINCT
-          t.id as teacher_id,
-          t."userId" as teacher_user_id,
-          up."firstName" as teacher_firstname,
-          up."lastName" as teacher_lastname,
-          tg.name as tutoring_group_name
-        FROM tutoring_students ts
-        JOIN tutoring_groups tg ON ts."tutoringGroupId" = tg.id
-        JOIN teachers t ON tg."tutorId" = t.id
-        JOIN users u ON t."userId" = u.id
-        JOIN user_profiles up ON u.id = up."userId"
-        WHERE ts."studentId" = $1
-          AND ts."isActive" = true
-          AND tg."isActive" = true
-          AND u."isActive" = true
-      `, [student.id]);
-
-
-      tutoringGroupTutors.forEach(tutor => {
-        // Check if tutor doesn't already exist
-        const tutorExists = recipients.find(r => r.id === tutor.teacher_user_id);
-        if (!tutorExists) {
-          recipients.push({
-            id: tutor.teacher_user_id,
-            role: 'teacher',
-            profile: {
-              firstName: tutor.teacher_firstname || 'N/A',
-              lastName: tutor.teacher_lastname || 'N/A'
-            },
-            context: `Tutor/a de tutoría (${tutor.tutoring_group_name})`
-          });
-        } else {
         }
       });
 
@@ -2443,22 +2443,23 @@ export class CommunicationsService {
 
       const studentIds = familyStudents.map(fs => fs.student_id);
 
-      // 2. Obtener TUTORES de los hijos (de grupos de tutoría)
+      // 2. Obtener tutores desde los grupos de clase del curso actual.
       const tutors = await this.userRepository.query(`
         SELECT DISTINCT
           tu.id as tutor_id,
           tu.email as tutor_email,
           tup."firstName" as tutor_firstname,
           tup."lastName" as tutor_lastname,
-          tg.name as tutoring_group_name
-        FROM tutoring_students ts
-        LEFT JOIN tutoring_groups tg ON ts."tutoringGroupId" = tg.id
-        LEFT JOIN teachers t ON tg."tutorId" = t.id
+          cg.name as tutoring_group_name
+        FROM class_students cs
+        INNER JOIN class_groups cg ON cs."classId" = cg.id
+        INNER JOIN academic_years ay ON cg."academicYearId" = ay.id
+        LEFT JOIN teachers t ON cg."tutorId" = t.id
         LEFT JOIN users tu ON t."userId" = tu.id
         LEFT JOIN user_profiles tup ON tu.id = tup."userId"
-        WHERE ts."studentId" = ANY($1::uuid[])
-          AND ts."isActive" = true
-          AND tg."isActive" = true
+        WHERE cs."studentId" = ANY($1::uuid[])
+          AND ay."isCurrent" = true
+          AND ay."isArchived" = false
           AND tu."isActive" = true
       `, [studentIds]);
 
@@ -2474,12 +2475,15 @@ export class CommunicationsService {
         FROM students s
         LEFT JOIN class_students cs ON s.id = cs."studentId"
         LEFT JOIN class_groups cg ON cs."classId" = cg.id
+        LEFT JOIN academic_years ay ON cg."academicYearId" = ay.id
         LEFT JOIN subject_assignments sa ON sa."classGroupId" = cg.id
         LEFT JOIN teachers t ON sa."teacherId" = t.id
         LEFT JOIN users tu ON t."userId" = tu.id
         LEFT JOIN user_profiles tup ON tu.id = tup."userId"
         LEFT JOIN subjects sub ON sa."subjectId" = sub.id
         WHERE s.id = ANY($1::uuid[])
+          AND ay."isCurrent" = true
+          AND ay."isArchived" = false
           AND sa."teacherId" IS NOT NULL
           AND tu."isActive" = true
       `, [studentIds]);

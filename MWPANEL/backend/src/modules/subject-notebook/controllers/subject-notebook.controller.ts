@@ -1,8 +1,28 @@
 import {
-  Controller, Get, Post, Patch, Delete, Body, Param, Query, Request, UseGuards,
-  ForbiddenException, BadRequestException, ParseUUIDPipe,
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  Query,
+  Request,
+  UseGuards,
+  ForbiddenException,
+  BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
-import { IsString, IsOptional, IsUUID, IsBoolean, IsInt, IsDateString, IsArray, ArrayUnique } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsUUID,
+  IsBoolean,
+  IsInt,
+  IsDateString,
+  IsArray,
+  ArrayUnique,
+} from 'class-validator';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
@@ -41,34 +61,55 @@ class SessionResourcesDto {
 export class SubjectNotebookController {
   constructor(
     @InjectDataSource() private ds: DataSource,
-    @InjectRepository(SubjectAssignment) private assignmentRepo: Repository<SubjectAssignment>,
+    @InjectRepository(SubjectAssignment)
+    private assignmentRepo: Repository<SubjectAssignment>
   ) {}
 
   /** RGPD: el profesor solo opera sobre asignaciones de las que es titular (patrón subject-tasks). */
-  private async assertOwns(user: any, subjectAssignmentId: string): Promise<void> {
+  private async assertOwns(
+    user: any,
+    subjectAssignmentId: string
+  ): Promise<void> {
     const a = await this.assignmentRepo.findOne({
       where: { id: subjectAssignmentId, teacherId: user.teacherId } as any,
     });
-    if (!a) throw new ForbiddenException('No tienes acceso a esta asignación de materia');
+    if (!a)
+      throw new ForbiddenException(
+        'No tienes acceso a esta asignación de materia'
+      );
   }
 
   /** Valida fecha YYYY-MM-DD real → 400 en vez de 500 por cast SQL inválido (incluye 2026-13-45). */
   private assertDate(label: string, value: string): void {
     if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      throw new BadRequestException(`Parámetro '${label}' inválido: se espera fecha YYYY-MM-DD`);
+      throw new BadRequestException(
+        `Parámetro '${label}' inválido: se espera fecha YYYY-MM-DD`
+      );
     }
     const [y, m, d] = value.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1, d));
-    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
-      throw new BadRequestException(`Parámetro '${label}' no es una fecha válida`);
+    if (
+      dt.getUTCFullYear() !== y ||
+      dt.getUTCMonth() !== m - 1 ||
+      dt.getUTCDate() !== d
+    ) {
+      throw new BadRequestException(
+        `Parámetro '${label}' no es una fecha válida`
+      );
     }
   }
 
-  private async subjectIdForAssignment(subjectAssignmentId: string): Promise<string> {
-    const row = (await this.ds.query(
-      `SELECT "subjectId" FROM subject_assignments WHERE id=$1`, [subjectAssignmentId],
-    ))[0];
-    if (!row) throw new BadRequestException('Asignación de materia no encontrada');
+  private async subjectIdForAssignment(
+    subjectAssignmentId: string
+  ): Promise<string> {
+    const row = (
+      await this.ds.query(
+        `SELECT "subjectId" FROM subject_assignments WHERE id=$1`,
+        [subjectAssignmentId]
+      )
+    )[0];
+    if (!row)
+      throw new BadRequestException('Asignación de materia no encontrada');
     return row.subjectId;
   }
 
@@ -76,8 +117,9 @@ export class SubjectNotebookController {
   @Get('session-resources')
   async sessionResources(
     @Request() req,
-    @Query('subjectAssignmentId', new ParseUUIDPipe()) subjectAssignmentId: string,
-    @Query('date') date: string,
+    @Query('subjectAssignmentId', new ParseUUIDPipe())
+    subjectAssignmentId: string,
+    @Query('date') date: string
   ) {
     this.assertDate('date', date);
     await this.assertOwns(req.user, subjectAssignmentId);
@@ -91,36 +133,46 @@ export class SubjectNotebookController {
          ON lnk."resourceId"=r.id AND lnk."subjectAssignmentId"=$1 AND lnk.date=$2::date
        WHERE r."authorId"=$3 AND r."subjectId"=$4 AND r."isActive"=true
        ORDER BY linked DESC, r."displayOrder", lower(r.title)`,
-      [subjectAssignmentId, date, req.user.id, subjectId],
+      [subjectAssignmentId, date, req.user.id, subjectId]
     );
-    return { available, linked: available.filter((resource: any) => resource.linked) };
+    return {
+      available,
+      linked: available.filter((resource: any) => resource.linked),
+    };
   }
 
   @Post('session-resources')
-  async saveSessionResources(@Request() req, @Body() body: SessionResourcesDto) {
+  async saveSessionResources(
+    @Request() req,
+    @Body() body: SessionResourcesDto
+  ) {
     this.assertDate('date', body.date);
     await this.assertOwns(req.user, body.subjectAssignmentId);
-    const subjectId = await this.subjectIdForAssignment(body.subjectAssignmentId);
+    const subjectId = await this.subjectIdForAssignment(
+      body.subjectAssignmentId
+    );
     if (body.resourceIds.length) {
       const allowed = await this.ds.query(
         `SELECT id FROM educational_resources
          WHERE id = ANY($1::uuid[]) AND "authorId"=$2 AND "subjectId"=$3 AND "isActive"=true`,
-        [body.resourceIds, req.user.id, subjectId],
+        [body.resourceIds, req.user.id, subjectId]
       );
       if (allowed.length !== body.resourceIds.length) {
-        throw new ForbiddenException('Alguno de los recursos no pertenece a esta asignatura o profesor');
+        throw new ForbiddenException(
+          'Alguno de los recursos no pertenece a esta asignatura o profesor'
+        );
       }
     }
-    await this.ds.transaction(async (manager) => {
+    await this.ds.transaction(async manager => {
       await manager.query(
         `DELETE FROM subject_notebook_resource_links WHERE "subjectAssignmentId"=$1 AND date=$2::date`,
-        [body.subjectAssignmentId, body.date],
+        [body.subjectAssignmentId, body.date]
       );
       for (const resourceId of body.resourceIds) {
         await manager.query(
           `INSERT INTO subject_notebook_resource_links("subjectAssignmentId",date,"resourceId","createdAt")
            VALUES ($1,$2::date,$3,now()) ON CONFLICT DO NOTHING`,
-          [body.subjectAssignmentId, body.date, resourceId],
+          [body.subjectAssignmentId, body.date, resourceId]
         );
       }
     });
@@ -132,7 +184,7 @@ export class SubjectNotebookController {
     let secs = await this.ds.query(
       `SELECT id, name, "sortOrder" AS "sortOrder"
        FROM subject_notebook_sections WHERE "subjectAssignmentId"=$1 ORDER BY "sortOrder", name`,
-      [subjectAssignmentId],
+      [subjectAssignmentId]
     );
     if (secs.length === 0) {
       for (let i = 0; i < DEFAULT_SECTIONS.length; i++) {
@@ -142,13 +194,13 @@ export class SubjectNotebookController {
           `INSERT INTO subject_notebook_sections("subjectAssignmentId", name, "sortOrder")
            VALUES ($1,$2,$3)
            ON CONFLICT ("subjectAssignmentId", name) DO NOTHING`,
-          [subjectAssignmentId, DEFAULT_SECTIONS[i], i],
+          [subjectAssignmentId, DEFAULT_SECTIONS[i], i]
         );
       }
       secs = await this.ds.query(
         `SELECT id, name, "sortOrder" AS "sortOrder"
          FROM subject_notebook_sections WHERE "subjectAssignmentId"=$1 ORDER BY "sortOrder", name`,
-        [subjectAssignmentId],
+        [subjectAssignmentId]
       );
     }
     return secs;
@@ -169,15 +221,20 @@ export class SubjectNotebookController {
        JOIN subjects subj ON subj.id = sa."subjectId"
        JOIN academic_years ay ON ay.id = sa."academicYearId"
        LEFT JOIN courses c ON c.id = subj."courseId"
-       WHERE sa."teacherId"=$1 AND ay."isCurrent"=true
+       WHERE sa."teacherId"=$1
+         AND ay."isCurrent"=true
+         AND ay."isArchived"=false
        ORDER BY subj.name, c."order" NULLS LAST`,
-      [req.user.teacherId],
+      [req.user.teacherId]
     );
   }
 
   // ---- Apartados (editables) ----
   @Get('sections')
-  async sections(@Request() req, @Query('subjectAssignmentId', new ParseUUIDPipe()) id: string) {
+  async sections(
+    @Request() req,
+    @Query('subjectAssignmentId', new ParseUUIDPipe()) id: string
+  ) {
     await this.assertOwns(req.user, id);
     return this.ensureSections(id);
   }
@@ -185,52 +242,67 @@ export class SubjectNotebookController {
   @Post('sections')
   async addSection(@Request() req, @Body() b: SectionDto) {
     await this.assertOwns(req.user, b.subjectAssignmentId);
-    const ord = (await this.ds.query(
-      `SELECT COALESCE(MAX("sortOrder"),-1)+1 AS n FROM subject_notebook_sections WHERE "subjectAssignmentId"=$1`,
-      [b.subjectAssignmentId],
-    ))[0].n;
+    const ord = (
+      await this.ds.query(
+        `SELECT COALESCE(MAX("sortOrder"),-1)+1 AS n FROM subject_notebook_sections WHERE "subjectAssignmentId"=$1`,
+        [b.subjectAssignmentId]
+      )
+    )[0].n;
     // Idempotente ante nombre duplicado (índice único): en vez de 500, devuelve el existente.
     const r = await this.ds.query(
       `INSERT INTO subject_notebook_sections("subjectAssignmentId", name, "sortOrder") VALUES ($1,$2,$3)
        ON CONFLICT ("subjectAssignmentId", name) DO NOTHING RETURNING id`,
-      [b.subjectAssignmentId, b.name, ord],
+      [b.subjectAssignmentId, b.name, ord]
     );
     if (r[0]?.id) return { ok: true, id: r[0].id };
     const existing = await this.ds.query(
       `SELECT id FROM subject_notebook_sections WHERE "subjectAssignmentId"=$1 AND name=$2`,
-      [b.subjectAssignmentId, b.name],
+      [b.subjectAssignmentId, b.name]
     );
     return { ok: true, id: existing[0]?.id, existed: true };
   }
 
   @Patch('sections/:id')
-  async patchSection(@Request() req, @Param('id') id: string, @Body() b: SectionPatchDto) {
-    const row = (await this.ds.query(
-      `SELECT "subjectAssignmentId" FROM subject_notebook_sections WHERE id=$1`, [id],
-    ))[0];
+  async patchSection(
+    @Request() req,
+    @Param('id') id: string,
+    @Body() b: SectionPatchDto
+  ) {
+    const row = (
+      await this.ds.query(
+        `SELECT "subjectAssignmentId" FROM subject_notebook_sections WHERE id=$1`,
+        [id]
+      )
+    )[0];
     if (row) await this.assertOwns(req.user, row.subjectAssignmentId);
     // Renombrar a un nombre ya usado por otro apartado de la misma asignación → 400 (no 500 por índice único).
     if (row && b.name) {
       const clash = await this.ds.query(
         `SELECT 1 FROM subject_notebook_sections WHERE "subjectAssignmentId"=$1 AND name=$2 AND id<>$3`,
-        [row.subjectAssignmentId, b.name, id],
+        [row.subjectAssignmentId, b.name, id]
       );
-      if (clash[0]) throw new BadRequestException('Ya existe un apartado con ese nombre');
+      if (clash[0])
+        throw new BadRequestException('Ya existe un apartado con ese nombre');
     }
     await this.ds.query(
       `UPDATE subject_notebook_sections SET name=COALESCE($2,name), "sortOrder"=COALESCE($3,"sortOrder") WHERE id=$1`,
-      [id, b.name ?? null, b.sortOrder ?? null],
+      [id, b.name ?? null, b.sortOrder ?? null]
     );
     return { ok: true };
   }
 
   @Delete('sections/:id')
   async delSection(@Request() req, @Param('id') id: string) {
-    const row = (await this.ds.query(
-      `SELECT "subjectAssignmentId" FROM subject_notebook_sections WHERE id=$1`, [id],
-    ))[0];
+    const row = (
+      await this.ds.query(
+        `SELECT "subjectAssignmentId" FROM subject_notebook_sections WHERE id=$1`,
+        [id]
+      )
+    )[0];
     if (row) await this.assertOwns(req.user, row.subjectAssignmentId);
-    await this.ds.query(`DELETE FROM subject_notebook_sections WHERE id=$1`, [id]);
+    await this.ds.query(`DELETE FROM subject_notebook_sections WHERE id=$1`, [
+      id,
+    ]);
     return { ok: true };
   }
 
@@ -240,14 +312,23 @@ export class SubjectNotebookController {
     await this.assertOwns(req.user, b.subjectAssignmentId);
     const owns = await this.ds.query(
       `SELECT 1 FROM subject_notebook_sections WHERE id=$1 AND "subjectAssignmentId"=$2`,
-      [b.sectionId, b.subjectAssignmentId],
+      [b.sectionId, b.subjectAssignmentId]
     );
-    if (!owns[0]) throw new ForbiddenException('El apartado no pertenece a esta asignación');
+    if (!owns[0])
+      throw new ForbiddenException(
+        'El apartado no pertenece a esta asignación'
+      );
     await this.ds.query(
       `INSERT INTO subject_notebook_entries("subjectAssignmentId","sectionId",date,content,"isDone","updatedAt")
        VALUES ($1,$2,$3,$4,$5, now())
        ON CONFLICT ("sectionId", date) DO UPDATE SET content=$4, "isDone"=$5, "updatedAt"=now()`,
-      [b.subjectAssignmentId, b.sectionId, b.date, b.content ?? null, b.isDone ?? false],
+      [
+        b.subjectAssignmentId,
+        b.sectionId,
+        b.date,
+        b.content ?? null,
+        b.isDone ?? false,
+      ]
     );
     return { ok: true };
   }
@@ -258,29 +339,32 @@ export class SubjectNotebookController {
     this.assertDate('date', date);
     const classes = await this.ds.query(
       `SELECT sa.id AS "subjectAssignmentId", subj.name AS "subjectName",
-              to_char(ts."startTime",'HH24:MI') AS "startTime", to_char(ts."endTime",'HH24:MI') AS "endTime",
+              to_char(COALESCE(ss."startTime", ts."startTime"),'HH24:MI') AS "startTime",
+              to_char(COALESCE(ss."endTime", ts."endTime"),'HH24:MI') AS "endTime",
               cr.name AS room
        FROM schedule_sessions ss
        JOIN subject_assignments sa ON sa.id = ss."subjectAssignmentId"
        JOIN subjects subj ON subj.id = sa."subjectId"
-       JOIN time_slots ts ON ts.id = ss."timeSlotId"
+       LEFT JOIN time_slots ts ON ts.id = ss."timeSlotId"
        LEFT JOIN classrooms cr ON cr.id = ss."classroomId"
        WHERE sa."teacherId"=$1 AND ss."isActive"=true
          AND ss."dayOfWeek"::text::int = extract(isodow from $2::date)::int
          AND $2::date BETWEEN ss."startDate" AND ss."endDate"
          AND NOT EXISTS (SELECT 1 FROM academic_calendar ac WHERE ac.date = $2::date AND ac."affectsClasses" = true)
-       ORDER BY ts."startTime", subj.name`,
-      [req.user.teacherId, date],
+       ORDER BY COALESCE(ss."startTime", ts."startTime"), subj.name`,
+      [req.user.teacherId, date]
     );
     const out: any[] = [];
     for (const c of classes) {
       const sections = await this.ensureSections(c.subjectAssignmentId);
       const ents = await this.ds.query(
         `SELECT "sectionId", content, "isDone" FROM subject_notebook_entries WHERE "subjectAssignmentId"=$1 AND date=$2`,
-        [c.subjectAssignmentId, date],
+        [c.subjectAssignmentId, date]
       );
       const emap: any = {};
-      ents.forEach((e: any) => { emap[e.sectionId] = { content: e.content, isDone: e.isDone }; });
+      ents.forEach((e: any) => {
+        emap[e.sectionId] = { content: e.content, isDone: e.isDone };
+      });
       out.push({ ...c, date, sections, entries: emap });
     }
     return out;
@@ -288,38 +372,51 @@ export class SubjectNotebookController {
 
   // ---- Vista CALENDARIO (semana o día): instancias de clase del profesor ----
   @Get('week')
-  async week(@Request() req, @Query('from') from: string, @Query('to') to: string) {
-    this.assertDate('from', from); this.assertDate('to', to);
+  async week(
+    @Request() req,
+    @Query('from') from: string,
+    @Query('to') to: string
+  ) {
+    this.assertDate('from', from);
+    this.assertDate('to', to);
     const rows = await this.ds.query(
       `SELECT to_char(d,'YYYY-MM-DD') AS date, extract(isodow from d)::int AS weekday,
               sa.id AS "subjectAssignmentId", subj.name AS "subjectName",
-              to_char(ts."startTime",'HH24:MI') AS "startTime", to_char(ts."endTime",'HH24:MI') AS "endTime",
+              to_char(COALESCE(ss."startTime", ts."startTime"),'HH24:MI') AS "startTime",
+              to_char(COALESCE(ss."endTime", ts."endTime"),'HH24:MI') AS "endTime",
               cr.name AS room
        FROM schedule_sessions ss
        JOIN subject_assignments sa ON sa.id = ss."subjectAssignmentId"
        JOIN subjects subj ON subj.id = sa."subjectId"
-       JOIN time_slots ts ON ts.id = ss."timeSlotId"
+       LEFT JOIN time_slots ts ON ts.id = ss."timeSlotId"
        LEFT JOIN classrooms cr ON cr.id = ss."classroomId"
        CROSS JOIN generate_series($1::date, $2::date, '1 day') d
        WHERE sa."teacherId"=$3 AND ss."isActive"=true
          AND ss."dayOfWeek"::text::int = extract(isodow from d)::int
          AND d::date BETWEEN ss."startDate" AND ss."endDate"
          AND NOT EXISTS (SELECT 1 FROM academic_calendar ac WHERE ac.date = d::date AND ac."affectsClasses" = true)
-       ORDER BY d, ts."startTime", subj.name`,
-      [from, to, req.user.teacherId],
+       ORDER BY d, COALESCE(ss."startTime", ts."startTime"), subj.name`,
+      [from, to, req.user.teacherId]
     );
     const secCache: Record<string, any[]> = {};
     for (const r of rows) {
-      if (!secCache[r.subjectAssignmentId]) secCache[r.subjectAssignmentId] = await this.ensureSections(r.subjectAssignmentId);
+      if (!secCache[r.subjectAssignmentId])
+        secCache[r.subjectAssignmentId] = await this.ensureSections(
+          r.subjectAssignmentId
+        );
       r.sections = secCache[r.subjectAssignmentId];
       const ents = await this.ds.query(
         `SELECT "sectionId", content, "isDone" FROM subject_notebook_entries WHERE "subjectAssignmentId"=$1 AND date=$2`,
-        [r.subjectAssignmentId, r.date],
+        [r.subjectAssignmentId, r.date]
       );
       const emap: any = {};
-      ents.forEach((e: any) => { emap[e.sectionId] = { content: e.content, isDone: e.isDone }; });
+      ents.forEach((e: any) => {
+        emap[e.sectionId] = { content: e.content, isDone: e.isDone };
+      });
       r.entries = emap;
-      r.filledCount = Object.values(emap).filter((e: any) => e.content && e.content.trim()).length;
+      r.filledCount = Object.values(emap).filter(
+        (e: any) => e.content && e.content.trim()
+      ).length;
     }
     return rows;
   }
@@ -330,7 +427,7 @@ export class SubjectNotebookController {
     @Request() req,
     @Query('subjectAssignmentId', new ParseUUIDPipe()) id: string,
     @Query('from') from?: string,
-    @Query('to') to?: string,
+    @Query('to') to?: string
   ) {
     if (from) this.assertDate('from', from);
     if (to) this.assertDate('to', to);
@@ -340,16 +437,17 @@ export class SubjectNotebookController {
     if (from && to) {
       days = await this.ds.query(
         `SELECT to_char(d,'YYYY-MM-DD') AS date,
-                to_char(ts."startTime",'HH24:MI') AS "startTime", to_char(ts."endTime",'HH24:MI') AS "endTime"
+                to_char(COALESCE(ss."startTime", ts."startTime"),'HH24:MI') AS "startTime",
+                to_char(COALESCE(ss."endTime", ts."endTime"),'HH24:MI') AS "endTime"
          FROM schedule_sessions ss
-         JOIN time_slots ts ON ts.id = ss."timeSlotId"
+         LEFT JOIN time_slots ts ON ts.id = ss."timeSlotId"
          CROSS JOIN generate_series($2::date, $3::date, '1 day') d
          WHERE ss."subjectAssignmentId"=$1 AND ss."isActive"=true
            AND ss."dayOfWeek"::text::int = extract(isodow from d)::int
            AND d::date BETWEEN ss."startDate" AND ss."endDate"
            AND NOT EXISTS (SELECT 1 FROM academic_calendar ac WHERE ac.date = d::date AND ac."affectsClasses" = true)
-         ORDER BY d, ts."startTime"`,
-        [id, from, to],
+         ORDER BY d, COALESCE(ss."startTime", ts."startTime")`,
+        [id, from, to]
       );
     }
     const entries = await this.ds.query(
@@ -358,16 +456,25 @@ export class SubjectNotebookController {
            FROM subject_notebook_entries WHERE "subjectAssignmentId"=$1 AND date BETWEEN $2 AND $3`
         : `SELECT to_char(date,'YYYY-MM-DD') AS date, "sectionId", content, "isDone"
            FROM subject_notebook_entries WHERE "subjectAssignmentId"=$1`,
-      from && to ? [id, from, to] : [id],
+      from && to ? [id, from, to] : [id]
     );
     const emap: any = {};
-    entries.forEach((e: any) => { emap[`${e.date}|${e.sectionId}`] = { content: e.content, isDone: e.isDone }; });
+    entries.forEach((e: any) => {
+      emap[`${e.date}|${e.sectionId}`] = {
+        content: e.content,
+        isDone: e.isDone,
+      };
+    });
     return { sections, days, entries: emap };
   }
 
   // ---- Buscar: full-text español sobre el contenido del profesor ----
   @Get('search')
-  async search(@Request() req, @Query('q') q?: string, @Query('limit') limit?: string) {
+  async search(
+    @Request() req,
+    @Query('q') q?: string,
+    @Query('limit') limit?: string
+  ) {
     const query = (q || '').trim();
     if (!query) return [];
     const lim = Math.min(Math.max(parseInt(limit || '50', 10) || 50, 1), 100);
@@ -385,7 +492,7 @@ export class SubjectNotebookController {
          AND sa."teacherId"=$2
        ORDER BY e.date DESC
        LIMIT $3`,
-      [query, req.user.teacherId, lim],
+      [query, req.user.teacherId, lim]
     );
   }
 }

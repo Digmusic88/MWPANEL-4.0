@@ -7,11 +7,13 @@ import { User } from './entities/user.entity';
 import { UserProfile } from './entities/user-profile.entity';
 import { Family, FamilyStudent } from './entities/family.entity';
 import { FamiliesModule } from '../families/families.module';
+import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, UserProfile, Family, FamilyStudent]),
-    forwardRef(() => FamiliesModule)
+    forwardRef(() => FamiliesModule),
+    TeacherAccessModule,
   ],
   controllers: [UsersController],
   providers: [UsersService, CredentialsPDFService],

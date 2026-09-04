@@ -140,6 +140,42 @@ export const apiClient: AxiosInstance = axios.create({
   },
 })
 
+export const AUTH_SESSION_ENDED_EVENT = 'mw-panel:auth-session-ended'
+
+const normalizedApiPath = (url?: string): string => {
+  if (!url) return ''
+  try {
+    const path = new URL(url, window.location.origin).pathname
+    return path.replace(/^\/api(?=\/)/, '')
+  } catch {
+    return url.split('?')[0].replace(/^\/api(?=\/)/, '')
+  }
+}
+
+/** Operaciones de autenticación que no requieren un access token vigente. */
+export const isPublicAuthRequest = (url?: string, method = 'get'): boolean => {
+  const path = normalizedApiPath(url)
+  const verb = method.toLowerCase()
+
+  if (
+    verb === 'post' &&
+    [
+      '/auth/login',
+      '/auth/forgot-password',
+      '/auth/reset-password',
+      '/auth/refresh',
+      '/auth/logout',
+    ].includes(path)
+  ) {
+    return true
+  }
+
+  return verb === 'get' && path === '/auth/health'
+}
+
+const isLogoutRevocationRequest = (url?: string, method = 'get'): boolean =>
+  method.toLowerCase() === 'post' && normalizedApiPath(url) === '/auth/logout'
+
 // === SISTEMA MUTEX PARA REFRESH TOKEN ===
 // Estas variables a nivel de módulo coordinan el refresh de tokens entre múltiples requests
 
@@ -156,6 +192,13 @@ let isLoggingOut = false;
 export function resetLoggingOutFlag(): void {
   isLoggingOut = false;
   refreshSubscribers = [];
+}
+
+/** Detiene inmediatamente el tráfico protegido mientras se cierra la sesión. */
+export function beginLogout(): void {
+  isLoggingOut = true
+  isRefreshing = false
+  onRefreshComplete(null, new Error('Session ended'))
 }
 
 // Cola de requests pendientes esperando el resultado del refresh
@@ -187,11 +230,7 @@ function subscribeToRefresh(): Promise<string> {
 function performLogout(): void {
   if (isLoggingOut) return; // Prevenir llamadas duplicadas
 
-  isLoggingOut = true;
-  isRefreshing = false;
-
-  // Notificar a todos los subscribers que el refresh falló
-  onRefreshComplete(null, new Error('Session expired'));
+  beginLogout()
 
   // Limpiar todo el storage de autenticación
   localStorage.removeItem('mw-panel-auth');
@@ -199,6 +238,14 @@ function performLogout(): void {
   localStorage.removeItem('refresh_token');
   localStorage.removeItem('user');
   sessionStorage.clear();
+
+  // Sincronizar también el store vivo. Limpiar solo localStorage dejaba los
+  // hooks creyendo que la sesión seguía activa y sus intervalos continuaban.
+  window.dispatchEvent(
+    new CustomEvent(AUTH_SESSION_ENDED_EVENT, {
+      detail: { reason: 'expired' },
+    }),
+  )
 
   // Limpiar cookies de autenticación
   document.cookie.split(";").forEach(c => {
@@ -213,16 +260,6 @@ function performLogout(): void {
 // Request interceptor to add auth token
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-
-    // === SALIDA TEMPRANA SI LOGOUT EN PROGRESO ===
-    // Prevenir que nuevos requests se envíen durante el proceso de logout
-    if (isLoggingOut) {
-      const controller = new AbortController();
-      controller.abort();
-      config.signal = controller.signal;
-      return config;
-    }
-
     // Fix blog API endpoint routing - redirect /api/blog/* to correct working endpoints
     // Note: /blog/categories is now handled by BlogSimpleController, no redirection needed
     if (config.url) {
@@ -231,6 +268,13 @@ apiClient.interceptors.request.use(
       } else if (config.url.includes('/blog/stats')) {
         config.url = config.url.replace('/blog/stats', '/blog-posts/blog-statistics')
       }
+    }
+
+    // Durante el cierre solo se permite la revocación idempotente del refresh
+    // token. Fuera de ese estado no se bloquean rutas mediante listas blancas:
+    // así siguen funcionando endpoints públicos y clientes con auth propia.
+    if (isLoggingOut && !isLogoutRevocationRequest(config.url, config.method)) {
+      throw new axios.CanceledError('Session ended')
     }
 
     // Get token from localStorage (Zustand persist)
@@ -268,19 +312,35 @@ apiClient.interceptors.request.use(
 // Response interceptor for error handling and token refresh
 apiClient.interceptors.response.use(
   (response: AxiosResponse) => {
+    const method = String(response.config.method || 'get').toLowerCase();
+    const url = String(response.config.url || '');
+    if (method !== 'get' && (/(^|\/)tasks(\/|$)/.test(url) || /lessons\/quizzes\/.+\/submit/.test(url))) {
+      window.dispatchEvent(new CustomEvent('mw:workload-updated'));
+    }
     return response
   },
   async (error) => {
     const originalRequest = error.config
 
+    // Una petición cancelada localmente durante el cierre nunca debe generar
+    // toasts, refresh ni más tráfico.
+    if (axios.isCancel(error)) {
+      return Promise.reject(error)
+    }
+
     // === SALIDA INMEDIATA SI LOGOUT EN PROGRESO ===
     // Rechazar silenciosamente todos los requests durante logout - sin logging, sin mensajes
     if (isLoggingOut) {
-      return Promise.reject(new Error('Session ended'));
+      return Promise.reject(error);
     }
 
     // === MANEJO 401 CON PATRÓN MUTEX ===
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !isPublicAuthRequest(originalRequest?.url, originalRequest?.method) &&
+      !originalRequest?._retry
+    ) {
       originalRequest._retry = true;
 
       // Paso A: Verificar si debemos intentar refresh
@@ -332,6 +392,12 @@ apiClient.interceptors.response.use(
           `${API_BASE_URL}/auth/refresh`,
           { refreshToken }
         );
+
+        // El usuario puede haber cerrado sesión mientras el refresh estaba en
+        // vuelo. Nunca rehidratar una sesión que ya se está terminando.
+        if (isLoggingOut) {
+          throw new axios.CanceledError('Session ended')
+        }
 
         const { accessToken } = response.data;
 

@@ -173,8 +173,7 @@ const FamiliesPage: React.FC = () => {
   const fetchFamilies = async () => {
     setLoading(true)
     try {
-      // Incluir familias inactivas para poder gestionarlas
-      const response = await apiClient.get('/families?includeInactive=true')
+      const response = await apiClient.get('/families')
 
       // Validate families data
       const validFamilies = (response.data || []).filter(family => {

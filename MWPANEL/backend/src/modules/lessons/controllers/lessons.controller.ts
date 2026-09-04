@@ -13,7 +13,9 @@ import {
   HttpCode,
   HttpStatus,
   UploadedFile,
-  UseInterceptors
+  UseInterceptors,
+  Headers,
+  Res,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
@@ -27,6 +29,7 @@ import { TsxSecurityService } from '../services/tsx-security.service';
 import { LessonsGoogleDriveService } from '../services/lessons-google-drive.service';
 import {
   CreateLessonWorkspaceDto,
+  UpdateLessonWorkspaceDto,
   CreateLessonFolderDto,
   UpdateLessonFolderDto,
   CreateLessonResourceDto,
@@ -41,6 +44,7 @@ import {
   LessonWorkspaceQueryDto,
   LessonFolderQueryDto,
   ShareLessonResourceDto,
+  SetLessonResourceAudienceDto,
   ReorderLessonFoldersDto,
   ReorderLessonResourcesDto,
   LessonWorkspaceResponseDto,
@@ -52,6 +56,10 @@ import { CloneWorkspaceDto } from '../dto/clone-workspace.dto';
 import { User, UserRole } from '../../users/entities/user.entity';
 import { LessonResourceType } from '../entities/lesson-resource.entity';
 import { validateTsxSecurity, sanitizeTsxContent } from '../../../common/validators/tsx-security.validator';
+import { LESSON_ALLOWED_MIME_TYPES } from '../lesson-file-types';
+import { Public } from '../../../common/decorators/public.decorator';
+import { LessonMediaTokenService } from '../services/lesson-media-token.service';
+import type { Response } from 'express';
 
 @ApiTags('Lecciones y Recursos')
 @ApiBearerAuth()
@@ -62,6 +70,7 @@ export class LessonsController {
     private readonly lessonsService: LessonsService,
     private readonly tsxSecurityService: TsxSecurityService,
     private readonly lessonsGoogleDriveService: LessonsGoogleDriveService,
+    private readonly lessonMediaTokenService: LessonMediaTokenService,
   ) {}
 
   // ========================================
@@ -99,6 +108,65 @@ export class LessonsController {
     @CurrentUser() user: User
   ) {
     return await this.lessonsService.getWorkspaceById(id, user.id);
+  }
+
+  @Put('workspaces/:id')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Editar nombre, descripción o asignación académica de una biblioteca' })
+  @ApiResponse({ status: 200, description: 'Biblioteca actualizada', type: LessonWorkspaceResponseDto })
+  async updateWorkspace(
+    @Param('id') id: string,
+    @Body() dto: UpdateLessonWorkspaceDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.lessonsService.updateWorkspace(id, dto, user.id);
+  }
+
+  @Post('workspaces/:id/header')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @UseInterceptors(FileInterceptor('file', {
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 8 * 1024 * 1024 },
+  }))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Subir una cabecera responsive para la biblioteca' })
+  async updateWorkspaceHeader(
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser() user: User,
+  ) {
+    if (!file) throw new BadRequestException('Selecciona una imagen para la cabecera');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      throw new BadRequestException('La cabecera debe ser JPG, PNG o WebP');
+    }
+    return this.lessonsService.updateWorkspaceHeader(id, file.buffer, user.id);
+  }
+
+  @Get('workspaces/:id/header')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
+  @ApiOperation({ summary: 'Visualizar la cabecera privada de una biblioteca' })
+  async getWorkspaceHeader(
+    @Param('id') id: string,
+    @CurrentUser() user: User,
+    @Res() response: Response,
+  ): Promise<void> {
+    const header = await this.lessonsService.getWorkspaceHeader(id, user.id);
+    response.status(200);
+    response.setHeader('Content-Type', header.mimeType);
+    response.setHeader('Cache-Control', 'private, max-age=300');
+    response.setHeader('Content-Disposition', 'inline');
+    if (header.stream.contentLength) response.setHeader('Content-Length', header.stream.contentLength);
+    header.stream.stream.pipe(response);
+  }
+
+  @Delete('workspaces/:id/header')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Volver a la cabecera automática de la asignatura' })
+  async deleteWorkspaceHeader(
+    @Param('id') id: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.lessonsService.deleteWorkspaceHeader(id, user.id);
   }
 
   @Delete('workspaces/:id')
@@ -235,7 +303,7 @@ export class LessonsController {
     @Body() dto: CreateLessonResourceDto,
     @CurrentUser() user: User
   ) {
-    return await this.lessonsService.createResource(folderId, dto, user.id);
+    return this.presentResource(await this.lessonsService.createResource(folderId, dto, user.id));
   }
 
   @Post('folders/:folderId/resources/file')
@@ -243,7 +311,7 @@ export class LessonsController {
   @UseInterceptors(FileInterceptor('file', {
     storage: multer.memoryStorage(),
     limits: {
-      fileSize: 10 * 1024 * 1024, // 10MB limit
+      fileSize: 100 * 1024 * 1024,
     },
   }))
   @ApiConsumes('multipart/form-data')
@@ -258,6 +326,9 @@ export class LessonsController {
     if (!file) {
       throw new BadRequestException('No se proporcionó archivo');
     }
+    if (!LESSON_ALLOWED_MIME_TYPES.has(file.mimetype)) {
+      throw new BadRequestException('El formato del archivo no está permitido');
+    }
 
     // Get folder information to determine the lesson folder in Google Drive
     const folder = await this.lessonsService.getFolderById(folderId, user.id);
@@ -266,9 +337,11 @@ export class LessonsController {
     let webViewLink: string | undefined;
     let downloadLink: string | undefined;
 
-    // Upload to Google Drive if configured
-    if (this.lessonsGoogleDriveService.isDriveConfigured()) {
-      try {
+    if (!this.lessonsGoogleDriveService.isDriveConfigured()) {
+      throw new BadRequestException('El almacenamiento de materiales no está disponible en este momento');
+    }
+
+    try {
         // Ensure lesson folder exists in Drive
         let lessonFolderId = folder.driveFolderId;
         if (!lessonFolderId) {
@@ -286,33 +359,29 @@ export class LessonsController {
         driveFileId = uploadResult.fileId;
         webViewLink = uploadResult.webViewLink;
         downloadLink = uploadResult.downloadLink;
-      } catch (error) {
-        // Continue without Google Drive if it fails
-      }
+    } catch (error) {
+      throw new BadRequestException('No se pudo guardar el archivo. Inténtalo de nuevo.');
     }
     
     // Create resource with file-specific data
     const resourceData = {
       ...dto,
-      type: LessonResourceType.FILE,
-      // File-specific data will be handled by the service
+      type: dto.type === LessonResourceType.PRESENTATION
+        ? LessonResourceType.PRESENTATION
+        : LessonResourceType.FILE,
+      driveFileId,
+      originalFileName: file.originalname,
+      fileSize: file.size,
+      mimeType: file.mimetype,
+      webViewLink,
+      downloadLink,
     };
-
-    const resource = await this.lessonsService.createResource(folderId, resourceData, user.id);
-    
-    // Update resource with Google Drive file information
-    if (driveFileId) {
-      await this.lessonsService.updateResourceWithFileData(resource.id, {
-        driveFileId,
-        fileName: file.originalname,
-        fileSize: file.size,
-        mimeType: file.mimetype,
-        webViewLink,
-        downloadLink
-      });
+    try {
+      return this.presentResource(await this.lessonsService.createResource(folderId, resourceData, user.id));
+    } catch (error) {
+      if (driveFileId) await this.lessonsGoogleDriveService.deleteFile(driveFileId).catch(() => undefined);
+      throw error;
     }
-    
-    return resource;
   }
 
   @Post('folders/:folderId/resources/youtube')
@@ -324,7 +393,7 @@ export class LessonsController {
     @Body() dto: CreateYouTubeResourceDto,
     @CurrentUser() user: User
   ) {
-    return await this.lessonsService.createResource(folderId, dto, user.id);
+    return this.presentResource(await this.lessonsService.createResource(folderId, dto, user.id));
   }
 
   @Post('folders/:folderId/resources/weblink')
@@ -336,7 +405,7 @@ export class LessonsController {
     @Body() dto: CreateWebLinkResourceDto,
     @CurrentUser() user: User
   ) {
-    return await this.lessonsService.createResource(folderId, dto, user.id);
+    return this.presentResource(await this.lessonsService.createResource(folderId, dto, user.id));
   }
 
   @Post('folders/:folderId/resources/document')
@@ -348,7 +417,7 @@ export class LessonsController {
     @Body() dto: CreateInternalDocResourceDto,
     @CurrentUser() user: User
   ) {
-    return await this.lessonsService.createResource(folderId, dto, user.id);
+    return this.presentResource(await this.lessonsService.createResource(folderId, dto, user.id));
   }
 
   @Post('folders/:folderId/resources/presentation')
@@ -360,7 +429,7 @@ export class LessonsController {
     @Body() dto: CreatePresentationResourceDto,
     @CurrentUser() user: User
   ) {
-    return await this.lessonsService.createResource(folderId, dto, user.id);
+    return this.presentResource(await this.lessonsService.createResource(folderId, dto, user.id));
   }
 
   @Post('folders/:folderId/resources/tsx-artifact')
@@ -476,7 +545,7 @@ export class LessonsController {
         });
       }
     }
-    return await this.lessonsService.createResource(folderId, secureDto, user.id);
+    return this.presentResource(await this.lessonsService.createResource(folderId, secureDto, user.id));
   }
 
   @Get('resources')
@@ -491,13 +560,7 @@ export class LessonsController {
     
     // *** CRITICAL FIX: Apply transformation to all resources in list ***
     // Map tsxCode back to sourceCode for frontend compatibility
-    const transformedData = result.data.map(resource => ({
-      ...resource,
-      sourceCode: resource.tsxCode, // Map tsxCode -> sourceCode for frontend
-      componentProps: resource.tsxProps,
-      dependencies: resource.tsxDependencies,
-      customStyles: resource.tsxStyles
-    }));
+    const transformedData = result.data.map(resource => this.presentResource(resource));
     
     return {
       data: transformedData,
@@ -532,16 +595,51 @@ export class LessonsController {
     
     // *** CRITICAL FIX: Apply same transformation as PUT endpoint ***
     // Map tsxCode back to sourceCode for frontend compatibility
-    const transformedResult = {
-      ...result,
-      sourceCode: result.tsxCode, // Map tsxCode -> sourceCode for frontend
-      // Keep other TSX fields as expected by frontend
-      componentProps: result.tsxProps,
-      dependencies: result.tsxDependencies,
-      customStyles: result.tsxStyles
+    return this.presentResource(result);
+  }
+
+  @Get('resources/:id/playback-url')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
+  @ApiOperation({ summary: 'Crear una dirección temporal para visualizar un archivo' })
+  async getResourcePlaybackUrl(
+    @Param('id') id: string,
+    @CurrentUser() user: User,
+  ) {
+    const resource = await this.lessonsService.getResourceById(id, user.id);
+    if (!resource.driveFileId) throw new BadRequestException('Este material no contiene un archivo reproducible');
+
+    const issued = this.lessonMediaTokenService.issue(resource.id, user.id);
+    return {
+      url: `/api/lessons/media/${resource.id}?token=${encodeURIComponent(issued.token)}`,
+      expiresAt: issued.expiresAt,
     };
-    
-    return transformedResult;
+  }
+
+  @Public()
+  @Get('media/:id')
+  @ApiOperation({ summary: 'Transmitir un archivo con un enlace temporal firmado' })
+  async streamResourceFile(
+    @Param('id') id: string,
+    @Query('token') token: string,
+    @Query('download') download: string | undefined,
+    @Headers('range') range: string | undefined,
+    @Res() response: Response,
+  ): Promise<void> {
+    const payload = this.lessonMediaTokenService.verify(token, id);
+    const resource = await this.lessonsService.getResourceForMedia(id, payload.userId);
+    if (!resource.driveFileId) throw new BadRequestException('Este material no contiene un archivo reproducible');
+
+    const driveFile = await this.lessonsGoogleDriveService.getFileStream(resource.driveFileId, range);
+    const filename = resource.fileName || resource.title || 'material';
+    response.status(driveFile.status === 206 ? 206 : 200);
+    response.setHeader('Content-Type', resource.mimeType || driveFile.contentType || 'application/octet-stream');
+    response.setHeader('Accept-Ranges', 'bytes');
+    response.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    response.setHeader('Content-Disposition', `${download === '1' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    response.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    if (driveFile.contentLength) response.setHeader('Content-Length', driveFile.contentLength);
+    if (driveFile.contentRange) response.setHeader('Content-Range', driveFile.contentRange);
+    driveFile.stream.pipe(response);
   }
 
   @Put('resources/:id')
@@ -663,16 +761,7 @@ export class LessonsController {
       
       // *** CRITICAL FIX: Transform entity back to API response format ***
       // Map tsxCode back to sourceCode for frontend compatibility
-      const transformedResult = {
-        ...result,
-        sourceCode: result.tsxCode, // Map tsxCode -> sourceCode for frontend
-        // Keep other TSX fields as expected by frontend
-        componentProps: result.tsxProps,
-        dependencies: result.tsxDependencies,
-        customStyles: result.tsxStyles
-      };
-      
-      return transformedResult;
+      return this.presentResource(result);
     } catch (error) {
       throw error;
     }
@@ -730,6 +819,31 @@ export class LessonsController {
     @CurrentUser() user: User
   ): Promise<void> {
     return await this.lessonsService.unshareResource(id, sharedWithId, user.id);
+  }
+
+  @Get('workspaces/:id/students')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Obtener el alumnado disponible para compartir materiales' })
+  async getWorkspaceStudents(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.lessonsService.getWorkspaceStudents(id, user.id);
+  }
+
+  @Get('resources/:id/audience')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Consultar los destinatarios académicos del material' })
+  async getResourceAudience(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.lessonsService.getResourceAudience(id, user.id);
+  }
+
+  @Put('resources/:id/audience')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Definir los destinatarios académicos del material' })
+  async setResourceAudience(
+    @Param('id') id: string,
+    @Body() dto: SetLessonResourceAudienceDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.lessonsService.setResourceAudience(id, dto, user.id);
   }
 
   // ========================================
@@ -1039,6 +1153,42 @@ declare global {
       success: true,
       driveFolderId,
       message: 'Carpeta de lección sincronizada exitosamente con Google Drive'
+    };
+  }
+
+  private presentResource(resource: any) {
+    const assignment = resource.lessonFolder?.workspace?.subjectAssignment;
+    const externalUrl = resource.externalUrl;
+    return {
+      ...resource,
+      folderId: resource.lessonFolderId,
+      name: resource.title,
+      originalFileName: resource.fileName,
+      youtubeUrl: resource.type === LessonResourceType.YOUTUBE_LINK ? externalUrl : undefined,
+      youtubeVideoId: resource.type === LessonResourceType.YOUTUBE_LINK
+        ? resource.youtubeVideoId
+        : undefined,
+      webUrl: resource.type === LessonResourceType.WEB_LINK ? externalUrl : undefined,
+      htmlContent: resource.internalContent,
+      sourceCode: resource.tsxCode,
+      componentProps: resource.tsxProps,
+      dependencies: resource.tsxDependencies,
+      customStyles: resource.tsxStyles,
+      audienceMode: resource.visibility === 'CLASS'
+        ? 'GROUP'
+        : (resource.shares || []).some((share: any) => share.isActive)
+          ? 'SELECTED'
+          : 'PRIVATE',
+      shareCount: (resource.shares || []).filter((share: any) => share.isActive).length,
+      context: assignment ? {
+        workspaceId: resource.lessonFolder.workspace.id,
+        hasCustomHeader: Boolean(resource.lessonFolder.workspace.headerDriveFileId),
+        subjectAssignmentId: assignment.id,
+        subjectName: assignment.subject?.name,
+        classGroupName: assignment.classGroup?.name,
+        academicYear: assignment.academicYear?.name,
+        folderName: resource.lessonFolder?.name,
+      } : undefined,
     };
   }
 }

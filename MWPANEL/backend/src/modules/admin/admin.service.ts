@@ -10,8 +10,9 @@ import { ClassGroup } from '../students/entities/class-group.entity';
 import { Message } from '../communications/entities/message.entity';
 import { Activity } from '../activities/entities/activity.entity';
 import * as bcrypt from 'bcrypt';
-import { statfsSync } from 'fs';
+import { readFileSync, statfsSync } from 'fs';
 import { uptime } from 'os';
+import { DashboardService } from '../dashboard/dashboard.service';
 
 @Injectable()
 export class AdminService {
@@ -32,6 +33,7 @@ export class AdminService {
     private readonly messageRepository: Repository<Message>,
     @InjectRepository(Activity)
     private readonly activityRepository: Repository<Activity>,
+    private readonly dashboardService: DashboardService,
   ) {}
 
   async resetUserPassword(userId: string, newPassword: string): Promise<User> {
@@ -81,29 +83,32 @@ export class AdminService {
     }
   }
 
-  async getSystemStats() {
+  async getSystemStats(adminUserId: string) {
     try {
+      const academicStats = await this.dashboardService.getStats(adminUserId);
       const [
         totalUsers,
-        totalTeachers,
-        totalStudents,
         totalFamilies,
-        totalSubjects,
-        totalClassGroups,
         totalMessages,
         totalActivities,
         activeUsers24h
       ] = await Promise.all([
-        this.userRepository.count(),
-        this.teacherRepository.count(),
-        this.studentRepository.count(),
-        this.familyRepository.count(),
-        this.subjectRepository.count(),
-        this.classGroupRepository.count(),
-        this.messageRepository.count(),
-        this.activityRepository.count(),
+        this.userRepository.count({ where: { isActive: true } }),
+        this.familyRepository.createQueryBuilder('family')
+          .leftJoin('family.primaryContact', 'primaryContact')
+          .leftJoin('family.secondaryContact', 'secondaryContact')
+          .where('primaryContact.isActive = true OR secondaryContact.isActive = true')
+          .getCount(),
+        this.messageRepository.createQueryBuilder('message')
+          .where('message.isDeleted = false')
+          .getCount(),
+        this.activityRepository.createQueryBuilder('activity')
+          .where('activity.isActive = true')
+          .andWhere('activity.academicYearId = (SELECT id FROM academic_years WHERE "isCurrent" = true AND "isArchived" = false LIMIT 1)')
+          .getCount(),
         this.userRepository.count({
           where: {
+            isActive: true,
             lastLoginAt: MoreThan(new Date(Date.now() - 24 * 60 * 60 * 1000)),
           }
         })
@@ -115,18 +120,38 @@ export class AdminService {
       const uptimeSeconds = Math.floor(uptime());
       const uptimeDays = Math.floor(uptimeSeconds / 86400);
       const uptimeHours = Math.floor((uptimeSeconds % 86400) / 3600);
+      let lastBackup: string | null = null;
+      for (const statusPath of [
+        '/app/manuals/.last-backup-success',
+        '/opt/mw-panel/backend/manuals/.last-backup-success',
+      ]) {
+        try {
+          const value = readFileSync(statusPath, 'utf8').trim();
+          const parsed = new Date(value);
+          if (!Number.isNaN(parsed.getTime())) {
+            lastBackup = parsed.toISOString();
+            break;
+          }
+        } catch {
+          // El estado puede no estar montado en entornos de desarrollo.
+        }
+      }
 
       return {
         totalUsers,
-        totalTeachers,
-        totalStudents,
+        totalTeachers: academicStats.totalTeachers,
+        totalStudents: academicStats.totalStudents,
         totalFamilies,
-        totalSubjects,
-        totalClassGroups,
+        totalSubjects: academicStats.totalSubjects,
+        totalClassGroups: academicStats.totalClasses,
         totalMessages,
         totalActivities,
+        academicYear: academicStats.academicYear,
+        pendingEvaluations: academicStats.pendingEvaluations,
+        averageGrade: academicStats.averageGrade,
+        gradedStudents: academicStats.gradedStudents,
         systemUptime: `${uptimeDays} días, ${uptimeHours} horas`,
-        lastBackup: null,
+        lastBackup,
         activeUsers24h,
         storageUsed: Math.round((storageTotal - storageFree) * 100) / 100,
         storageTotal: Math.round(storageTotal * 100) / 100,

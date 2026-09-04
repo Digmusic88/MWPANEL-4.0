@@ -1,12 +1,10 @@
-import { Controller, Get, Post, Patch, Delete, Param, Body, UseGuards, Query, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, UseGuards, Query } from '@nestjs/common';
 import { IsString, IsOptional, IsUUID, IsNumber, IsArray, IsBoolean } from 'class-validator';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Student, Enrollment } from './entities';
 import { Family } from '../families/entities';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
-import { VersionConflictException } from '../../common/optimistic-lock';
-import { normalizeStudentDocumentNumber } from './student-document-number';
 
 class QuickEnrollDto {
   @IsString() studentName: string;
@@ -25,24 +23,6 @@ class EnrollFeeDto {
   @IsOptional() @IsString() customFeeReason?: string;
 }
 
-// ---- IBAN helpers (mirrors sepa.controller validators — kept local to avoid touching working SEPA code) ----
-const SECRETARIA_CRYPTO_KEY = process.env.SECRETARIA_CRYPTO_KEY || '';
-function normalizeIban(raw: string): string { return (raw || '').replace(/\s+/g, '').toUpperCase(); }
-function isValidIban(raw: string): boolean {
-  const s = normalizeIban(raw);
-  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return false;
-  const rearr = s.slice(4) + s.slice(0, 4);
-  const expanded = rearr.replace(/[A-Z]/g, c => (c.charCodeAt(0) - 55).toString());
-  let rem = 0;
-  for (const ch of expanded) rem = (rem * 10 + (ch.charCodeAt(0) - 48)) % 97;
-  return rem === 1;
-}
-class StudentBankDto {
-  @IsString() iban: string;
-  @IsOptional() @IsString() holderName?: string;
-  @IsString() scope: 'familia' | 'alumno';
-}
-
 @Controller('secretaria/students')
 @UseGuards(SecretariaAuthGuard)
 export class StudentsController {
@@ -58,21 +38,9 @@ export class StudentsController {
     return y[0]?.id;
   }
 
-  // Categoría global del alumno: el estado de mayor prioridad entre sus inscripciones (ignorando 'baja')
-  private studentCategory(enrollments: any[]): string {
-    const PRIO: Record<string, number> = { matriculado: 4, pendiente: 3, lista_espera: 2, preinscrito: 1 };
-    const BY_PRIO = ['sin_inscripcion', 'preinscrito', 'lista_espera', 'pendiente', 'matriculado'];
-    let best = 0;
-    for (const e of enrollments || []) {
-      if (!e || e.status === 'baja') continue;
-      best = Math.max(best, PRIO[e.status] || 0);
-    }
-    return BY_PRIO[best];
-  }
-
   // Lista de alumnos con los servicios en los que está matriculado este curso (puede ser más de uno)
-  @Get() @Roles('secretaria_admin','secretaria_staff','direccion') async list(@Query('q') q?: string, @Query('pending') onlyPending?: string, @Query('category') category?: string) {
-    const rows = await this.ds.query(`
+  @Get() @Roles('secretaria_admin','secretaria_staff','direccion') list(@Query('q') q?: string, @Query('pending') onlyPending?: string) {
+    return this.ds.query(`
       SELECT s.id, s.first_name AS "firstName", s.last_name AS "lastName",
              s.is_active AS "isActive",
              s.mwpanel_student_id AS "mwpanelStudentId", s.family_id AS "familyId",
@@ -111,19 +79,11 @@ export class StudentsController {
       LEFT JOIN secretaria.groups g ON g.id = e.group_id
       WHERE s.is_active = true
         AND ($1::text IS NULL OR
-             (COALESCE(s.first_name,'')||' '||COALESCE(s.last_name,'')) ILIKE '%'||$1||'%'
-             OR COALESCE(s.document_number,'') ILIKE '%'||$1||'%')
-        -- Excluir alumnos cuyas matrículas DEL CURSO ACTIVO están TODAS en baja (aparecen en "Bajas").
-        -- IMPORTANTE: se evalúa SOLO el curso activo. Una matrícula no-baja de cursos anteriores
-        -- (p. ej. 'matriculado' el curso pasado) NO debe mantener al alumno en el listado de activos
-        -- si este curso está de baja en todos sus servicios; si no, quedaría en un limbo (ni activo ni baja).
+             (COALESCE(s.first_name,'')||' '||COALESCE(s.last_name,'')) ILIKE '%'||$1||'%')
+        -- Excluir alumnos cuyas matrículas están TODAS en baja (aparecen en la sección Bajas)
         AND (
-          NOT EXISTS (SELECT 1 FROM secretaria.enrollments b
-                      JOIN secretaria.academic_years ayb ON ayb.id=b.academic_year_id AND ayb.is_active
-                      WHERE b.student_id=s.id AND b.status='baja')
-          OR EXISTS (SELECT 1 FROM secretaria.enrollments a
-                     JOIN secretaria.academic_years aya ON aya.id=a.academic_year_id AND aya.is_active
-                     WHERE a.student_id=s.id AND a.status<>'baja')
+          NOT EXISTS (SELECT 1 FROM secretaria.enrollments b WHERE b.student_id=s.id AND b.status='baja')
+          OR EXISTS (SELECT 1 FROM secretaria.enrollments a WHERE a.student_id=s.id AND a.status<>'baja')
         )
       GROUP BY s.id
       HAVING ($2::boolean IS NOT TRUE OR
@@ -146,8 +106,6 @@ export class StudentsController {
               )
       ORDER BY s.last_name NULLS LAST, s.first_name`,
       [q || null, onlyPending === 'true' ? true : null]);
-    for (const r of rows) r.category = this.studentCategory(r.enrollments);
-    return category ? rows.filter((r: any) => r.category === category) : rows;
   }
 
   @Get(':id') @Roles('secretaria_admin','secretaria_staff','direccion') async one(@Param('id') id: string) {
@@ -160,13 +118,11 @@ export class StudentsController {
   @Get(':id/ficha') @Roles('secretaria_admin','secretaria_staff','direccion')
   async ficha(@Param('id') id: string) {
     const student = (await this.ds.query(`
-      SELECT st.id, st.first_name AS "firstName", st.last_name AS "lastName",
-             st.document_number AS "documentNumber", st.birth_date AS "birthDate",
-             st.birth_place AS "birthPlace", st.email, st.phone, st.interests,
+      SELECT st.id, st.first_name AS "firstName", st.last_name AS "lastName", st.birth_date AS "birthDate",
              st.school_origin AS "school", st.grade_label AS "grade", st.address, st.postal_code AS "postalCode", st.city,
              st.photo_consent AS "photoConsent", st.exit_consent AS "exitConsent", st.notes,
              st.mwpanel_student_id AS "mwpanelStudentId", st.mock_user_id AS "mockUserId",
-             f.id AS "familyId", f.display_name AS "familyName", f.siblings,
+             f.id AS "familyId", f.display_name AS "familyName",
              COALESCE(NULLIF(TRIM(COALESCE(st.first_name,'')||' '||COALESCE(st.last_name,'')),''), va.first_name||' '||va.last_name) AS "fullName"
       FROM secretaria.students st
       LEFT JOIN secretaria.families f ON f.id=st.family_id
@@ -175,21 +131,19 @@ export class StudentsController {
     if (!student) return { error: 'Alumno no encontrado' };
 
     const guardians = await this.ds.query(`
-      SELECT full_name AS "fullName", phone, phone_alt AS "phoneAlt", email, nif, profession, relationship::text AS relationship, is_primary_contact AS "isPrimary"
+      SELECT full_name AS "fullName", phone, phone_alt AS "phoneAlt", email, relationship::text AS relationship, is_primary_contact AS "isPrimary"
       FROM secretaria.guardians WHERE family_id=$1 ORDER BY is_primary_contact DESC`, [student.familyId]);
 
     const enrollments = await this.ds.query(`
       SELECT e.id, e.status, sv.name AS "serviceName", g.name AS "groupName",
-             ay.label AS "yearLabel", ay.is_active AS "yearActive",
              secretaria.fn_resolve_monthly_fee(e.id) AS "monthlyFee",
              (SELECT count(*)::int FROM secretaria.charges c WHERE c.enrollment_id=e.id AND c.status='pagado') AS "paid",
              (SELECT count(*)::int FROM secretaria.charges c WHERE c.enrollment_id=e.id AND c.status='pendiente') AS "pending",
              (SELECT COALESCE(sum(c.amount_due),0) FROM secretaria.charges c WHERE c.enrollment_id=e.id AND c.status='pendiente') AS "pendingAmount"
       FROM secretaria.enrollments e
       JOIN secretaria.services sv ON sv.id=e.service_id
-      JOIN secretaria.academic_years ay ON ay.id=e.academic_year_id
       LEFT JOIN secretaria.groups g ON g.id=e.group_id
-      WHERE e.student_id=$1 ORDER BY ay.is_active DESC, ay.label DESC, sv.name`, [id]);
+      WHERE e.student_id=$1 ORDER BY sv.name`, [id]);
 
     const levelTests = await this.ds.query(`
       SELECT lt.test_date AS "testDate", lt.test_time AS "testTime", lt.result_level AS "resultLevel",
@@ -221,100 +175,7 @@ export class StudentsController {
       FROM secretaria.task_records t JOIN secretaria.enrollments e ON e.id=t.enrollment_id
       WHERE e.student_id=$1`, [id]))[0];
 
-    // Asistencia del COLEGIO (MW Panel) — lectura cross-schema de public.attendance_records
-    // del curso académico actual (isCurrent). Solo si el alumno está enlazado a MW Panel.
-    // Contrato: ver /opt/mw-secretaria/docs/CONTRATO_MWPANEL.md (public.attendance_records, lectura).
-    let colegioAttendance: any = { linked: false, academicYear: null, summary: null, history: [] };
-    if (student.mwpanelStudentId) {
-      const curYear = (await this.ds.query(
-        `SELECT name FROM public.academic_years WHERE "isCurrent"=true LIMIT 1`))[0];
-      const summary = (await this.ds.query(`
-        SELECT count(*) FILTER (WHERE ar.status='present')::int AS present,
-               count(*) FILTER (WHERE ar.status IN ('late','justified_late'))::int AS late,
-               count(*) FILTER (WHERE ar.status='early_departure')::int AS "earlyDeparture",
-               count(*) FILTER (WHERE ar.status='justified_absence')::int AS "justifiedAbsence",
-               count(*) FILTER (WHERE ar.status='absent')::int AS absent,
-               count(*)::int AS total
-        FROM public.attendance_records ar
-        JOIN public.academic_years ay ON ay.id=ar."academicYearId" AND ay."isCurrent"=true
-        WHERE ar."studentId"=$1`, [student.mwpanelStudentId]))[0];
-      const history = await this.ds.query(`
-        SELECT to_char(ar.date,'YYYY-MM-DD') AS date, ar.status
-        FROM public.attendance_records ar
-        JOIN public.academic_years ay ON ay.id=ar."academicYearId" AND ay."isCurrent"=true
-        WHERE ar."studentId"=$1 ORDER BY ar.date DESC`, [student.mwpanelStudentId]);
-      const total = summary?.total || 0;
-      // Política LOMLOE (igual que el boletín de MW Panel): retrasos y salidas anticipadas
-      // cuentan como asistencia; solo restan faltas justificadas e injustificadas.
-      const percentage = total > 0
-        ? Math.round(((total - (summary.absent || 0) - (summary.justifiedAbsence || 0)) / total) * 100)
-        : null;
-      colegioAttendance = {
-        linked: true,
-        academicYear: curYear?.name || null,
-        summary: total > 0 ? { ...summary, percentage } : null,
-        history,
-      };
-    }
-
-    // Expediente académico del COLEGIO (MW Panel) — lectura cross-schema de
-    // public.academic_records + public.academic_record_entries del curso activo.
-    // Solo alumnos enlazados. Contrato: ver CONTRATO_MWPANEL.md (academic_records).
-    let expediente: any = { linked: false, academicYear: null, etapa: null, finalGPA: null, finalGPALomloe: null, subjects: [] };
-    if (student.mwpanelStudentId) {
-      const curYear = (await this.ds.query(
-        `SELECT name FROM public.academic_years WHERE "isCurrent"=true LIMIT 1`))[0];
-      const yearName = curYear?.name || null;
-      const rec = yearName ? (await this.ds.query(`
-        SELECT ar.id, ar."finalGPA", el.name AS etapa
-        FROM public.academic_records ar
-        JOIN public.students st ON st.id=ar."studentId"
-        LEFT JOIN public.educational_levels el ON el.id=st."educationalLevelId"
-        WHERE ar."studentId"=$1 AND ar."academicYear"=$2 AND ar."isActive"=true
-        LIMIT 1`, [student.mwpanelStudentId, yearName]))[0] : null;
-      if (rec) {
-        const rows = await this.ds.query(`
-          SELECT subj.name AS subject, are.period::text AS period,
-                 are."numericValue" AS value, are."isPassing" AS "isPassing"
-          FROM public.academic_record_entries are
-          LEFT JOIN public.subject_assignments sa ON sa.id=are."subjectAssignmentId"
-          LEFT JOIN public.subjects subj ON subj.id=sa."subjectId"
-          WHERE are."academicRecordId"=$1 AND are."isActive"=true AND are.type='academic'`, [rec.id]);
-        const etapa = rec.etapa || '';
-        const bySubject = new Map<string, any>();
-        for (const r of rows) {
-          const key = r.subject || 'Asignatura';
-          const row = bySubject.get(key) || { subject: key, first: null, second: null, third: null, annual: null, isPassing: false };
-          const val = r.value === null || r.value === undefined ? null : Number(r.value);
-          if (r.period === 'first_trimester') row.first = val;
-          else if (r.period === 'second_trimester') row.second = val;
-          else if (r.period === 'third_trimester') row.third = val;
-          else if (r.period === 'annual') { row.annual = val; row.isPassing = r.isPassing; }
-          bySubject.set(key, row);
-        }
-        const subjects = Array.from(bySubject.values()).map((s) => ({
-          ...s, annualLomloe: this.lomloe(s.annual, etapa),
-        }));
-        const gpa = rec.finalGPA === null || rec.finalGPA === undefined ? null : Number(rec.finalGPA);
-        expediente = {
-          linked: true, academicYear: yearName, etapa,
-          finalGPA: gpa, finalGPALomloe: this.lomloe(gpa, etapa), subjects,
-        };
-      } else {
-        expediente.linked = true; expediente.academicYear = yearName;
-      }
-    }
-
-    return { student, guardians, enrollments, levelTests, documents, attendance, tasks, colegioAttendance, expediente };
-  }
-
-  /** Conversión LOMLOE 0-100 → cualitativa (espejo de report-generator de MW Panel). */
-  private lomloe(value: number | null, etapa: string): string | null {
-    if (value === null || value === undefined || isNaN(value)) return null;
-    const e = (etapa || '').toLowerCase();
-    if (e.includes('infantil')) return value < 50 ? 'No conseguido' : value < 70 ? 'En proceso' : 'Conseguido';
-    if (e.includes('bachiller')) return (value / 10).toFixed(1).replace('.', ',');
-    return value < 50 ? 'Insuficiente' : value < 60 ? 'Suficiente' : value < 70 ? 'Bien' : value < 90 ? 'Notable' : 'Sobresaliente';
+    return { student, guardians, enrollments, levelTests, documents, attendance, tasks };
   }
 
   @Get(':id/full') @Roles('secretaria_admin','secretaria_staff','direccion')
@@ -323,30 +184,25 @@ export class StudentsController {
 
     const [student] = await this.ds.query(
       `SELECT s.id, s.first_name AS "firstName", s.last_name AS "lastName",
-              s.document_number AS "documentNumber",
               s.birth_date AS "birthDate", s.grade_label AS "gradeLabel",
               s.school_origin AS "schoolOrigin",
-              s.birth_place AS "birthPlace", s.email, s.phone, s.interests,
               s.address, s.postal_code AS "postalCode", s.city, s.notes,
               s.mwpanel_student_id AS "mwpanelStudentId",
-              s.family_id AS "familyId", f.siblings,
-              s.updated_at AS "updatedAt"
-       FROM secretaria.students s
-       LEFT JOIN secretaria.families f ON f.id = s.family_id
-       WHERE s.id = $1`, [id]);
+              s.family_id AS "familyId"
+       FROM secretaria.students s WHERE s.id = $1`, [id]);
     if (!student) return null;
 
     const guardians = await this.ds.query(
       `SELECT id, full_name AS "fullName", relationship, phone,
-              phone_alt AS "phoneAlt", email, nif, profession,
+              phone_alt AS "phoneAlt", email, nif,
               is_primary_contact AS "isPrimary"
        FROM secretaria.guardians WHERE family_id = $1
        ORDER BY is_primary_contact DESC`, [student.familyId]);
 
     const enrollments = await this.ds.query(
-      `SELECT e.id, e.service_id AS "serviceId", sv.name AS "serviceName", sv.code AS "serviceCode",
+      `SELECT e.id, e.service_id AS "serviceId", sv.name AS "serviceName",
               e.group_id AS "groupId", g.name AS "groupName",
-              e.status, e.custom_fee AS "customFee", e.apoyo_level AS "apoyoLevel",
+              e.status, e.custom_fee AS "customFee",
               secretaria.fn_resolve_monthly_fee(e.id) AS "monthlyFee"
        FROM secretaria.enrollments e
        JOIN secretaria.services sv ON sv.id = e.service_id
@@ -383,68 +239,17 @@ export class StudentsController {
         const push = (col: string, val: any) => { params.push(val); sets.push(`${col}=$${params.length}`); };
         if (b.student.firstName  !== undefined) push('first_name',    b.student.firstName  ?? null);
         if (b.student.lastName   !== undefined) push('last_name',     b.student.lastName   ?? null);
-        if (b.student.documentNumber !== undefined) push('document_number', normalizeStudentDocumentNumber(b.student.documentNumber));
         if (b.student.birthDate  !== undefined) push('birth_date',    b.student.birthDate  ?? null);
         if (b.student.gradeLabel !== undefined) push('grade_label',   b.student.gradeLabel ?? null);
         if (b.student.schoolOrigin !== undefined) push('school_origin', b.student.schoolOrigin ?? null);
-        if (b.student.birthPlace !== undefined) push('birth_place',   b.student.birthPlace ?? null);
-        if (b.student.email      !== undefined) push('email',         b.student.email      ?? null);
-        if (b.student.phone      !== undefined) push('phone',         b.student.phone      ?? null);
         if (b.student.address    !== undefined) push('address',       b.student.address    ?? null);
         if (b.student.postalCode !== undefined) push('postal_code',   b.student.postalCode ?? null);
         if (b.student.city       !== undefined) push('city',          b.student.city       ?? null);
-        if (b.student.interests  !== undefined) push('interests',     b.student.interests  ?? null);
         if (b.student.notes      !== undefined) push('notes',         b.student.notes      ?? null);
         if (sets.length > 0) {
           params.push(id);
-          const idParam = params.length;
-          if (b.expectedUpdatedAt) {
-            // Comparacion de version en JS (robusta: no depende del shape de retorno de UPDATE en TypeORM).
-            // SELECT ... FOR UPDATE bloquea la fila hasta el final de la transaccion, evitando carreras.
-            const rows = await m.query(`SELECT updated_at FROM secretaria.students WHERE id=$1 FOR UPDATE`, [id]);
-            if (!rows || rows.length === 0) {
-              throw new VersionConflictException(null);
-            }
-            const current = new Date(rows[0].updated_at).getTime();
-            const expected = new Date(b.expectedUpdatedAt).getTime();
-            if (current !== expected) {
-              const [cur] = await m.query(`SELECT * FROM secretaria.students WHERE id=$1`, [id]);
-              throw new VersionConflictException(cur ?? null);
-            }
-          }
-          // Aplicar el UPDATE (incondicional; el trigger BEFORE UPDATE sube updated_at).
-          // `params` ya tiene los valores de columnas + id; idParam apunta al id.
-          await m.query(`UPDATE secretaria.students SET ${sets.join(',')} WHERE id=$${idParam}`, params);
-
-          // Secretaría is the authoritative source for birth dates. Keep both
-          // MW Panel fields aligned in the same transaction so age displays
-          // cannot drift again after an edit here.
-          if (b.student.birthDate) {
-            await m.query(
-              `UPDATE public.students mw
-                  SET "birthDate"=$1::date, "updatedAt"=CURRENT_TIMESTAMP
-                 FROM secretaria.students sec
-                WHERE sec.id=$2 AND sec.mwpanel_student_id=mw.id`,
-              [b.student.birthDate, id],
-            );
-            await m.query(
-              `UPDATE public.user_profiles profile
-                  SET "dateOfBirth"=$1::date, "updatedAt"=CURRENT_TIMESTAMP
-                 FROM public.students mw
-                 JOIN secretaria.students sec ON sec.mwpanel_student_id=mw.id
-                WHERE sec.id=$2 AND profile."userId"=mw."userId"`,
-              [b.student.birthDate, id],
-            );
-          }
+          await m.query(`UPDATE secretaria.students SET ${sets.join(',')} WHERE id=$${params.length}`, params);
         }
-      }
-
-      // Familia: hermanos/as (campo propio, no notas)
-      if (b.family?.siblings !== undefined) {
-        await m.query(
-          `UPDATE secretaria.families f SET siblings=$1
-           FROM secretaria.students s WHERE s.family_id=f.id AND s.id=$2`,
-          [b.family.siblings ?? null, id]);
       }
 
       // Upsert tutor principal (is_primary_contact = true)
@@ -456,21 +261,21 @@ export class StudentsController {
         if (existing.length > 0) {
           await m.query(
             `UPDATE secretaria.guardians SET
-               full_name=$1, relationship=$2, phone=$3, phone_alt=$4, email=$5, nif=$6, profession=$7
-             WHERE id=$8`,
+               full_name=$1, relationship=$2, phone=$3, phone_alt=$4, email=$5, nif=$6
+             WHERE id=$7`,
             [b.guardian1.fullName, b.guardian1.relationship || 'tutor',
              b.guardian1.phone || null, b.guardian1.phoneAlt || null,
-             b.guardian1.email || null, b.guardian1.nif || null, b.guardian1.profession || null,
+             b.guardian1.email || null, b.guardian1.nif || null,
              existing[0].id]);
         } else {
           const [student] = await m.query(`SELECT family_id FROM secretaria.students WHERE id=$1`, [id]);
           await m.query(
             `INSERT INTO secretaria.guardians
-               (family_id, full_name, relationship, phone, phone_alt, email, nif, profession, is_primary_contact)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true)`,
+               (family_id, full_name, relationship, phone, phone_alt, email, nif, is_primary_contact)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,true)`,
             [student.family_id, b.guardian1.fullName, b.guardian1.relationship || 'tutor',
              b.guardian1.phone || null, b.guardian1.phoneAlt || null,
-             b.guardian1.email || null, b.guardian1.nif || null, b.guardian1.profession || null]);
+             b.guardian1.email || null, b.guardian1.nif || null]);
         }
       }
 
@@ -483,20 +288,20 @@ export class StudentsController {
         if (existing2.length > 0) {
           await m.query(
             `UPDATE secretaria.guardians SET
-               full_name=$1, relationship=$2, phone=$3, phone_alt=$4, email=$5, nif=$6, profession=$7
-             WHERE id=$8`,
+               full_name=$1, relationship=$2, phone=$3, phone_alt=$4, email=$5, nif=$6
+             WHERE id=$7`,
             [b.guardian2.fullName, b.guardian2.relationship || 'tutor',
              b.guardian2.phone || null, b.guardian2.phoneAlt || null,
-             b.guardian2.email || null, b.guardian2.nif || null, b.guardian2.profession || null,
+             b.guardian2.email || null, b.guardian2.nif || null,
              existing2[0].id]);
         } else {
           await m.query(
             `INSERT INTO secretaria.guardians
-               (family_id, full_name, relationship, phone, phone_alt, email, nif, profession, is_primary_contact)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,false)`,
+               (family_id, full_name, relationship, phone, phone_alt, email, nif, is_primary_contact)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,false)`,
             [student.family_id, b.guardian2.fullName, b.guardian2.relationship || 'tutor',
              b.guardian2.phone || null, b.guardian2.phoneAlt || null,
-             b.guardian2.email || null, b.guardian2.nif || null, b.guardian2.profession || null]);
+             b.guardian2.email || null, b.guardian2.nif || null]);
         }
       }
 
@@ -561,24 +366,24 @@ export class StudentsController {
       } else {
         const displayName = [b.student?.firstName, b.student?.lastName]
           .filter(Boolean).join(' ') || 'Familia sin nombre';
-        const family = await m.save(m.create(Family, { displayName, siblings: b.family?.siblings || null }));
+        const family = await m.save(m.create(Family, { displayName }));
         familyId = family.id;
         // Tutores solo al crear una familia nueva (la existente ya tiene los suyos)
         if (b.guardian1?.fullName) {
           await m.query(
             `INSERT INTO secretaria.guardians
-               (family_id, full_name, relationship, phone, phone_alt, email, nif, profession, is_primary_contact)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true)`,
+               (family_id, full_name, relationship, phone, phone_alt, email, nif, is_primary_contact)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,true)`,
             [familyId, b.guardian1.fullName, b.guardian1.relationship || 'tutor',
-             b.guardian1.phone || null, b.guardian1.phoneAlt || null, b.guardian1.email || null, b.guardian1.nif || null, b.guardian1.profession || null]);
+             b.guardian1.phone || null, b.guardian1.phoneAlt || null, b.guardian1.email || null, b.guardian1.nif || null]);
         }
         if (b.guardian2?.fullName) {
           await m.query(
             `INSERT INTO secretaria.guardians
-               (family_id, full_name, relationship, phone, phone_alt, email, nif, profession, is_primary_contact)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,false)`,
+               (family_id, full_name, relationship, phone, phone_alt, email, nif, is_primary_contact)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,false)`,
             [familyId, b.guardian2.fullName, b.guardian2.relationship || 'tutor',
-             b.guardian2.phone || null, b.guardian2.phoneAlt || null, b.guardian2.email || null, b.guardian2.nif || null, b.guardian2.profession || null]);
+             b.guardian2.phone || null, b.guardian2.phoneAlt || null, b.guardian2.email || null, b.guardian2.nif || null]);
         }
       }
 
@@ -587,17 +392,12 @@ export class StudentsController {
         familyId: familyId,
         firstName: b.student?.firstName || null,
         lastName:  b.student?.lastName  || null,
-        documentNumber: normalizeStudentDocumentNumber(b.student?.documentNumber),
         birthDate: b.student?.birthDate || null,
-        birthPlace: b.student?.birthPlace || null,
-        email: b.student?.email || null,
-        phone: b.student?.phone || null,
         gradeLabel: b.student?.gradeLabel || null,
         schoolOrigin: b.student?.schoolOrigin || null,
         address: b.student?.address || null,
         postalCode: b.student?.postalCode || null,
         city: b.student?.city || null,
-        interests: b.student?.interests || null,
         notes: b.student?.notes || null,
       }));
 
@@ -713,14 +513,8 @@ export class StudentsController {
       LEFT JOIN secretaria.services sv ON sv.id=e.service_id
       WHERE s.is_active=false
          OR (
-           -- Todas las matrículas DEL CURSO ACTIVO están en baja (se ignoran cursos anteriores,
-           -- simétrico con la exclusión del listado de Alumnos)
-           EXISTS (SELECT 1 FROM secretaria.enrollments b
-                   JOIN secretaria.academic_years ayb ON ayb.id=b.academic_year_id AND ayb.is_active
-                   WHERE b.student_id=s.id AND b.status='baja')
-           AND NOT EXISTS (SELECT 1 FROM secretaria.enrollments a
-                           JOIN secretaria.academic_years aya ON aya.id=a.academic_year_id AND aya.is_active
-                           WHERE a.student_id=s.id AND a.status<>'baja')
+           EXISTS (SELECT 1 FROM secretaria.enrollments b WHERE b.student_id=s.id AND b.status='baja')
+           AND NOT EXISTS (SELECT 1 FROM secretaria.enrollments a WHERE a.student_id=s.id AND a.status<>'baja')
          )
       GROUP BY s.id
       ORDER BY s.deactivated_at DESC NULLS LAST, s.last_name`);
@@ -754,65 +548,5 @@ export class StudentsController {
       await m.query(`DELETE FROM secretaria.students WHERE id=$1`, [id]);
       return { ok: true };
     });
-  }
-
-  @Get(':id/bank') @Roles('secretaria_admin','secretaria_staff','direccion')
-  async getBank(@Param('id') id: string) {
-    const [st] = await this.ds.query(`SELECT family_id AS "familyId" FROM secretaria.students WHERE id=$1`, [id]);
-    if (!st) throw new NotFoundException('Alumno no encontrado');
-    const [familyAccount] = await this.ds.query(`
-      SELECT id, iban_last4 AS "ibanLast4", holder_name AS "holderName", sepa_mandate_ref AS "mandateRef"
-      FROM secretaria.bank_accounts
-      WHERE family_id=$1 AND student_id IS NULL AND is_active
-      ORDER BY created_at DESC LIMIT 1`, [st.familyId]);
-    const [override] = await this.ds.query(`
-      SELECT id, iban_last4 AS "ibanLast4", holder_name AS "holderName"
-      FROM secretaria.bank_accounts
-      WHERE student_id=$1 AND is_active
-      ORDER BY created_at DESC LIMIT 1`, [id]);
-    return { familyAccount: familyAccount || null, override: override || null };
-  }
-
-  @Post(':id/bank') @Roles('secretaria_admin','secretaria_staff')
-  async setBank(@Param('id') id: string, @Body() b: StudentBankDto) {
-    if (!SECRETARIA_CRYPTO_KEY) throw new BadRequestException('Falta SECRETARIA_CRYPTO_KEY en el servidor');
-    if (b.scope !== 'familia' && b.scope !== 'alumno') throw new BadRequestException('scope inválido');
-    const iban = normalizeIban(b.iban);
-    if (!isValidIban(iban)) throw new BadRequestException('IBAN no válido');
-    const last4 = iban.slice(-4);
-    const [st] = await this.ds.query(`SELECT family_id AS "familyId" FROM secretaria.students WHERE id=$1`, [id]);
-    if (!st) throw new NotFoundException('Alumno no encontrado');
-
-    if (b.scope === 'familia') {
-      await this.ds.transaction(async (m) => {
-        await m.query(
-          `UPDATE secretaria.bank_accounts SET is_active=false WHERE family_id=$1 AND student_id IS NULL AND is_active`,
-          [st.familyId]);
-        await m.query(`
-          INSERT INTO secretaria.bank_accounts(family_id, student_id, iban_encrypted, iban_last4, holder_name, sepa_mandate_ref, sepa_mandate_date, is_active)
-          VALUES ($1::uuid, NULL, pgp_sym_encrypt($2,$3), $4, $5,
-                  'MAND-'||substr(replace($1::text,'-',''),1,8)||'-'||to_char(now(),'YYYYMMDD'),
-                  now()::date, true)`,
-          [st.familyId, iban, SECRETARIA_CRYPTO_KEY, last4, b.holderName || null]);
-      });
-    } else {
-      await this.ds.transaction(async (m) => {
-        await m.query(
-          `UPDATE secretaria.bank_accounts SET is_active=false WHERE student_id=$1 AND is_active`, [id]);
-        await m.query(`
-          INSERT INTO secretaria.bank_accounts(family_id, student_id, iban_encrypted, iban_last4, holder_name, sepa_mandate_ref, sepa_mandate_date, is_active)
-          VALUES ($1::uuid, $2::uuid, pgp_sym_encrypt($3,$4), $5, $6, NULL, NULL, true)`,
-          [st.familyId, id, iban, SECRETARIA_CRYPTO_KEY, last4, b.holderName || null]);
-      });
-    }
-    return { ok: true, ibanLast4: last4, scope: b.scope };
-  }
-
-  @Delete(':id/bank-override') @Roles('secretaria_admin','secretaria_staff')
-  async deleteBankOverride(@Param('id') id: string) {
-    const [st] = await this.ds.query(`SELECT family_id FROM secretaria.students WHERE id=$1`, [id]);
-    if (!st) throw new NotFoundException('Alumno no encontrado');
-    await this.ds.query(`UPDATE secretaria.bank_accounts SET is_active=false WHERE student_id=$1 AND is_active`, [id]);
-    return { ok: true };
   }
 }

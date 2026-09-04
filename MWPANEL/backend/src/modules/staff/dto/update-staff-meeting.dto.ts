@@ -48,6 +48,11 @@ export class UpdateAgendaItemDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /** Reunión activa de destino cuando el punto pendiente debe aplazarse. */
+  @IsOptional()
+  @IsUUID()
+  targetMeetingId?: string;
 }
 
 export class UpdateStaffMeetingDto {

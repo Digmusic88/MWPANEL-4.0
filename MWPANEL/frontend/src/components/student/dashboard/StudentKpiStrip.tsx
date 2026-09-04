@@ -17,7 +17,7 @@ export default function StudentKpiStrip({ kpis }: { kpis: StudentOverview['kpis'
     { title: 'Asistencia', value: `${kpis.attendanceRate}%`, icon: <CalendarOutlined />, tone: 'teal', to: '/student/schedule', subLabel: 'Últimos 30 días' },
   ];
   return (
-    <Row gutter={[16, 16]}>
+    <Row gutter={[16, 16]} className="mw-dashboard-kpis">
       {cards.map((c) => (
         <Col xs={12} sm={12} lg={6} key={c.title}>
           <StatCard title={c.title} value={c.value} icon={c.icon} tone={c.tone} subLabel={c.subLabel} onClick={() => nav(c.to)} />

@@ -132,8 +132,8 @@ export class StaffMeetingRemindersService {
         <div style="border:1px solid #e8e8e8;border-top:none;padding:22px;border-radius:0 0 8px 8px;">
           <p style="margin:0 0 12px;">La reunión de claustro <strong>"${title}"</strong> (${fecha}) terminó hace
             <strong>${days} días</strong> y sigue sin cerrarse.</p>
-          <p style="margin:0 0 16px;">Por favor, revisa el acta y ciérrala desde la plataforma. Si no se cierra,
-            el sistema la archivará automáticamente a los 30 días.</p>
+          <p style="margin:0 0 16px;">Por favor, revisa el acta y ciérrala manualmente desde la plataforma.
+            Permanecerá visible como pendiente de cierre hasta que una persona la cierre.</p>
           <div style="text-align:center;margin-top:20px;">
             <a href="${PUBLIC_PLATFORM_URL}/admin/staff/meetings" style="display:inline-block;background:#6D9F83;color:#fff;text-decoration:none;padding:10px 20px;border-radius:6px;font-size:14px;">Ir a reuniones</a>
           </div>

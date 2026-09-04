@@ -10,6 +10,7 @@ import { AcademicYear } from '../students/entities/academic-year.entity';
 import { AcademicYearClosureService } from './services/academic-year-closure.service';
 import { YearStructureRolloverService } from './services/year-structure-rollover.service';
 import { CurrentAcademicYearService } from './current-academic-year.service';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @ApiTags('academic-years')
 @ApiBearerAuth()
@@ -39,7 +40,9 @@ export class AcademicYearsController {
   @ApiResponse({ status: 200, description: 'Año académico actual obtenido exitosamente' })
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT, UserRole.FAMILY)
   async findCurrent(): Promise<AcademicYear | null> {
-    return this.academicYearRepository.findOne({ where: { isCurrent: true } });
+    return this.academicYearRepository.findOne({
+      where: { isCurrent: true, isArchived: false },
+    });
   }
 
   @Get(':id/secretaria-status')
@@ -50,18 +53,45 @@ export class AcademicYearsController {
     try {
       const rows = await this.academicYearRepository.manager.query(
         `SELECT id, label, start_date, end_date, is_active, is_enrollment_open,
-                mwpanel_academic_year_id
+                mwpanel_academic_year_id,
+                (label = $2 AND start_date = $3::date AND end_date = $4::date) AS exact_match,
+                (mwpanel_academic_year_id = $1) AS linked_to_requested
          FROM secretaria.academic_years
-         WHERE mwpanel_academic_year_id = $1 OR label = $2
-         ORDER BY CASE WHEN mwpanel_academic_year_id = $1 THEN 0 ELSE 1 END
-         LIMIT 1`,
-        [year.id, year.name],
+         WHERE mwpanel_academic_year_id = $1
+            OR (label = $2 AND start_date = $3::date AND end_date = $4::date)
+         ORDER BY CASE WHEN mwpanel_academic_year_id = $1 THEN 0 ELSE 1 END, id`,
+        [year.id, year.name, year.startDate, year.endDate],
       );
-      const secretariaYear = rows[0] || null;
+      const exactRows = rows.filter((row) => row.exact_match);
+      const linkedRows = rows.filter((row) => row.linked_to_requested);
+      const linked =
+        exactRows.length === 1 &&
+        linkedRows.length === 1 &&
+        exactRows[0].id === linkedRows[0].id;
+      const ambiguous = exactRows.length > 1 || linkedRows.length > 1;
+      const conflict =
+        !ambiguous &&
+        ((linkedRows.length > 0 && !linked) ||
+          exactRows.some(
+            (row) => row.mwpanel_academic_year_id && row.mwpanel_academic_year_id !== year.id,
+          ));
+      const rawSecretariaYear = linkedRows[0] || exactRows[0] || null;
+      const secretariaYear = rawSecretariaYear
+        ? Object.fromEntries(
+            Object.entries(rawSecretariaYear).filter(
+              ([key]) => key !== 'exact_match' && key !== 'linked_to_requested',
+            ),
+          )
+        : null;
       return {
         available: true,
-        linked: secretariaYear?.mwpanel_academic_year_id === year.id,
-        matchedByName: !!secretariaYear && secretariaYear.mwpanel_academic_year_id !== year.id,
+        linked,
+        matchedByName:
+          exactRows.length === 1 &&
+          linkedRows.length === 0 &&
+          !exactRows[0].mwpanel_academic_year_id,
+        ambiguous,
+        conflict,
         secretariaYear,
       };
     } catch {
@@ -69,6 +99,8 @@ export class AcademicYearsController {
         available: false,
         linked: false,
         matchedByName: false,
+        ambiguous: false,
+        conflict: false,
         secretariaYear: null,
       };
     }
@@ -202,7 +234,15 @@ export class AcademicYearsController {
       }
     }
     const result = await this.academicYearRepository.manager.transaction(async (mgr) => {
-      await mgr.update(AcademicYear, {}, { isCurrent: false });
+      // EntityManager.update no admite un criterio vacío. QueryBuilder expresa
+      // de forma válida el UPDATE global y mantiene el desmarcado dentro de la
+      // misma transacción que activa el curso elegido.
+      await mgr
+        .createQueryBuilder()
+        .update(AcademicYear)
+        .set({ isCurrent: false })
+        .where('"isCurrent" = :isCurrent', { isCurrent: true })
+        .execute();
       await mgr.update(AcademicYear, { id }, { isCurrent: true, isArchived: false, archivedAt: null });
       return mgr.findOne(AcademicYear, { where: { id } });
     });
@@ -229,8 +269,13 @@ export class AcademicYearsController {
   @Put(':id/close')
   @ApiOperation({ summary: 'Cerrar el año: reconstruye el expediente y lo archiva (solo lectura)' })
   @Roles(UserRole.ADMIN)
-  async close(@Param('id') id: string) {
-    return this.closureService.closeYear(id);
+  async close(@Param('id') id: string, @CurrentUser() user: any, @Body('reason') reason?: string) {
+    const year = await this.findOne(id);
+    return this.closureService.closeYear(
+      id,
+      user.id,
+      reason || `Cierre ordinario del curso académico ${year.name}`,
+    );
   }
 
   @Put(':id/unarchive')
@@ -238,6 +283,7 @@ export class AcademicYearsController {
   @Roles(UserRole.ADMIN)
   async unarchive(@Param('id') id: string): Promise<AcademicYear> {
     const year = await this.findOne(id);
+    if (year.closedAt) throw new ConflictException('Un curso cerrado de forma definitiva no se puede reabrir; los cursos solo archivados sí pueden desarchivarse');
     year.isArchived = false;
     year.archivedAt = null;
     const saved = await this.academicYearRepository.save(year);

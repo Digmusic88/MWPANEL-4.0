@@ -56,6 +56,13 @@ export default registerAs('logger', () => {
     }),
   );
 
+  // Keep the audit file limited to explicit audit events. Without this filter,
+  // every info log (including operational metadata) was duplicated into the
+  // 30-day audit transport.
+  const auditOnlyFormat = winston.format((info) => (
+    info.audit === true ? info : false
+  ))();
+
   // Transportes para los logs
   const transports: winston.transport[] = [];
 
@@ -104,9 +111,7 @@ export default registerAs('logger', () => {
       maxSize: '20m',
       maxFiles: '30d',
       level: 'info',
-      format: logFormat,
-      // Solo logs con metadata de auditoría
-      // Note: filter property removed as it's not supported in this transport configuration
+      format: winston.format.combine(auditOnlyFormat, logFormat),
     }),
   );
 

@@ -35,3 +35,43 @@ test('board incluye todas las matrículas activas del alumno del mismo curso', a
   assert.match(studentsSql, /da\.enrollment_id=ea\.id/);
   assert.match(studentsSql, /UNION/);
 });
+
+test('board calcula ageAtDec31 a partir del curso académico activo', async () => {
+  const calls: Array<{ sql: string; params?: unknown[] }> = [];
+  const ds = {
+    query: async (sql: string, params?: unknown[]) => {
+      calls.push({ sql, params });
+      return [];
+    },
+  } as unknown as DataSource;
+
+  await new EnrollmentsController(ds).board(
+    '11111111-1111-4111-8111-111111111111',
+    '22222222-2222-4222-8222-222222222222',
+  );
+
+  const studentsSql = calls[1].sql;
+  assert.match(studentsSql, /JOIN secretaria\.academic_years ay ON ay\.id=\$1/);
+  assert.match(
+    studentsSql,
+    /EXTRACT\(YEAR FROM ay\.start_date\) - EXTRACT\(YEAR FROM COALESCE\(st\.birth_date, va\.birth_date\)\)/,
+  );
+  assert.match(studentsSql, /AS "ageAtDec31"/);
+});
+
+test('board incluye additionalTeacherNames en la query de groups', async () => {
+  const calls: Array<{ sql: string; params?: unknown[] }> = [];
+  const ds = {
+    query: async (sql: string, params?: unknown[]) => { calls.push({ sql, params }); return []; },
+  } as unknown as DataSource;
+
+  await new EnrollmentsController(ds).board(
+    '11111111-1111-4111-8111-111111111111',
+    '22222222-2222-4222-8222-222222222222',
+  );
+
+  const groupsSql = calls[0].sql;
+  assert.match(groupsSql, /FROM secretaria\.group_teachers gt2/);
+  assert.match(groupsSql, /JOIN secretaria\.teachers t2 ON t2\.id=gt2\.teacher_id/);
+  assert.match(groupsSql, /AS "additionalTeacherNames"/);
+});

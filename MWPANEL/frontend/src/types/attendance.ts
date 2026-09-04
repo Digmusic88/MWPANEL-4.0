@@ -54,6 +54,7 @@ export interface AttendanceRecord {
 export interface AttendanceRequest {
   id: string;
   studentId: string;
+  classGroupId?: string | null;
   type: AttendanceRequestType;
   date: string;
   reason: string;
@@ -91,6 +92,7 @@ export interface AttendanceRequest {
 }
 
 export interface CreateAttendanceRecordDto {
+  classGroupId?: string;
   studentId: string;
   date: string;
   status: AttendanceStatus;
@@ -100,6 +102,7 @@ export interface CreateAttendanceRecordDto {
 }
 
 export interface UpdateAttendanceRecordDto {
+  classGroupId?: string;
   status?: AttendanceStatus;
   justification?: string;
   arrivalTime?: string;
@@ -108,6 +111,7 @@ export interface UpdateAttendanceRecordDto {
 
 export interface CreateAttendanceRequestDto {
   studentId: string;
+  classGroupId?: string;
   type: AttendanceRequestType;
   date: string;
   reason: string;

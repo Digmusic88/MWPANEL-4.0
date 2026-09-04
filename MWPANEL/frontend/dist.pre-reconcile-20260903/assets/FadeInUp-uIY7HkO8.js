@@ -1,0 +1,1 @@
+import{j as s,m as e}from"./index-auqQ7Ar8.js";const m=({children:t,delay:i=0,duration:a=.6,distance:o=30,className:n=""})=>s.jsx(e.div,{className:n,initial:{opacity:0,y:o},animate:{opacity:1,y:0},transition:{duration:a,delay:i,ease:[.25,.46,.45,.94]},children:t});export{m as F};

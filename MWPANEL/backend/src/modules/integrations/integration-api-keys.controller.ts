@@ -37,16 +37,27 @@ export class IntegrationApiKeysController {
   @Get()
   @ApiOperation({ summary: 'Listar las API keys de integracion del profesor' })
   async list(@Request() request: any) {
-    const keys = await this.apiKeysService.listForTeacher(this.interactiveUserId(request));
+    const keys = await this.apiKeysService.listForTeacher(
+      this.interactiveUserId(request)
+    );
     return {
-      data: keys.map((key) => this.publicMetadata(key)),
+      data: keys.map(key => this.publicMetadata(key)),
     };
   }
 
   @Post()
-  @ApiOperation({ summary: 'Crear una API key compartida para Hermes (se muestra una sola vez)' })
-  async create(@Request() request: any, @Body() dto: CreateIntegrationApiKeyDto) {
-    const created = await this.apiKeysService.createForTeacher(this.interactiveUserId(request), dto);
+  @ApiOperation({
+    summary:
+      'Crear una API key compartida para Hermes (se muestra una sola vez)',
+  })
+  async create(
+    @Request() request: any,
+    @Body() dto: CreateIntegrationApiKeyDto
+  ) {
+    const created = await this.apiKeysService.createForTeacher(
+      this.interactiveUserId(request),
+      dto
+    );
     const { apiKey, ...metadata } = created;
     return {
       apiKey,
@@ -59,15 +70,18 @@ export class IntegrationApiKeysController {
   @ApiOperation({ summary: 'Revocar una API key del profesor' })
   async revoke(
     @Request() request: any,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUUIDPipe) id: string
   ): Promise<void> {
-    await this.apiKeysService.revokeForTeacher(this.interactiveUserId(request), id);
+    await this.apiKeysService.revokeForTeacher(
+      this.interactiveUserId(request),
+      id
+    );
   }
 
   private interactiveUserId(request: any): string {
     if (request.user?.impersonatedBy || request.user?.impBy) {
       throw new ForbiddenException(
-        'No puedes gestionar API keys durante una impersonación',
+        'No puedes gestionar API keys durante una impersonación'
       );
     }
     return request.user?.sub || request.user?.id || request.user?.userId;

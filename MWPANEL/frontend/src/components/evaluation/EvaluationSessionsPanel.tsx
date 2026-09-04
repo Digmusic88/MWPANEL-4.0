@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tag, Timeline, message } from 'antd'
-import { AuditOutlined, CheckOutlined, FileProtectOutlined, PlusOutlined, SignatureOutlined } from '@ant-design/icons'
+import { AuditOutlined, CheckOutlined, DownloadOutlined, FileProtectOutlined, PlusOutlined, SignatureOutlined } from '@ant-design/icons'
 import apiClient from '@services/apiClient'
 
 interface Period { id: string; name: string; workflowState?: string; academicYear?: { id: string; name: string } }
@@ -97,6 +97,18 @@ const EvaluationSessionsPanel: React.FC<{ periods: Period[]; mode?: 'admin' | 't
     catch (error: any) { message.error(error?.response?.data?.message || 'No se pudo cerrar el acta') }
   }
 
+  const downloadSignedMinutes = async (session: Session) => {
+    try {
+      const response = await apiClient.get(`/evaluation-sessions/${session.id}/signed-minutes.pdf`, { responseType: 'blob' })
+      const url = URL.createObjectURL(response.data)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `acta-evaluacion-${session.id}.pdf`
+      anchor.click()
+      URL.revokeObjectURL(url)
+    } catch (error: any) { message.error(error?.response?.data?.message || 'No se pudo descargar el acta firmada') }
+  }
+
   return <Card title="Sesiones y actas de evaluación" extra={mode === 'admin' ? <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>Nueva sesión</Button> : undefined} style={{ marginTop: 16 }}>
     <Alert type="info" showIcon message="Las decisiones de promoción, permanencia y titulación deben acordarse colegiadamente, motivarse y firmarse antes del cierre." style={{ marginBottom: 16 }} />
     <Table rowKey="id" loading={loading} dataSource={sessions} pagination={{ pageSize: 10 }} columns={[
@@ -123,6 +135,7 @@ const EvaluationSessionsPanel: React.FC<{ periods: Period[]; mode?: 'admin' | 't
       {mode === 'admin' && selected.status === 'in_progress' && <Button icon={<SignatureOutlined />} onClick={() => transition(selected, 'pending_signatures')}>Pasar a firmas</Button>}
       {selected.status === 'pending_signatures' && <Button icon={<SignatureOutlined />} onClick={() => sign(selected)}>Firmar</Button>}
       {mode === 'admin' && selected.status === 'pending_signatures' && <Button type="primary" icon={<CheckOutlined />} onClick={() => close(selected)}>V.º B.º y cerrar</Button>}
+      {selected.status === 'closed' && <Button icon={<DownloadOutlined />} onClick={() => downloadSignedMinutes(selected)}>Acta firmada</Button>}
     </Space>}>
       {selected && <>
         <Space style={{ marginBottom: 16 }}><Tag color={colors[selected.status]}>{labels[selected.status]}</Tag>{selected.minutesHash && <Tag icon={<AuditOutlined />}>Hash {selected.minutesHash.slice(0, 12)}…</Tag>}</Space>

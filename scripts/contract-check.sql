@@ -52,6 +52,8 @@ BEGIN
             ('public','attendance_records','academicYearId'),
             ('public','academic_years','id'),
             ('public','academic_years','name'),
+            ('public','academic_years','startDate'),
+            ('public','academic_years','endDate'),
             ('public','academic_years','isCurrent'),
             ('public','academic_records','id'),
             ('public','academic_records','studentId'),
@@ -121,6 +123,34 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN
         v_missing := v_missing || format(E'\n  - secretaria.v_docentes_mwpanel NO resuelve: %s', SQLERRM);
     END;
+
+    -- (4) El enlace de curso debe ser único y cualquier cambio debe quedar
+    -- registrado por el mecanismo canónico de auditoría de Secretaría.
+    IF NOT EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema = 'secretaria'
+           AND table_name = 'academic_years'
+           AND column_name = 'mwpanel_academic_year_id'
+    ) THEN
+        v_missing := v_missing || E'\n  - falta columna secretaria.academic_years.mwpanel_academic_year_id';
+    END IF;
+    IF to_regclass('secretaria.uq_secretaria_academic_years_mwpanel') IS NULL THEN
+        v_missing := v_missing || E'\n  - falta índice único uq_secretaria_academic_years_mwpanel';
+    END IF;
+    IF to_regprocedure('secretaria.fn_audit()') IS NULL THEN
+        v_missing := v_missing || E'\n  - falta función canónica secretaria.fn_audit()';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_trigger
+         WHERE tgrelid = 'secretaria.academic_years'::regclass
+           AND tgname = 'trg_audit_academic_years'
+           AND NOT tgisinternal
+           AND tgenabled <> 'D'
+    ) THEN
+        v_missing := v_missing || E'\n  - falta trigger activo trg_audit_academic_years';
+    END IF;
 
     IF v_missing <> '' THEN
         RAISE EXCEPTION 'CONTRATO ROTO Secretaria<-MW Panel:%', v_missing;

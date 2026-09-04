@@ -88,30 +88,34 @@ export class CreateFileResourceDto extends CreateLessonResourceDto {
     description: 'ID del archivo en Google Drive',
     example: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms'
   })
+  @IsOptional()
   @IsString()
-  driveFileId: string;
+  driveFileId?: string;
 
   @ApiProperty({
     description: 'Nombre original del archivo',
     example: 'fracciones_ejercicios.pdf'
   })
+  @IsOptional()
   @IsString()
-  originalFileName: string;
+  originalFileName?: string;
 
   @ApiProperty({
     description: 'Tipo MIME del archivo',
     example: 'application/pdf'
   })
+  @IsOptional()
   @IsString()
-  mimeType: string;
+  mimeType?: string;
 
   @ApiProperty({
     description: 'Tamaño del archivo en bytes',
     example: 2048576
   })
+  @IsOptional()
   @IsInt()
   @Min(0)
-  fileSize: number;
+  fileSize?: number;
 }
 
 // DTO específico para enlaces de YouTube
@@ -121,7 +125,7 @@ export class CreateYouTubeResourceDto extends CreateLessonResourceDto {
     example: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
   })
   @IsUrl()
-  @Matches(/^https:\/\/(www\.)?youtube\.com\/watch\?v=[\w-]+(&[\w=&-]*)?$|^https:\/\/youtu\.be\/[\w-]+(\?[\w=&-]*)?$/, {
+  @Matches(/^https:\/\/(www\.|m\.)?(youtube\.com\/(watch\?.*v=|shorts\/|embed\/)|youtu\.be\/)[\w?&=./%-]+$/, {
     message: 'Debe ser una URL válida de YouTube'
   })
   youtubeUrl: string;
@@ -202,16 +206,18 @@ export class CreatePresentationResourceDto extends CreateLessonResourceDto {
     description: 'ID del archivo de presentación en Google Drive',
     example: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms'
   })
+  @IsOptional()
   @IsString()
-  driveFileId: string;
+  driveFileId?: string;
 
   @ApiProperty({
     description: 'Tipo de presentación',
     example: 'google_slides',
     enum: ['google_slides', 'powerpoint', 'pdf']
   })
+  @IsOptional()
   @IsEnum(['google_slides', 'powerpoint', 'pdf'])
-  presentationType: 'google_slides' | 'powerpoint' | 'pdf';
+  presentationType?: 'google_slides' | 'powerpoint' | 'pdf';
 
   @ApiPropertyOptional({
     description: 'Número total de diapositivas',
@@ -488,4 +494,26 @@ export class ShareLessonResourceDto {
   })
   @IsOptional()
   expiresAt?: Date;
+}
+
+export enum LessonResourceAudienceMode {
+  PRIVATE = 'PRIVATE',
+  GROUP = 'GROUP',
+  SELECTED = 'SELECTED',
+}
+
+/**
+ * Destinatarios académicos de un material. Los IDs son de estudiantes, no de
+ * usuarios: el servidor resuelve y valida la pertenencia al grupo del espacio.
+ */
+export class SetLessonResourceAudienceDto {
+  @ApiProperty({ enum: LessonResourceAudienceMode })
+  @IsEnum(LessonResourceAudienceMode)
+  mode: LessonResourceAudienceMode;
+
+  @ApiPropertyOptional({ type: [String], description: 'Alumnos concretos del grupo' })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  studentIds?: string[];
 }

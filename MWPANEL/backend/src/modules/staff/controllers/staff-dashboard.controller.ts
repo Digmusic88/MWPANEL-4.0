@@ -36,8 +36,8 @@ export class StaffDashboardController {
 
     const [taskStats, meetingStats, upcomingMeetings] = await Promise.all([
       this.tasksService.getStats(userId),
-      this.meetingsService.getStats(),
-      this.meetingsService.findUpcoming(3),
+      this.meetingsService.getStats(user.id, user.role),
+      this.meetingsService.findUpcoming(3, user.id, user.role),
     ]);
 
     return {
@@ -48,10 +48,10 @@ export class StaffDashboardController {
   }
 
   @Get('my-stats')
-  async getMyStats(@CurrentUser() user: { id: string }) {
+  async getMyStats(@CurrentUser() user: { id: string; role: UserRole }) {
     const [taskStats, upcomingMeetings] = await Promise.all([
       this.tasksService.getStats(user.id),
-      this.meetingsService.findUpcoming(3),
+      this.meetingsService.findUpcoming(3, user.id, user.role),
     ]);
 
     return {

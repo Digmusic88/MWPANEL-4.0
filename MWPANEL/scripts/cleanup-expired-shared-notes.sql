@@ -2,7 +2,7 @@
 -- SCRIPT DE LIMPIEZA AUTOMÁTICA DIARIA
 -- Elimina comparticiones de apuntes expiradas
 -- ============================================
---
+-- 
 -- DESCRIPCIÓN:
 -- Este script marca como 'revoked' todas las comparticiones
 -- de apuntes que tienen fecha de expiración y han expirado.
@@ -31,11 +31,11 @@ DECLARE
     expired_count INTEGER;
 BEGIN
     SELECT COUNT(*) INTO expired_count
-    FROM shared_notes
-    WHERE status = 'active'
-      AND "expiresAt" IS NOT NULL
+    FROM shared_notes 
+    WHERE status = 'active' 
+      AND "expiresAt" IS NOT NULL 
       AND "expiresAt" < NOW();
-
+    
     RAISE NOTICE '📊 COMPARTICIONES EXPIRADAS ENCONTRADAS: %', expired_count;
 END
 $$;
@@ -49,26 +49,26 @@ DECLARE
     total_shared INTEGER;
 BEGIN
     -- Ejecutar UPDATE y obtener count de filas afectadas
-    UPDATE shared_notes
-    SET
+    UPDATE shared_notes 
+    SET 
         status = 'revoked',
         "updatedAt" = NOW()
-    WHERE
-        status = 'active'
-        AND "expiresAt" IS NOT NULL
+    WHERE 
+        status = 'active' 
+        AND "expiresAt" IS NOT NULL 
         AND "expiresAt" < NOW();
-
+    
     -- Obtener número de filas afectadas
     GET DIAGNOSTICS cleaned_count = ROW_COUNT;
-
+    
     -- Obtener estadísticas finales
-    SELECT
+    SELECT 
         COUNT(*) FILTER (WHERE status = 'active'),
         COUNT(*) FILTER (WHERE status = 'revoked'),
         COUNT(*)
     INTO total_active, total_revoked, total_shared
     FROM shared_notes;
-
+    
     RAISE NOTICE '✅ LIMPIEZA COMPLETADA: % comparticiones marcadas como revocadas', cleaned_count;
     RAISE NOTICE '📈 ESTADÍSTICAS FINALES:';
     RAISE NOTICE '   - Total comparticiones: %', total_shared;
@@ -89,11 +89,11 @@ DECLARE
     remaining_expired INTEGER;
 BEGIN
     SELECT COUNT(*) INTO remaining_expired
-    FROM shared_notes
-    WHERE status = 'active'
-      AND "expiresAt" IS NOT NULL
+    FROM shared_notes 
+    WHERE status = 'active' 
+      AND "expiresAt" IS NOT NULL 
       AND "expiresAt" < NOW();
-
+    
     IF remaining_expired > 0 THEN
         RAISE WARNING '⚠️ ADVERTENCIA: Quedan % comparticiones expiradas sin limpiar', remaining_expired;
     ELSE

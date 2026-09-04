@@ -29,4 +29,12 @@ describe('OfficialAcademicDocumentsService', () => {
   it('exige destino y fecha para un traslado', async () => {
     await expect(service.create({ academicRecordId: 'r1', type: AcademicDocumentType.TRANSFER_REPORT, curricularRegulation: 'RD 217/2022' }, { id: 'admin' })).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it('separa las actas colegiadas de los documentos individuales', async () => {
+    await expect(service.create({
+      academicRecordId: 'r1',
+      type: AcademicDocumentType.EVALUATION_MINUTES,
+      curricularRegulation: 'RD 217/2022',
+    }, { id: 'admin' })).rejects.toThrow('documentos colegiados de grupo');
+  });
 });

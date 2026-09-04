@@ -5,7 +5,8 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between, In, Like, QueryBuilder } from 'typeorm';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { Repository, Between, In, Like, QueryBuilder, DataSource } from 'typeorm';
 import {
   CalendarEvent,
   CalendarEventGroup,
@@ -36,6 +37,8 @@ const NON_MATCHING_UUID = '00000000-0000-0000-0000-000000000000';
 @Injectable()
 export class CalendarService {
   constructor(
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
     @InjectRepository(CalendarEvent)
     private calendarEventsRepository: Repository<CalendarEvent>,
     @InjectRepository(CalendarEventGroup)
@@ -105,7 +108,7 @@ export class CalendarService {
   async findAll(
     query: CalendarEventQueryDto,
     userId: string,
-  ): Promise<CalendarEvent[]> {
+  ): Promise<any[]> {
 
     const user = await this.usersRepository.findOne({
       where: { id: userId },
@@ -133,7 +136,7 @@ export class CalendarService {
     // Aplicar filtros de fecha
     if (query.startDate && query.endDate) {
       queryBuilder.andWhere(
-        'event.startDate >= :startDate AND event.endDate <= :endDate',
+        'event.startDate <= :endDate AND event.endDate >= :startDate',
         {
           startDate: new Date(query.startDate),
           endDate: new Date(query.endDate),
@@ -191,10 +194,154 @@ export class CalendarService {
     // DEBUG: Log SQL query
 
     const results = await queryBuilder.getMany();
-    return results;
+    const secretariaEvents = await this.getSecretariaCalendarEvents(query);
+    return [...results, ...secretariaEvents].sort(
+      (a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime(),
+    );
   }
 
-  async findOne(id: string, userId: string): Promise<CalendarEvent> {
+  /**
+   * Secretaría remains the source of truth for the school calendar.  MW Panel
+   * reads those rows directly from the shared schema, so holidays and manual
+   * centre events cannot drift between two copied tables.
+   */
+  private async getSecretariaCalendarEvents(query: CalendarEventQueryDto): Promise<any[]> {
+    const from = query.startDate ? new Date(query.startDate).toISOString().slice(0, 10) : null;
+    const to = query.endDate ? new Date(query.endDate).toISOString().slice(0, 10) : null;
+    const external: any[] = [];
+
+    if (!query.type || query.type === CalendarEventType.GENERAL_EVENT || query.type === CalendarEventType.MEETING || query.type === CalendarEventType.EVALUATION) {
+      const manualRows = await this.dataSource.query(
+        `SELECT e.id, e.title, e.description, e.event_type AS "eventType",
+                to_char(e.event_date, 'YYYY-MM-DD') AS date,
+                NULLIF(e.event_time, '') AS "eventTime",
+                NULLIF(e.end_time, '') AS "endTime", e.location
+           FROM secretaria.events e
+          WHERE ($1::date IS NULL OR e.event_date >= $1::date)
+            AND ($2::date IS NULL OR e.event_date <= $2::date)
+          ORDER BY e.event_date, e.event_time NULLS LAST`,
+        [from, to],
+      );
+      for (const row of manualRows) {
+        const type = this.mapSecretariaEventType(row.eventType);
+        if (query.type && query.type !== type) continue;
+        external.push(this.toExternalCalendarEvent({
+          id: `secretaria-event-${row.id}`,
+          sourceId: row.id,
+          title: row.title,
+          description: row.description,
+          date: row.date,
+          startTime: row.eventTime,
+          endTime: row.endTime,
+          location: row.location,
+          type,
+          color: this.externalEventColor(type),
+          sourceKind: 'event',
+        }));
+      }
+    }
+
+    if (!query.type || query.type === CalendarEventType.HOLIDAY) {
+      const nonClassRows = await this.dataSource.query(
+        `SELECT nc.id, nc.label, nc.kind,
+                to_char(day_value, 'YYYY-MM-DD') AS date,
+                to_char(nc.date, 'YYYY-MM-DD') AS "rangeStart",
+                to_char(COALESCE(nc.end_date, nc.date), 'YYYY-MM-DD') AS "rangeEnd"
+           FROM secretaria.non_class_days nc
+           JOIN secretaria.academic_years ay ON ay.id = nc.academic_year_id
+          CROSS JOIN LATERAL generate_series(
+            GREATEST(nc.date, COALESCE($1::date, nc.date)),
+            LEAST(COALESCE(nc.end_date, nc.date), COALESCE($2::date, COALESCE(nc.end_date, nc.date))),
+            interval '1 day'
+          ) AS day_value
+          WHERE ay.is_active = true
+            AND ($1::date IS NULL OR COALESCE(nc.end_date, nc.date) >= $1::date)
+            AND ($2::date IS NULL OR nc.date <= $2::date)
+          ORDER BY day_value, nc.label`,
+        [from, to],
+      );
+      for (const row of nonClassRows) {
+        external.push(this.toExternalCalendarEvent({
+          id: `secretaria-nonclass-${row.id}-${row.date}`,
+          sourceId: row.id,
+          title: row.label,
+          description: this.nonClassKindLabel(row.kind),
+          date: row.date,
+          type: CalendarEventType.HOLIDAY,
+          color: '#8B6FA8',
+          sourceKind: 'non_class_day',
+          rangeStart: row.rangeStart,
+          rangeEnd: row.rangeEnd,
+        }));
+      }
+    }
+
+    if (query.search) {
+      const needle = query.search.toLocaleLowerCase('es');
+      return external.filter((event) =>
+        `${event.title} ${event.description || ''}`.toLocaleLowerCase('es').includes(needle),
+      );
+    }
+    return external;
+  }
+
+  private toExternalCalendarEvent(data: any): any {
+    const startTime = data.startTime || '00:00';
+    const endTime = data.endTime || '23:59';
+    return {
+      id: data.id,
+      title: data.title,
+      description: data.description || null,
+      startDate: `${data.date}T${startTime}:00`,
+      endDate: `${data.date}T${endTime}:59`,
+      type: data.type,
+      visibility: CalendarEventVisibility.PUBLIC,
+      color: data.color,
+      isAllDay: !data.startTime,
+      location: data.location || null,
+      isRecurrent: false,
+      recurrenceType: 'none',
+      tags: ['secretaria', 'calendario-escolar'],
+      priority: data.type === CalendarEventType.HOLIDAY ? 2 : 1,
+      isActive: true,
+      autoNotify: false,
+      notifyBefore: 0,
+      attachments: [],
+      links: [],
+      createdBy: null,
+      eventGroups: [],
+      eventSubjects: [],
+      eventStudents: [],
+      source: 'secretaria',
+      sourceId: data.sourceId,
+      sourceKind: data.sourceKind,
+      sourceRangeStart: data.rangeStart || data.date,
+      sourceRangeEnd: data.rangeEnd || data.date,
+    };
+  }
+
+  private mapSecretariaEventType(type: string): CalendarEventType {
+    if (type === 'reunion') return CalendarEventType.MEETING;
+    if (type === 'examen_oficial' || type === 'convocatoria') return CalendarEventType.EVALUATION;
+    return CalendarEventType.GENERAL_EVENT;
+  }
+
+  private externalEventColor(type: CalendarEventType): string {
+    if (type === CalendarEventType.MEETING) return '#5B93C4';
+    if (type === CalendarEventType.EVALUATION) return '#C46A5A';
+    return '#579172';
+  }
+
+  private nonClassKindLabel(kind: string): string {
+    return ({ festivo: 'Festivo escolar', puente: 'Puente escolar', descanso: 'Día no lectivo', vacaciones: 'Vacaciones escolares' } as Record<string, string>)[kind] || 'Día sin clase';
+  }
+
+  async findOne(id: string, userId: string): Promise<any> {
+    if (this.isSecretariaEventId(id)) {
+      const event = (await this.getSecretariaCalendarEvents({})).find((item) => item.id === id);
+      if (!event) throw new NotFoundException('Evento de Secretaría no encontrado');
+      return event;
+    }
     const event = await this.calendarEventsRepository.findOne({
       where: { id, isActive: true },
       relations: [
@@ -229,7 +376,10 @@ export class CalendarService {
     id: string,
     updateEventDto: UpdateCalendarEventDto,
     userId: string,
-  ): Promise<CalendarEvent> {
+  ): Promise<any> {
+    if (this.isSecretariaEventId(id)) {
+      return this.updateSecretariaEvent(id, updateEventDto, userId);
+    }
     const event = await this.findOne(id, userId);
 
     // Verificar permisos de edición
@@ -283,6 +433,12 @@ export class CalendarService {
   }
 
   async remove(id: string, userId: string): Promise<void> {
+    if (this.isSecretariaEventId(id)) {
+      await this.assertAdmin(userId);
+      throw new BadRequestException(
+        'Los elementos del calendario escolar se conservan. Puedes editarlos desde MW Panel o gestionarlos en Secretaría.',
+      );
+    }
     const event = await this.findOne(id, userId);
 
     // Verificar permisos de eliminación
@@ -293,6 +449,73 @@ export class CalendarService {
       isActive: false,
       lastModifiedById: userId,
     });
+  }
+
+  private isSecretariaEventId(id: string): boolean {
+    return /^secretaria-(event|nonclass)-[0-9a-f-]{36}(?:-\d{4}-\d{2}-\d{2})?$/i.test(id);
+  }
+
+  private parseSecretariaEventId(id: string): { kind: 'event' | 'nonclass'; sourceId: string } | null {
+    const match = id.match(/^secretaria-(event|nonclass)-([0-9a-f-]{36})(?:-\d{4}-\d{2}-\d{2})?$/i);
+    return match ? { kind: match[1] as 'event' | 'nonclass', sourceId: match[2] } : null;
+  }
+
+  private async assertAdmin(userId: string): Promise<void> {
+    const user = await this.usersRepository.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('Usuario no encontrado');
+    if (user.role !== 'admin') {
+      throw new ForbiddenException('Solo administración puede modificar el calendario escolar');
+    }
+  }
+
+  private async updateSecretariaEvent(
+    id: string,
+    updateEventDto: UpdateCalendarEventDto,
+    userId: string,
+  ): Promise<any> {
+    await this.assertAdmin(userId);
+    const source = this.parseSecretariaEventId(id);
+    if (!source) throw new BadRequestException('Identificador de calendario no válido');
+
+    if (source.kind === 'event') {
+      const start = updateEventDto.startDate ? new Date(updateEventDto.startDate) : null;
+      const end = updateEventDto.endDate ? new Date(updateEventDto.endDate) : null;
+      const eventType = updateEventDto.type
+        ? updateEventDto.type === CalendarEventType.MEETING
+          ? 'reunion'
+          : updateEventDto.type === CalendarEventType.EVALUATION
+            ? 'examen_oficial'
+            : 'otro'
+        : null;
+      await this.dataSource.query(
+        `UPDATE secretaria.events
+            SET title = COALESCE($2, title), description = COALESCE($3, description),
+                location = COALESCE($4, location), event_type = COALESCE($5, event_type),
+                event_time = COALESCE($6::time, event_time), end_time = COALESCE($7::time, end_time)
+          WHERE id = $1`,
+        [
+          source.sourceId,
+          updateEventDto.title || null,
+          updateEventDto.description ?? null,
+          updateEventDto.location ?? null,
+          eventType,
+          start ? `${String(start.getUTCHours()).padStart(2, '0')}:${String(start.getUTCMinutes()).padStart(2, '0')}` : null,
+          end ? `${String(end.getUTCHours()).padStart(2, '0')}:${String(end.getUTCMinutes()).padStart(2, '0')}` : null,
+        ],
+      );
+    } else {
+      // The general event editor does not expose a date range.  Preserve the
+      // authoritative vacation/holiday range and only edit its descriptive
+      // fields here, avoiding accidental truncation to the clicked day.
+      await this.dataSource.query(
+        `UPDATE secretaria.non_class_days SET label = COALESCE($2, label) WHERE id = $1`,
+        [source.sourceId, updateEventDto.title || null],
+      );
+    }
+
+    const refreshed = (await this.getSecretariaCalendarEvents({})).find((item) => item.id === id);
+    if (!refreshed) throw new NotFoundException('Evento de Secretaría no encontrado');
+    return refreshed;
   }
 
   // ==================== MÉTODOS AUXILIARES ====================

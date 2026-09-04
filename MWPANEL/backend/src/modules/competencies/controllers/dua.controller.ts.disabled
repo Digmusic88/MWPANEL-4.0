@@ -1,0 +1,467 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Patch,
+  UseGuards,
+  Param,
+  Query,
+  Body,
+  Request,
+  ParseUUIDPipe,
+  ValidationPipe,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiBearerAuth,
+  ApiResponse,
+} from '@nestjs/swagger';
+import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../../common/guards/roles.guard';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { UserRole } from '../../users/entities/user.entity';
+import { DuaService } from '../services/dua.service';
+import { CreateDuaProfileDto } from '../dto/create-dua-profile.dto';
+import { UpdateDuaProfileDto } from '../dto/update-dua-profile.dto';
+import { CreateDuaAccommodationDto } from '../dto/create-dua-accommodation.dto';
+import { UpdateDuaAccommodationDto } from '../dto/update-dua-accommodation.dto';
+import { 
+  EducationalNeedType, 
+  SupportLevel 
+} from '../entities/dua-profile.entity';
+import { 
+  AccommodationCategory,
+  AccommodationType,
+  AccommodationStatus 
+} from '../entities/dua-accommodation.entity';
+
+/**
+ * Controller para el Diseño Universal para el Aprendizaje (DUA)
+ * Gestiona perfiles de accesibilidad y acomodaciones educativas
+ * Cumple con LOMLOE y principios UDL
+ */
+@ApiTags('DUA - Diseño Universal para el Aprendizaje')
+@Controller('dua')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@ApiBearerAuth()
+export class DuaController {
+  constructor(private readonly duaService: DuaService) {}
+
+  // ========== ENDPOINTS DE PERFILES DUA ==========
+
+  @Post('profiles')
+  @ApiOperation({ 
+    summary: 'Crear nuevo perfil DUA',
+    description: 'Crea un perfil de Diseño Universal para el Aprendizaje para un estudiante'
+  })
+  @ApiResponse({ status: 201, description: 'Perfil DUA creado exitosamente' })
+  @ApiResponse({ status: 409, description: 'El estudiante ya tiene un perfil DUA activo' })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  createProfile(
+    @Body(ValidationPipe) createDto: CreateDuaProfileDto,
+    @Request() req,
+  ) {
+    return this.duaService.createProfile(createDto, req.user.id);
+  }
+
+  @Get('profiles')
+  @ApiOperation({ 
+    summary: 'Obtener perfiles DUA con filtros',
+    description: 'Lista todos los perfiles DUA aplicando filtros opcionales'
+  })
+  @ApiQuery({ name: 'isActive', required: false, type: Boolean })
+  @ApiQuery({ name: 'educationalNeed', required: false, enum: EducationalNeedType })
+  @ApiQuery({ name: 'supportLevel', required: false, enum: SupportLevel })
+  @ApiQuery({ name: 'needsReview', required: false, type: Boolean })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  findAllProfiles(
+    @Request() req,
+    @Query('isActive') isActive?: boolean,
+    @Query('educationalNeed') educationalNeed?: EducationalNeedType,
+    @Query('supportLevel') supportLevel?: SupportLevel,
+    @Query('needsReview') needsReview?: boolean,
+  ) {
+    const teacherId = req.user.role === UserRole.TEACHER ? req.user.id : undefined;
+    
+    return this.duaService.findAllProfiles({
+      isActive,
+      educationalNeed,
+      supportLevel,
+      needsReview,
+      teacherId,
+    });
+  }
+
+  @Get('profiles/:id')
+  @ApiOperation({ summary: 'Obtener un perfil DUA específico' })
+  @ApiParam({ name: 'id', description: 'ID del perfil DUA' })
+  findOneProfile(@Param('id', ParseUUIDPipe) id: string) {
+    return this.duaService.findOneProfile(id);
+  }
+
+  @Get('students/:studentId/profile')
+  @ApiOperation({ 
+    summary: 'Obtener perfil DUA activo de un estudiante',
+    description: 'Retorna el perfil DUA activo del estudiante si existe'
+  })
+  @ApiParam({ name: 'studentId', description: 'ID del estudiante' })
+  findStudentProfile(@Param('studentId', ParseUUIDPipe) studentId: string) {
+    return this.duaService.findStudentProfile(studentId);
+  }
+
+  @Put('profiles/:id')
+  @ApiOperation({ summary: 'Actualizar perfil DUA' })
+  @ApiParam({ name: 'id', description: 'ID del perfil DUA' })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  updateProfile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(ValidationPipe) updateDto: UpdateDuaProfileDto,
+  ) {
+    return this.duaService.updateProfile(id, updateDto);
+  }
+
+  @Delete('profiles/:id')
+  @ApiOperation({ 
+    summary: 'Desactivar perfil DUA',
+    description: 'Marca el perfil como inactivo (soft delete)'
+  })
+  @ApiParam({ name: 'id', description: 'ID del perfil DUA' })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Roles(UserRole.ADMIN)
+  removeProfile(@Param('id', ParseUUIDPipe) id: string) {
+    return this.duaService.removeProfile(id);
+  }
+
+  // ========== ENDPOINTS DE ACOMODACIONES ==========
+
+  @Post('accommodations')
+  @ApiOperation({ 
+    summary: 'Crear nueva acomodación',
+    description: 'Crea una acomodación específica para un perfil DUA'
+  })
+  @ApiResponse({ status: 201, description: 'Acomodación creada exitosamente' })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  createAccommodation(
+    @Body(ValidationPipe) createDto: CreateDuaAccommodationDto,
+    @Request() req,
+  ) {
+    return this.duaService.createAccommodation(createDto, req.user.id);
+  }
+
+  @Get('accommodations')
+  @ApiOperation({ 
+    summary: 'Obtener acomodaciones con filtros',
+    description: 'Lista todas las acomodaciones aplicando filtros opcionales'
+  })
+  @ApiQuery({ name: 'duaProfileId', required: false })
+  @ApiQuery({ name: 'studentId', required: false })
+  @ApiQuery({ name: 'category', required: false, enum: AccommodationCategory })
+  @ApiQuery({ name: 'type', required: false, enum: AccommodationType })
+  @ApiQuery({ name: 'status', required: false, enum: AccommodationStatus })
+  @ApiQuery({ name: 'subjectId', required: false })
+  @ApiQuery({ name: 'isTemporary', required: false, type: Boolean })
+  @ApiQuery({ name: 'needsReview', required: false, type: Boolean })
+  findAllAccommodations(
+    @Query('duaProfileId') duaProfileId?: string,
+    @Query('studentId') studentId?: string,
+    @Query('category') category?: AccommodationCategory,
+    @Query('type') type?: AccommodationType,
+    @Query('status') status?: AccommodationStatus,
+    @Query('subjectId') subjectId?: string,
+    @Query('isTemporary') isTemporary?: boolean,
+    @Query('needsReview') needsReview?: boolean,
+  ) {
+    return this.duaService.findAllAccommodations({
+      duaProfileId,
+      studentId,
+      category,
+      type,
+      status,
+      subjectId,
+      isTemporary,
+      needsReview,
+    });
+  }
+
+  @Get('accommodations/:id')
+  @ApiOperation({ summary: 'Obtener una acomodación específica' })
+  @ApiParam({ name: 'id', description: 'ID de la acomodación' })
+  findOneAccommodation(@Param('id', ParseUUIDPipe) id: string) {
+    return this.duaService.findOneAccommodation(id);
+  }
+
+  @Put('accommodations/:id')
+  @ApiOperation({ summary: 'Actualizar acomodación' })
+  @ApiParam({ name: 'id', description: 'ID de la acomodación' })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  updateAccommodation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(ValidationPipe) updateDto: UpdateDuaAccommodationDto,
+  ) {
+    return this.duaService.updateAccommodation(id, updateDto);
+  }
+
+  @Patch('accommodations/:id/approve')
+  @ApiOperation({ 
+    summary: 'Aprobar acomodación',
+    description: 'Aprueba una acomodación propuesta'
+  })
+  @ApiParam({ name: 'id', description: 'ID de la acomodación' })
+  @Roles(UserRole.ADMIN)
+  approveAccommodation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Request() req,
+  ) {
+    return this.duaService.approveAccommodation(id, req.user.id);
+  }
+
+  @Patch('accommodations/:id/implement')
+  @ApiOperation({ 
+    summary: 'Implementar acomodación',
+    description: 'Marca una acomodación aprobada como implementada'
+  })
+  @ApiParam({ name: 'id', description: 'ID de la acomodación' })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  implementAccommodation(@Param('id', ParseUUIDPipe) id: string) {
+    return this.duaService.implementAccommodation(id);
+  }
+
+  @Patch('accommodations/:id/discontinue')
+  @ApiOperation({ 
+    summary: 'Descontinuar acomodación',
+    description: 'Marca una acomodación como descontinuada'
+  })
+  @ApiParam({ name: 'id', description: 'ID de la acomodación' })
+  @ApiResponse({ status: 200, description: 'Acomodación descontinuada' })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  discontinueAccommodation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('reason') reason: string,
+  ) {
+    return this.duaService.discontinueAccommodation(id, reason);
+  }
+
+  // ========== ENDPOINTS DE ANÁLISIS Y RECOMENDACIONES ==========
+
+  @Get('profiles/:profileId/recommendations')
+  @ApiOperation({ 
+    summary: 'Generar recomendaciones de acomodaciones',
+    description: 'Genera recomendaciones basadas en el perfil del estudiante'
+  })
+  @ApiParam({ name: 'profileId', description: 'ID del perfil DUA' })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  generateRecommendations(@Param('profileId', ParseUUIDPipe) profileId: string) {
+    return this.duaService.generateAccommodationRecommendations(profileId);
+  }
+
+  @Get('students/:studentId/effectiveness')
+  @ApiOperation({ 
+    summary: 'Analizar efectividad de acomodaciones',
+    description: 'Analiza qué acomodaciones están siendo efectivas para el estudiante'
+  })
+  @ApiParam({ name: 'studentId', description: 'ID del estudiante' })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  analyzeEffectiveness(@Param('studentId', ParseUUIDPipe) studentId: string) {
+    return this.duaService.analyzeAccommodationEffectiveness(studentId);
+  }
+
+  @Get('students/:studentId/impact')
+  @ApiOperation({ 
+    summary: 'Obtener impacto del DUA en el estudiante',
+    description: 'Analiza el impacto del sistema DUA en el progreso académico'
+  })
+  @ApiParam({ name: 'studentId', description: 'ID del estudiante' })
+  @ApiQuery({ name: 'startDate', required: false, type: Date })
+  @ApiQuery({ name: 'endDate', required: false, type: Date })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN, UserRole.FAMILY)
+  getStudentImpact(
+    @Param('studentId', ParseUUIDPipe) studentId: string,
+    @Query('startDate') startDate?: Date,
+    @Query('endDate') endDate?: Date,
+  ) {
+    return this.duaService.getStudentDuaImpact(studentId, startDate, endDate);
+  }
+
+  @Get('learning-situations/:id/plan')
+  @ApiOperation({ 
+    summary: 'Generar plan DUA para situación de aprendizaje',
+    description: 'Genera un plan de implementación DUA para una situación específica'
+  })
+  @ApiParam({ name: 'id', description: 'ID de la situación de aprendizaje' })
+  @ApiQuery({ name: 'classGroupId', required: true })
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  generateLearningSituationPlan(
+    @Param('id', ParseUUIDPipe) learningSituationId: string,
+    @Query('classGroupId', ParseUUIDPipe) classGroupId: string,
+  ) {
+    return this.duaService.generateDuaPlanForLearningSituation(
+      learningSituationId,
+      classGroupId,
+    );
+  }
+
+  // ========== ENDPOINTS DE EXPORTACIÓN ==========
+
+  @Get('export')
+  @ApiOperation({ 
+    summary: 'Exportar datos DUA',
+    description: 'Exporta datos DUA en formato JSON o CSV'
+  })
+  @ApiQuery({ name: 'studentId', required: false })
+  @ApiQuery({ name: 'classGroupId', required: false })
+  @ApiQuery({ name: 'startDate', required: false, type: Date })
+  @ApiQuery({ name: 'endDate', required: false, type: Date })
+  @ApiQuery({ name: 'format', required: false, enum: ['json', 'csv'] })
+  @Roles(UserRole.ADMIN)
+  exportData(
+    @Query('studentId') studentId?: string,
+    @Query('classGroupId') classGroupId?: string,
+    @Query('startDate') startDate?: Date,
+    @Query('endDate') endDate?: Date,
+    @Query('format') format: 'json' | 'csv' = 'json',
+  ) {
+    return this.duaService.exportDuaData(
+      {
+        studentId,
+        classGroupId,
+        startDate,
+        endDate,
+      },
+      format,
+    );
+  }
+
+  // ========== ENDPOINTS DE DASHBOARD ==========
+
+  @Get('dashboard/overview')
+  @ApiOperation({ 
+    summary: 'Dashboard general DUA',
+    description: 'Obtiene métricas generales del sistema DUA'
+  })
+  @Roles(UserRole.ADMIN)
+  async getDashboardOverview() {
+    const [
+      activeProfiles,
+      pendingAccommodations,
+      implementedAccommodations,
+      profilesNeedingReview,
+    ] = await Promise.all([
+      this.duaService.findAllProfiles({ isActive: true }),
+      this.duaService.findAllAccommodations({ status: AccommodationStatus.PROPOSED }),
+      this.duaService.findAllAccommodations({ status: AccommodationStatus.IMPLEMENTED }),
+      this.duaService.findAllProfiles({ needsReview: true }),
+    ]);
+
+    // Analizar distribución de necesidades educativas
+    const needsDistribution = activeProfiles.reduce((acc, profile) => {
+      profile.educationalNeeds?.forEach(need => {
+        acc[need] = (acc[need] || 0) + 1;
+      });
+      return acc;
+    }, {} as Record<string, number>);
+
+    // Analizar distribución de niveles de apoyo
+    const supportLevelDistribution = activeProfiles.reduce((acc, profile) => {
+      if (profile.supportLevel) {
+        acc[profile.supportLevel] = (acc[profile.supportLevel] || 0) + 1;
+      }
+      return acc;
+    }, {} as Record<string, number>);
+
+    return {
+      summary: {
+        totalActiveProfiles: activeProfiles.length,
+        pendingAccommodations: pendingAccommodations.length,
+        implementedAccommodations: implementedAccommodations.length,
+        profilesNeedingReview: profilesNeedingReview.length,
+      },
+      distributions: {
+        educationalNeeds: needsDistribution,
+        supportLevels: supportLevelDistribution,
+      },
+      alerts: {
+        profilesNeedingReview: profilesNeedingReview.map(p => ({
+          profileId: p.id,
+          studentId: p.studentId,
+          lastReviewed: p.lastReviewedAt,
+          nextReview: p.nextReviewDate,
+        })),
+        pendingApprovals: pendingAccommodations.slice(0, 10).map(a => ({
+          accommodationId: a.id,
+          name: a.name,
+          studentId: a.duaProfile.studentId,
+          createdAt: a.createdAt,
+        })),
+      },
+    };
+  }
+
+  @Get('dashboard/teacher')
+  @ApiOperation({ 
+    summary: 'Dashboard DUA para profesores',
+    description: 'Obtiene información DUA relevante para el profesor'
+  })
+  @Roles(UserRole.TEACHER)
+  async getTeacherDashboard(@Request() req) {
+    const teacherProfiles = await this.duaService.findAllProfiles({
+      isActive: true,
+      teacherId: req.user.id,
+    });
+
+    const studentIds = teacherProfiles.map(p => p.studentId);
+    const accommodations = [];
+
+    for (const studentId of studentIds) {
+      const studentAccommodations = await this.duaService.findAllAccommodations({
+        studentId,
+        status: AccommodationStatus.IMPLEMENTED,
+      });
+      accommodations.push(...studentAccommodations);
+    }
+
+    // Agrupar por categoría
+    const accommodationsByCategory = accommodations.reduce((acc, accommodation) => {
+      const category = accommodation.category;
+      if (!acc[category]) {
+        acc[category] = [];
+      }
+      acc[category].push(accommodation);
+      return acc;
+    }, {} as Record<string, any[]>);
+
+    return {
+      studentsWithDua: teacherProfiles.length,
+      activeAccommodations: accommodations.length,
+      accommodationsByCategory,
+      studentsNeedingReview: teacherProfiles
+        .filter(p => {
+          const thirtyDaysAgo = new Date();
+          thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+          return p.lastReviewedAt < thirtyDaysAgo;
+        })
+        .map(p => ({
+          profileId: p.id,
+          studentId: p.studentId,
+          studentName: `${p.student.user.profile.firstName} ${p.student.user.profile.lastName}`,
+          lastReviewed: p.lastReviewedAt,
+        })),
+      recentAccommodations: accommodations
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, 5)
+        .map(a => ({
+          id: a.id,
+          name: a.name,
+          category: a.category,
+          studentName: `${a.duaProfile.student.user.profile.firstName} ${a.duaProfile.student.user.profile.lastName}`,
+          createdAt: a.createdAt,
+        })),
+    };
+  }
+}

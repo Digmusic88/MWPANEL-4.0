@@ -381,8 +381,13 @@ export class EvaluationsService {
     return radar;
   }
 
-  async getAllPeriods(): Promise<EvaluationPeriod[]> {
+  async getAllPeriods(academicYearId?: string): Promise<EvaluationPeriod[]> {
     return this.evaluationPeriodsRepository.find({
+      where: {
+        academicYear: academicYearId
+          ? { id: academicYearId }
+          : { isCurrent: true, isArchived: false },
+      },
       relations: ['academicYear'],
       order: { startDate: 'ASC' }
     });
@@ -390,7 +395,10 @@ export class EvaluationsService {
 
   async getActivePeriod(): Promise<EvaluationPeriod> {
     const period = await this.evaluationPeriodsRepository.findOne({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        academicYear: { isCurrent: true, isArchived: false },
+      },
       relations: ['academicYear']
     });
 
@@ -404,7 +412,7 @@ export class EvaluationsService {
   async createEvaluationPeriods(): Promise<EvaluationPeriod[]> {
     // Obtener año académico actual
     const academicYear = await this.academicYearsRepository.findOne({
-      where: { isCurrent: true }
+      where: { isCurrent: true, isArchived: false }
     });
 
     if (!academicYear) {

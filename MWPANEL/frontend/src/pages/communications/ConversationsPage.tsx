@@ -268,6 +268,7 @@ const ConversationsPage: React.FC = () => {
   const conversationButtonRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const returnFocusParticipantRef = React.useRef<string | null>(null);
   const conversationsRequestRef = React.useRef(0);
+  const conversationSearchMountedRef = React.useRef(false);
   const threadRequestRef = React.useRef(0);
   const draftRequestRef = React.useRef(0);
   const [availableUsers, setAvailableUsers] = useState<Array<{
@@ -670,7 +671,11 @@ const ConversationsPage: React.FC = () => {
 
   // Cargar mensajes paginados y organizarlos en conversaciones.
   // append=true acumula con los ya cargados (botón "Cargar mensajes anteriores").
-  const loadConversations = async (append: boolean = false, page: number = 1) => {
+  const loadConversations = async (
+    append: boolean = false,
+    page: number = 1,
+    search: string = searchText.trim(),
+  ) => {
     const requestId = ++conversationsRequestRef.current;
     try {
       if (append) {
@@ -684,13 +689,22 @@ const ConversationsPage: React.FC = () => {
       let hasMore = false;
 
       if (user?.role === 'admin' && adminMode) {
-        const response = await apiClient.get(
-          `/communications/admin/messages?mode=${adminMode}&page=${page}&limit=${PAGE_SIZE}`
-        );
+        const params = new URLSearchParams({
+          mode: adminMode,
+          page: String(page),
+          limit: String(PAGE_SIZE),
+        });
+        if (search) params.set('search', search);
+        const response = await apiClient.get(`/communications/admin/messages?${params.toString()}`);
         pageMessages = response.data.messages || [];
         hasMore = response.data.hasMore || false;
       } else {
-        const response = await apiClient.get(`/communications/messages?page=${page}&limit=${PAGE_SIZE}`);
+        const params = new URLSearchParams({
+          page: String(page),
+          limit: String(PAGE_SIZE),
+        });
+        if (search) params.set('search', search);
+        const response = await apiClient.get(`/communications/messages?${params.toString()}`);
         pageMessages = response.data.data || [];
         hasMore = response.data.hasMore || false;
       }
@@ -778,7 +792,7 @@ const ConversationsPage: React.FC = () => {
 
   const loadOlderMessages = () => {
     if (!hasMoreMessages || loadingMore) return;
-    void loadConversations(true, messagesPage + 1);
+    void loadConversations(true, messagesPage + 1, searchText.trim());
   };
 
   // Carga (o pagina) los mensajes de un hilo 1:1 con un usuario concreto.
@@ -1524,6 +1538,21 @@ const ConversationsPage: React.FC = () => {
     loadDrafts();
     loadScheduled(true); // para el indicador "Programado" en la lista
   }, []);
+
+  // El buscador general consulta el histórico autorizado en el servidor. No
+  // filtra solamente las conversaciones que ya están cargadas en memoria.
+  useEffect(() => {
+    if (!conversationSearchMountedRef.current) {
+      conversationSearchMountedRef.current = true;
+      return;
+    }
+    const term = searchText.trim();
+    const timer = window.setTimeout(() => {
+      void loadConversations(false, 1, term);
+    }, 350);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchText]);
 
   // Recargar conversaciones cuando cambia el modo admin
   useEffect(() => {
@@ -2618,11 +2647,19 @@ const ConversationsPage: React.FC = () => {
       const participantName = `${conversation.participant?.profile?.firstName || ''} ${conversation.participant?.profile?.lastName || ''}`.toLowerCase();
       const childrenNames = (conversation.participant?.familyInfo?.children || '').toLowerCase();
       const lastMessageContent = conversation.lastMessage?.content?.toLowerCase() || '';
+      const lastMessageSubject = conversation.lastMessage?.subject?.toLowerCase() || '';
+      const relatedStudentName = conversation.lastMessage?.relatedStudent?.user?.profile
+        ? `${conversation.lastMessage.relatedStudent.user.profile.firstName || ''} ${conversation.lastMessage.relatedStudent.user.profile.lastName || ''}`.toLowerCase()
+        : '';
+      const groupName = conversation.lastMessage?.targetGroup?.name?.toLowerCase() || '';
 
       return (
         participantName.includes(searchLower) ||
         childrenNames.includes(searchLower) ||
-        lastMessageContent.includes(searchLower)
+        lastMessageContent.includes(searchLower) ||
+        lastMessageSubject.includes(searchLower) ||
+        relatedStudentName.includes(searchLower) ||
+        groupName.includes(searchLower)
       );
     });
   };
@@ -2641,10 +2678,11 @@ const ConversationsPage: React.FC = () => {
         {/* Search */}
         <div style={{ padding: '12px', borderBottom: '1px solid #f0f0f0', flexShrink: 0 }}>
           <Input
-            placeholder="Buscar conversaciones..."
+            placeholder="Buscar en todos los mensajes..."
             prefix={<SearchOutlined style={{ color: '#6b7280' }} />}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
+            onPressEnter={() => void loadConversations(false, 1, searchText.trim())}
             allowClear
             style={{ borderRadius: '8px' }}
           />

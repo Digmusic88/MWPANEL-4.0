@@ -44,8 +44,10 @@ import { Rubric } from '../../activities/entities/rubric.entity';
 import { CustomTab } from './custom-tab.entity';
 import { TaskSubjectAssignment } from './task-subject-assignment.entity';
 import { AcademicYear } from '../../students/entities/academic-year.entity';
+import { TaskRecurrenceSeries } from './task-recurrence-series.entity';
 import { EvaluationCriterion } from '../../competencies/entities/evaluation-criterion.entity';
 import { GradebookCategory } from '../../gradebook-structure/entities/gradebook-category.entity';
+import { LessonResource } from '../../lessons/entities/lesson-resource.entity';
 
 // CRÍTICO: TaskType enum - Define tipos de tareas estudiantiles
 // USADO POR: TaskService, TaskController, frontend TaskCard components
@@ -228,6 +230,16 @@ export class Task {
   @JoinColumn({ name: 'academicYearId' })
   academicYear?: AcademicYear;
 
+  @Column({ type: 'uuid', nullable: true })
+  recurrenceSeriesId?: string | null;
+
+  @ManyToOne(() => TaskRecurrenceSeries, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'recurrenceSeriesId' })
+  recurrenceSeries?: TaskRecurrenceSeries;
+
+  @Column({ type: 'int', nullable: true })
+  recurrenceIndex?: number | null;
+
   @CreateDateColumn()
   createdAt: Date;
 
@@ -273,6 +285,14 @@ export class Task {
 
   @OneToMany(() => TaskAttachment, (attachment) => attachment.task)
   attachments: TaskAttachment[];
+
+  @ManyToMany(() => LessonResource)
+  @JoinTable({
+    name: 'task_lesson_resources',
+    joinColumn: { name: 'taskId', referencedColumnName: 'id' },
+    inverseJoinColumn: { name: 'lessonResourceId', referencedColumnName: 'id' },
+  })
+  lessonResources: LessonResource[];
 
   @ManyToOne(() => Rubric, { nullable: true })
   @JoinColumn({ name: 'rubricId' })

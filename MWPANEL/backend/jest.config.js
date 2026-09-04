@@ -2,8 +2,11 @@ module.exports = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   rootDir: 'src',
   testRegex: '.*\\.spec\\.ts$',
+  // isolatedModules: transpila cada fichero aislado (sin type-check cruzado en jest).
+  // Decisión deliberada: el type-check de producción lo hace `nest build`; en jest
+  // acelera y evita fallos de worker por memoria al correr varias suites con type-check completo.
   transform: {
-    '^.+\\.(t|j)s$': 'ts-jest',
+    '^.+\\.(t|j)s$': ['ts-jest', { isolatedModules: true }],
   },
   collectCoverageFrom: [
     '**/*.(t|j)s',

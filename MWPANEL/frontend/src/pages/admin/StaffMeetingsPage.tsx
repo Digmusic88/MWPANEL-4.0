@@ -69,7 +69,7 @@ const StaffMeetingsPage: React.FC = () => {
   const [archivedTab, setArchivedTab] = useState<'active' | 'archived'>('active');
   const [pendingCloseOnly, setPendingCloseOnly] = useState(false);
   const [page, setPage] = useState(1);
-  const pageSize = 12;
+  const [pageSize, setPageSize] = useState(12);
 
   // Reset pagination when filters change
   React.useEffect(() => {
@@ -95,12 +95,18 @@ const StaffMeetingsPage: React.FC = () => {
     pendingClose: pendingCloseOnly || undefined,
     scheduledDateFrom: dateRange?.[0]?.format('YYYY-MM-DD'),
     scheduledDateTo: dateRange?.[1]?.format('YYYY-MM-DD'),
-    page,
-    limit: pageSize,
+    page: viewMode === 'calendar' ? 1 : page,
+    limit: viewMode === 'calendar' ? 100 : pageSize,
     sortOrder: archivedTab === 'archived' ? 'DESC' : 'ASC',
   });
 
-  const { data: upcomingMeetings, isLoading: upcomingLoading } = useUpcomingStaffMeetings();
+  const { data: transferableMeetingsData } = useStaffMeetings({
+    archived: 'active',
+    sortOrder: 'ASC',
+    limit: 100,
+  });
+
+  const { data: upcomingMeetings, isLoading: upcomingLoading } = useUpcomingStaffMeetings(12);
   // "Próximas" = solo reuniones futuras. findUpcoming incluye también las activas
   // vencidas (pendientes de cierre), que se muestran aparte y no son "próximas".
   const futureMeetings = (upcomingMeetings || []).filter(m => new Date(m.scheduledDate).getTime() > Date.now());
@@ -306,10 +312,14 @@ const StaffMeetingsPage: React.FC = () => {
 
       {/* Upcoming Meetings */}
       {!upcomingLoading && futureMeetings.length > 0 && (
-        <Card title="Proximas Reuniones" size="small">
+        <Card
+          title="Próximas reuniones"
+          size="small"
+          extra={<Text type="secondary">{futureMeetings.length} visibles</Text>}
+        >
           <List
             grid={{ gutter: 16, xs: 1, sm: 2, md: 3, lg: 4 }}
-            dataSource={futureMeetings.slice(0, 4)}
+            dataSource={futureMeetings}
             renderItem={meeting => (
               <List.Item>
                 <StaffMeetingCard
@@ -388,12 +398,12 @@ const StaffMeetingsPage: React.FC = () => {
           <Button
             icon={<AppstoreOutlined />}
             type={viewMode === 'grid' ? 'primary' : 'default'}
-            onClick={() => setViewMode('grid')}
+            onClick={() => { setViewMode('grid'); setPage(1); }}
           />
           <Button
             icon={<CalendarOutlined />}
             type={viewMode === 'calendar' ? 'primary' : 'default'}
-            onClick={() => setViewMode('calendar')}
+            onClick={() => { setViewMode('calendar'); setPage(1); }}
           />
         </FilterBar>
       </Card>
@@ -450,8 +460,13 @@ const StaffMeetingsPage: React.FC = () => {
             current={page}
             pageSize={pageSize}
             total={meetingsData.meta.total}
-            showSizeChanger={false}
-            onChange={setPage}
+            showSizeChanger
+            pageSizeOptions={[12, 24, 48]}
+            showTotal={(total, range) => `${range[0]}-${range[1]} de ${total} reuniones`}
+            onChange={(nextPage, nextPageSize) => {
+              setPage(nextPageSize !== pageSize ? 1 : nextPage);
+              setPageSize(nextPageSize);
+            }}
           />
         </div>
       )}
@@ -462,12 +477,13 @@ const StaffMeetingsPage: React.FC = () => {
         open={isFormModalVisible}
         onCancel={handleFormCancel}
         footer={null}
-        width={700}
+        width={920}
         destroyOnClose
       >
         <StaffMeetingForm
           meeting={selectedMeeting || undefined}
           users={formUsers}
+          availableMeetings={transferableMeetingsData?.data || []}
           onSubmit={handleFormSubmit}
           onCancel={handleFormCancel}
           loading={createMeeting.isPending || updateMeeting.isPending || usersLoading}

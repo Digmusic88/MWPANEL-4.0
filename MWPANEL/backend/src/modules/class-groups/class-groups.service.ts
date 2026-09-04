@@ -30,9 +30,26 @@ export class ClassGroupsService {
     private readonly academicYearRepository: Repository<AcademicYear>,
   ) {}
 
-  async findAll(): Promise<ClassGroup[]> {
-    // Cargar todos los grupos y luego filtrar students activos en post-procesamiento
+  /**
+   * Operational group views must never expose inactive people. Their links are
+   * retained in the database for academic history, but they are omitted from
+   * current selectors and rosters.
+   */
+  private withActivePeopleOnly(group: ClassGroup): ClassGroup {
+    return {
+      ...group,
+      tutor: group.tutor?.user?.isActive === true ? group.tutor : null,
+      students: (group.students || []).filter(
+        student => student.user?.isActive === true,
+      ),
+    } as ClassGroup;
+  }
+
+  async findAll(currentOnly = false): Promise<ClassGroup[]> {
     const classGroups = await this.classGroupRepository.find({
+      ...(currentOnly
+        ? { where: { academicYear: { isCurrent: true, isArchived: false } } }
+        : {}),
       relations: [
         'academicYear',
         'courses',
@@ -50,17 +67,10 @@ export class ClassGroupsService {
         section: 'ASC',
       },
     });
-
-    // Filtrar estudiantes activos en cada grupo
-    return classGroups.map(group => ({
-      ...group,
-      students: group.students.filter(student => student.user?.isActive === true)
-    }));
+    return classGroups.map(group => this.withActivePeopleOnly(group));
   }
 
-  // Método privado que devuelve la entidad completa sin filtrar (para operaciones de escritura)
   private async _findOneRaw(id: string): Promise<ClassGroup> {
-    // Usar QueryBuilder para evitar cache de TypeORM después de actualizaciones SQL directas
     const classGroup = await this.classGroupRepository
       .createQueryBuilder('classGroup')
       .leftJoinAndSelect('classGroup.academicYear', 'academicYear')
@@ -74,7 +84,7 @@ export class ClassGroupsService {
       .leftJoinAndSelect('students.user', 'studentUser')
       .leftJoinAndSelect('studentUser.profile', 'studentProfile')
       .where('classGroup.id = :id', { id })
-      .cache(false)  // Desactivar cache explícitamente
+      .cache(false)
       .getOne();
 
     if (!classGroup) {
@@ -84,13 +94,8 @@ export class ClassGroupsService {
     return classGroup;
   }
 
-  // Método público para obtener grupo de clase (devuelve TODOS los estudiantes incluso inactivos)
-  // El admin necesita ver todos los estudiantes para poder gestionarlos correctamente
   async findOne(id: string): Promise<ClassGroup> {
-
-    const classGroup = await this._findOneRaw(id);
-
-    return classGroup;
+    return this.withActivePeopleOnly(await this._findOneRaw(id));
   }
 
   async findByAcademicYear(academicYearId: string): Promise<ClassGroup[]> {
@@ -112,17 +117,17 @@ export class ClassGroupsService {
         section: 'ASC',
       },
     });
-
-    // Filtrar estudiantes activos en cada grupo
-    return classGroups.map(group => ({
-      ...group,
-      students: group.students.filter(student => student.user?.isActive === true)
-    }));
+    return classGroups.map(group => this.withActivePeopleOnly(group));
   }
 
-  async findByCourse(courseId: string): Promise<ClassGroup[]> {
+  async findByCourse(courseId: string, currentOnly = false): Promise<ClassGroup[]> {
     const classGroups = await this.classGroupRepository.find({
-      where: { courses: { id: courseId } },
+      where: {
+        courses: { id: courseId },
+        ...(currentOnly
+          ? { academicYear: { isCurrent: true, isArchived: false } }
+          : {}),
+      },
       relations: [
         'academicYear',
         'courses',
@@ -138,17 +143,17 @@ export class ClassGroupsService {
         section: 'ASC',
       },
     });
-
-    // Filtrar estudiantes activos en cada grupo
-    return classGroups.map(group => ({
-      ...group,
-      students: group.students.filter(student => student.user?.isActive === true)
-    }));
+    return classGroups.map(group => this.withActivePeopleOnly(group));
   }
 
-  async findByTutor(tutorId: string): Promise<ClassGroup[]> {
+  async findByTutor(tutorId: string, currentOnly = false): Promise<ClassGroup[]> {
     const classGroups = await this.classGroupRepository.find({
-      where: { tutor: { id: tutorId } },
+      where: {
+        tutor: { id: tutorId },
+        ...(currentOnly
+          ? { academicYear: { isCurrent: true, isArchived: false } }
+          : {}),
+      },
       relations: [
         'academicYear',
         'courses',
@@ -162,16 +167,11 @@ export class ClassGroupsService {
         academicYear: { startDate: 'DESC' },
       },
     });
-
-    // Filtrar estudiantes activos en cada grupo
-    return classGroups.map(group => ({
-      ...group,
-      students: group.students.filter(student => student.user?.isActive === true)
-    }));
+    return classGroups.map(group => this.withActivePeopleOnly(group));
   }
 
   async findByTeacherUserId(userId: string): Promise<ClassGroup[]> {
-    const classGroups = await this.classGroupRepository
+    const queryBuilder = this.classGroupRepository
       .createQueryBuilder('classGroup')
       .leftJoinAndSelect('classGroup.academicYear', 'academicYear')
       .leftJoinAndSelect('classGroup.courses', 'courses')
@@ -185,14 +185,10 @@ export class ClassGroupsService {
       .leftJoinAndSelect('studentUser.profile', 'studentProfile')
       .where('tutorUser.id = :userId', { userId })
       .orderBy('academicYear.startDate', 'DESC')
-      .addOrderBy('classGroup.section', 'ASC')
-      .getMany();
+      .addOrderBy('classGroup.section', 'ASC');
 
-    // Filtrar estudiantes activos en cada grupo
-    return classGroups.map(group => ({
-      ...group,
-      students: group.students.filter(student => student.user?.isActive === true)
-    }));
+    const result = await queryBuilder.getMany();
+    return result.map(group => this.withActivePeopleOnly(group));
   }
 
   async create(createClassGroupDto: CreateClassGroupDto): Promise<ClassGroup> {
@@ -232,7 +228,7 @@ export class ClassGroupsService {
     let tutor: Teacher | undefined;
     if (tutorId) {
       tutor = await this.teacherRepository.findOne({
-        where: { id: tutorId },
+        where: { id: tutorId, user: { isActive: true } },
         relations: ['user', 'user.profile'],
       });
       if (!tutor) {
@@ -244,7 +240,7 @@ export class ClassGroupsService {
     let students: Student[] = [];
     if (studentIds && studentIds.length > 0) {
       students = await this.studentRepository.find({
-        where: { id: In(studentIds) },
+        where: { id: In(studentIds), user: { isActive: true } },
         relations: ['user', 'user.profile'],
       });
       if (students.length !== studentIds.length) {
@@ -269,11 +265,8 @@ export class ClassGroupsService {
   }
 
   async update(id: string, updateClassGroupDto: UpdateClassGroupDto): Promise<ClassGroup> {
-
-    // Usar _findOneRaw para obtener la entidad TypeORM completa
     const classGroup = await this._findOneRaw(id);
-    const { academicYearId, courseIds, tutorId, studentIds, ...updateData} = updateClassGroupDto;
-
+    const { academicYearId, courseIds, tutorId, studentIds, ...updateData } = updateClassGroupDto;
 
     // Actualizar año académico si se proporciona
     if (academicYearId) {
@@ -301,7 +294,7 @@ export class ClassGroupsService {
     // Actualizar tutor si se proporciona
     if (tutorId) {
       const tutor = await this.teacherRepository.findOne({
-        where: { id: tutorId },
+        where: { id: tutorId, user: { isActive: true } },
         relations: ['user', 'user.profile'],
       });
       if (!tutor) {
@@ -310,24 +303,22 @@ export class ClassGroupsService {
       classGroup.tutor = tutor;
     }
 
-    // Actualizar estudiantes si se proporcionan
+    // Actualizar estudiantes si se proporcionan (vía SQL directo para evitar
+    // problemas de sincronización de la relación M:N en TypeORM)
     if (studentIds !== undefined) {
-
       if (studentIds.length > 0) {
-        // Filtrar IDs vacíos, null o undefined
-        const validStudentIds = studentIds.filter(id => id && typeof id === 'string' && id.trim() !== '');
-
+        const validStudentIds = studentIds.filter(
+          id => id && typeof id === 'string' && id.trim() !== '',
+        );
         if (validStudentIds.length === 0) {
           classGroup.students = [];
         } else {
-          // Validate that students exist before starting transaction
           const studentCount = await this.studentRepository.count({
-            where: { id: In(validStudentIds) },
+            where: { id: In(validStudentIds), user: { isActive: true } },
           });
-
           if (studentCount !== validStudentIds.length) {
             const existingStudents = await this.studentRepository.find({
-              where: { id: In(validStudentIds) },
+              where: { id: In(validStudentIds), user: { isActive: true } },
               select: ['id'],
             });
             const foundIds = existingStudents.map(s => s.id);
@@ -338,45 +329,32 @@ export class ClassGroupsService {
             );
           }
 
-
-          // CRITICAL FIX: Use direct SQL to update many-to-many relationship
           await this.classGroupRepository.manager.transaction(async transactionalEntityManager => {
-
-            // Delete existing relationships for this class group
             await transactionalEntityManager.query(
               `DELETE FROM class_students WHERE "classId" = $1`,
-              [id]
+              [id],
             );
-
-            // Insert new relationships
             if (validStudentIds.length > 0) {
-              const values = validStudentIds.map((studentId, index) =>
-                `($${index * 2 + 1}, $${index * 2 + 2})`
-              ).join(', ');
-
+              const values = validStudentIds
+                .map((_studentId, index) => `($${index * 2 + 1}, $${index * 2 + 2})`)
+                .join(', ');
               const params = validStudentIds.flatMap(studentId => [id, studentId]);
-
               await transactionalEntityManager.query(
                 `INSERT INTO class_students ("classId", "studentId") VALUES ${values}`,
-                params
+                params,
               );
             }
-
           });
 
-          // CRITICAL: Transaction already saved everything correctly
-          // Return immediately without additional saves to avoid overwriting
-          return this.findOne(id); // Return filtered result for frontend
+          return this.findOne(id);
         }
       } else {
         classGroup.students = [];
       }
     }
 
-    // Aplicar otros cambios solo si NO se actualizaron estudiantes
+    // Aplicar otros cambios
     Object.assign(classGroup, updateData);
-
-    // Log final antes de guardar
 
     try {
       const result = await this.classGroupRepository.save(classGroup);
@@ -393,7 +371,7 @@ export class ClassGroupsService {
     const { studentIds } = assignStudentsDto;
 
     const students = await this.studentRepository.find({
-      where: { id: In(studentIds) },
+      where: { id: In(studentIds), user: { isActive: true } },
       relations: ['user', 'user.profile'],
     });
 
@@ -408,7 +386,7 @@ export class ClassGroupsService {
     // Añadir estudiantes que no estén ya asignados
     const currentStudentIds = classGroup.students.map(s => s.id);
     const newStudents = students.filter(s => !currentStudentIds.includes(s.id));
-    
+
     classGroup.students = [...classGroup.students, ...newStudents];
 
     return this.classGroupRepository.save(classGroup);
@@ -416,7 +394,7 @@ export class ClassGroupsService {
 
   async removeStudent(id: string, studentId: string): Promise<ClassGroup> {
     const classGroup = await this._findOneRaw(id);
-    
+
     classGroup.students = classGroup.students.filter(s => s.id !== studentId);
 
     return this.classGroupRepository.save(classGroup);
@@ -424,9 +402,9 @@ export class ClassGroupsService {
 
   async assignTutor(id: string, tutorId: string): Promise<ClassGroup> {
     const classGroup = await this._findOneRaw(id);
-    
+
     const tutor = await this.teacherRepository.findOne({
-      where: { id: tutorId },
+      where: { id: tutorId, user: { isActive: true } },
       relations: ['user', 'user.profile'],
     });
 
@@ -441,7 +419,7 @@ export class ClassGroupsService {
 
   async removeTutor(id: string): Promise<ClassGroup> {
     const classGroup = await this._findOneRaw(id);
-    
+
     classGroup.tutor = null;
 
     return this.classGroupRepository.save(classGroup);
@@ -449,16 +427,16 @@ export class ClassGroupsService {
 
   async remove(id: string): Promise<void> {
     const classGroup = await this._findOneRaw(id);
-    
+
     try {
       // Clear many-to-many relationships before deletion
       classGroup.students = [];
       classGroup.courses = [];
       classGroup.tutor = null;
-      
+
       // Save to clear relationships in join tables
       await this.classGroupRepository.save(classGroup);
-      
+
       // Now safely remove the class group
       await this.classGroupRepository.remove(classGroup);
     } catch (error) {
@@ -478,7 +456,8 @@ export class ClassGroupsService {
       .leftJoinAndSelect('student.user', 'user')
       .leftJoinAndSelect('user.profile', 'profile')
       .leftJoinAndSelect('student.course', 'course')
-      .leftJoinAndSelect('student.classGroups', 'classGroups');
+      .leftJoinAndSelect('student.classGroups', 'classGroups')
+      .where('user.isActive = :isActive', { isActive: true });
 
     if (courseId) {
       queryBuilder.andWhere('course.id = :courseId', { courseId });
@@ -499,14 +478,18 @@ export class ClassGroupsService {
       .createQueryBuilder('course')
       .leftJoinAndSelect('course.cycle', 'cycle')
       .leftJoinAndSelect('cycle.educationalLevel', 'educationalLevel')
-      .orderBy(`CASE educationalLevel.code 
-                 WHEN 'INFANTIL' THEN 1 
-                 WHEN 'PRIMARIA' THEN 2 
-                 WHEN 'SECUNDARIA' THEN 3 
+      // This is a raw SQL CASE expression. PostgreSQL folds an unquoted
+      // `educationalLevel` identifier to lowercase, while TypeORM created the
+      // join alias with a capital L. Quote both alias and column explicitly so
+      // the course selector works in production.
+      .orderBy(`CASE "educationalLevel"."code"
+                 WHEN 'INFANTIL' THEN 1
+                 WHEN 'PRIMARIA' THEN 2
+                 WHEN 'SECUNDARIA' THEN 3
                  ELSE 4 END`, 'ASC')
       .addOrderBy('cycle.order', 'ASC')
       .addOrderBy('course.order', 'ASC');
-    
+
     const result = await query.getMany();
     return result;
   }
@@ -542,7 +525,7 @@ export class ClassGroupsService {
 
     // Combine and deduplicate classes
     const allClassesMap = new Map<string, ClassGroup>();
-    
+
     [...tutoredClasses, ...assignmentClasses].forEach(classGroup => {
       allClassesMap.set(classGroup.id, classGroup);
     });
@@ -551,16 +534,16 @@ export class ClassGroupsService {
       // Ordenar por nivel educativo primero
       const aLevel = a.courses[0]?.cycle?.educationalLevel?.code || '';
       const bLevel = b.courses[0]?.cycle?.educationalLevel?.code || '';
-      
+
       // Orden específico de niveles educativos
       const levelOrder = { 'INFANTIL': 1, 'PRIMARIA': 2, 'SECUNDARIA': 3 };
       const aOrder = levelOrder[aLevel] || 999;
       const bOrder = levelOrder[bLevel] || 999;
-      
+
       if (aOrder !== bOrder) {
         return aOrder - bOrder;
       }
-      
+
       // Si son del mismo nivel, ordenar por nombre del grupo
       return a.name.localeCompare(b.name);
     });

@@ -1,9 +1,21 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Query, Req } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Query, Req, ParseUUIDPipe, NotFoundException } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, In, EntityManager } from 'typeorm';
 import { AcademicYear, Service, Program, Group } from './entities';
 import { SecretariaAuthGuard, Roles } from '../../common/secretaria-auth.guard';
 import { isOnlyTeacher, teacherIdOf } from '../../common/teacher-scope';
+import { AcademicYearLinkService } from './academic-year-link.service';
+import { SCHOOL_SCHEDULE_MANAGED_IN_MW_PANEL } from '../schedule/schedule-policy';
+
+export const COPY_ACADEMY_SCHEDULE_SLOTS_SQL = `
+  INSERT INTO secretaria.schedule_slots(group_id, weekday, start_time, end_time, room)
+  SELECT $2, ss.weekday, ss.start_time, ss.end_time, ss.room
+    FROM secretaria.schedule_slots ss
+    JOIN secretaria.groups source_group ON source_group.id=ss.group_id
+    JOIN secretaria.programs source_program ON source_program.id=source_group.program_id
+    JOIN secretaria.services source_service ON source_service.id=source_program.service_id
+   WHERE ss.group_id=$1 AND source_service.code <> 'ESCUELA'
+  RETURNING id`;
 
 @Controller('secretaria/catalog')
 @UseGuards(SecretariaAuthGuard)
@@ -14,6 +26,7 @@ export class CatalogController {
     @InjectRepository(Program) private programs: Repository<Program>,
     @InjectRepository(Group) private groups: Repository<Group>,
     @InjectDataSource() private ds: DataSource,
+    private readonly academicYearLinkService: AcademicYearLinkService,
   ) {}
 
   @Get('years') listYears() { return this.years.find({ order: { label: 'DESC' } }); }
@@ -25,14 +38,29 @@ export class CatalogController {
   async listGroups(@Req() req: any, @Query('academicYearId') yearId?: string) {
     const where: any = {};
     if (yearId) where.academicYearId = yearId;
-    // RGPD: un profesor solo ve sus propios grupos
+    // RGPD: un profesor solo ve sus propios grupos (titular o adicional)
     if (isOnlyTeacher(req.user)) {
-      where.teacherId = (await teacherIdOf(this.ds, req.user.id)) || '00000000-0000-0000-0000-000000000000';
+      const tid = await teacherIdOf(this.ds, req.user.id);
+      const allowedRows: { group_id: string }[] = tid
+        ? await this.ds.query(`SELECT group_id FROM secretaria.v_group_all_teachers WHERE teacher_id=$1`, [tid])
+        : [];
+      const allowedIds = allowedRows.map(r => r.group_id);
+      where.id = In(allowedIds.length ? allowedIds : ['00000000-0000-0000-0000-000000000000']);
     }
     const groups = await this.groups.find({ where, order: { name: 'ASC' } });
     if (groups.length === 0) return [];
 
     const groupIds = groups.map(g => g.id);
+
+    // Profesores adicionales por grupo (para additionalTeacherIds en la respuesta)
+    const additionalTeacherRows: { group_id: string; teacher_id: string }[] = await this.ds.query(
+      `SELECT group_id, teacher_id FROM secretaria.group_teachers WHERE group_id = ANY($1::uuid[])`,
+      [groupIds],
+    );
+    const additionalByGroup: Record<string, string[]> = {};
+    for (const r of additionalTeacherRows) {
+      (additionalByGroup[r.group_id] ||= []).push(r.teacher_id);
+    }
 
     // Tarifas propias de cada grupo (mensualidad y matricula)
     const customFees: { group_id: string; concept: string; amount: string }[] =
@@ -86,12 +114,19 @@ export class CatalogController {
 
     // Mapa programId → serviceId (para resolver herencia servicio)
     const programServiceMap: Record<string, string> = {};
+    const programServiceCodeMap: Record<string, string> = {};
     if (programIds.length > 0) {
-      const ps: { id: string; service_id: string }[] = await this.ds.query(
-        `SELECT id, service_id FROM secretaria.programs WHERE id = ANY($1::uuid[])`,
+      const ps: { id: string; service_id: string; service_code: string }[] = await this.ds.query(
+        `SELECT p.id, p.service_id, sv.code AS service_code
+           FROM secretaria.programs p
+           JOIN secretaria.services sv ON sv.id=p.service_id
+          WHERE p.id = ANY($1::uuid[])`,
         [programIds],
       );
-      for (const p of ps) programServiceMap[p.id] = p.service_id;
+      for (const p of ps) {
+        programServiceMap[p.id] = p.service_id;
+        programServiceCodeMap[p.id] = p.service_code;
+      }
     }
 
     // Nota: esta resolución por grupo/programa/servicio no cubre la tarifa de Apoyo por etapa+horas
@@ -109,16 +144,19 @@ export class CatalogController {
     return groups.map(g => ({
       ...g,
       serviceId: g.programId ? (programServiceMap[g.programId] || null) : null,
+      serviceCode: g.programId ? (programServiceCodeMap[g.programId] || null) : null,
       feeMonthly: resolveFee(g, 'mensualidad'),
       feeMatricula: resolveFee(g, 'matricula'),
+      additionalTeacherIds: additionalByGroup[g.id] || [],
     }));
   }
 
   @Post('groups') @Roles('secretaria_admin','secretaria_staff')
-  async createGroup(@Body() b: Partial<Group> & { customFeeMonthly?: number | null; customFeeMatricula?: number | null }) {
-    const { customFeeMonthly, customFeeMatricula, ...groupData } = b;
+  async createGroup(@Body() b: Partial<Group> & { customFeeMonthly?: number | null; customFeeMatricula?: number | null; additionalTeacherIds?: string[] }) {
+    const { customFeeMonthly, customFeeMatricula, additionalTeacherIds, ...groupData } = b;
     const group = await this.groups.save(this.groups.create(groupData));
     await this.upsertGroupFees(group.id, group.academicYearId, customFeeMonthly, customFeeMatricula);
+    await this.replaceAdditionalTeachers(group.id, group.teacherId, additionalTeacherIds);
     return group;
   }
 
@@ -133,19 +171,50 @@ export class CatalogController {
   }
 
   @Patch('groups/:id') @Roles('secretaria_admin','secretaria_staff')
-  async updateGroup(@Param('id') id: string, @Body() b: Partial<Group> & { customFeeMonthly?: number | null; customFeeMatricula?: number | null }) {
-    const { customFeeMonthly, customFeeMatricula, ...groupData } = b;
-    if (Object.keys(groupData).length > 0) await this.groups.update(id, groupData);
-    // Sincroniza el aula con el horario por aulas: al cambiar el aula del grupo,
-    // se mueven todas sus franjas a esa aula (y viceversa desde Organización).
-    if (groupData.room !== undefined) {
-      await this.ds.query(`UPDATE secretaria.schedule_slots SET room=$1 WHERE group_id=$2`, [groupData.room || null, id]);
-    }
-    const group = await this.groups.findOne({ where: { id } });
-    if (customFeeMonthly !== undefined || customFeeMatricula !== undefined) {
-      await this.upsertGroupFees(id, group.academicYearId, customFeeMonthly, customFeeMatricula);
-    }
-    return group;
+  async updateGroup(@Param('id') id: string, @Body() b: Partial<Group> & { customFeeMonthly?: number | null; customFeeMatricula?: number | null; additionalTeacherIds?: string[] }) {
+    const { customFeeMonthly, customFeeMatricula, additionalTeacherIds, ...groupData } = b;
+    return this.ds.transaction(async manager => {
+      const current = await manager.query(
+        `SELECT id FROM secretaria.groups WHERE id=$1 FOR UPDATE`,
+        [id],
+      );
+      if (!current[0]) throw new NotFoundException('Grupo no encontrado');
+
+      // Impide convertir en ESCUELA un grupo que conserva slots locales. El
+      // bloqueo de la fila también serializa esta operación con POST /schedule.
+      if (groupData.programId !== undefined) {
+        const target = await manager.query(`
+          SELECT sv.code,
+                 EXISTS(SELECT 1 FROM secretaria.schedule_slots ss WHERE ss.group_id=$2) AS "hasLocalSlots"
+            FROM secretaria.programs pr
+            JOIN secretaria.services sv ON sv.id=pr.service_id
+           WHERE pr.id=$1`, [groupData.programId, id]);
+        if (target[0]?.code === 'ESCUELA' && target[0].hasLocalSlots) {
+          throw new BadRequestException(SCHOOL_SCHEDULE_MANAGED_IN_MW_PANEL);
+        }
+      }
+
+      const groupRepository = manager.getRepository(Group);
+      if (Object.keys(groupData).length > 0) await groupRepository.update(id, groupData);
+      // Sincroniza el aula con el horario por aulas: al cambiar el aula del grupo,
+      // se mueven todas sus franjas a esa aula (y viceversa desde Organización).
+      if (groupData.room !== undefined) {
+        await manager.query(`
+          UPDATE secretaria.schedule_slots ss SET room=$1
+           FROM secretaria.groups g
+           JOIN secretaria.programs pr ON pr.id=g.program_id
+           JOIN secretaria.services sv ON sv.id=pr.service_id
+          WHERE ss.group_id=g.id AND g.id=$2 AND sv.code <> 'ESCUELA'`, [groupData.room || null, id]);
+      }
+      const group = await groupRepository.findOne({ where: { id } });
+      if (customFeeMonthly !== undefined || customFeeMatricula !== undefined) {
+        await this.upsertGroupFees(id, group.academicYearId, customFeeMonthly, customFeeMatricula, manager);
+      }
+      if (additionalTeacherIds !== undefined) {
+        await this.replaceAdditionalTeachers(id, group.teacherId, additionalTeacherIds, manager);
+      }
+      return group;
+    });
   }
 
   @Delete('groups/:id') @Roles('secretaria_admin')
@@ -171,8 +240,9 @@ export class CatalogController {
     academicYearId: string,
     monthly?: number | null,
     matricula?: number | null,
+    executor: { query: (sql: string, params?: any[]) => Promise<any[]> } = this.ds,
   ) {
-    const rows = await this.ds.query(
+    const rows = await executor.query(
       `SELECT p.service_id FROM secretaria.groups g JOIN secretaria.programs p ON p.id=g.program_id WHERE g.id=$1`,
       [groupId],
     );
@@ -181,12 +251,12 @@ export class CatalogController {
 
     const handle = async (concept: string, amount: number | null | undefined) => {
       if (amount === undefined) return;
-      await this.ds.query(
+      await executor.query(
         `DELETE FROM secretaria.fee_schedules WHERE group_id=$1 AND concept=$2::secretaria.fee_concept AND academic_year_id=$3`,
         [groupId, concept, academicYearId],
       );
       if (amount !== null) {
-        await this.ds.query(
+        await executor.query(
           `INSERT INTO secretaria.fee_schedules(academic_year_id, service_id, group_id, concept, amount, is_active)
            VALUES ($1,$2,$3,$4::secretaria.fee_concept,$5,true)`,
           [academicYearId, serviceId, groupId, concept, amount],
@@ -196,6 +266,23 @@ export class CatalogController {
 
     await handle('mensualidad', monthly);
     await handle('matricula', matricula);
+  }
+
+  private async replaceAdditionalTeachers(
+    groupId: string,
+    titularId: string | null | undefined,
+    additionalTeacherIds: string[] | undefined,
+    manager: EntityManager = this.ds.manager,
+  ): Promise<void> {
+    if (additionalTeacherIds === undefined) return;
+    const unique = [...new Set(additionalTeacherIds)].filter(id => id && id !== titularId);
+    await manager.query(`DELETE FROM secretaria.group_teachers WHERE group_id=$1`, [groupId]);
+    for (const teacherId of unique) {
+      await manager.query(
+        `INSERT INTO secretaria.group_teachers(group_id, teacher_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+        [groupId, teacherId],
+      );
+    }
   }
 
   @Post('programs') @Roles('secretaria_admin','secretaria_staff')
@@ -209,8 +296,31 @@ export class CatalogController {
   async updateProgram(@Param('id') id: string, @Body() b: Partial<Program> & { mockExamType?: string | null }) {
     const data: Partial<Program> = { ...b };
     if ('mockExamType' in b) data.mockExamType = b.mockExamType || null;
-    await this.programs.update(id, data);
-    return this.programs.findOne({ where: { id } });
+    return this.ds.transaction(async manager => {
+      if (data.serviceId !== undefined) {
+        const target = await manager.query(`SELECT code FROM secretaria.services WHERE id=$1`, [data.serviceId]);
+        if (target[0]?.code === 'ESCUELA') {
+          // Mismo orden estable para evitar interbloqueos al bloquear varios grupos.
+          const groups = await manager.query(
+            `SELECT id FROM secretaria.groups WHERE program_id=$1 ORDER BY id FOR UPDATE`,
+            [id],
+          );
+          if (groups.length > 0) {
+            const localSlots = await manager.query(`
+              SELECT EXISTS(
+                SELECT 1 FROM secretaria.schedule_slots ss
+                 WHERE ss.group_id=ANY($1::uuid[])
+              ) AS present`, [groups.map(group => group.id)]);
+            if (localSlots[0]?.present) {
+              throw new BadRequestException(SCHOOL_SCHEDULE_MANAGED_IN_MW_PANEL);
+            }
+          }
+        }
+      }
+      const programRepository = manager.getRepository(Program);
+      await programRepository.update(id, data);
+      return programRepository.findOne({ where: { id } });
+    });
   }
 
   @Delete('programs/:id') @Roles('secretaria_admin')
@@ -233,6 +343,11 @@ export class CatalogController {
   async setEnrollmentOpen(@Param('id') id: string, @Body() b: { open: boolean }) {
     await this.years.update(id, { isEnrollmentOpen: !!b.open } as any);
     return this.years.findOne({ where: { id } });
+  }
+
+  @Post('years/:id/link-mwpanel') @Roles('secretaria_admin')
+  linkMwPanelYear(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string) {
+    return this.academicYearLinkService.linkExact(id);
   }
 
   // Preparar el curso siguiente: copia grupos, sus horarios y las tarifas
@@ -264,11 +379,12 @@ export class CatalogController {
           }
           groupsN = groups.length;
           for (const oldGid of Object.keys(map)) {
-            const r = await m.query(
-              `INSERT INTO secretaria.schedule_slots(group_id, weekday, start_time, end_time, room)
-               SELECT $2, weekday, start_time, end_time, room FROM secretaria.schedule_slots WHERE group_id=$1 RETURNING id`,
-              [oldGid, map[oldGid]]);
+            const r = await m.query(COPY_ACADEMY_SCHEDULE_SLOTS_SQL, [oldGid, map[oldGid]]);
             slots += r.length;
+            await m.query(
+              `INSERT INTO secretaria.group_teachers(group_id, teacher_id)
+               SELECT $2, teacher_id FROM secretaria.group_teachers WHERE group_id=$1`,
+              [oldGid, map[oldGid]]);
           }
         }
       }

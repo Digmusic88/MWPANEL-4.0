@@ -4,6 +4,9 @@ import { AuthService } from './auth.service';
 import { AuthGuard } from '@nestjs/passport';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { UserRole } from '../users/entities/user.entity';
+import { IS_PUBLIC_KEY } from '../../common/decorators/public.decorator';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { validate } from 'class-validator';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -110,6 +113,20 @@ describe('AuthController', () => {
       await controller.logout(body);
 
       expect(mockAuthService.logout).toHaveBeenCalledWith(body.refreshToken);
+    });
+
+    it('is public so an expired access token cannot block refresh-token revocation', () => {
+      expect(
+        Reflect.getMetadata(IS_PUBLIC_KEY, controller.logout),
+      ).toBe(true);
+    });
+
+    it('rejects a missing refresh token even with the global skip-missing policy', async () => {
+      const errors = await validate(Object.assign(new RefreshTokenDto(), {}), {
+        skipMissingProperties: true,
+      });
+
+      expect(errors.some(error => error.property === 'refreshToken')).toBe(true);
     });
   });
 

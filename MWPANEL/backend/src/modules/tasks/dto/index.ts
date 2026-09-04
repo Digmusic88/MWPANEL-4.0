@@ -7,3 +7,5 @@ export { TaskQueryDto, StudentTaskQueryDto, FamilyTaskQueryDto } from './task-qu
 export { TaskStatisticsDto, StudentTaskStatisticsDto, SubjectTaskSummaryDto } from './task-statistics.dto';
 export { AttachStudentNoteDto, AttachStudentNotesToSubmissionDto } from './attach-student-note.dto';
 export { UpdateTaskVisibilityDto } from './update-task-visibility.dto';
+export { CreateRecurringTaskDto } from './create-recurring-task.dto';
+export { UpdateRecurrenceSeriesDto } from './update-recurrence-series.dto';

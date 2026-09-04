@@ -131,6 +131,8 @@ import {
   StudentTaskStatisticsDto,
   AttachStudentNotesToSubmissionDto,
   UpdateTaskVisibilityDto,
+  CreateRecurringTaskDto,
+  UpdateRecurrenceSeriesDto,
 } from './dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -250,6 +252,57 @@ export class TasksController {
   @ApiResponse({ status: 403, description: 'Sin permisos para esta asignatura' })
   async create(@Body() createTaskDto: CreateTaskDto, @Request() req): Promise<Task> {
     return this.tasksService.create(createTaskDto, req.user.sub);
+  }
+
+  @Post('recurrence')
+  @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Crear una serie de tareas recurrentes (genera todas las ocurrencias de golpe)' })
+  @ApiResponse({ status: 201, description: 'Tareas de la serie creadas exitosamente', type: [Task] })
+  @ApiResponse({ status: 400, description: 'Datos inválidos o rango de fechas inválido' })
+  async createRecurring(@Body() createRecurringTaskDto: CreateRecurringTaskDto, @Request() req): Promise<Task[]> {
+    return this.tasksService.createRecurringTaskSeries(createRecurringTaskDto, req.user.sub);
+  }
+
+  @Get('recurrence/:seriesId')
+  @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Listar las tareas de una serie recurrente' })
+  async getRecurringSeries(@Param('seriesId', ParseUUIDPipe) seriesId: string, @Request() req): Promise<Task[]> {
+    return this.tasksService.getRecurrenceSeriesTasks(seriesId, req.user.sub);
+  }
+
+  @Patch('recurrence/:seriesId')
+  @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Editar en bloque las tareas de una serie recurrente (campos compartidos, nunca fechas/status/alumnos)' })
+  @ApiQuery({ name: 'scope', enum: ['future', 'all'] })
+  @ApiQuery({ name: 'fromTaskId', required: false, description: 'Obligatorio cuando scope=future' })
+  async updateRecurringSeries(
+    @Param('seriesId', ParseUUIDPipe) seriesId: string,
+    @Body() updateRecurrenceSeriesDto: UpdateRecurrenceSeriesDto,
+    @Query('scope') scope: string,
+    @Query('fromTaskId') fromTaskId: string | undefined,
+    @Request() req,
+  ): Promise<Task[]> {
+    if (scope !== 'future' && scope !== 'all') {
+      throw new BadRequestException('El parámetro scope debe ser "future" o "all"');
+    }
+    return this.tasksService.updateRecurrenceSeries(seriesId, updateRecurrenceSeriesDto, req.user.sub, scope, fromTaskId);
+  }
+
+  @Delete('recurrence/:seriesId')
+  @Roles(UserRole.TEACHER)
+  @ApiOperation({ summary: 'Eliminar en bloque las tareas de una serie recurrente' })
+  @ApiQuery({ name: 'scope', enum: ['this', 'future', 'all'] })
+  @ApiQuery({ name: 'fromTaskId', required: false, description: 'Obligatorio cuando scope=this o scope=future' })
+  async deleteRecurringSeries(
+    @Param('seriesId', ParseUUIDPipe) seriesId: string,
+    @Query('scope') scope: string,
+    @Query('fromTaskId') fromTaskId: string | undefined,
+    @Request() req,
+  ): Promise<{ deletedCount: number }> {
+    if (scope !== 'this' && scope !== 'future' && scope !== 'all') {
+      throw new BadRequestException('El parámetro scope debe ser "this", "future" o "all"');
+    }
+    return this.tasksService.deleteRecurrenceSeries(seriesId, req.user.sub, scope, fromTaskId);
   }
 
   @Get('teacher/my-tasks')

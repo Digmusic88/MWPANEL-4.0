@@ -189,14 +189,24 @@ for unit in nginx docker cron; do
   fi
 done
 
-while IFS='|' read -r name status health; do
-  [[ -z "$name" ]] && continue
+critical_containers=(
+  mw-panel-db-prod
+  mw-panel-redis-prod
+  mw-panel-backend-prod
+  mw-secretaria-api
+  cambridge-mocks-app
+  mwbeta-db-1
+  mwbeta-web-1
+)
+for name in "${critical_containers[@]}"; do
+  status="$(docker inspect --format '{{.State.Status}}' "$name" 2>/dev/null || true)"
+  health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$name" 2>/dev/null || true)"
   if [[ "$status" != "running" ]]; then
-    health_failures+=("contenedor:$name:$status")
+    health_failures+=("contenedor:$name:${status:-missing}")
   elif [[ -n "$health" && "$health" != "healthy" ]]; then
     health_failures+=("contenedor:$name:$health")
   fi
-done < <(docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null | awk -F'|' '{health=""; if ($3 ~ /\(healthy\)/) health="healthy"; else if ($3 ~ /\(unhealthy\)/) health="unhealthy"; print $1"|"$2"|"health}')
+done
 
 if ! curl -fsS --max-time 10 http://127.0.0.1:3000/api/health/status >/dev/null 2>&1; then
   health_failures+=("endpoint:backend-api")

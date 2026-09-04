@@ -183,8 +183,7 @@ const StudentManagementPage: React.FC = () => {
   const fetchStudents = async () => {
     setLoading(true)
     try {
-      // Incluir estudiantes inactivos para poder gestionarlos
-      const response = await apiClient.get('/students?includeInactive=true')
+      const response = await apiClient.get('/students')
       setStudents(response.data)
     } catch (error) {
       message.error('Error al cargar estudiantes')

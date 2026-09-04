@@ -1,0 +1,1149 @@
+import { 
+  Injectable, 
+  NotFoundException, 
+  ConflictException,
+  BadRequestException,
+  ForbiddenException 
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, In, Between, IsNull, Not } from 'typeorm';
+import { 
+  DuaProfile, 
+  EducationalNeedType, 
+  SupportLevel 
+} from '../entities/dua-profile.entity';
+import { 
+  DuaAccommodation, 
+  AccommodationCategory,
+  AccommodationType,
+  AccommodationStatus 
+} from '../entities/dua-accommodation.entity';
+import { Student } from '../../students/entities/student.entity';
+import { Subject } from '../../students/entities/subject.entity';
+import { EvaluationCriterion } from '../entities/evaluation-criterion.entity';
+import { LearningSituation } from '../entities/learning-situation.entity';
+import { FormativeObservation } from '../entities/formative-observation.entity';
+import { CreateDuaProfileDto } from '../dto/create-dua-profile.dto';
+import { UpdateDuaProfileDto } from '../dto/update-dua-profile.dto';
+import { CreateDuaAccommodationDto } from '../dto/create-dua-accommodation.dto';
+import { UpdateDuaAccommodationDto } from '../dto/update-dua-accommodation.dto';
+
+/**
+ * Servicio DUA (Diseño Universal para el Aprendizaje)
+ * Implementa los tres principios del UDL:
+ * 1. Múltiples formas de representación
+ * 2. Múltiples formas de acción y expresión
+ * 3. Múltiples formas de implicación
+ * 
+ * Cumple con la normativa LOMLOE y los decretos forales de Navarra
+ */
+@Injectable()
+export class DuaService {
+  constructor(
+    @InjectRepository(DuaProfile)
+    private duaProfileRepository: Repository<DuaProfile>,
+    @InjectRepository(DuaAccommodation)
+    private duaAccommodationRepository: Repository<DuaAccommodation>,
+    @InjectRepository(Student)
+    private studentRepository: Repository<Student>,
+    @InjectRepository(Subject)
+    private subjectRepository: Repository<Subject>,
+    @InjectRepository(EvaluationCriterion)
+    private criterionRepository: Repository<EvaluationCriterion>,
+    @InjectRepository(LearningSituation)
+    private learningSituationRepository: Repository<LearningSituation>,
+    @InjectRepository(FormativeObservation)
+    private formativeObservationRepository: Repository<FormativeObservation>,
+  ) {}
+
+  // ========== PERFIL DUA ==========
+
+  /**
+   * Crear un nuevo perfil DUA para un estudiante
+   */
+  async createProfile(
+    createDto: CreateDuaProfileDto,
+    createdBy: string,
+  ): Promise<DuaProfile> {
+    // Verificar que el estudiante existe
+    const student = await this.studentRepository.findOne({
+      where: { id: createDto.studentId },
+      relations: ['user', 'user.profile'],
+    });
+
+    if (!student) {
+      throw new NotFoundException('Estudiante no encontrado');
+    }
+
+    // Verificar que no existe ya un perfil activo
+    const existingProfile = await this.duaProfileRepository.findOne({
+      where: {
+        studentId: createDto.studentId,
+        isActive: true,
+      },
+    });
+
+    if (existingProfile) {
+      throw new ConflictException(
+        'El estudiante ya tiene un perfil DUA activo'
+      );
+    }
+
+    // Crear el perfil
+    const profile = this.duaProfileRepository.create({
+      ...createDto,
+      createdBy,
+      lastReviewedAt: new Date(),
+    });
+
+    return this.duaProfileRepository.save(profile);
+  }
+
+  /**
+   * Obtener todos los perfiles DUA con filtros
+   */
+  async findAllProfiles(filters: {
+    isActive?: boolean;
+    educationalNeed?: EducationalNeedType;
+    supportLevel?: SupportLevel;
+    needsReview?: boolean;
+    teacherId?: string;
+  }): Promise<DuaProfile[]> {
+    const queryBuilder = this.duaProfileRepository
+      .createQueryBuilder('profile')
+      .leftJoinAndSelect('profile.student', 'student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('user.profile', 'userProfile')
+      .leftJoinAndSelect('profile.curricularAdaptations', 'adaptations')
+      .leftJoinAndSelect('profile.accommodations', 'accommodations');
+
+    if (filters.isActive !== undefined) {
+      queryBuilder.andWhere('profile.isActive = :isActive', {
+        isActive: filters.isActive,
+      });
+    }
+
+    if (filters.educationalNeed) {
+      queryBuilder.andWhere(':need = ANY(profile.educationalNeeds)', {
+        need: filters.educationalNeed,
+      });
+    }
+
+    if (filters.supportLevel) {
+      queryBuilder.andWhere('profile.supportLevel = :level', {
+        level: filters.supportLevel,
+      });
+    }
+
+    if (filters.needsReview) {
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+      
+      queryBuilder.andWhere(
+        '(profile.nextReviewDate <= :today OR profile.lastReviewedAt <= :thirtyDaysAgo)',
+        {
+          today: new Date(),
+          thirtyDaysAgo,
+        }
+      );
+    }
+
+    if (filters.teacherId) {
+      // Filtrar por estudiantes del profesor
+      queryBuilder
+        .leftJoin('student.classGroups', 'classGroup')
+        .leftJoin('classGroup.tutor', 'tutor')
+        .leftJoin('tutor.user', 'tutorUser')
+        .andWhere('tutorUser.id = :teacherId', { teacherId: filters.teacherId });
+    }
+
+    return queryBuilder
+      .orderBy('profile.nextReviewDate', 'ASC')
+      .addOrderBy('profile.createdAt', 'DESC')
+      .getMany();
+  }
+
+  /**
+   * Obtener un perfil DUA específico
+   */
+  async findOneProfile(id: string): Promise<DuaProfile> {
+    const profile = await this.duaProfileRepository.findOne({
+      where: { id },
+      relations: [
+        'student',
+        'student.user',
+        'student.user.profile',
+        'curricularAdaptations',
+        'accommodations',
+      ],
+    });
+
+    if (!profile) {
+      throw new NotFoundException('Perfil DUA no encontrado');
+    }
+
+    return profile;
+  }
+
+  /**
+   * Obtener el perfil DUA activo de un estudiante
+   */
+  async findStudentProfile(studentId: string): Promise<DuaProfile | null> {
+    return this.duaProfileRepository.findOne({
+      where: {
+        studentId,
+        isActive: true,
+      },
+      relations: [
+        'curricularAdaptations',
+        'accommodations',
+      ],
+    });
+  }
+
+  /**
+   * Actualizar un perfil DUA
+   */
+  async updateProfile(
+    id: string,
+    updateDto: UpdateDuaProfileDto,
+  ): Promise<DuaProfile> {
+    const profile = await this.findOneProfile(id);
+
+    // Si se está desactivando, verificar que no haya acomodaciones activas
+    if (updateDto.isActive === false) {
+      const activeAccommodations = await this.duaAccommodationRepository.count({
+        where: {
+          duaProfileId: id,
+          status: In([
+            AccommodationStatus.APPROVED,
+            AccommodationStatus.IMPLEMENTED,
+          ]),
+        },
+      });
+
+      if (activeAccommodations > 0) {
+        throw new BadRequestException(
+          'No se puede desactivar el perfil con acomodaciones activas'
+        );
+      }
+    }
+
+    Object.assign(profile, updateDto);
+    profile.lastReviewedAt = new Date();
+
+    return this.duaProfileRepository.save(profile);
+  }
+
+  /**
+   * Eliminar un perfil DUA (soft delete - lo marca como inactivo)
+   */
+  async removeProfile(id: string): Promise<void> {
+    const profile = await this.findOneProfile(id);
+    profile.isActive = false;
+    await this.duaProfileRepository.save(profile);
+  }
+
+  // ========== ACOMODACIONES DUA ==========
+
+  /**
+   * Crear una nueva acomodación
+   */
+  async createAccommodation(
+    createDto: CreateDuaAccommodationDto,
+    createdBy: string,
+  ): Promise<DuaAccommodation> {
+    // Verificar que el perfil DUA existe y está activo
+    const profile = await this.duaProfileRepository.findOne({
+      where: { 
+        id: createDto.duaProfileId,
+        isActive: true,
+      },
+    });
+
+    if (!profile) {
+      throw new NotFoundException('Perfil DUA no encontrado o inactivo');
+    }
+
+    // Validar referencias opcionales
+    if (createDto.subjectId) {
+      const subject = await this.subjectRepository.findOne({
+        where: { id: createDto.subjectId },
+      });
+      if (!subject) {
+        throw new NotFoundException('Materia no encontrada');
+      }
+    }
+
+    if (createDto.evaluationCriterionId) {
+      const criterion = await this.criterionRepository.findOne({
+        where: { id: createDto.evaluationCriterionId },
+      });
+      if (!criterion) {
+        throw new NotFoundException('Criterio de evaluación no encontrado');
+      }
+    }
+
+    if (createDto.learningSituationId) {
+      const situation = await this.learningSituationRepository.findOne({
+        where: { id: createDto.learningSituationId },
+      });
+      if (!situation) {
+        throw new NotFoundException('Situación de aprendizaje no encontrada');
+      }
+    }
+
+    // Crear la acomodación
+    const accommodation = this.duaAccommodationRepository.create({
+      ...createDto,
+      createdBy,
+      status: AccommodationStatus.PROPOSED,
+    });
+
+    return this.duaAccommodationRepository.save(accommodation);
+  }
+
+  /**
+   * Obtener todas las acomodaciones con filtros
+   */
+  async findAllAccommodations(filters: {
+    duaProfileId?: string;
+    studentId?: string;
+    category?: AccommodationCategory;
+    type?: AccommodationType;
+    status?: AccommodationStatus;
+    subjectId?: string;
+    isTemporary?: boolean;
+    needsReview?: boolean;
+  }): Promise<DuaAccommodation[]> {
+    const queryBuilder = this.duaAccommodationRepository
+      .createQueryBuilder('accommodation')
+      .leftJoinAndSelect('accommodation.duaProfile', 'profile')
+      .leftJoinAndSelect('profile.student', 'student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('user.profile', 'userProfile')
+      .leftJoinAndSelect('accommodation.subject', 'subject')
+      .leftJoinAndSelect('accommodation.evaluationCriterion', 'criterion')
+      .leftJoinAndSelect('accommodation.learningSituation', 'situation');
+
+    if (filters.duaProfileId) {
+      queryBuilder.andWhere('accommodation.duaProfileId = :profileId', {
+        profileId: filters.duaProfileId,
+      });
+    }
+
+    if (filters.studentId) {
+      queryBuilder.andWhere('profile.studentId = :studentId', {
+        studentId: filters.studentId,
+      });
+    }
+
+    if (filters.category) {
+      queryBuilder.andWhere('accommodation.category = :category', {
+        category: filters.category,
+      });
+    }
+
+    if (filters.type) {
+      queryBuilder.andWhere('accommodation.type = :type', {
+        type: filters.type,
+      });
+    }
+
+    if (filters.status) {
+      queryBuilder.andWhere('accommodation.status = :status', {
+        status: filters.status,
+      });
+    }
+
+    if (filters.subjectId) {
+      queryBuilder.andWhere('accommodation.subjectId = :subjectId', {
+        subjectId: filters.subjectId,
+      });
+    }
+
+    if (filters.isTemporary !== undefined) {
+      queryBuilder.andWhere('accommodation.isTemporary = :isTemporary', {
+        isTemporary: filters.isTemporary,
+      });
+    }
+
+    if (filters.needsReview) {
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+      
+      queryBuilder.andWhere(
+        'accommodation.effectivenessData->\'lastReviewDate\' IS NULL OR ' +
+        'accommodation.effectivenessData->>\'lastReviewDate\' <= :thirtyDaysAgo',
+        { thirtyDaysAgo: thirtyDaysAgo.toISOString() }
+      );
+    }
+
+    return queryBuilder
+      .orderBy('accommodation.status', 'ASC')
+      .addOrderBy('accommodation.startDate', 'DESC')
+      .getMany();
+  }
+
+  /**
+   * Obtener una acomodación específica
+   */
+  async findOneAccommodation(id: string): Promise<DuaAccommodation> {
+    const accommodation = await this.duaAccommodationRepository.findOne({
+      where: { id },
+      relations: [
+        'duaProfile',
+        'duaProfile.student',
+        'duaProfile.student.user',
+        'duaProfile.student.user.profile',
+        'subject',
+        'evaluationCriterion',
+        'learningSituation',
+      ],
+    });
+
+    if (!accommodation) {
+      throw new NotFoundException('Acomodación no encontrada');
+    }
+
+    return accommodation;
+  }
+
+  /**
+   * Actualizar una acomodación
+   */
+  async updateAccommodation(
+    id: string,
+    updateDto: UpdateDuaAccommodationDto,
+  ): Promise<DuaAccommodation> {
+    const accommodation = await this.findOneAccommodation(id);
+
+    // Validar cambios de estado
+    if (updateDto.status) {
+      this.validateStatusTransition(accommodation.status, updateDto.status);
+    }
+
+    Object.assign(accommodation, updateDto);
+
+    return this.duaAccommodationRepository.save(accommodation);
+  }
+
+  /**
+   * Aprobar una acomodación
+   */
+  async approveAccommodation(
+    id: string,
+    approvedBy: string,
+  ): Promise<DuaAccommodation> {
+    const accommodation = await this.findOneAccommodation(id);
+
+    if (accommodation.status !== AccommodationStatus.PROPOSED) {
+      throw new BadRequestException(
+        'Solo se pueden aprobar acomodaciones propuestas'
+      );
+    }
+
+    accommodation.status = AccommodationStatus.APPROVED;
+    accommodation.approvedBy = approvedBy;
+    accommodation.approvedAt = new Date();
+
+    return this.duaAccommodationRepository.save(accommodation);
+  }
+
+  /**
+   * Implementar una acomodación aprobada
+   */
+  async implementAccommodation(id: string): Promise<DuaAccommodation> {
+    const accommodation = await this.findOneAccommodation(id);
+
+    if (accommodation.status !== AccommodationStatus.APPROVED) {
+      throw new BadRequestException(
+        'Solo se pueden implementar acomodaciones aprobadas'
+      );
+    }
+
+    accommodation.status = AccommodationStatus.IMPLEMENTED;
+
+    return this.duaAccommodationRepository.save(accommodation);
+  }
+
+  /**
+   * Descontinuar una acomodación
+   */
+  async discontinueAccommodation(
+    id: string,
+    reason: string,
+  ): Promise<DuaAccommodation> {
+    const accommodation = await this.findOneAccommodation(id);
+
+    accommodation.status = AccommodationStatus.DISCONTINUED;
+    accommodation.endDate = new Date();
+    
+    if (!accommodation.effectivenessData) {
+      accommodation.effectivenessData = {};
+    }
+    accommodation.effectivenessData.reviewNotes = reason;
+
+    return this.duaAccommodationRepository.save(accommodation);
+  }
+
+  // ========== ANÁLISIS Y RECOMENDACIONES ==========
+
+  /**
+   * Generar recomendaciones de acomodaciones basadas en el perfil del estudiante
+   */
+  async generateAccommodationRecommendations(
+    profileId: string,
+  ): Promise<{
+    category: AccommodationCategory;
+    type: AccommodationType;
+    name: string;
+    rationale: string;
+    priority: 'high' | 'medium' | 'low';
+  }[]> {
+    const profile = await this.findOneProfile(profileId);
+    const recommendations = [];
+
+    // Analizar necesidades educativas y generar recomendaciones
+    if (profile.educationalNeeds?.includes(EducationalNeedType.DYSLEXIA)) {
+      recommendations.push(
+        {
+          category: AccommodationCategory.PRESENTATION,
+          type: AccommodationType.LARGE_PRINT,
+          name: 'Texto ampliado',
+          rationale: 'Facilita la lectura para estudiantes con dislexia',
+          priority: 'high' as const,
+        },
+        {
+          category: AccommodationCategory.PRESENTATION,
+          type: AccommodationType.COLOR_OVERLAYS,
+          name: 'Filtros de color',
+          rationale: 'Reduce el estrés visual y mejora el contraste',
+          priority: 'medium' as const,
+        },
+        {
+          category: AccommodationCategory.RESPONSE,
+          type: AccommodationType.SPELL_CHECKER,
+          name: 'Corrector ortográfico',
+          rationale: 'Compensa las dificultades ortográficas asociadas a la dislexia',
+          priority: 'high' as const,
+        }
+      );
+    }
+
+    if (profile.educationalNeeds?.includes(EducationalNeedType.ADHD)) {
+      recommendations.push(
+        {
+          category: AccommodationCategory.SETTING,
+          type: AccommodationType.PREFERENTIAL_SEATING,
+          name: 'Ubicación preferente',
+          rationale: 'Minimiza distracciones y mejora el enfoque',
+          priority: 'high' as const,
+        },
+        {
+          category: AccommodationCategory.TIMING_SCHEDULING,
+          type: AccommodationType.FREQUENT_BREAKS,
+          name: 'Descansos frecuentes',
+          rationale: 'Permite gestionar la atención sostenida',
+          priority: 'high' as const,
+        },
+        {
+          category: AccommodationCategory.SETTING,
+          type: AccommodationType.FIDGET_TOOLS,
+          name: 'Herramientas de manipulación',
+          rationale: 'Ayuda a canalizar la energía y mantener la concentración',
+          priority: 'medium' as const,
+        }
+      );
+    }
+
+    if (profile.educationalNeeds?.includes(EducationalNeedType.ASD)) {
+      recommendations.push(
+        {
+          category: AccommodationCategory.PRESENTATION,
+          type: AccommodationType.VISUAL_CUES,
+          name: 'Apoyos visuales',
+          rationale: 'Facilita la comprensión y estructura la información',
+          priority: 'high' as const,
+        },
+        {
+          category: AccommodationCategory.SETTING,
+          type: AccommodationType.REDUCED_DISTRACTIONS,
+          name: 'Entorno con distracciones reducidas',
+          rationale: 'Minimiza la sobrecarga sensorial',
+          priority: 'high' as const,
+        },
+        {
+          category: AccommodationCategory.TIMING_SCHEDULING,
+          type: AccommodationType.EXTENDED_TIME,
+          name: 'Tiempo extendido',
+          rationale: 'Permite procesar información a su ritmo',
+          priority: 'medium' as const,
+        }
+      );
+    }
+
+    // Analizar preferencias de aprendizaje
+    if (profile.representationPreferences?.needsAudioSupport) {
+      recommendations.push({
+        category: AccommodationCategory.PRESENTATION,
+        type: AccommodationType.AUDIO_VERSION,
+        name: 'Versión en audio',
+        rationale: 'Alineado con preferencias de aprendizaje auditivo',
+        priority: 'medium' as const,
+      });
+    }
+
+    if (profile.expressionPreferences?.needsExtendedTime) {
+      recommendations.push({
+        category: AccommodationCategory.TIMING_SCHEDULING,
+        type: AccommodationType.EXTENDED_TIME,
+        name: 'Tiempo extendido en evaluaciones',
+        rationale: 'Necesidad identificada en el perfil del estudiante',
+        priority: 'high' as const,
+      });
+    }
+
+    if (profile.engagementPreferences?.needsMovementBreaks) {
+      recommendations.push({
+        category: AccommodationCategory.TIMING_SCHEDULING,
+        type: AccommodationType.FREQUENT_BREAKS,
+        name: 'Pausas para movimiento',
+        rationale: 'Mejora la regulación y el engagement',
+        priority: 'medium' as const,
+      });
+    }
+
+    // Eliminar duplicados
+    const uniqueRecommendations = recommendations.filter((rec, index, self) =>
+      index === self.findIndex(r => r.type === rec.type && r.category === rec.category)
+    );
+
+    // Ordenar por prioridad
+    return uniqueRecommendations.sort((a, b) => {
+      const priorityOrder = { high: 0, medium: 1, low: 2 };
+      return priorityOrder[a.priority] - priorityOrder[b.priority];
+    });
+  }
+
+  /**
+   * Analizar la efectividad de las acomodaciones de un estudiante
+   */
+  async analyzeAccommodationEffectiveness(
+    studentId: string,
+  ): Promise<{
+    effectiveAccommodations: DuaAccommodation[];
+    ineffectiveAccommodations: DuaAccommodation[];
+    pendingReview: DuaAccommodation[];
+    recommendations: string[];
+  }> {
+    // Obtener el perfil activo del estudiante
+    const profile = await this.duaProfileRepository.findOne({
+      where: {
+        studentId,
+        isActive: true,
+      },
+    });
+
+    if (!profile) {
+      throw new NotFoundException('El estudiante no tiene un perfil DUA activo');
+    }
+
+    // Obtener todas las acomodaciones implementadas
+    const accommodations = await this.duaAccommodationRepository.find({
+      where: {
+        duaProfileId: profile.id,
+        status: AccommodationStatus.IMPLEMENTED,
+      },
+      relations: ['subject'],
+    });
+
+    const effective = [];
+    const ineffective = [];
+    const pendingReview = [];
+
+    for (const accommodation of accommodations) {
+      if (!accommodation.effectivenessData?.lastReviewDate) {
+        pendingReview.push(accommodation);
+        continue;
+      }
+
+      if (accommodation.effectivenessData.isEffective) {
+        effective.push(accommodation);
+      } else {
+        ineffective.push(accommodation);
+      }
+    }
+
+    // Generar recomendaciones basadas en el análisis
+    const recommendations = [];
+
+    if (pendingReview.length > 0) {
+      recommendations.push(
+        `Hay ${pendingReview.length} acomodaciones pendientes de revisión de efectividad`
+      );
+    }
+
+    if (ineffective.length > 0) {
+      recommendations.push(
+        'Considerar modificar o reemplazar las acomodaciones inefectivas'
+      );
+    }
+
+    // Analizar patrones
+    const effectiveCategories = effective.map(a => a.category);
+    const mostEffectiveCategory = this.getMostFrequent(effectiveCategories);
+    
+    if (mostEffectiveCategory) {
+      recommendations.push(
+        `Las acomodaciones de tipo ${mostEffectiveCategory} han sido las más efectivas`
+      );
+    }
+
+    return {
+      effectiveAccommodations: effective,
+      ineffectiveAccommodations: ineffective,
+      pendingReview,
+      recommendations,
+    };
+  }
+
+  /**
+   * Obtener un resumen del impacto DUA en el rendimiento del estudiante
+   */
+  async getStudentDuaImpact(
+    studentId: string,
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<{
+    profile: DuaProfile;
+    activeAccommodations: number;
+    implementedStrategies: number;
+    academicProgress: {
+      observationsBeforeDua: number;
+      observationsAfterDua: number;
+      improvementAreas: string[];
+    };
+    recommendations: string[];
+  }> {
+    // Obtener perfil DUA
+    const profile = await this.duaProfileRepository.findOne({
+      where: {
+        studentId,
+        isActive: true,
+      },
+      relations: ['accommodations'],
+    });
+
+    if (!profile) {
+      throw new NotFoundException('El estudiante no tiene un perfil DUA activo');
+    }
+
+    // Contar acomodaciones activas
+    const activeAccommodations = await this.duaAccommodationRepository.count({
+      where: {
+        duaProfileId: profile.id,
+        status: In([
+          AccommodationStatus.APPROVED,
+          AccommodationStatus.IMPLEMENTED,
+        ]),
+      },
+    });
+
+    // Contar estrategias implementadas
+    const implementedStrategies = profile.effectivenessHistory?.successfulStrategies?.length || 0;
+
+    // Analizar observaciones formativas antes y después del DUA
+    const duaStartDate = profile.createdAt;
+    
+    const observationsBeforeDua = await this.formativeObservationRepository.count({
+      where: {
+        studentId,
+        observationDateTime: Between(
+          startDate || new Date(duaStartDate.getTime() - 90 * 24 * 60 * 60 * 1000), // 90 días antes
+          duaStartDate
+        ),
+      },
+    });
+
+    const observationsAfterDua = await this.formativeObservationRepository.count({
+      where: {
+        studentId,
+        observationDateTime: Between(
+          duaStartDate,
+          endDate || new Date()
+        ),
+        progressIndicator: In(['ACHIEVING', 'EXCEEDING']),
+      },
+    });
+
+    // Identificar áreas de mejora
+    const recentObservations = await this.formativeObservationRepository.find({
+      where: {
+        studentId,
+        observationDateTime: Between(
+          duaStartDate,
+          endDate || new Date()
+        ),
+      },
+      relations: ['specificCompetency'],
+      order: {
+        observationDateTime: 'DESC',
+      },
+      take: 20,
+    });
+
+    const improvementAreas = [...new Set(
+      recentObservations
+        .filter(obs => obs.progressIndicator === 'EXCEEDING')
+        .map(obs => obs.specificCompetency?.name)
+        .filter(Boolean)
+    )];
+
+    // Generar recomendaciones
+    const recommendations = [];
+
+    if (observationsAfterDua > observationsBeforeDua) {
+      recommendations.push(
+        'El sistema DUA está mostrando un impacto positivo en el progreso del estudiante'
+      );
+    }
+
+    if (activeAccommodations < 3) {
+      recommendations.push(
+        'Considerar implementar más acomodaciones para maximizar el apoyo'
+      );
+    }
+
+    if (improvementAreas.length > 0) {
+      recommendations.push(
+        `Continuar reforzando las áreas de mejora identificadas: ${improvementAreas.slice(0, 3).join(', ')}`
+      );
+    }
+
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    
+    if (profile.lastReviewedAt < thirtyDaysAgo) {
+      recommendations.push(
+        'Es recomendable revisar y actualizar el perfil DUA'
+      );
+    }
+
+    return {
+      profile,
+      activeAccommodations,
+      implementedStrategies,
+      academicProgress: {
+        observationsBeforeDua,
+        observationsAfterDua,
+        improvementAreas,
+      },
+      recommendations,
+    };
+  }
+
+  /**
+   * Generar un plan de implementación DUA para una situación de aprendizaje
+   */
+  async generateDuaPlanForLearningSituation(
+    learningSituationId: string,
+    classGroupId: string,
+  ): Promise<{
+    learningSituation: LearningSituation;
+    studentsWithDua: {
+      student: Student;
+      profile: DuaProfile;
+      applicableAccommodations: DuaAccommodation[];
+    }[];
+    universalStrategies: {
+      principle: string;
+      strategies: string[];
+    }[];
+    specificAdaptations: {
+      studentId: string;
+      studentName: string;
+      adaptations: string[];
+    }[];
+  }> {
+    // Obtener la situación de aprendizaje
+    const learningSituation = await this.learningSituationRepository.findOne({
+      where: { id: learningSituationId },
+      relations: ['competencies', 'evaluationCriteria'],
+    });
+
+    if (!learningSituation) {
+      throw new NotFoundException('Situación de aprendizaje no encontrada');
+    }
+
+    // Obtener estudiantes con DUA del grupo
+    const studentsWithProfiles = await this.studentRepository
+      .createQueryBuilder('student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('user.profile', 'userProfile')
+      .leftJoinAndSelect('student.classGroups', 'classGroup')
+      .leftJoin('dua_profiles', 'duaProfile', 'duaProfile.student_id = student.id')
+      .where('classGroup.id = :classGroupId', { classGroupId })
+      .andWhere('duaProfile.is_active = true')
+      .getMany();
+
+    const studentsWithDua = [];
+
+    for (const student of studentsWithProfiles) {
+      const profile = await this.findStudentProfile(student.id);
+      if (profile) {
+        // Obtener acomodaciones aplicables
+        const accommodations = await this.duaAccommodationRepository.find({
+          where: [
+            {
+              duaProfileId: profile.id,
+              status: AccommodationStatus.IMPLEMENTED,
+              learningSituationId,
+            },
+            {
+              duaProfileId: profile.id,
+              status: AccommodationStatus.IMPLEMENTED,
+              subjectId: IsNull(), // Acomodaciones generales
+              learningSituationId: IsNull(),
+            },
+          ],
+        });
+
+        studentsWithDua.push({
+          student,
+          profile,
+          applicableAccommodations: accommodations,
+        });
+      }
+    }
+
+    // Generar estrategias universales basadas en los principios DUA
+    const universalStrategies = [
+      {
+        principle: 'Múltiples formas de representación',
+        strategies: [
+          'Proporcionar información en formatos visuales y auditivos',
+          'Usar organizadores gráficos y mapas conceptuales',
+          'Destacar patrones, características críticas y relaciones',
+          'Proporcionar glosarios y vocabulario clave',
+          'Activar conocimientos previos',
+        ],
+      },
+      {
+        principle: 'Múltiples formas de acción y expresión',
+        strategies: [
+          'Ofrecer opciones para demostrar el aprendizaje',
+          'Proporcionar herramientas tecnológicas de apoyo',
+          'Variar los métodos de respuesta y navegación',
+          'Usar listas de verificación y organizadores',
+          'Proporcionar modelos y ejemplos',
+        ],
+      },
+      {
+        principle: 'Múltiples formas de implicación',
+        strategies: [
+          'Ofrecer opciones de elección y autonomía',
+          'Optimizar la relevancia, el valor y la autenticidad',
+          'Minimizar amenazas y distracciones',
+          'Fomentar la colaboración y la comunidad',
+          'Proporcionar retroalimentación orientada al dominio',
+        ],
+      },
+    ];
+
+    // Generar adaptaciones específicas
+    const specificAdaptations = studentsWithDua.map(({ student, profile, applicableAccommodations }) => {
+      const adaptations = [];
+
+      // Basadas en las necesidades educativas
+      if (profile.educationalNeeds?.includes(EducationalNeedType.DYSLEXIA)) {
+        adaptations.push(
+          'Proporcionar instrucciones por escrito y oralmente',
+          'Permitir el uso de lectores de texto',
+          'Reducir la cantidad de texto en las tareas'
+        );
+      }
+
+      if (profile.educationalNeeds?.includes(EducationalNeedType.ADHD)) {
+        adaptations.push(
+          'Dividir tareas largas en segmentos más cortos',
+          'Proporcionar descansos programados',
+          'Usar señales visuales para transiciones'
+        );
+      }
+
+      // Basadas en las preferencias
+      if (profile.representationPreferences?.visualPreferred) {
+        adaptations.push('Enfatizar apoyos visuales y diagramas');
+      }
+
+      if (profile.expressionPreferences?.needsExtendedTime) {
+        adaptations.push('Proporcionar tiempo adicional para completar tareas');
+      }
+
+      // Añadir acomodaciones específicas
+      applicableAccommodations.forEach(acc => {
+        adaptations.push(acc.name);
+      });
+
+      return {
+        studentId: student.id,
+        studentName: `${student.user.profile.firstName} ${student.user.profile.lastName}`,
+        adaptations: [...new Set(adaptations)], // Eliminar duplicados
+      };
+    });
+
+    return {
+      learningSituation,
+      studentsWithDua,
+      universalStrategies,
+      specificAdaptations,
+    };
+  }
+
+  // ========== MÉTODOS DE UTILIDAD ==========
+
+  /**
+   * Validar transición de estado de acomodación
+   */
+  private validateStatusTransition(
+    currentStatus: AccommodationStatus,
+    newStatus: AccommodationStatus,
+  ): void {
+    const validTransitions = {
+      [AccommodationStatus.PROPOSED]: [
+        AccommodationStatus.APPROVED,
+        AccommodationStatus.DISCONTINUED,
+      ],
+      [AccommodationStatus.APPROVED]: [
+        AccommodationStatus.IMPLEMENTED,
+        AccommodationStatus.DISCONTINUED,
+      ],
+      [AccommodationStatus.IMPLEMENTED]: [
+        AccommodationStatus.UNDER_REVIEW,
+        AccommodationStatus.DISCONTINUED,
+      ],
+      [AccommodationStatus.UNDER_REVIEW]: [
+        AccommodationStatus.IMPLEMENTED,
+        AccommodationStatus.DISCONTINUED,
+      ],
+      [AccommodationStatus.DISCONTINUED]: [], // Estado final
+    };
+
+    if (!validTransitions[currentStatus].includes(newStatus)) {
+      throw new BadRequestException(
+        `Transición inválida de ${currentStatus} a ${newStatus}`
+      );
+    }
+  }
+
+  /**
+   * Obtener el elemento más frecuente de un array
+   */
+  private getMostFrequent<T>(arr: T[]): T | null {
+    if (arr.length === 0) return null;
+
+    const frequency = new Map<T, number>();
+    let maxFreq = 0;
+    let mostFrequent: T | null = null;
+
+    for (const item of arr) {
+      const freq = (frequency.get(item) || 0) + 1;
+      frequency.set(item, freq);
+      
+      if (freq > maxFreq) {
+        maxFreq = freq;
+        mostFrequent = item;
+      }
+    }
+
+    return mostFrequent;
+  }
+
+  /**
+   * Exportar datos DUA para informes
+   */
+  async exportDuaData(
+    filters: {
+      studentId?: string;
+      classGroupId?: string;
+      startDate?: Date;
+      endDate?: Date;
+    },
+    format: 'json' | 'csv' = 'json',
+  ): Promise<any> {
+    // Obtener perfiles con filtros
+    const queryBuilder = this.duaProfileRepository
+      .createQueryBuilder('profile')
+      .leftJoinAndSelect('profile.student', 'student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('user.profile', 'userProfile')
+      .leftJoinAndSelect('profile.accommodations', 'accommodations')
+      .where('profile.isActive = true');
+
+    if (filters.studentId) {
+      queryBuilder.andWhere('profile.studentId = :studentId', {
+        studentId: filters.studentId,
+      });
+    }
+
+    if (filters.classGroupId) {
+      queryBuilder
+        .leftJoin('student.classGroups', 'classGroup')
+        .andWhere('classGroup.id = :classGroupId', {
+          classGroupId: filters.classGroupId,
+        });
+    }
+
+    if (filters.startDate && filters.endDate) {
+      queryBuilder.andWhere(
+        'profile.createdAt BETWEEN :startDate AND :endDate',
+        {
+          startDate: filters.startDate,
+          endDate: filters.endDate,
+        }
+      );
+    }
+
+    const profiles = await queryBuilder.getMany();
+
+    if (format === 'csv') {
+      return this.convertDuaDataToCsv(profiles);
+    }
+
+    return profiles;
+  }
+
+  /**
+   * Convertir datos DUA a formato CSV
+   */
+  private convertDuaDataToCsv(profiles: DuaProfile[]): string {
+    const headers = [
+      'ID Estudiante',
+      'Nombre',
+      'Necesidades Educativas',
+      'Nivel de Apoyo',
+      'Número de Acomodaciones',
+      'Fecha de Creación',
+      'Última Revisión',
+      'Próxima Revisión',
+    ];
+
+    const rows = profiles.map(profile => [
+      profile.studentId,
+      `${profile.student.user.profile.firstName} ${profile.student.user.profile.lastName}`,
+      profile.educationalNeeds?.join(', ') || '',
+      profile.supportLevel || '',
+      profile.accommodations?.length || 0,
+      profile.createdAt.toISOString(),
+      profile.lastReviewedAt?.toISOString() || '',
+      profile.nextReviewDate?.toISOString() || '',
+    ]);
+
+    const csvContent = [headers, ...rows]
+      .map(row => row.map(field => `"${field}"`).join(','))
+      .join('\n');
+
+    return csvContent;
+  }
+}

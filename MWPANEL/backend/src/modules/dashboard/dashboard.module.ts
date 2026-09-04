@@ -7,9 +7,11 @@ import { Teacher } from '../teachers/entities/teacher.entity';
 import { User } from '../users/entities/user.entity';
 import { Evaluation } from '../evaluations/entities/evaluation.entity';
 import { ClassGroup } from '../students/entities/class-group.entity';
+import { GradesModule } from '../grades/grades.module';
 
 @Module({
   imports: [
+    GradesModule,
     TypeOrmModule.forFeature([
       Student,
       Teacher,

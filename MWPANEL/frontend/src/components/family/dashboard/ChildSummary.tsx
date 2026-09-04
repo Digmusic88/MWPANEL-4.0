@@ -33,27 +33,30 @@ const ChildSummary: React.FC<ChildSummaryProps> = ({ child, grades, bookings }) 
     .sort((a, b) => dayjs(a.slot!.startDatetime).valueOf() - dayjs(b.slot!.startDatetime).valueOf())[0]
 
   const nextMeetingLabel = nextBooking
-    ? dayjs(nextBooking.slot!.startDatetime).format('DD MMM, HH:mm')
-    : 'Sin reuniones'
-  const nextMeetingSub = nextBooking?.slot?.teacher?.user?.profile
+    ? dayjs(nextBooking.slot!.startDatetime).format('DD MMM')
+    : 0
+  const teacherName = nextBooking?.slot?.teacher?.user?.profile
     ? `${nextBooking.slot.teacher.user.profile.firstName ?? ''} ${nextBooking.slot.teacher.user.profile.lastName ?? ''}`.trim()
-    : undefined
+    : ''
+  const nextMeetingSub = nextBooking
+    ? [dayjs(nextBooking.slot!.startDatetime).format('HH:mm'), teacherName].filter(Boolean).join(' · ')
+    : 'Ninguna prevista'
 
   return (
     <Row gutter={[16, 16]}>
-      <Col xs={12} lg={6}>
+      <Col xs={12} xxl={6}>
         <StatCard title="Nota media" value={avg != null ? avg.toFixed(1) : '—'} icon={<StarOutlined />}
           tone={gradeTone(avg)} onClick={() => navigate('/family/grades')} />
       </Col>
-      <Col xs={12} lg={6}>
+      <Col xs={12} xxl={6}>
         <StatCard title="Asistencia" value={attendance != null ? `${Math.round(attendance)}%` : '—'}
           icon={<CheckCircleOutlined />} tone={attendanceTone(attendance)} onClick={() => navigate('/family/attendance')} />
       </Col>
-      <Col xs={12} lg={6}>
+      <Col xs={12} xxl={6}>
         <StatCard title="Tareas pendientes" value={pending} icon={<FileDoneOutlined />}
           tone={pending > 0 ? 'amber' : 'green'} onClick={() => navigate('/family/seguimiento')} />
       </Col>
-      <Col xs={12} lg={6}>
+      <Col xs={12} xxl={6}>
         <StatCard title="Próxima reunión" value={nextMeetingLabel} subLabel={nextMeetingSub}
           icon={<TeamOutlined />} tone="teal" onClick={() => navigate('/family/meetings')} />
       </Col>

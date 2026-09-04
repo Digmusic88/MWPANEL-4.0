@@ -1,33 +1,24 @@
 import React from 'react';
-import { Card, Button, Dropdown, Space, Tag, Tooltip, Avatar, Badge } from 'antd';
+import { Button, Card, Dropdown, Tag, Tooltip } from 'antd';
 import {
-  MoreOutlined,
-  EyeOutlined,
+  ClockCircleOutlined,
   EditOutlined,
-  DeleteOutlined,
-  ShareAltOutlined,
-  DownloadOutlined,
-  FileOutlined,
-  PlayCircleOutlined,
-  LinkOutlined,
-  CodeOutlined,
-  BarChartOutlined,
-  FileTextOutlined,
-  YoutubeOutlined,
+  EyeOutlined,
+  FormOutlined,
   GoogleOutlined,
+  InboxOutlined,
+  DeleteOutlined,
   LockOutlined,
+  MoreOutlined,
+  ShareAltOutlined,
   TeamOutlined,
-  GlobalOutlined,
-  HomeOutlined,
-  StarOutlined,
-  ClockCircleOutlined
 } from '@ant-design/icons';
 import { motion } from 'framer-motion';
 import type { MenuProps } from 'antd';
-import type { LessonResource, LessonsResourceCardProps } from '../../types/lessons';
+import type { LessonsResourceCardProps } from '../../types/lessons';
+import { getResourceVisual, ResourceArtwork } from './lessonLibraryVisuals';
 import { lessonsUtils } from '../../services/lessonsApi';
-
-const { Meta } = Card;
+import './lesson-library.css';
 
 const LessonsResourceCard: React.FC<LessonsResourceCardProps> = ({
   resource,
@@ -35,422 +26,116 @@ const LessonsResourceCard: React.FC<LessonsResourceCardProps> = ({
   onEdit,
   onDelete,
   onShare,
+  onCreateTask,
   selected = false,
-  viewMode = 'grid'
+  viewMode = 'grid',
 }) => {
-  const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
-    
-    switch (key) {
-      case 'preview':
-        onPreview?.(resource);
-        break;
-      case 'edit':
-        onEdit?.(resource);
-        break;
-      case 'share':
-        onShare?.(resource);
-        break;
-      case 'delete':
-        onDelete?.(resource);
-        break;
-    }
+  const visual = getResourceVisual(resource);
+  const audienceLabel = resource.audienceMode === 'SELECTED'
+    ? `${resource.shareCount || 0} alumno${resource.shareCount === 1 ? '' : 's'}`
+    : resource.audienceMode === 'GROUP'
+      ? 'Todo el grupo'
+      : 'Solo yo';
+  const audienceIcon = resource.audienceMode === 'PRIVATE' || !resource.audienceMode
+    ? <LockOutlined />
+    : <TeamOutlined />;
+
+  const handleMenuClick: MenuProps['onClick'] = ({ key, domEvent }) => {
+    domEvent.stopPropagation();
+    if (key === 'preview') onPreview?.(resource);
+    if (key === 'edit') onEdit?.(resource);
+    if (key === 'share') onShare?.(resource);
+    if (key === 'task') onCreateTask?.(resource);
+    if (key === 'delete') onDelete?.(resource);
   };
 
   const menuItems: MenuProps['items'] = [
-    {
-      key: 'preview',
-      label: 'Vista previa',
-      icon: <EyeOutlined />,
-    },
-    {
-      key: 'edit',
-      label: 'Editar',
-      icon: <EditOutlined />,
-    },
-    {
-      key: 'share',
-      label: 'Compartir',
-      icon: <ShareAltOutlined />,
-    },
-    {
-      type: 'divider',
-    },
-    {
-      key: 'delete',
-      label: 'Eliminar',
-      icon: <DeleteOutlined />,
-      danger: true,
-    },
+    { key: 'preview', label: 'Abrir material', icon: <EyeOutlined /> },
+    { key: 'edit', label: 'Editar información', icon: <EditOutlined /> },
+    { key: 'share', label: 'Cambiar destinatarios', icon: <ShareAltOutlined /> },
+    { key: 'task', label: 'Crear tarea con este material', icon: <FormOutlined /> },
+    { type: 'divider' },
+    { key: 'delete', label: 'Borrar material', icon: <DeleteOutlined />, danger: true },
   ];
 
-  const getResourceIcon = (type: string): React.ReactNode => {
-    const iconMap: Record<string, React.ReactNode> = {
-      'FILE': <FileOutlined />,
-      'YOUTUBE_LINK': <YoutubeOutlined />,
-      'WEB_LINK': <LinkOutlined />,
-      'INTERNAL_DOC': <FileTextOutlined />,
-      'PRESENTATION': <BarChartOutlined />,
-      'TSX_ARTIFACT': <CodeOutlined />
-    };
-    return iconMap[type] || <FileOutlined />;
-  };
-
-  const getResourceColor = (type: string): string => {
-    const colorMap: Record<string, string> = {
-      'FILE': '#1890ff',
-      'YOUTUBE_LINK': '#ff4d4f',
-      'WEB_LINK': '#52c41a',
-      'INTERNAL_DOC': '#6D9F83',
-      'PRESENTATION': '#fa8c16',
-      'TSX_ARTIFACT': '#13c2c2'
-    };
-    return colorMap[type] || '#1890ff';
-  };
-
-  const getVisibilityIcon = (visibility: string): React.ReactNode => {
-    const iconMap: Record<string, React.ReactNode> = {
-      'PRIVATE': <LockOutlined />,
-      'CLASS': <TeamOutlined />,
-      'SCHOOL': <HomeOutlined />,
-      'PUBLIC': <GlobalOutlined />
-    };
-    return iconMap[visibility] || <LockOutlined />;
-  };
-
-  const getThumbnail = (): React.ReactNode => {
-    switch (resource.type) {
-      case 'YOUTUBE_LINK':
-        if (resource.youtubeVideoId) {
-          return (
-            <div className="relative">
-              <img
-                src={lessonsUtils.getYouTubeThumbnail(resource.youtubeVideoId)}
-                alt={resource.name}
-                className="w-full h-32 object-cover"
-              />
-              <div className="absolute inset-0 bg-black bg-opacity-30 flex items-center justify-center">
-                <PlayCircleOutlined className="text-white text-3xl" />
-              </div>
-              {resource.youtubeDuration && (
-                <div className="absolute bottom-2 right-2 bg-black bg-opacity-70 text-white text-xs px-1 rounded">
-                  {lessonsUtils.formatDuration(resource.youtubeDuration)}
-                </div>
-              )}
-            </div>
-          );
-        }
-        break;
-      
-      case 'FILE':
-        if (resource.mimeType?.startsWith('image/')) {
-          return (
-            <div className="h-32 bg-gray-100 flex items-center justify-center">
-              <FileOutlined className="text-4xl text-gray-400" />
-              <div className="absolute top-2 right-2">
-                <Tag size="small">{resource.mimeType?.split('/')[1]?.toUpperCase()}</Tag>
-              </div>
-            </div>
-          );
-        }
-        break;
-      
-      case 'TSX_ARTIFACT':
-        return (
-          <div className="h-32 bg-[#6D9F83] flex flex-col items-center justify-center relative">
-            <CodeOutlined className="text-white text-3xl mb-2" />
-            <div className="text-white text-xs font-bold text-center px-2 truncate max-w-full">
-              {resource.name || 'Sin título'}
-            </div>
-            <div className="absolute top-2 right-2">
-              <Tag color="green" size="small">TSX</Tag>
-            </div>
-          </div>
-        );
-      
-      default:
-        return (
-          <div 
-            className="h-32 flex items-center justify-center"
-            style={{ backgroundColor: `${getResourceColor(resource.type)}20` }}
-          >
-            <div style={{ color: getResourceColor(resource.type), fontSize: '48px' }}>
-              {getResourceIcon(resource.type)}
-            </div>
-          </div>
-        );
-    }
-
-    return (
-      <div className="h-32 bg-gray-100 flex items-center justify-center">
-        <div style={{ color: getResourceColor(resource.type), fontSize: '48px' }}>
-          {getResourceIcon(resource.type)}
-        </div>
-      </div>
-    );
-  };
-
-  const formatDate = (dateString: string): string => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('es-ES', {
-      day: '2-digit',
-      month: 'short'
-    });
-  };
-
-  const getFileSize = (): string => {
-    if (resource.fileSize) {
-      return lessonsUtils.formatFileSize(resource.fileSize);
-    }
-    return '';
-  };
+  const formattedDate = new Date(resource.createdAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+  const fileSize = resource.fileSize ? lessonsUtils.formatFileSize(resource.fileSize) : '';
+  const cardStyle = {
+    '--resource-accent': visual.accent,
+    '--resource-soft': visual.soft,
+  } as React.CSSProperties;
 
   if (viewMode === 'list') {
     return (
-      <motion.div
-        initial={{ opacity: 0, x: -20 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ duration: 0.3 }}
-        className={`border rounded-lg p-4 cursor-pointer transition-all duration-300 ${
-          selected 
-            ? 'border-blue-500 bg-blue-50' 
-            : 'hover:border-gray-400 hover:shadow-sm'
-        }`}
-        onClick={() => onPreview?.(resource)}
-      >
-        <div className="flex items-center space-x-4">
-          {/* Icon */}
-          <div 
-            className="w-12 h-12 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: `${getResourceColor(resource.type)}20` }}
-          >
-            <div style={{ color: getResourceColor(resource.type), fontSize: '24px' }}>
-              {getResourceIcon(resource.type)}
+      <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}>
+        <div
+          className={`lesson-resource-list-row flex cursor-pointer items-center gap-3 p-3.5 ${selected ? 'ring-2 ring-emerald-600 ring-offset-1' : ''}`}
+          style={cardStyle}
+          onClick={() => onPreview?.(resource)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') onPreview?.(resource);
+          }}
+        >
+          <div className="lesson-resource-list-row__icon" aria-hidden="true">{visual.icon}</div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="m-0 truncate text-sm font-semibold text-slate-800">{resource.name}</h4>
+              <Tag bordered={false} style={{ margin: 0, color: visual.accent, background: visual.soft }}>{visual.label}</Tag>
             </div>
+            <p className="m-0 mt-1 truncate text-xs text-slate-500">{resource.description || resource.originalFileName || 'Material de clase'}</p>
           </div>
-
-          {/* Content */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center space-x-2">
-              <h4 className="text-sm font-medium text-gray-900 truncate">{resource.name}</h4>
-              <Tag 
-                icon={getVisibilityIcon(resource.visibility)}
-                color={lessonsUtils.getVisibilityColor(resource.visibility)}
-                size="small"
-              >
-                {lessonsUtils.getVisibilityDisplayName(resource.visibility)}
-              </Tag>
-            </div>
-            <p className="text-xs text-gray-500 truncate mt-1">
-              {resource.description || 'Sin descripción'}
-            </p>
-            <div className="flex items-center space-x-4 mt-2 text-xs text-gray-400">
-              <span>{lessonsUtils.getResourceTypeDisplayName(resource.type)}</span>
-              {getFileSize() && <span>{getFileSize()}</span>}
-              <span>{formatDate(resource.createdAt)}</span>
-            </div>
+          <div className="hidden items-center gap-4 text-xs text-slate-500 sm:flex">
+            <span>{audienceIcon} {audienceLabel}</span>
+            {fileSize && <span>{fileSize}</span>}
+            <span><ClockCircleOutlined /> {formattedDate}</span>
           </div>
-
-          {/* Stats */}
-          {resource.stats && (
-            <div className="flex items-center space-x-4 text-xs text-gray-500">
-              <div className="flex items-center space-x-1">
-                <EyeOutlined />
-                <span>{resource.stats.viewCount}</span>
-              </div>
-              {resource.stats.avgRating && (
-                <div className="flex items-center space-x-1">
-                  <StarOutlined />
-                  <span>{resource.stats.avgRating.toFixed(1)}</span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Actions */}
           <Dropdown menu={{ items: menuItems, onClick: handleMenuClick }} trigger={['click']}>
-            <Button 
-              type="text" 
-              icon={<MoreOutlined />} 
-              size="small"
-              onClick={(e) => e.stopPropagation()}
-            />
+            <Button type="text" shape="circle" icon={<MoreOutlined />} aria-label={`Más opciones para ${resource.name}`} onClick={(event) => event.stopPropagation()} />
           </Dropdown>
         </div>
       </motion.div>
     );
   }
 
+  const cover = resource.type === 'YOUTUBE_LINK' && resource.youtubeVideoId ? (
+    <div className="relative h-36 overflow-hidden bg-slate-900">
+      <img
+        src={lessonsUtils.getYouTubeThumbnail(resource.youtubeVideoId, 'high')}
+        alt=""
+        className="h-full w-full object-cover opacity-85 transition duration-300 hover:scale-[1.02]"
+      />
+      <div className="absolute inset-0 grid place-items-center bg-gradient-to-t from-black/40 via-transparent to-transparent">
+        <span className="grid h-11 w-11 place-items-center rounded-full bg-white/90 text-xl text-red-600 shadow-lg">{visual.icon}</span>
+      </div>
+    </div>
+  ) : <ResourceArtwork resource={resource} />;
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3 }}
-      whileHover={{ y: -4 }}
-      className="h-full"
-    >
+    <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }} whileHover={{ y: -3 }} className="h-full">
       <Card
-        className={`h-full cursor-pointer transition-all duration-300 ${
-          selected 
-            ? 'border-blue-500 shadow-lg bg-blue-50' 
-            : 'hover:shadow-md hover:border-gray-400'
-        }`}
+        className={`lesson-resource-card cursor-pointer ${selected ? 'ring-2 ring-emerald-600 ring-offset-2' : ''}`}
+        style={cardStyle}
         onClick={() => onPreview?.(resource)}
+        cover={<div className="relative">{cover}<div className="absolute right-2.5 top-2.5 flex gap-1.5">{resource.driveFileId && <Tooltip title="Guardado en el almacenamiento del centro"><span className="grid h-7 w-7 place-items-center rounded-full bg-white/90 text-green-700 shadow-sm"><GoogleOutlined /></span></Tooltip>}</div></div>}
         actions={[
-          <Tooltip title="Vista previa">
-            <Button 
-              type="text" 
-              icon={<EyeOutlined />} 
-              size="small"
-              onClick={(e) => {
-                e.stopPropagation();
-                onPreview?.(resource);
-              }}
-            />
-          </Tooltip>,
-          <Tooltip title="Compartir">
-            <Button 
-              type="text" 
-              icon={<ShareAltOutlined />} 
-              size="small"
-              onClick={(e) => {
-                e.stopPropagation();
-                onShare?.(resource);
-              }}
-            />
-          </Tooltip>,
-          <Dropdown menu={{ items: menuItems, onClick: handleMenuClick }} trigger={['click']}>
-            <Button 
-              type="text" 
-              icon={<MoreOutlined />} 
-              size="small"
-              onClick={(e) => e.stopPropagation()}
-            />
-          </Dropdown>
+          <Tooltip key="preview" title="Abrir"><Button type="text" icon={<EyeOutlined />} aria-label="Abrir material" onClick={(event) => { event.stopPropagation(); onPreview?.(resource); }} /></Tooltip>,
+          <Tooltip key="share" title="Compartir"><Button type="text" icon={<ShareAltOutlined />} aria-label="Cambiar destinatarios" onClick={(event) => { event.stopPropagation(); onShare?.(resource); }} /></Tooltip>,
+          <Tooltip key="task" title="Crear tarea"><Button type="text" icon={<FormOutlined />} aria-label="Crear tarea" onClick={(event) => { event.stopPropagation(); onCreateTask?.(resource); }} /></Tooltip>,
+          <Dropdown key="more" menu={{ items: menuItems, onClick: handleMenuClick }} trigger={['click']}><Button type="text" icon={<MoreOutlined />} aria-label="Más opciones" onClick={(event) => event.stopPropagation()} /></Dropdown>,
         ]}
-        cover={
-          <div className="relative">
-            {getThumbnail()}
-            
-            {/* Badges overlay */}
-            <div className="absolute top-2 left-2 space-y-1">
-              <Tag 
-                icon={getVisibilityIcon(resource.visibility)}
-                color={lessonsUtils.getVisibilityColor(resource.visibility)}
-                size="small"
-              >
-                {lessonsUtils.getVisibilityDisplayName(resource.visibility)}
-              </Tag>
-              
-              {!resource.isActive && (
-                <Tag color="red" size="small">Inactivo</Tag>
-              )}
-            </div>
-
-            {/* Drive indicator */}
-            {resource.driveFileId && (
-              <Tooltip title="Archivo en Google Drive">
-                <GoogleOutlined className="absolute top-2 right-2 text-white bg-black bg-opacity-50 p-1 rounded" />
-              </Tooltip>
-            )}
-
-            {/* Order index */}
-            <div className="absolute bottom-2 left-2 bg-black bg-opacity-70 text-white text-xs px-2 py-1 rounded">
-              #{resource.orderIndex}
-            </div>
-          </div>
-        }
       >
-        <Meta
-          avatar={
-            <Avatar 
-              style={{ backgroundColor: getResourceColor(resource.type) }}
-              icon={getResourceIcon(resource.type)}
-              size="small"
-            />
-          }
-          title={
-            <Tooltip title={resource.name}>
-              <span className="text-sm font-medium text-gray-800 truncate block">
-                {resource.name}
-              </span>
-            </Tooltip>
-          }
-          description={
-            <div className="space-y-2">
-              {/* Description */}
-              {resource.description && (
-                <p className="text-xs text-gray-600 line-clamp-2">
-                  {resource.description}
-                </p>
-              )}
-
-              {/* Type-specific info */}
-              <div className="text-xs text-gray-500">
-                {resource.type === 'YOUTUBE_LINK' && resource.youtubeTitle && (
-                  <div className="truncate">▶ {resource.youtubeTitle}</div>
-                )}
-                {resource.type === 'FILE' && resource.originalFileName && (
-                  <div className="truncate">📁 {resource.originalFileName}</div>
-                )}
-                {resource.type === 'WEB_LINK' && resource.webUrl && (
-                  <div className="truncate">🔗 {resource.webUrl}</div>
-                )}
-                {getFileSize() && (
-                  <div>📊 {getFileSize()}</div>
-                )}
-              </div>
-
-              {/* Tags */}
-              {resource.tags && resource.tags.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {resource.tags.slice(0, 3).map((tag, index) => (
-                    <Tag key={index} size="small" color="blue">
-                      {tag}
-                    </Tag>
-                  ))}
-                  {resource.tags.length > 3 && (
-                    <Tag size="small" color="default">
-                      +{resource.tags.length - 3}
-                    </Tag>
-                  )}
-                </div>
-              )}
-
-              {/* Stats and date */}
-              <div className="flex justify-between items-center pt-2 border-t border-gray-100">
-                {resource.stats && (
-                  <Space size="small">
-                    <Tooltip title="Vistas">
-                      <span className="text-xs text-gray-400">
-                        <EyeOutlined /> {resource.stats.viewCount}
-                      </span>
-                    </Tooltip>
-                    {resource.stats.avgRating && (
-                      <Tooltip title="Calificación promedio">
-                        <span className="text-xs text-gray-400">
-                          <StarOutlined /> {resource.stats.avgRating.toFixed(1)}
-                        </span>
-                      </Tooltip>
-                    )}
-                  </Space>
-                )}
-                
-                <Tooltip title={`Creado: ${new Date(resource.createdAt).toLocaleString('es-ES')}`}>
-                  <span className="text-xs text-gray-400">
-                    <ClockCircleOutlined /> {formatDate(resource.createdAt)}
-                  </span>
-                </Tooltip>
-              </div>
-
-              {/* Creator info */}
-              {resource.createdBy && (
-                <div className="text-xs text-gray-500 pt-1">
-                  Por: {resource.createdBy.name}
-                </div>
-              )}
-            </div>
-          }
-        />
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <Tag bordered={false} style={{ margin: 0, color: visual.accent, background: visual.soft }}>{visual.label}</Tag>
+          <span className="text-[11px] text-slate-400"><ClockCircleOutlined /> {formattedDate}</span>
+        </div>
+        <Tooltip title={resource.name}><h3 className="lesson-resource-card__title line-clamp-2">{resource.name}</h3></Tooltip>
+        <p className="lesson-resource-card__description mt-1 line-clamp-2">{resource.description || resource.originalFileName || 'Material preparado para esta lección.'}</p>
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-500">
+          <span>{audienceIcon} {audienceLabel}</span>
+          {fileSize && <span>{fileSize}</span>}
+        </div>
       </Card>
     </motion.div>
   );

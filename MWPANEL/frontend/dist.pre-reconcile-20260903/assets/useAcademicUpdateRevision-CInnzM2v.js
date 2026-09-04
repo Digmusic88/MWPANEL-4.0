@@ -1,0 +1,1 @@
+import{r as t}from"./router-DuM-69zt.js";function a(){const[r,i]=t.useState(0);return t.useEffect(()=>{const e=()=>i(n=>n+1);return window.addEventListener("mw:academic-updated",e),()=>window.removeEventListener("mw:academic-updated",e)},[]),r}export{a as u};

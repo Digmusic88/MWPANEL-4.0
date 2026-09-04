@@ -111,7 +111,7 @@ export class TareasController {
     let teacherWhere = '';
     if (onlyTeacher) {
       const tid = (await teacherIdOf(this.ds, req.user.id)) || '00000000-0000-0000-0000-000000000000';
-      params.push(tid); teacherWhere = ` AND g.teacher_id = $${params.length}`;
+      params.push(tid); teacherWhere = ` AND EXISTS (SELECT 1 FROM secretaria.v_group_all_teachers vgt WHERE vgt.group_id=g.id AND vgt.teacher_id=$${params.length})`;
     }
     return this.ds.query(`
       WITH tr AS (

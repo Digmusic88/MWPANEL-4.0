@@ -81,6 +81,7 @@ interface FamilyProfile {
 
 interface FamilyChild {
   id: string;
+  birthDate?: string;
   user: {
     profile: {
       firstName: string;
@@ -96,10 +97,10 @@ interface FamilyChild {
   }>;
   academicStats: {
     averageGrade: number | null;
-    attendanceRate: number;
+    attendanceRate: number | null;
     completedActivities: number;
     pendingActivities: number;
-    totalSubjects: number;
+    totalActivities: number;
   };
 }
 
@@ -175,9 +176,10 @@ const FamilyProfilePage: React.FC = () => {
         apiClient.get('/auth/me').catch(() => ({ data: null })),
         // Contadores reales de no leídos (mismo endpoint que usa la campanita del header)
         apiClient.get('/communications/badges').catch(() => ({ data: { messages: 0, notifications: 0 } })),
+        apiClient.get('/families/me/settings').catch(() => ({ data: null })),
       ];
 
-      const [dashboardRes, childrenRes, userRes, badgesRes] = await Promise.all(requests);
+      const [dashboardRes, childrenRes, userRes, badgesRes, settingsRes] = await Promise.all(requests);
 
       // Usar datos reales del usuario actual desde auth/me
       const currentUser = userRes.data;
@@ -201,24 +203,26 @@ const FamilyProfilePage: React.FC = () => {
               documentNumber: currentUser.profile?.documentNumber || '',
             }
           },
-          emergencyContact: familyDashboard?.family?.emergencyContact || null,
-          preferences: {
-            communicationMethod: 'email',
-            receiveNewsletters: true,
-            receiveReminders: true,
-          }
+          emergencyContact: settingsRes.data?.emergencyContact?.name
+            ? settingsRes.data.emergencyContact
+            : null,
+          preferences: settingsRes.data?.communication ? {
+            communicationMethod: settingsRes.data.communication.preferredMethod || 'email',
+            receiveNewsletters: Boolean(settingsRes.data.communication.receiveNewsletters),
+            receiveReminders: Boolean(settingsRes.data.communication.receiveEventInvitations),
+          } : undefined,
         });
       }
 
       // Mapear hijos reales con datos académicos reales
-      const mappedChildren = await Promise.all((childrenRes.data || []).map(async (child: any, index: number) => {
+      const mappedChildren = await Promise.all((childrenRes.data || []).map(async (child: any) => {
         // Obtener datos académicos reales usando el endpoint de dashboard familiar
         let realAcademicStats = {
           averageGrade: null,
           attendanceRate: null,
           completedActivities: 0,
           pendingActivities: 0,
-          totalSubjects: 0,
+          totalActivities: 0,
         };
 
         try {
@@ -231,7 +235,7 @@ const FamilyProfilePage: React.FC = () => {
                 attendanceRate: studentData.stats.attendance,
                 completedActivities: studentData.stats.completedEvaluations || 0,
                 pendingActivities: studentData.stats.pendingEvaluations || 0,
-                totalSubjects: studentData.stats.totalEvaluations || 0,
+                totalActivities: studentData.stats.totalEvaluations || 0,
               };
             }
           }
@@ -243,21 +247,22 @@ const FamilyProfilePage: React.FC = () => {
             attendanceRate: null,
             completedActivities: 0,
             pendingActivities: 0,
-            totalSubjects: 0,
+            totalActivities: 0,
           };
         }
 
         return {
           id: child.id,
+          birthDate: child.birthDate || child.user?.profile?.dateOfBirth,
           user: {
             profile: {
-              firstName: child.user?.profile?.firstName || `Estudiante ${index + 1}`,
+              firstName: child.user?.profile?.firstName || 'Nombre no disponible',
               lastName: child.user?.profile?.lastName || '',
               dateOfBirth: child.user?.profile?.dateOfBirth,
             }
           },
           enrollmentNumber: child.enrollmentNumber || 'Sin matrícula', // Honesto: no fabricar un código aleatorio
-          classGroups: child.classGroups || [{ id: '1', name: 'Sin asignar' }],
+          classGroups: child.classGroups || [],
           academicStats: realAcademicStats
         };
       }));
@@ -452,6 +457,14 @@ const FamilyProfilePage: React.FC = () => {
       ),
     },
     {
+      title: 'Nacimiento',
+      key: 'birthDate',
+      responsive: ['md'] as any,
+      render: (child: FamilyChild) => child.birthDate
+        ? dayjs(child.birthDate).format('DD/MM/YYYY')
+        : <Text type="secondary">Sin registrar</Text>,
+    },
+    {
       title: 'Promedio',
       key: 'average',
       render: (child: FamilyChild) => {
@@ -489,7 +502,7 @@ const FamilyProfilePage: React.FC = () => {
       title: 'Actividades',
       key: 'activities',
       render: (child: FamilyChild) => {
-        const total = child.academicStats.totalSubjects;
+        const total = child.academicStats.totalActivities;
         const completed = child.academicStats.completedActivities;
         const pending = child.academicStats.pendingActivities;
         
@@ -540,7 +553,7 @@ const FamilyProfilePage: React.FC = () => {
           {/* Profile Header */}
           <Col span={24}>
             <SectionCard>
-              <Space size="large">
+              <Space size="large" wrap align="start">
                 <FamilyAvatar
                   avatarUrl={profile.user.profile.avatarUrl}
                   size={100}
@@ -820,7 +833,9 @@ const FamilyProfilePage: React.FC = () => {
         open={editModalVisible}
         onCancel={handleCancelEdit}
         footer={null}
-        width={600}
+        width={640}
+        style={{ maxWidth: 'calc(100vw - 24px)' }}
+        styles={{ body: { maxHeight: 'calc(100dvh - 140px)', overflowY: 'auto' } }}
       >
         <Form
           form={editForm}
@@ -829,7 +844,7 @@ const FamilyProfilePage: React.FC = () => {
           style={{ marginTop: 16 }}
         >
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="firstName"
                 label="Nombre"
@@ -841,7 +856,7 @@ const FamilyProfilePage: React.FC = () => {
                 <Input placeholder="Ingrese el nombre" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="lastName"
                 label="Apellidos"
@@ -867,7 +882,7 @@ const FamilyProfilePage: React.FC = () => {
           </Form.Item>
 
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="phone"
                 label="Teléfono"
@@ -878,7 +893,7 @@ const FamilyProfilePage: React.FC = () => {
                 <Input placeholder="Ingrese el teléfono" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <Form.Item
                 name="documentNumber"
                 label="Documento de Identidad"

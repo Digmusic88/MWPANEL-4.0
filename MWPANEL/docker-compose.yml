@@ -139,12 +139,12 @@ services:
   # PostgreSQL Database
   postgres:
     image: postgres:15-alpine
-    container_name: mw-panel-db-prod
+    container_name: mw-panel-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-mwpanel}
       POSTGRES_USER: ${DB_USER:-mwpanel}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-mwpanel123}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -162,7 +162,7 @@ services:
   # Redis Cache
   redis:
     image: redis:7-alpine
-    container_name: mw-panel-redis-prod
+    container_name: mw-panel-redis
     restart: unless-stopped
     # SECURITY: Remove public port exposure
     # ports:
@@ -182,55 +182,36 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.prod
-    container_name: mw-panel-backend-prod
+    container_name: mw-panel-backend
     restart: unless-stopped
     environment:
       NODE_ENV: production
       PORT: 3000
-      TZ: Europe/Madrid
-      # Database - Lee de .env
-      DATABASE_URL: ${DATABASE_URL:-postgresql://${DB_USER:-mwpanel}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-mwpanel}}
+      DATABASE_URL: postgresql://${DB_USER:-mwpanel}:${DB_PASSWORD:-mwpanel123}@postgres:5432/${DB_NAME:-mwpanel}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: ${DB_USER:-mwpanel}
-      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_PASSWORD: ${DB_PASSWORD:-mwpanel123}
       DB_NAME: ${DB_NAME:-mwpanel}
       REDIS_URL: redis://redis:6379
-      # JWT - Lee de .env (CRÍTICO)
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
-      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
-      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
-      SECRETARIA_API_URL: ${SECRETARIA_API_URL:-http://mw-secretaria-api:3010/api}
-      SECRETARIA_SERVICE_USER_ID: ${SECRETARIA_SERVICE_USER_ID:-}
-      # Google Drive - Lee de .env (CRÍTICO - NO hardcodear)
-      GOOGLE_SERVICE_ACCOUNT_EMAIL: ${GOOGLE_SERVICE_ACCOUNT_EMAIL:-}
-      GOOGLE_SHARED_DRIVE_NAME: ${GOOGLE_SHARED_DRIVE_NAME}
-      GOOGLE_SHARED_DRIVE_ID: ${GOOGLE_SHARED_DRIVE_ID}
-      GOOGLE_DELEGATED_USER_EMAIL: ${GOOGLE_DELEGATED_USER_EMAIL:-}
-      GOOGLE_DRIVE_FOLDER_ID: ${GOOGLE_DRIVE_FOLDER_ID:-root}
-      # Email - Lee de .env
-      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-resend}
-      RESEND_API_KEY: ${RESEND_API_KEY}
-      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-no-reply@mundoworld.school}
-      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Mundo World School}
-      # HuggingFace AI - Lee de .env
-      HUGGINGFACE_API_TOKEN: ${HUGGINGFACE_API_TOKEN}
-      # Azure Content Safety - Lee de .env
-      AZURE_CONTENT_SAFETY_KEY: ${AZURE_CONTENT_SAFETY_KEY}
-      AZURE_CONTENT_SAFETY_ENDPOINT: ${AZURE_CONTENT_SAFETY_ENDPOINT}
-      # Admin - Lee de .env
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-info@mundoworld.school}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-your-super-secret-refresh-key}
+      # Google Drive configuration - using JSON file instead of env vars
+      GOOGLE_SERVICE_ACCOUNT_EMAIL: "mw-panel-drive-service@mw-panel-educativo.iam.gserviceaccount.com"
+      GOOGLE_SHARED_DRIVE_NAME: "12. Plataforma (Recursos dicácticos compartidos)"
+      GOOGLE_DELEGATED_USER_EMAIL: "info@mundoworld.school"
+      GOOGLE_SHARED_DRIVE_ID: "0AECljEUrD7hRUk9PVA"
+      GOOGLE_DRIVE_FOLDER_ID: "root"
+      # Email configuration with Resend
+      EMAIL_PROVIDER: "resend"
+      RESEND_API_KEY: "re_iWc16WH8_9BoASRi5i2QBAdfjA1cBNyCg"
+      EMAIL_FROM_ADDRESS: "no-reply@mundoworld.school"
+      EMAIL_FROM_NAME: "Mundo World School"
     volumes:
       - ./backend/uploads:/app/uploads
-      # Backups must survive image/container recreation.
-      - ./time-machine-backups:/app/time-machine-backups
-      - ./local-backups:/app/backups
       # CRÍTICO: Google Drive credentials SIEMPRE deben estar montadas
       # SIN este volumen, el sistema lanzará errores en lugar de generar archivos mock
-      - ./backend/google-credentials.json:/app/google-credentials.json:ro
+      - ./backend/google-credentials.json:/app/google-credentials.json
     depends_on:
       postgres:
         condition: service_healthy
@@ -253,7 +234,7 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile.prod
-    container_name: mw-panel-frontend-prod
+    container_name: mw-panel-frontend
     restart: unless-stopped
     environment:
       VITE_API_URL: /api
@@ -263,16 +244,10 @@ services:
       - mw-network
 
   # Nginx Reverse Proxy
-  # NOTA: Este servicio está DESHABILITADO porque usamos nginx del sistema (host)
-  # El nginx del sistema está configurado en /etc/nginx/sites-enabled/mw-panel.conf
-  # y maneja SSL con certificados de Cloudflare.
-  # Si necesitas usar nginx de Docker, usa: docker-compose --profile with-nginx up -d
   nginx:
     image: nginx:alpine
-    container_name: mw-panel-nginx-prod
+    container_name: mw-panel-nginx
     restart: unless-stopped
-    profiles:
-      - with-nginx  # No se inicia por defecto
     ports:
       - "80:80"
       - "443:443"
@@ -283,7 +258,6 @@ services:
       - ./nginx/ssl:/etc/nginx/ssl
       - ./frontend/dist:/usr/share/nginx/html
       - ./typequest-dist:/usr/share/nginx/typequest
-      - ./backend/uploads:/usr/share/nginx/uploads
       - certbot-etc:/etc/letsencrypt
       - certbot-var:/var/lib/letsencrypt
     depends_on:
@@ -292,13 +266,11 @@ services:
     networks:
       - mw-network
 
+
   # Certbot for SSL
-  # NOTA: Deshabilitado - usamos certificados de Cloudflare
   certbot:
     image: certbot/certbot
-    container_name: mw-panel-certbot-prod
-    profiles:
-      - with-nginx  # Solo necesario si se usa nginx de Docker
+    container_name: mw-panel-certbot
     volumes:
       - certbot-etc:/etc/letsencrypt
       - certbot-var:/var/lib/letsencrypt
@@ -318,7 +290,3 @@ volumes:
 networks:
   mw-network:
     driver: bridge
-    ipam:
-      config:
-        - subnet: 172.19.0.0/16
-          gateway: 172.19.0.1

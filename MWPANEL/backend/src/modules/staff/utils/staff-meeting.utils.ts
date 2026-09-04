@@ -1,9 +1,24 @@
 import { StaffMeetingStatus } from '../entities/staff-meeting.entity';
+import { UserRole } from '../../users/entities/user.entity';
 
 export type ArchivedFilter = 'active' | 'archived' | 'all';
 
 const ACTIVE_STATUSES = [StaffMeetingStatus.SCHEDULED, StaffMeetingStatus.IN_PROGRESS];
 const ARCHIVED_STATUSES = [StaffMeetingStatus.COMPLETED, StaffMeetingStatus.CANCELLED];
+
+/**
+ * Un administrador gestiona todo el claustro. El profesorado solo puede ver
+ * reuniones que haya convocado o a las que haya sido invitado expresamente.
+ */
+export function canViewStaffMeeting(
+  userId: string,
+  userRole: UserRole,
+  meeting: { createdById: string; attendees?: { id: string }[] },
+): boolean {
+  return userRole === UserRole.ADMIN
+    || meeting.createdById === userId
+    || Boolean(meeting.attendees?.some((attendee) => attendee.id === userId));
+}
 
 /**
  * Devuelve el conjunto de estados a filtrar según la pestaña Activas/Archivadas,
@@ -28,24 +43,6 @@ export function statusChangeRequiresAdmin(
   return wasArchived && becomesActive;
 }
 
-/** Días tras la fecha de la reunión a partir de los cuales se cierra automáticamente. */
-export const AUTO_CLOSE_DAYS = 30;
-
-/**
- * true si la reunión sigue activa y su fecha quedó más de `thresholdDays` días en el pasado:
- * candidata a cierre/archivado automático.
- */
-export function isMeetingAutoCloseDue(
-  status: StaffMeetingStatus,
-  scheduledDate: Date | string,
-  now: Date = new Date(),
-  thresholdDays: number = AUTO_CLOSE_DAYS,
-): boolean {
-  if (!ACTIVE_STATUSES.includes(status)) return false;
-  const cutoff = now.getTime() - thresholdDays * 24 * 60 * 60 * 1000;
-  return new Date(scheduledDate).getTime() < cutoff;
-}
-
 /**
  * Construye las actualizaciones de orderIndex para reordenar los puntos del orden del día.
  * Devuelve null si `orderedIds` no es exactamente el mismo conjunto que `existingIds`
@@ -67,6 +64,20 @@ export type MeetingLiveState = 'scheduled' | 'in_progress' | 'pending_close' | '
 
 /** Duración por defecto (min) cuando el orden del día no aporta minutos. */
 export const DEFAULT_MEETING_MINUTES = 60;
+
+/** Retención de seguridad para reuniones antiguas que quedaron sin cierre manual. */
+export const AUTO_CLOSE_DAYS = 30;
+
+export function isMeetingAutoCloseDue(
+  status: StaffMeetingStatus,
+  scheduledDate: Date | string,
+  now: Date = new Date(),
+): boolean {
+  if (!ACTIVE_STATUSES.includes(status)) return false;
+  const scheduledAt = new Date(scheduledDate).getTime();
+  if (!Number.isFinite(scheduledAt)) return false;
+  return now.getTime() - scheduledAt >= AUTO_CLOSE_DAYS * 24 * 60 * 60 * 1000;
+}
 
 /**
  * Fin estimado de la reunión = inicio + suma de minutos del orden del día.

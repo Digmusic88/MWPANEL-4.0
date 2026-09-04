@@ -32,6 +32,7 @@ import CalendarWidget from '@components/calendar/CalendarWidget';
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
+import { scheduleDisplayTime, scheduleSessionEnd, scheduleSessionStart } from '@/utils/scheduleTime';
 
 const { Text } = Typography;
 const { Option } = Select;
@@ -40,6 +41,8 @@ const { TabPane } = Tabs;
 interface StudentSchedule {
   id: string;
   dayOfWeek: number;
+  startTime?: string;
+  endTime?: string;
   startDate: string;
   endDate: string;
   isActive: boolean;
@@ -65,11 +68,11 @@ interface StudentSchedule {
     name: string;
     code: string;
   };
-  timeSlot: {
+  timeSlot?: {
     name: string;
     startTime: string;
     endTime: string;
-  };
+  } | null;
 }
 
 interface Assignment {
@@ -381,7 +384,7 @@ const StudentCalendarPage: React.FC = () => {
                       description={
                         <Space direction="vertical" size={0}>
                           <Text type="secondary">
-                            {item.timeSlot?.startTime} - {item.timeSlot?.endTime} ({item.timeSlot?.name})
+                            {scheduleDisplayTime(scheduleSessionStart(item)) || '--:--'} - {scheduleDisplayTime(scheduleSessionEnd(item)) || '--:--'}{item.timeSlot?.name ? ` (${item.timeSlot.name})` : ''}
                           </Text>
                           <Text type="secondary">
                             {item.subjectAssignment?.teacher?.user?.profile?.firstName} {item.subjectAssignment?.teacher?.user?.profile?.lastName}

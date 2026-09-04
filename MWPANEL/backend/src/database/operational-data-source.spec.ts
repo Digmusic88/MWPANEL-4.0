@@ -14,6 +14,20 @@ describe('operational migration manifest', () => {
       'CreateAcademicDocuments1792690000000',
       'CreateAcademicFollowUpsAndProcedures1792700000000',
       'CreateIntegrationApiKeys1792710000000',
+      'CreateStaffMeetingAgendaComments1792720000000',
+      'AddAgendaCommentDeletion1792730000000',
+      'AddSubjectScheduleColor1793010000000',
+      'CreateTaskRecurrenceSeries1793020000000',
+      'AllowDriveOnlySubmissionAttachments1793030000000',
+      'BindAttendanceRequestsToClassGroup1793040000000',
+      'BackfillSubjectScheduleColors1793050000000',
+      'LinkTasksToLessonResources1793060000000',
+      'AllowUnknownStudentBirthDate1793080000000',
+      'SyncSecretariaStudentBirthDate1793090000000',
+      'CreateHistoricalLessonWorkspaces1793100000000',
+      'MigrateLegacyResourcesToLessons1793110000000',
+      'CreateLessonResourceQuizzes1793120000000',
+      'HardenOfficialAcademicWorkflows1793130000000',
     ]);
     expect(names.every(name => Number(name.match(/(\d{13})$/)?.[1]) > 1792500000000)).toBe(true);
   });

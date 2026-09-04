@@ -35,7 +35,7 @@ export default function TeacherPlanificacionPage() {
 
   return (
     <Page>
-      <PageHeader title="Cuaderno Docente" subtitle="Planifica tus clases por apartados, día a día." />
+      <PageHeader title="Plan de clases" subtitle="Planifica tus clases por apartados, día a día." />
       <Tabs
         activeKey={tab}
         onChange={setTab}

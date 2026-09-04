@@ -97,6 +97,11 @@ export class Notification {
   @Column({ nullable: true })
   actionUrl: string;
 
+  // Identificador del evento transaccional que originó la notificación. Solo
+  // lo usa el procesador del outbox para que sus reintentos sean idempotentes.
+  @Column({ type: 'uuid', nullable: true })
+  sourceEventId: string | null;
+
   @Column({ nullable: true })
   readAt: Date;
 

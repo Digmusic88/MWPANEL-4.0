@@ -14,6 +14,8 @@ import type {
   StaffMeetingFilters,
   CreateAgendaItemDto,
   UpdateAgendaItemDto,
+  CreateAgendaCommentDto,
+  UpdateAgendaCommentDto,
 } from '@/types/staff';
 
 const QUERY_KEY = 'staff-meetings';
@@ -190,6 +192,87 @@ export function useDeleteAgendaItem() {
     },
     onError: (error: any) => {
       message.error(error?.response?.data?.message || 'Error al eliminar punto del dia');
+    },
+  });
+}
+
+export function useAgendaComments(meetingId: string | undefined, agendaId: string | undefined) {
+  return useQuery({
+    queryKey: [QUERY_KEY, 'agenda-comments', meetingId, agendaId],
+    queryFn: () => staffMeetingsApi.getAgendaComments(meetingId!, agendaId!),
+    enabled: !!meetingId && !!agendaId,
+    staleTime: 15_000,
+  });
+}
+
+export function useCreateAgendaComment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      meetingId,
+      agendaId,
+      data,
+    }: {
+      meetingId: string;
+      agendaId: string;
+      data: CreateAgendaCommentDto;
+    }) => staffMeetingsApi.createAgendaComment(meetingId, agendaId, data),
+    onSuccess: (_, { meetingId, agendaId }) => {
+      queryClient.invalidateQueries({
+        queryKey: [QUERY_KEY, 'agenda-comments', meetingId, agendaId],
+      });
+    },
+    onError: (error: any) => {
+      message.error(error?.response?.data?.message || 'No se ha podido publicar el comentario');
+    },
+  });
+}
+
+export function useUpdateAgendaComment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      meetingId,
+      agendaId,
+      commentId,
+      data,
+    }: {
+      meetingId: string;
+      agendaId: string;
+      commentId: string;
+      data: UpdateAgendaCommentDto;
+    }) => staffMeetingsApi.updateAgendaComment(meetingId, agendaId, commentId, data),
+    onSuccess: (_, { meetingId, agendaId }) => {
+      queryClient.invalidateQueries({
+        queryKey: [QUERY_KEY, 'agenda-comments', meetingId, agendaId],
+      });
+      message.success('Comentario actualizado');
+    },
+    onError: (error: any) => {
+      message.error(error?.response?.data?.message || 'No se ha podido editar el comentario');
+    },
+  });
+}
+
+export function useDeleteAgendaComment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ meetingId, agendaId, commentId }: {
+      meetingId: string;
+      agendaId: string;
+      commentId: string;
+    }) => staffMeetingsApi.deleteAgendaComment(meetingId, agendaId, commentId),
+    onSuccess: (_, { meetingId, agendaId }) => {
+      queryClient.invalidateQueries({
+        queryKey: [QUERY_KEY, 'agenda-comments', meetingId, agendaId],
+      });
+      message.success('Comentario eliminado');
+    },
+    onError: (error: any) => {
+      message.error(error?.response?.data?.message || 'No se ha podido eliminar el comentario');
     },
   });
 }

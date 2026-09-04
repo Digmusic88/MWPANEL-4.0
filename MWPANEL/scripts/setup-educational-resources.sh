@@ -242,8 +242,8 @@ echo "2. Access MW Panel and navigate to Educational Resources"
 echo "3. Upload a test file to verify everything works"
 echo
 echo "For troubleshooting, check:"
-echo "- Logs: docker logs mw-panel-backend-prod"
-echo "- Documentation: /opt/mw-panel/README.md"
+echo "- Logs: docker-compose logs backend"
+echo "- Documentation: /opt/mw-panel/EDUCATIONAL_RESOURCES_SETUP.md"
 echo
 
 # Clean up backup files

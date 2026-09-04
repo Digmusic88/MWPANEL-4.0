@@ -29,6 +29,7 @@ import {
 import apiClient from '@services/apiClient';
 import dayjs from 'dayjs';
 import { Page, PageHeader, StatCard, SectionCard } from '@/components/ui';
+import PersonalWeeklySchedule from '@/components/schedule/PersonalWeeklySchedule';
 
 const { Title, Text } = Typography;
 
@@ -97,15 +98,32 @@ interface StudentStats {
   };
 }
 
+interface StudentScheduleSession {
+  id: string;
+  dayOfWeek: number;
+  startTime?: string;
+  endTime?: string;
+  timeSlot?: { startTime?: string; endTime?: string };
+  classroom?: { name?: string } | null;
+  subjectAssignment: {
+    subject: { id: string; name: string; color?: string | null };
+    classGroup?: { id?: string; name?: string } | null;
+  };
+}
+
 const ProfilePage: React.FC = () => {
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [stats, setStats] = useState<StudentStats | null>(null);
+  const [schedule, setSchedule] = useState<StudentScheduleSession[]>([]);
   const [loading, setLoading] = useState(true);
   // Removed password editing functionality - students can only change password in settings
 
   useEffect(() => {
     fetchProfile();
     fetchStats();
+    apiClient.get<StudentScheduleSession[]>('/schedules/student/current')
+      .then((response) => setSchedule(Array.isArray(response.data) ? response.data : []))
+      .catch(() => setSchedule([]));
   }, []);
 
   const fetchProfile = async () => {
@@ -180,6 +198,8 @@ const ProfilePage: React.FC = () => {
       </div>
     );
   }
+
+  const canonicalBirthDate = profile.birthDate || profile.user.profile.dateOfBirth;
 
   return (
     <Page>
@@ -303,8 +323,8 @@ const ProfilePage: React.FC = () => {
                   {profile.user.profile.documentNumber || 'No especificado'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Fecha de Nacimiento">
-                  {profile.user.profile.dateOfBirth
-                    ? dayjs(profile.user.profile.dateOfBirth).format('DD/MM/YYYY')
+                  {canonicalBirthDate
+                    ? dayjs(canonicalBirthDate).format('DD/MM/YYYY')
                     : 'No especificada'
                   }
                 </Descriptions.Item>
@@ -341,9 +361,9 @@ const ProfilePage: React.FC = () => {
           {/* Academic Information */}
           <Col span={24}>
             <SectionCard title="Información Académica">
-              <Descriptions column={2} size="small">
+              <Descriptions column={{ xs: 1, sm: 2 }} size="small">
                 <Descriptions.Item label="Año Académico">
-                  {stats?.academicInfo.academicYear || new Date().getFullYear()}
+                  {stats?.academicInfo.academicYear || 'No configurado'}
                 </Descriptions.Item>
                 <Descriptions.Item label="Número de Matrícula">
                   {profile.enrollmentNumber || 'No disponible'}
@@ -386,6 +406,19 @@ const ProfilePage: React.FC = () => {
                   </div>
                 </div>
               )}
+            </SectionCard>
+          </Col>
+
+          <Col span={24}>
+            <SectionCard title="Horario semanal activo">
+              <PersonalWeeklySchedule
+                sessions={schedule}
+                getLabel={(session) => [
+                  session.subjectAssignment.subject.name,
+                  session.subjectAssignment.classGroup?.name,
+                ].filter(Boolean).join(' · ')}
+                emptyLabel="No tienes clases programadas en el curso activo"
+              />
             </SectionCard>
           </Col>
         </Row>

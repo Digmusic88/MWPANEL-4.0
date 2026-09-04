@@ -36,7 +36,12 @@ import {
   Divider,
   Tag,
   Form,
-  Upload
+  Upload,
+  Alert,
+  Radio,
+  Checkbox,
+  List,
+  Progress
 } from 'antd';
 import {
   PlusOutlined,
@@ -55,10 +60,18 @@ import {
   FileTextOutlined,
   CodeOutlined,
   CheckCircleOutlined,
-  DeleteOutlined
+  DeleteOutlined,
+  ShareAltOutlined,
+  FormOutlined,
+  InboxOutlined,
+  TeamOutlined,
+  UserOutlined,
+  LockOutlined,
+  BookOutlined,
 } from '@ant-design/icons';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../../hooks/useAuth';
+import { useCurrentAcademicYear } from '../../hooks/useCurrentAcademicYear';
 import { useLessonsWorkspace, useLessonsFolder, useLessonsResource } from '../../hooks/useLessons';
 import useSubjects from '../../hooks/useSubjects';
 import LessonsWorkspaceCard from '../../components/lessons/LessonsWorkspaceCard';
@@ -80,8 +93,12 @@ import type {
   CreateLessonFolderRequest,
   CreateLessonResourceRequest
 } from '../../types/lessons';
+import type { LessonResourceAudienceMode, LessonWorkspaceStudent } from '../../types/lessons';
 import { Page, PageHeader, FilterBar } from '@/components/ui';
 import apiClient from '@/services/apiClient';
+import lessonsApi, { lessonsUtils } from '../../services/lessonsApi';
+import CreateWorkModal from '../../components/teacher/CreateWorkModal';
+import '../../components/lessons/lesson-library.css';
 
 const { Content, Sider } = Layout;
 const { Option } = Select;
@@ -105,7 +122,7 @@ const LessonsMainPage: React.FC = () => {
   const [navigation, setNavigation] = useState<NavigationState>({
     currentWorkspace: null,
     currentFolder: null,
-    breadcrumbs: [{ title: 'Lecciones y Recursos', key: 'home' }]
+    breadcrumbs: [{ title: 'Biblioteca docente', key: 'home' }]
   });
 
   const [viewMode, setViewMode] = useState<LessonsViewMode>({
@@ -135,17 +152,46 @@ const LessonsMainPage: React.FC = () => {
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [selectedResourceType, setSelectedResourceType] = useState<string>('');
   const [uploadedTsxFile, setUploadedTsxFile] = useState<File | null>(null);
+  const [uploadedResourceFile, setUploadedResourceFile] = useState<File | null>(null);
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [workspaceStudents, setWorkspaceStudents] = useState<LessonWorkspaceStudent[]>([]);
+  const [sharingResource, setSharingResource] = useState<LessonResource | null>(null);
+  const [shareLoading, setShareLoading] = useState(false);
+  const [taskResource, setTaskResource] = useState<LessonResource | null>(null);
+  const [taskInitialValues, setTaskInitialValues] = useState<any>(null);
   const [showTsxTemplateHelper, setShowTsxTemplateHelper] = useState(false);
   const [workspaceToClone, setWorkspaceToClone] = useState<LessonWorkspace | null>(null);
+  const [editingWorkspace, setEditingWorkspace] = useState<LessonWorkspace | null>(null);
+  const [workspaceHeaderFile, setWorkspaceHeaderFile] = useState<File | null>(null);
+  const [workspaceHeaderPreview, setWorkspaceHeaderPreview] = useState<string>();
+  const [removeWorkspaceHeader, setRemoveWorkspaceHeader] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<LessonFolder | null>(null);
   const [cloneAcademicYears, setCloneAcademicYears] = useState<AcademicYearOption[]>([]);
   const [cloneTargetYearId, setCloneTargetYearId] = useState<string>();
   const [cloneLoading, setCloneLoading] = useState(false);
+  const [workspaceYear, setWorkspaceYear] = useState<string>('current');
+  const [workspaceSearch, setWorkspaceSearch] = useState('');
   
   // Form instances
   const [workspaceForm] = Form.useForm();
+  const [workspaceEditForm] = Form.useForm();
   const [folderForm] = Form.useForm();
+  const [folderEditForm] = Form.useForm();
   const [resourceForm] = Form.useForm();
   const [editResourceForm] = Form.useForm();
+  const [shareForm] = Form.useForm();
+  const selectedAudienceMode = Form.useWatch('audienceMode', resourceForm);
+  const editAudienceMode = Form.useWatch('mode', shareForm);
+  const editedWorkspaceAssignmentId = Form.useWatch('subjectAssignmentId', workspaceEditForm);
+
+  const workspaceAcademicYear = (workspace: LessonWorkspace): string | undefined => {
+    if (typeof workspace.academicYear === 'string') return workspace.academicYear;
+    return workspace.academicYear?.name
+      || workspace.historicalAcademicYear?.name
+      || workspace.classGroup?.academicYear;
+  };
+
+  const { currentAcademicYear } = useCurrentAcademicYear();
 
   // Drag and Drop sensors - simplified to avoid initialization issues
   const sensors = useSensors(
@@ -165,6 +211,7 @@ const LessonsMainPage: React.FC = () => {
     loading: workspacesLoading,
     error: workspacesError,
     createWorkspace,
+    updateWorkspace,
     deleteWorkspace,
     archiveWorkspace,
     unarchiveWorkspace,
@@ -173,8 +220,26 @@ const LessonsMainPage: React.FC = () => {
   } = useLessonsWorkspace({
     includeStats: true,
     includeFolders: false,
-    // No incluir isArchived para mostrar todos los workspaces no archivados por defecto
+    isActive: true,
   });
+
+  const workspaceYears = useMemo(
+    () => Array.from(new Set(workspaces.map(workspaceAcademicYear).filter(Boolean) as string[])).sort().reverse(),
+    [workspaces],
+  );
+  const visibleWorkspaces = useMemo(() => {
+    const query = workspaceSearch.trim().toLocaleLowerCase('es');
+    return workspaces.filter((workspace) => {
+      const selectedAcademicYear = workspaceYear === 'current'
+        ? currentAcademicYear?.name
+        : workspaceYear;
+      if (selectedAcademicYear && selectedAcademicYear !== 'all' && workspaceAcademicYear(workspace) !== selectedAcademicYear) return false;
+      if (!query) return true;
+      return [workspace.name, workspace.subject?.name, workspace.classGroup?.name, workspaceAcademicYear(workspace)]
+        .filter(Boolean)
+        .some((value) => String(value).toLocaleLowerCase('es').includes(query));
+    });
+  }, [currentAcademicYear?.name, workspaceSearch, workspaceYear, workspaces]);
 
   const {
     folders,
@@ -228,6 +293,15 @@ const LessonsMainPage: React.FC = () => {
     fetchTeacherSubjects
   } = useSubjects();
 
+  const teachingAssignmentOptions = useMemo(() => teacherSubjects.map((assignment) => {
+    const subjectName = assignment.subject?.name?.trim() || 'Asignatura sin nombre';
+    const groupName = assignment.classGroup?.name?.trim() || 'Grupo sin nombre';
+    return {
+      value: assignment.id,
+      label: `${subjectName} · ${groupName}`,
+    };
+  }), [teacherSubjects]);
+
   // Fetch teacher subjects when user is available
   useEffect(() => {
     if (user?.teacherId) {
@@ -237,12 +311,13 @@ const LessonsMainPage: React.FC = () => {
 
   // Navigation handlers
   const handleWorkspaceSelect = (workspace: LessonWorkspace) => {
+    const workspaceTitle = workspace.name?.trim() || workspace.subject?.name || 'Biblioteca';
     setNavigation({
       currentWorkspace: workspace,
       currentFolder: null,
       breadcrumbs: [
-        { title: 'Lecciones y Recursos', key: 'home', onClick: () => navigateToHome() },
-        { title: workspace.subject?.name || 'Workspace', key: workspace.id }
+        { title: 'Biblioteca docente', key: 'home', onClick: () => navigateToHome() },
+        { title: workspaceTitle, key: workspace.id }
       ]
     });
     setSelectedItems(new Set());
@@ -253,9 +328,9 @@ const LessonsMainPage: React.FC = () => {
       ...prev,
       currentFolder: folder,
       breadcrumbs: [
-        { title: 'Lecciones y Recursos', key: 'home', onClick: () => navigateToHome() },
+        { title: 'Biblioteca docente', key: 'home', onClick: () => navigateToHome() },
         { 
-          title: prev.currentWorkspace?.subject?.name || 'Workspace', 
+          title: prev.currentWorkspace?.name?.trim() || prev.currentWorkspace?.subject?.name || 'Biblioteca',
           key: prev.currentWorkspace?.id || 'workspace',
           onClick: () => navigateToWorkspace()
         },
@@ -269,7 +344,7 @@ const LessonsMainPage: React.FC = () => {
     setNavigation({
       currentWorkspace: null,
       currentFolder: null,
-      breadcrumbs: [{ title: 'Lecciones y Recursos', key: 'home' }]
+      breadcrumbs: [{ title: 'Biblioteca docente', key: 'home' }]
     });
     setSelectedItems(new Set());
   };
@@ -280,8 +355,8 @@ const LessonsMainPage: React.FC = () => {
         ...prev,
         currentFolder: null,
         breadcrumbs: [
-          { title: 'Lecciones y Recursos', key: 'home', onClick: () => navigateToHome() },
-          { title: prev.currentWorkspace?.subject?.name || 'Workspace', key: prev.currentWorkspace?.id || 'workspace' }
+          { title: 'Biblioteca docente', key: 'home', onClick: () => navigateToHome() },
+          { title: prev.currentWorkspace?.name?.trim() || prev.currentWorkspace?.subject?.name || 'Biblioteca', key: prev.currentWorkspace?.id || 'workspace' }
         ]
       }));
       setSelectedItems(new Set());
@@ -300,6 +375,14 @@ const LessonsMainPage: React.FC = () => {
   // Create handlers
   const handleCreateClick = (type: 'workspace' | 'folder' | 'resource') => {
     setCreateType(type);
+    if (type === 'resource') {
+      resourceForm.setFieldsValue({ audienceMode: 'PRIVATE', studentIds: [] });
+      if (navigation.currentWorkspace) {
+        lessonsApi.resource.getWorkspaceStudents(navigation.currentWorkspace.id)
+          .then(setWorkspaceStudents)
+          .catch(() => setWorkspaceStudents([]));
+      }
+    }
     setShowCreateModal(true);
   };
 
@@ -309,6 +392,8 @@ const LessonsMainPage: React.FC = () => {
       setCreateLoading(true);
       const workspaceData: CreateLessonWorkspaceRequest = {
         subjectAssignmentId: values.subjectAssignmentId,
+        name: values.name?.trim() || undefined,
+        description: values.description?.trim() || undefined,
         isActive: true
       };
       
@@ -360,12 +445,11 @@ const LessonsMainPage: React.FC = () => {
     try {
       setCreateLoading(true);
       
-      // Prepare basic resource data
-      const resourceData: CreateLessonResourceRequest = {
+      const resourceData: any = {
         name: values.name,
         description: values.description,
         type: values.type,
-        visibility: values.visibility,
+        visibility: 'PRIVATE',
         tags: values.tags || [],
         isActive: true
       };
@@ -406,8 +490,7 @@ const LessonsMainPage: React.FC = () => {
           const finalCode = validation.sanitizedCode || sanitizeTsxCode(codeToValidate);
           
           // Store the auto-fixed and sanitized code
-          resourceData.content = finalCode;
-          resourceData.sourceCode = finalCode; // Backup field for compatibility
+          resourceData.sourceCode = finalCode;
           
           message.destroy();
           
@@ -424,11 +507,57 @@ const LessonsMainPage: React.FC = () => {
         }
       }
       
-      await createResource(navigation.currentFolder.id, resourceData);
+      let createdResource: LessonResource;
+      if (values.type === 'FILE' || values.type === 'PRESENTATION') {
+        if (!uploadedResourceFile) {
+          message.error(values.type === 'PRESENTATION' ? 'Selecciona una presentación' : 'Selecciona un archivo');
+          return;
+        }
+        const formData = new FormData();
+        formData.append('file', uploadedResourceFile);
+        formData.append('name', values.name);
+        formData.append('description', values.description || '');
+        formData.append('type', values.type);
+        formData.append('visibility', 'PRIVATE');
+        setUploadPercent(20);
+        createdResource = await lessonsApi.resource.createFile(navigation.currentFolder.id, formData);
+        setUploadPercent(100);
+      } else if (values.type === 'YOUTUBE_LINK') {
+        const videoId = lessonsUtils.extractYouTubeId(values.youtubeUrl || '');
+        if (!videoId) throw new Error('La dirección de YouTube no es válida');
+        createdResource = await lessonsApi.resource.createYouTube(navigation.currentFolder.id, {
+          ...resourceData,
+          youtubeUrl: values.youtubeUrl,
+          youtubeVideoId: videoId,
+        });
+      } else if (values.type === 'WEB_LINK') {
+        createdResource = await lessonsApi.resource.createWebLink(navigation.currentFolder.id, {
+          ...resourceData,
+          webUrl: values.webUrl,
+        });
+      } else if (values.type === 'INTERNAL_DOC') {
+        createdResource = await lessonsApi.resource.createDocument(navigation.currentFolder.id, {
+          ...resourceData,
+          htmlContent: values.htmlContent,
+        });
+      } else if (values.type === 'TSX_ARTIFACT') {
+        if (!resourceData.sourceCode) throw new Error('Selecciona un archivo TSX o una plantilla');
+        createdResource = await lessonsApi.resource.createTsxArtifact(navigation.currentFolder.id, resourceData);
+      } else {
+        createdResource = await createResource(navigation.currentFolder.id, resourceData);
+      }
+
+      await lessonsApi.resource.setAudience(
+        createdResource.id,
+        (values.audienceMode || 'PRIVATE') as LessonResourceAudienceMode,
+        values.studentIds || [],
+      );
       setShowCreateModal(false);
       resourceForm.resetFields();
       setSelectedResourceType(null);
       setUploadedTsxFile(null);
+      setUploadedResourceFile(null);
+      setUploadPercent(0);
       refetchResources();
       
       message.success('Recurso creado exitosamente');
@@ -447,6 +576,8 @@ const LessonsMainPage: React.FC = () => {
     resourceForm.resetFields();
     setSelectedResourceType('');
     setUploadedTsxFile(null);
+    setUploadedResourceFile(null);
+    setUploadPercent(0);
   };
 
   // TSX file upload handlers
@@ -705,7 +836,6 @@ const LessonsMainPage: React.FC = () => {
         name: resource.name,
         description: resource.description,
         type: resource.type,
-        visibility: resource.visibility,
         tags: resource.tags || []
       });
     }
@@ -719,7 +849,6 @@ const LessonsMainPage: React.FC = () => {
       const updateData = {
         name: values.name,
         description: values.description,
-        visibility: values.visibility,
         tags: values.tags || []
       };
       
@@ -792,6 +921,67 @@ const LessonsMainPage: React.FC = () => {
     setShowPreviewModal(true);
   };
 
+  const handleResourceShare = async (resource: LessonResource) => {
+    if (!navigation.currentWorkspace) return;
+    setSharingResource(resource);
+    setShareLoading(true);
+    try {
+      const [students, audience] = await Promise.all([
+        lessonsApi.resource.getWorkspaceStudents(navigation.currentWorkspace.id),
+        lessonsApi.resource.getAudience(resource.id),
+      ]);
+      setWorkspaceStudents(students);
+      shareForm.setFieldsValue({
+        mode: audience.mode,
+        studentIds: audience.selectedStudentIds,
+      });
+    } catch (error: any) {
+      setSharingResource(null);
+      message.error(error?.response?.data?.message || 'No se pudo cargar la configuración de acceso');
+    } finally {
+      setShareLoading(false);
+    }
+  };
+
+  const handleAudienceSave = async () => {
+    if (!sharingResource) return;
+    const values = await shareForm.validateFields();
+    setShareLoading(true);
+    try {
+      await lessonsApi.resource.setAudience(sharingResource.id, values.mode, values.studentIds || []);
+      message.success('Destinatarios actualizados');
+      setSharingResource(null);
+      shareForm.resetFields();
+      refetchResources();
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'No se pudieron actualizar los destinatarios');
+    } finally {
+      setShareLoading(false);
+    }
+  };
+
+  const handleCreateTaskFromResource = async (resource: LessonResource) => {
+    if (!navigation.currentWorkspace) return;
+    try {
+      const [audience, quizzes] = await Promise.all([
+        lessonsApi.resource.getAudience(resource.id),
+        lessonsApi.quiz.list(resource.id),
+      ]);
+      setTaskInitialValues({
+        title: `Actividad con ${resource.name}`,
+        description: resource.description || `Trabaja con el material «${resource.name}».`,
+        instructions: `Abre el material «${resource.name}» desde esta tarea y sigue las indicaciones.`,
+        targetStudentIds: audience.mode === 'SELECTED' ? audience.selectedStudentIds : undefined,
+        lessonResourceIds: [resource.id],
+        materialName: resource.name,
+        taskType: quizzes.length ? 'quiz' : 'assignment',
+      });
+      setTaskResource(resource);
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'No se pudo preparar la tarea');
+    }
+  };
+
   const handlePreviewModalClose = () => {
     setShowPreviewModal(false);
     setPreviewingResource(null);
@@ -800,14 +990,15 @@ const LessonsMainPage: React.FC = () => {
   const handleResourceDelete = async (resource: LessonResource) => {
     try {
       Modal.confirm({
-        title: '¿Eliminar recurso?',
-        content: `¿Estás seguro de que deseas eliminar el recurso "${resource.name}"? Esta acción no se puede deshacer.`,
-        okText: 'Eliminar',
+        title: 'Borrar este material',
+        content: `«${resource.name}» dejará de aparecer y se retirará de los alumnos con quienes estuviera compartido. Se conservará internamente si ya está vinculado a una tarea o al historial.`,
+        okText: 'Sí, borrar material',
         okType: 'danger',
-        cancelText: 'Cancelar',
+        cancelText: 'Conservar material',
+        centered: true,
         onOk: async () => {
           await deleteResource(resource.id);
-          message.success('Recurso eliminado exitosamente');
+          message.success('Material retirado de la biblioteca');
           refetchResources();
         }
       });
@@ -846,31 +1037,6 @@ const LessonsMainPage: React.FC = () => {
     }
   };
 
-  // Delete handlers
-  const handleWorkspaceDelete = async (workspace: LessonWorkspace) => {
-    try {
-      Modal.confirm({
-        title: '¿Eliminar workspace?',
-        content: `¿Estás seguro de que deseas eliminar el workspace "${workspace.subject?.name} - ${workspace.classGroup?.name}"? Esta acción no se puede deshacer.`,
-        okText: 'Eliminar',
-        okType: 'danger',
-        cancelText: 'Cancelar',
-        onOk: async () => {
-          await deleteWorkspace(workspace.id);
-          message.success('Workspace eliminado exitosamente');
-          refetchWorkspaces();
-          // Clear navigation if this was the current workspace
-          if (navigation.currentWorkspace?.id === workspace.id) {
-            navigateToHome();
-          }
-        }
-      });
-    } catch (error: any) {
-      console.error('Error deleting workspace:', error);
-      message.error('Error al eliminar workspace: ' + (error.response?.data?.message || error.message));
-    }
-  };
-
   const handleWorkspaceArchive = async (workspace: LessonWorkspace) => {
     try {
       Modal.confirm({
@@ -893,6 +1059,142 @@ const LessonsMainPage: React.FC = () => {
       console.error('Error archiving workspace:', error);
       message.error('Error al archivar workspace: ' + (error.response?.data?.message || error.message));
     }
+  };
+
+  const handleWorkspaceDelete = (workspace: LessonWorkspace) => {
+    const title = workspace.name?.trim() || workspace.subject?.name || 'esta biblioteca';
+    Modal.confirm({
+      title: 'Borrar biblioteca y empezar de cero',
+      content: (
+        <div className="space-y-2">
+          <p>Vas a retirar <strong>“{title}”</strong>, todas sus lecciones y sus materiales.</p>
+          <p>Los enlaces compartidos dejarán de funcionar. Los datos se conservarán de forma segura si estaban vinculados a tareas o al historial.</p>
+          <p>Después podrás crear una biblioteca nueva y vacía para esta misma asignación.</p>
+        </div>
+      ),
+      okText: 'Sí, borrar biblioteca',
+      okType: 'danger',
+      cancelText: 'Conservar biblioteca',
+      centered: true,
+      onOk: async () => {
+        await deleteWorkspace(workspace.id);
+        if (navigation.currentWorkspace?.id === workspace.id) navigateToHome();
+        await refetchWorkspaces();
+      },
+    });
+  };
+
+  const clearWorkspaceHeaderDraft = () => {
+    if (workspaceHeaderPreview) URL.revokeObjectURL(workspaceHeaderPreview);
+    setWorkspaceHeaderFile(null);
+    setWorkspaceHeaderPreview(undefined);
+    setRemoveWorkspaceHeader(false);
+  };
+
+  const handleWorkspaceEdit = async (workspace: LessonWorkspace) => {
+    clearWorkspaceHeaderDraft();
+    setEditingWorkspace(workspace);
+    workspaceEditForm.setFieldsValue({
+      name: workspace.name || '',
+      description: workspace.description || '',
+      subjectAssignmentId: workspace.subjectAssignmentId,
+    });
+    if (workspace.headerDriveFileId) {
+      try {
+        const blob = await lessonsApi.workspace.getHeaderBlob(workspace.id);
+        setWorkspaceHeaderPreview(URL.createObjectURL(blob));
+      } catch {
+        message.warning('No se pudo cargar la cabecera actual; puedes sustituirla o usar la automática.');
+      }
+    }
+  };
+
+  const selectWorkspaceHeader = (file: File) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      message.error('La cabecera debe ser una imagen JPG, PNG o WebP');
+      return false;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      message.error('La imagen no puede superar 8 MB');
+      return false;
+    }
+    if (workspaceHeaderPreview) URL.revokeObjectURL(workspaceHeaderPreview);
+    setWorkspaceHeaderFile(file);
+    setWorkspaceHeaderPreview(URL.createObjectURL(file));
+    setRemoveWorkspaceHeader(false);
+    return false;
+  };
+
+  const handleWorkspaceEditSubmit = async (values: {
+    name?: string;
+    description?: string;
+    subjectAssignmentId?: string;
+  }) => {
+    if (!editingWorkspace) return;
+    setCreateLoading(true);
+    try {
+      let updated = await updateWorkspace(editingWorkspace.id, {
+        name: values.name?.trim() || '',
+        description: values.description?.trim() || '',
+        subjectAssignmentId: editingWorkspace.isHistorical ? undefined : values.subjectAssignmentId,
+      });
+      if (workspaceHeaderFile) {
+        updated = await lessonsApi.workspace.uploadHeader(editingWorkspace.id, workspaceHeaderFile);
+      } else if (removeWorkspaceHeader && editingWorkspace.headerDriveFileId) {
+        updated = await lessonsApi.workspace.deleteHeader(editingWorkspace.id);
+      }
+      setEditingWorkspace(null);
+      workspaceEditForm.resetFields();
+      clearWorkspaceHeaderDraft();
+      if (navigation.currentWorkspace?.id === updated.id) {
+        setNavigation((previous) => ({ ...previous, currentWorkspace: updated }));
+      }
+      await refetchWorkspaces();
+      message.success('Biblioteca actualizada');
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'No se pudo actualizar la biblioteca');
+    } finally {
+      setCreateLoading(false);
+    }
+  };
+
+  const handleFolderEdit = (folder: LessonFolder) => {
+    setEditingFolder(folder);
+    folderEditForm.setFieldsValue({ name: folder.name, description: folder.description || '' });
+  };
+
+  const handleFolderEditSubmit = async (values: { name: string; description?: string }) => {
+    if (!editingFolder) return;
+    setCreateLoading(true);
+    try {
+      const updated = await updateFolder(editingFolder.id, {
+        name: values.name.trim(),
+        description: values.description?.trim() || '',
+      });
+      setEditingFolder(null);
+      folderEditForm.resetFields();
+      if (navigation.currentFolder?.id === updated.id) {
+        setNavigation((previous) => ({ ...previous, currentFolder: updated }));
+      }
+      await refetchFolders();
+    } finally {
+      setCreateLoading(false);
+    }
+  };
+
+  const handleFolderArchive = (folder: LessonFolder) => {
+    Modal.confirm({
+      title: 'Borrar esta lección y su contenido',
+      content: `“${folder.name}” y sus materiales dejarán de aparecer y se retirarán de sus destinatarios. Se conservarán internamente si forman parte del historial. Después podrás crear otra lección vacía con el mismo nombre.`,
+      okText: 'Sí, borrar lección',
+      okType: 'danger',
+      cancelText: 'Conservar lección',
+      centered: true,
+      onOk: async () => {
+        await deleteFolder(folder.id);
+        await refetchFolders();
+      },
+    });
   };
 
   const handleWorkspaceUnarchive = async (workspace: LessonWorkspace) => {
@@ -967,9 +1269,17 @@ const LessonsMainPage: React.FC = () => {
       // Show workspaces
       return (
         <div>
+          <div className="lesson-library-hero">
+            <div className="lesson-library-hero__copy">
+              <span className="lesson-library-hero__eyebrow">Biblioteca docente</span>
+              <h1>Tu colección de aula, siempre preparada</h1>
+              <p>Ordena cada asignatura en lecciones, reúne materiales de cualquier formato y compártelos cuando estén listos.</p>
+            </div>
+            <div className="lesson-library-hero__mark" aria-hidden="true"><BookOutlined /></div>
+          </div>
           <PageHeader
-            title="Mis Espacios de Trabajo"
-            subtitle="Organiza tus lecciones por asignatura y clase"
+            title="Estanterías por asignatura"
+            subtitle="Cada espacio reúne el contenido de una asignatura y un grupo concretos."
             actions={
               <Button
                 type="primary"
@@ -977,10 +1287,62 @@ const LessonsMainPage: React.FC = () => {
                 onClick={() => handleCreateClick('workspace')}
                 size="large"
               >
-                Nuevo Workspace
+                Nuevo espacio
               </Button>
             }
           />
+
+          <Card size="small" style={{ marginBottom: 16 }}>
+            <Row gutter={[12, 12]} align="middle">
+              <Col xs={24} md={15}>
+                <Input
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  value={workspaceSearch}
+                  onChange={(event) => setWorkspaceSearch(event.target.value)}
+                  placeholder="Buscar por biblioteca, asignatura o grupo"
+                  aria-label="Buscar bibliotecas"
+                />
+              </Col>
+              <Col xs={24} md={9}>
+                <Select
+                  value={workspaceYear}
+                  onChange={setWorkspaceYear}
+                  style={{ width: '100%' }}
+                  aria-label="Filtrar por curso académico"
+                  options={[
+                    {
+                      value: 'current',
+                      label: currentAcademicYear?.name
+                        ? `Curso actual · ${currentAcademicYear.name}`
+                        : 'Curso actual',
+                    },
+                    { value: 'all', label: 'Todos los cursos académicos' },
+                    ...workspaceYears
+                      .filter((year) => year !== currentAcademicYear?.name)
+                      .map((year) => ({ value: year, label: `Curso ${year}` })),
+                  ]}
+                />
+              </Col>
+            </Row>
+          </Card>
+
+          <Row gutter={[12, 12]} className="lesson-library-steps">
+            {[
+              { icon: <FolderOutlined />, title: '1. Organiza', text: 'Crea lecciones o unidades dentro de cada asignatura.' },
+              { icon: <UploadOutlined />, title: '2. Añade materiales', text: 'Sube archivos, vídeos, enlaces, textos o recursos interactivos.' },
+              { icon: <ShareAltOutlined />, title: '3. Comparte o crea una tarea', text: 'Elige todo el grupo o alumnos concretos y reutiliza el material.' },
+            ].map((step) => (
+              <Col xs={24} md={8} key={step.title}>
+                <div className="lesson-library-step">
+                  <Space align="start">
+                    <span className="lesson-library-step__number">{step.icon}</span>
+                    <div><Text strong>{step.title}</Text><br /><Text type="secondary">{step.text}</Text></div>
+                  </Space>
+                </div>
+              </Col>
+            ))}
+          </Row>
 
           {workspacesLoading ? (
             <div className="flex justify-center py-12">
@@ -997,7 +1359,7 @@ const LessonsMainPage: React.FC = () => {
             </div>
           ) : workspaces.length === 0 ? (
             <Empty
-              description="No tienes espacios de trabajo creados"
+              description="Aún no tienes espacios de trabajo"
               image={Empty.PRESENTED_IMAGE_SIMPLE}
             >
               <Button
@@ -1005,24 +1367,28 @@ const LessonsMainPage: React.FC = () => {
                 icon={<PlusOutlined />}
                 onClick={() => handleCreateClick('workspace')}
               >
-                Crear primer workspace
+                Crear mi primer espacio
               </Button>
             </Empty>
+          ) : visibleWorkspaces.length === 0 ? (
+            <Empty description="No hay bibliotecas que coincidan con estos filtros" />
           ) : (
-            <div className="space-y-4">
-              {workspaces.map(workspace => (
-                <LessonsWorkspaceCard
-                  key={workspace.id}
-                  workspace={workspace}
-                  onSelect={handleWorkspaceSelect}
-                  onDelete={handleWorkspaceDelete}
-                  onArchive={handleWorkspaceArchive}
-                  onUnarchive={handleWorkspaceUnarchive}
-                  onClone={handleWorkspaceClone}
-                  selected={selectedItems.has(workspace.id)}
-                />
+            <Row gutter={[18, 18]}>
+              {visibleWorkspaces.map(workspace => (
+                <Col key={workspace.id} xs={24} md={12} xl={8}>
+                  <LessonsWorkspaceCard
+                    workspace={workspace}
+                    onSelect={handleWorkspaceSelect}
+                    onEdit={handleWorkspaceEdit}
+                    onArchive={handleWorkspaceArchive}
+                    onDelete={handleWorkspaceDelete}
+                    onUnarchive={handleWorkspaceUnarchive}
+                    onClone={handleWorkspaceClone}
+                    selected={selectedItems.has(workspace.id)}
+                  />
+                </Col>
               ))}
-            </div>
+            </Row>
           )}
         </div>
       );
@@ -1033,8 +1399,8 @@ const LessonsMainPage: React.FC = () => {
       return (
         <div>
           <PageHeader
-            title={`${navigation.currentWorkspace.subject?.name} - Lecciones`}
-            subtitle={`${navigation.currentWorkspace.classGroup?.name} - ${navigation.currentWorkspace.teacher?.name}`}
+            title={`${navigation.currentWorkspace.name?.trim() || navigation.currentWorkspace.subject?.name || 'Biblioteca'} · Lecciones`}
+            subtitle={`${navigation.currentWorkspace.subject?.name || 'Sin asignatura vinculada'} · ${navigation.currentWorkspace.isHistorical ? `Archivo ${workspaceAcademicYear(navigation.currentWorkspace) || 'histórico'}` : (navigation.currentWorkspace.classGroup?.name || 'Sin grupo')} · ${navigation.currentWorkspace.teacher?.name || 'Sin responsable'}`}
             actions={
               <Button
                 type="primary"
@@ -1074,16 +1440,20 @@ const LessonsMainPage: React.FC = () => {
               </Button>
             </Empty>
           ) : (
-            <div className="space-y-4">
+            <Row gutter={[16, 16]}>
               {folders.map(folder => (
-                <LessonsFolderCard
-                  key={folder.id}
-                  folder={folder}
-                  onSelect={handleFolderSelect}
-                  selected={selectedItems.has(folder.id)}
-                />
+                <Col key={folder.id} xs={24} lg={12}>
+                  <LessonsFolderCard
+                    folder={folder}
+                    subjectName={navigation.currentWorkspace?.subject?.name}
+                    onSelect={handleFolderSelect}
+                    onEdit={handleFolderEdit}
+                    onDelete={handleFolderArchive}
+                    selected={selectedItems.has(folder.id)}
+                  />
+                </Col>
               ))}
-            </div>
+            </Row>
           )}
         </div>
       );
@@ -1219,6 +1589,8 @@ const LessonsMainPage: React.FC = () => {
                           onPreview={handleResourcePreview}
                           onEdit={handleResourceEdit}
                           onDelete={handleResourceDelete}
+                          onShare={handleResourceShare}
+                          onCreateTask={handleCreateTaskFromResource}
                         />
                       </Col>
                     ))}
@@ -1235,6 +1607,8 @@ const LessonsMainPage: React.FC = () => {
                         onPreview={handleResourcePreview}
                         onEdit={handleResourceEdit}
                         onDelete={handleResourceDelete}
+                        onShare={handleResourceShare}
+                        onCreateTask={handleCreateTaskFromResource}
                       />
                     ))}
                   </div>
@@ -1257,12 +1631,12 @@ const LessonsMainPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="lesson-library-shell">
       <Layout className="min-h-screen">
-        <Content className="p-6">
-        <Page>
+        <Content className="p-3 md:p-6">
+        <Page maxWidth={1500}>
           {/* Header */}
-          <div className="bg-white rounded-lg shadow-sm p-6">
+          <div className="lesson-library-topbar">
             <Breadcrumb className="mb-4">
               {navigation.breadcrumbs.map((crumb, index) => (
                 <Breadcrumb.Item key={crumb.key}>
@@ -1280,7 +1654,7 @@ const LessonsMainPage: React.FC = () => {
             {/* Quick stats */}
             {navigation.currentWorkspace && (
               <Row gutter={[16, 16]} className="mt-4">
-                <Col span={6}>
+                <Col xs={12} md={6}>
                   <Card size="small">
                     <div className="text-center">
                       <div className="text-2xl font-bold text-blue-600">
@@ -1290,7 +1664,7 @@ const LessonsMainPage: React.FC = () => {
                     </div>
                   </Card>
                 </Col>
-                <Col span={6}>
+                <Col xs={12} md={6}>
                   <Card size="small">
                     <div className="text-center">
                       <div className="text-2xl font-bold text-green-600">
@@ -1300,7 +1674,7 @@ const LessonsMainPage: React.FC = () => {
                     </div>
                   </Card>
                 </Col>
-                <Col span={6}>
+                <Col xs={12} md={6}>
                   <Card size="small">
                     <div className="text-center">
                       <div className="text-2xl font-bold text-orange-600">
@@ -1310,7 +1684,7 @@ const LessonsMainPage: React.FC = () => {
                     </div>
                   </Card>
                 </Col>
-                <Col span={6}>
+                <Col xs={12} md={6}>
                   <Card size="small">
                     <div className="text-center">
                       <div className="text-2xl font-bold text-emerald-700">
@@ -1325,7 +1699,7 @@ const LessonsMainPage: React.FC = () => {
           </div>
 
           {/* Main content */}
-          <div className="bg-white rounded-lg shadow-sm p-6">
+          <div className="lesson-library-content">
             <AnimatePresence mode="wait">
               <motion.div
                 key={`${navigation.currentWorkspace?.id || 'home'}-${navigation.currentFolder?.id || 'workspace'}`}
@@ -1372,6 +1746,152 @@ const LessonsMainPage: React.FC = () => {
       </Modal>
 
       <Modal
+        title="Editar biblioteca"
+        open={!!editingWorkspace}
+        onCancel={() => {
+          if (createLoading) return;
+          setEditingWorkspace(null);
+          workspaceEditForm.resetFields();
+          clearWorkspaceHeaderDraft();
+        }}
+        footer={null}
+        destroyOnClose
+      >
+        <Form
+          form={workspaceEditForm}
+          layout="vertical"
+          onFinish={handleWorkspaceEditSubmit}
+          className="mt-5"
+        >
+          <Alert
+            type="info"
+            showIcon
+            className="mb-4"
+            message={editingWorkspace?.isHistorical ? 'Biblioteca histórica' : 'Nombre visible y vínculo académico'}
+            description={editingWorkspace?.isHistorical
+              ? 'Este archivo conserva los materiales del curso original. Puedes cambiar su nombre o descripción, pero no altera asignaciones ni grupos actuales.'
+              : 'El nombre solo identifica esta biblioteca. La asignación vinculada determina la materia, el grupo y qué alumnos pueden recibir sus recursos.'}
+          />
+          {!editingWorkspace?.isHistorical && (
+            <Form.Item
+              name="subjectAssignmentId"
+              label="Asignatura y grupo vinculados"
+              rules={[{ required: true, message: 'Selecciona una asignación docente' }]}
+            >
+              <Select
+                showSearch
+                optionFilterProp="label"
+                loading={subjectsLoading}
+                placeholder="Busca una asignatura o grupo"
+                options={teachingAssignmentOptions}
+              />
+            </Form.Item>
+          )}
+          {editingWorkspace && editedWorkspaceAssignmentId !== editingWorkspace.subjectAssignmentId && (
+            <Alert
+              type="warning"
+              showIcon
+              className="mb-4"
+              message="Vas a cambiar el grupo académico"
+              description="Se conservarán las lecciones y archivos, pero los materiales compartidos volverán a privado para evitar que el grupo anterior mantenga acceso. Después podrás compartirlos con el nuevo grupo."
+            />
+          )}
+          <Form.Item
+            name="name"
+            label="Nombre visible (opcional)"
+            extra="En blanco se utilizará el nombre oficial de la asignatura."
+            rules={[{ max: 255, message: 'El nombre no puede superar 255 caracteres' }]}
+          >
+            <Input placeholder="Nombre de esta biblioteca" />
+          </Form.Item>
+          <Form.Item name="description" label="Descripción (opcional)">
+            <Input.TextArea rows={3} placeholder="Qué encontrará el alumnado en este espacio" />
+          </Form.Item>
+          <Form.Item label="Cabecera personalizada (opcional)">
+            <Alert
+              type="info"
+              showIcon
+              className="mb-3"
+              message="Tamaño recomendado: 1600 × 640 px (proporción 5:2)"
+              description="Admitimos JPG, PNG o WebP de al menos 800 × 320 px y hasta 8 MB. La imagen se recorta desde el centro para adaptarse sin deformarse a ordenador, tableta y móvil."
+            />
+            <Space wrap className="mb-3">
+              <Upload accept="image/jpeg,image/png,image/webp" maxCount={1} showUploadList={false} beforeUpload={selectWorkspaceHeader}>
+                <Button icon={<UploadOutlined />}>{workspaceHeaderPreview ? 'Cambiar cabecera' : 'Subir cabecera'}</Button>
+              </Upload>
+              {(workspaceHeaderPreview || editingWorkspace?.headerDriveFileId) && (
+                <Button
+                  danger
+                  type="text"
+                  onClick={() => {
+                    if (workspaceHeaderPreview) URL.revokeObjectURL(workspaceHeaderPreview);
+                    setWorkspaceHeaderPreview(undefined);
+                    setWorkspaceHeaderFile(null);
+                    setRemoveWorkspaceHeader(true);
+                  }}
+                >
+                  Usar cabecera automática
+                </Button>
+              )}
+            </Space>
+            {workspaceHeaderPreview ? (
+              <div className="lesson-header-previews" aria-label="Previsualización responsive de la cabecera">
+                <div><div className="lesson-header-preview lesson-header-preview--desktop"><img src={workspaceHeaderPreview} alt="Vista en ordenador" /></div><span className="lesson-header-preview-label">Ordenador</span></div>
+                <div><div className="lesson-header-preview lesson-header-preview--tablet"><img src={workspaceHeaderPreview} alt="Vista en tableta" /></div><span className="lesson-header-preview-label">Tableta</span></div>
+                <div><div className="lesson-header-preview lesson-header-preview--mobile"><img src={workspaceHeaderPreview} alt="Vista en móvil" /></div><span className="lesson-header-preview-label">Móvil</span></div>
+              </div>
+            ) : (
+              <Text type="secondary">Se utilizará la ilustración automática correspondiente a la asignatura.</Text>
+            )}
+          </Form.Item>
+          <div className="text-right border-t pt-4">
+            <Space>
+              <Button onClick={() => setEditingWorkspace(null)} disabled={createLoading}>Cancelar</Button>
+              <Button type="primary" htmlType="submit" icon={<EditOutlined />} loading={createLoading}>
+                Guardar cambios
+              </Button>
+            </Space>
+          </div>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="Editar lección"
+        open={!!editingFolder}
+        onCancel={() => {
+          if (createLoading) return;
+          setEditingFolder(null);
+          folderEditForm.resetFields();
+        }}
+        footer={null}
+        destroyOnClose
+      >
+        <Form form={folderEditForm} layout="vertical" onFinish={handleFolderEditSubmit} className="mt-5">
+          <Form.Item
+            name="name"
+            label="Nombre de la lección"
+            rules={[
+              { required: true, message: 'Escribe un nombre para la lección' },
+              { max: 255, message: 'El nombre no puede superar 255 caracteres' },
+            ]}
+          >
+            <Input />
+          </Form.Item>
+          <Form.Item name="description" label="Descripción">
+            <Input.TextArea rows={3} />
+          </Form.Item>
+          <div className="text-right border-t pt-4">
+            <Space>
+              <Button onClick={() => setEditingFolder(null)} disabled={createLoading}>Cancelar</Button>
+              <Button type="primary" htmlType="submit" icon={<EditOutlined />} loading={createLoading}>
+                Guardar lección
+              </Button>
+            </Space>
+          </div>
+        </Form>
+      </Modal>
+
+      <Modal
         title={`Crear ${createType === 'workspace' ? 'Workspace' : createType === 'folder' ? 'Lección' : 'Recurso'}`}
         open={showCreateModal}
         onCancel={handleModalCancel}
@@ -1394,25 +1914,28 @@ const LessonsMainPage: React.FC = () => {
               ]}
             >
               <Select
-                placeholder="Selecciona la asignatura y clase para este workspace"
+                placeholder="Selecciona la asignatura y el grupo"
                 loading={subjectsLoading}
-                optionFilterProp="children"
+                optionFilterProp="label"
                 showSearch
-                filterOption={(input, option) =>
-                  (option?.children as string)?.toLowerCase().includes(input.toLowerCase())
-                }
-              >
-                {teacherSubjects.map(assignment => (
-                  <Select.Option key={assignment.id} value={assignment.id}>
-                    <div>
-                      <strong>{assignment.subject.name}</strong>
-                      <div style={{ color: '#666', fontSize: '12px' }}>
-                        {assignment.classGroup.name}
-                      </div>
-                    </div>
-                  </Select.Option>
-                ))}
-              </Select>
+                options={teachingAssignmentOptions}
+              />
+            </Form.Item>
+
+            <Form.Item
+              name="name"
+              label="Nombre visible de la biblioteca (opcional)"
+              extra="Si lo dejas vacío se mostrará el nombre oficial de la asignatura."
+              rules={[{ max: 255, message: 'El nombre no puede superar 255 caracteres' }]}
+            >
+              <Input placeholder="Por ejemplo: Laboratorio de Ciencias" />
+            </Form.Item>
+
+            <Form.Item
+              name="description"
+              label="Descripción (opcional)"
+            >
+              <Input.TextArea rows={3} placeholder="Explica qué materiales reúne este espacio" />
             </Form.Item>
 
             <div className="text-right pt-4 border-t">
@@ -1490,7 +2013,7 @@ const LessonsMainPage: React.FC = () => {
             className="mt-6"
           >
             <Row gutter={16}>
-              <Col span={12}>
+              <Col xs={24} md={12}>
                 <Form.Item
                   name="name"
                   label="Nombre del Recurso"
@@ -1502,7 +2025,7 @@ const LessonsMainPage: React.FC = () => {
                   <Input placeholder="Nombre del recurso" />
                 </Form.Item>
               </Col>
-              <Col span={12}>
+              <Col xs={24} md={12}>
                 <Form.Item
                   name="type"
                   label="Tipo de Recurso"
@@ -1538,25 +2061,79 @@ const LessonsMainPage: React.FC = () => {
               />
             </Form.Item>
 
-            <Row gutter={16}>
-              <Col span={12}>
-                <Form.Item
-                  name="visibility"
-                  label="Visibilidad"
-                  rules={[
-                    { required: true, message: 'Por favor selecciona la visibilidad' }
-                  ]}
-                  initialValue="CLASS"
+            {(selectedResourceType === 'FILE' || selectedResourceType === 'PRESENTATION') && (
+              <Form.Item label={selectedResourceType === 'PRESENTATION' ? 'Presentación' : 'Archivo'} required>
+                <Upload.Dragger
+                  accept={selectedResourceType === 'PRESENTATION'
+                    ? '.ppt,.pptx,.pdf'
+                    : '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.txt,.csv,.jpg,.jpeg,.png,.gif,.webp,.mp3,.m4a,.wav,.ogg,.flac,.mp4,.webm,.mov,.avi,.wmv,.mkv'}
+                  maxCount={1}
+                  fileList={uploadedResourceFile ? [uploadedResourceFile as any] : []}
+                  beforeUpload={(file) => {
+                    setUploadedResourceFile(file);
+                    return false;
+                  }}
+                  onRemove={() => {
+                    setUploadedResourceFile(null);
+                    return true;
+                  }}
                 >
-                  <Select placeholder="Selecciona la visibilidad">
-                    <Select.Option value="PRIVATE">Privado</Select.Option>
-                    <Select.Option value="CLASS">Solo esta clase</Select.Option>
-                    <Select.Option value="SCHOOL">Toda la escuela</Select.Option>
-                    <Select.Option value="PUBLIC">Público</Select.Option>
-                  </Select>
+                  <p className="ant-upload-drag-icon"><InboxOutlined /></p>
+                  <p className="ant-upload-text">Arrastra aquí el archivo o pulsa para seleccionarlo</p>
+                  <p className="ant-upload-hint">PDF, Word, PowerPoint, hojas de cálculo, imágenes, audio o vídeo · máximo 100 MB</p>
+                </Upload.Dragger>
+                {uploadPercent > 0 && <Progress percent={uploadPercent} size="small" style={{ marginTop: 8 }} />}
+              </Form.Item>
+            )}
+
+            {selectedResourceType === 'YOUTUBE_LINK' && (
+              <Form.Item
+                name="youtubeUrl"
+                label="Dirección del vídeo de YouTube"
+                rules={[{ required: true, type: 'url', message: 'Pega una dirección válida de YouTube' }]}
+              >
+                <Input placeholder="https://www.youtube.com/watch?v=..." />
+              </Form.Item>
+            )}
+
+            {selectedResourceType === 'WEB_LINK' && (
+              <Form.Item
+                name="webUrl"
+                label="Dirección de la página web"
+                rules={[{ required: true, type: 'url', message: 'Escribe una dirección completa (https://...)' }]}
+              >
+                <Input placeholder="https://..." />
+              </Form.Item>
+            )}
+
+            {selectedResourceType === 'INTERNAL_DOC' && (
+              <Form.Item
+                name="htmlContent"
+                label="Contenido"
+                rules={[{ required: true, whitespace: true, message: 'Escribe el contenido del documento' }]}
+              >
+                <Input.TextArea rows={8} placeholder="Escribe aquí el material que verá el alumnado..." />
+              </Form.Item>
+            )}
+
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="audienceMode"
+                  label="¿Quién puede verlo?"
+                  rules={[{ required: true, message: 'Elige los destinatarios' }]}
+                  initialValue="PRIVATE"
+                >
+                  <Radio.Group>
+                    <Space direction="vertical">
+                      <Radio value="PRIVATE"><LockOutlined /> Solo yo</Radio>
+                      <Radio value="GROUP"><TeamOutlined /> Todo el grupo</Radio>
+                      <Radio value="SELECTED"><UserOutlined /> Alumnos concretos</Radio>
+                    </Space>
+                  </Radio.Group>
                 </Form.Item>
               </Col>
-              <Col span={12}>
+              <Col xs={24} md={12}>
                 <Form.Item
                   name="tags"
                   label="Etiquetas"
@@ -1570,6 +2147,22 @@ const LessonsMainPage: React.FC = () => {
                 </Form.Item>
               </Col>
             </Row>
+
+            {selectedAudienceMode === 'SELECTED' && (
+              <Form.Item
+                name="studentIds"
+                label="Alumnos que recibirán el material"
+                rules={[{ required: true, type: 'array', min: 1, message: 'Selecciona al menos un alumno' }]}
+              >
+                <Select
+                  mode="multiple"
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="Busca y selecciona alumnos"
+                  options={workspaceStudents.map((student) => ({ value: student.id, label: student.name }))}
+                />
+              </Form.Item>
+            )}
 
             {/* TSX File Upload Section - Conditional */}
             {selectedResourceType === 'TSX_ARTIFACT' && (
@@ -1658,6 +2251,83 @@ const LessonsMainPage: React.FC = () => {
         )}
       </Modal>
 
+      <Modal
+        title={`Compartir «${sharingResource?.name || ''}»`}
+        open={!!sharingResource}
+        onCancel={() => !shareLoading && setSharingResource(null)}
+        onOk={() => void handleAudienceSave()}
+        okText="Guardar destinatarios"
+        cancelText="Cancelar"
+        confirmLoading={shareLoading}
+        destroyOnClose
+      >
+        <Alert
+          type="info"
+          showIcon
+          message="El material solo aparecerá a las personas que elijas"
+          description="Los alumnos concretos deben pertenecer a esta asignatura. Los cambios posteriores del grupo se respetan automáticamente al compartir con todo el grupo."
+          style={{ marginBottom: 18 }}
+        />
+        <Form form={shareForm} layout="vertical">
+          <Form.Item name="mode" label="Destinatarios" rules={[{ required: true }]}>
+            <Radio.Group>
+              <Space direction="vertical">
+                <Radio value="PRIVATE"><LockOutlined /> Solo yo</Radio>
+                <Radio value="GROUP"><TeamOutlined /> Todo el grupo ({workspaceStudents.length})</Radio>
+                <Radio value="SELECTED"><UserOutlined /> Alumnos concretos</Radio>
+              </Space>
+            </Radio.Group>
+          </Form.Item>
+          {editAudienceMode === 'SELECTED' && (
+            <Form.Item
+              name="studentIds"
+              label="Selecciona alumnos"
+              rules={[{ required: true, type: 'array', min: 1, message: 'Selecciona al menos un alumno' }]}
+            >
+              <Select
+                mode="multiple"
+                showSearch
+                optionFilterProp="label"
+                placeholder="Busca por nombre"
+                options={workspaceStudents.map((student) => ({ value: student.id, label: student.name }))}
+              />
+            </Form.Item>
+          )}
+        </Form>
+      </Modal>
+
+      {taskResource && navigation.currentWorkspace && (
+        <CreateWorkModal
+          open
+          onClose={() => {
+            setTaskResource(null);
+            setTaskInitialValues(null);
+          }}
+          restrictToType="tarea"
+          defaultSubjectAssignmentId={navigation.currentWorkspace.subjectAssignmentId}
+          initialValues={taskInitialValues}
+          onCreated={async (_created, values) => {
+            const selectedIds = Array.isArray(values?.targetStudentIds)
+              ? values.targetStudentIds
+              : [];
+            if (selectedIds.length) {
+              const previousIds = Array.isArray(taskInitialValues?.targetStudentIds)
+                ? taskInitialValues.targetStudentIds
+                : [];
+              await lessonsApi.resource.setAudience(
+                taskResource.id,
+                'SELECTED',
+                [...new Set([...previousIds, ...selectedIds])],
+              );
+            } else {
+              await lessonsApi.resource.setAudience(taskResource.id, 'GROUP', []);
+            }
+            refetchResources();
+            message.success('Tarea creada y material compartido con sus destinatarios');
+          }}
+        />
+      )}
+
       {/* Edit Resource Modal */}
       <Modal
         title="Editar Recurso"
@@ -1674,7 +2344,7 @@ const LessonsMainPage: React.FC = () => {
           className="mt-6"
         >
           <Row gutter={16}>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name="name"
                 label="Nombre del Recurso"
@@ -1686,7 +2356,7 @@ const LessonsMainPage: React.FC = () => {
                 <Input placeholder="Nombre del recurso" />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name="type"
                 label="Tipo de Recurso"
@@ -1717,23 +2387,7 @@ const LessonsMainPage: React.FC = () => {
           </Form.Item>
 
           <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item
-                name="visibility"
-                label="Visibilidad"
-                rules={[
-                  { required: true, message: 'Por favor selecciona la visibilidad' }
-                ]}
-              >
-                <Select placeholder="Selecciona la visibilidad">
-                  <Select.Option value="PRIVATE">Privado</Select.Option>
-                  <Select.Option value="CLASS">Solo esta clase</Select.Option>
-                  <Select.Option value="SCHOOL">Toda la escuela</Select.Option>
-                  <Select.Option value="PUBLIC">Público</Select.Option>
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={12}>
+            <Col span={24}>
               <Form.Item
                 name="tags"
                 label="Etiquetas"
@@ -1773,6 +2427,7 @@ const LessonsMainPage: React.FC = () => {
           visible={showPreviewModal}
           onClose={handlePreviewModalClose}
           onEdit={handleResourceEdit}
+          onShare={handleResourceShare}
         />
       )}
 

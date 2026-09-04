@@ -103,7 +103,9 @@ describe('GradesService.getStudentGrades year filter', () => {
   it('sin academicYearId resuelve el año isCurrent y filtra por su id', async () => {
     await service.getStudentGrades('s1', 'u1', UserRole.ADMIN);
 
-    expect(managerFindOne).toHaveBeenCalledWith(AcademicYear, { where: { isCurrent: true } });
+    expect(managerFindOne).toHaveBeenCalledWith(AcademicYear, {
+      where: { isCurrent: true, isArchived: false },
+    });
     expect(taskQB.andWhere).toHaveBeenCalledWith(
       'task.academicYearId = :academicYearId',
       { academicYearId: 'current-year' },

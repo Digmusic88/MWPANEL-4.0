@@ -8,6 +8,7 @@ import { AttendanceRequest } from './entities/attendance-request.entity';
 import { Student } from '../students/entities/student.entity';
 import { User } from '../users/entities/user.entity';
 import { ClassGroup } from '../students/entities/class-group.entity';
+import { AcademicYear } from '../students/entities/academic-year.entity';
 import { Family, FamilyStudent } from '../users/entities/family.entity';
 import { Notification } from '../communications/entities/notification.entity';
 import { CommunicationsModule } from '../communications/communications.module';
@@ -23,6 +24,7 @@ import { FamilyAccessModule } from '../../common/family-access/family-access.mod
       Student,
       User,
       ClassGroup,
+      AcademicYear,
       Family,
       FamilyStudent,
       Notification,

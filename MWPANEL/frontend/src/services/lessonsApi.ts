@@ -5,6 +5,7 @@ import type {
   LessonResource,
   LessonResourceShare,
   CreateLessonWorkspaceRequest,
+  UpdateLessonWorkspaceRequest,
   CreateLessonFolderRequest,
   UpdateLessonFolderRequest,
   CreateLessonResourceRequest,
@@ -18,9 +19,62 @@ import type {
   TsxSandboxResult,
   SandboxConfig
 } from '../types/lessons';
+import type { LessonResourceAudience, LessonResourceAudienceMode, LessonWorkspaceStudent } from '../types/lessons';
+import type { LessonResourceQuiz } from '../types/lessons';
 
 // Use the centralized apiClient which already has the correct configuration
 const api = apiClient;
+
+export const normalizeWorkspace = (raw: any): LessonWorkspace => {
+  if (!raw) return raw;
+  const assignment = raw.subjectAssignment;
+  const academicYear = raw.academicYear
+    || raw.historicalAcademicYear
+    || assignment?.academicYear
+    || assignment?.classGroup?.academicYear;
+  const academicYearName = typeof academicYear === 'string' ? academicYear : academicYear?.name;
+  const teacherUser = assignment?.teacher?.user || raw.ownerUser;
+  const teacherProfile = teacherUser?.profile;
+  const classGroup = raw.classGroup || assignment?.classGroup;
+  const activeFolders = Array.isArray(raw.folders)
+    ? raw.folders.filter((folder: any) => folder?.isActive !== false)
+    : [];
+  const derivedStats = Array.isArray(raw.folders)
+    ? activeFolders.reduce((stats: any, folder: any) => {
+        const activeResources = Array.isArray(folder.resources)
+          ? folder.resources.filter((resource: any) => resource?.isActive !== false)
+          : [];
+        stats.totalFolders += 1;
+        stats.totalResources += activeResources.length;
+        activeResources.forEach((resource: any) => {
+          const type = resource?.type || 'unknown';
+          stats.resourcesByType[type] = (stats.resourcesByType[type] || 0) + 1;
+        });
+        return stats;
+      }, { totalFolders: 0, totalResources: 0, resourcesByType: {} as Record<string, number> })
+    : undefined;
+  return {
+    ...raw,
+    subject: raw.subject || assignment?.subject || raw.historicalSubject,
+    academicYear,
+    classGroup: classGroup ? {
+      ...classGroup,
+      academicYear: typeof classGroup.academicYear === 'string'
+        ? classGroup.academicYear
+        : classGroup.academicYear?.name || academicYearName,
+    } : undefined,
+    teacher: raw.teacher || (teacherUser ? {
+      id: assignment?.teacher?.id || teacherUser.id,
+      name: [teacherProfile?.firstName, teacherProfile?.lastName].filter(Boolean).join(' ') || teacherUser.email,
+      email: teacherUser.email || '',
+    } : undefined),
+    // TypeORM getters are not enumerable in the raw JSON response. The API
+    // still includes folders/resources when includeStats=true, so derive the
+    // exact active totals here instead of showing every imported archive as
+    // “0 lecciones”.
+    stats: raw.stats || derivedStats,
+  };
+};
 
 // ========================================
 // WORKSPACE API
@@ -29,17 +83,39 @@ const api = apiClient;
 export const lessonsWorkspaceApi = {
   async getAll(query?: LessonWorkspaceQuery): Promise<LessonWorkspace[]> {
     const { data } = await api.get('/lessons/workspaces', { params: query });
-    return data;
+    return Array.isArray(data) ? data.map(normalizeWorkspace) : [];
   },
 
   async getById(id: string): Promise<LessonWorkspace> {
     const { data } = await api.get(`/lessons/workspaces/${id}`);
-    return data;
+    return normalizeWorkspace(data);
   },
 
   async create(workspace: CreateLessonWorkspaceRequest): Promise<LessonWorkspace> {
     const { data } = await api.post('/lessons/workspaces', workspace);
+    return normalizeWorkspace(data);
+  },
+
+  async update(id: string, workspace: UpdateLessonWorkspaceRequest): Promise<LessonWorkspace> {
+    const { data } = await api.put(`/lessons/workspaces/${id}`, workspace);
+    return normalizeWorkspace(data);
+  },
+
+  async uploadHeader(id: string, file: File): Promise<LessonWorkspace> {
+    const body = new FormData();
+    body.append('file', file);
+    const { data } = await api.post(`/lessons/workspaces/${id}/header`, body);
+    return normalizeWorkspace(data);
+  },
+
+  async getHeaderBlob(id: string): Promise<Blob> {
+    const { data } = await api.get(`/lessons/workspaces/${id}/header`, { responseType: 'blob' });
     return data;
+  },
+
+  async deleteHeader(id: string): Promise<LessonWorkspace> {
+    const { data } = await api.delete(`/lessons/workspaces/${id}/header`);
+    return normalizeWorkspace(data);
   },
 
   async delete(id: string): Promise<void> {
@@ -48,19 +124,19 @@ export const lessonsWorkspaceApi = {
 
   async archive(id: string): Promise<LessonWorkspace> {
     const { data } = await api.put(`/lessons/workspaces/${id}/archive`);
-    return data;
+    return normalizeWorkspace(data);
   },
 
   async unarchive(id: string): Promise<LessonWorkspace> {
     const { data } = await api.put(`/lessons/workspaces/${id}/unarchive`);
-    return data;
+    return normalizeWorkspace(data);
   },
 
   async clone(id: string, newAcademicYearId: string): Promise<LessonWorkspace> {
     const { data } = await api.post(`/lessons/workspaces/${id}/clone`, {
       newAcademicYearId
     });
-    return data;
+    return normalizeWorkspace(data);
   }
 };
 
@@ -110,6 +186,11 @@ export const lessonsResourceApi = {
 
   async getById(id: string): Promise<LessonResource> {
     const { data } = await api.get(`/lessons/resources/${id}`);
+    return data;
+  },
+
+  async getPlaybackUrl(id: string): Promise<{ url: string; expiresAt: string }> {
+    const { data } = await api.get(`/lessons/resources/${id}/playback-url`);
     return data;
   },
 
@@ -172,7 +253,62 @@ export const lessonsResourceApi = {
 
   async unshare(id: string, sharedWithId: string): Promise<void> {
     await api.delete(`/lessons/resources/${id}/share/${sharedWithId}`);
+  },
+
+  async getWorkspaceStudents(workspaceId: string): Promise<LessonWorkspaceStudent[]> {
+    const { data } = await api.get(`/lessons/workspaces/${workspaceId}/students`);
+    return data;
+  },
+
+  async getAudience(id: string): Promise<LessonResourceAudience> {
+    const { data } = await api.get(`/lessons/resources/${id}/audience`);
+    return data;
+  },
+
+  async setAudience(
+    id: string,
+    mode: LessonResourceAudienceMode,
+    studentIds: string[] = [],
+  ): Promise<LessonResourceAudience> {
+    const { data } = await api.put(`/lessons/resources/${id}/audience`, { mode, studentIds });
+    return data;
   }
+};
+
+export const lessonsQuizApi = {
+  async list(resourceId: string, taskId?: string): Promise<LessonResourceQuiz[]> {
+    const { data } = await api.get(`/lessons/resources/${resourceId}/quizzes`, { params: taskId ? { taskId } : undefined });
+    return Array.isArray(data) ? data : [];
+  },
+
+  async create(resourceId: string, payload: any): Promise<LessonResourceQuiz> {
+    const { data } = await api.post(`/lessons/resources/${resourceId}/quizzes`, payload);
+    return data;
+  },
+
+  async update(id: string, payload: any): Promise<LessonResourceQuiz> {
+    const { data } = await api.put(`/lessons/quizzes/${id}`, payload);
+    return data;
+  },
+
+  async archive(id: string): Promise<void> {
+    await api.delete(`/lessons/quizzes/${id}`);
+  },
+
+  async start(id: string, taskId: string, mediaStarted = false): Promise<any> {
+    const { data } = await api.post(`/lessons/quizzes/${id}/start`, { taskId, mediaStarted });
+    return data;
+  },
+
+  async submit(id: string, taskId: string, answers: Record<string, unknown>, telemetry: Record<string, number>): Promise<any> {
+    const { data } = await api.post(`/lessons/quizzes/${id}/submit`, { taskId, answers, telemetry });
+    return data;
+  },
+
+  async results(id: string, taskId?: string): Promise<any> {
+    const { data } = await api.get(`/lessons/quizzes/${id}/results`, { params: taskId ? { taskId } : undefined });
+    return data;
+  },
 };
 
 // ========================================
@@ -381,6 +517,7 @@ export default {
   workspace: lessonsWorkspaceApi,
   folder: lessonsFolderApi,
   resource: lessonsResourceApi,
+  quiz: lessonsQuizApi,
   tsx: tsxSecurityApi,
   utils: lessonsUtils
 };

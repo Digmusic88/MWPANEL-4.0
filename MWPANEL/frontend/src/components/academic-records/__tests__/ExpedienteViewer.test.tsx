@@ -79,6 +79,62 @@ describe('ExpedienteViewer', () => {
     await waitFor(() => expect(screen.getByText(/Sin expediente para este año/i)).toBeInTheDocument());
   });
 
+  it('muestra la trayectoria de grupos aunque el alumno todavía no tenga calificaciones', async () => {
+    const apiClient = (await import('@services/apiClient')).default as any;
+    apiClient.get.mockImplementation((url: string) => {
+      if (url.startsWith('/academic-records/student/')) {
+        return Promise.resolve({
+          data: {
+            records: [],
+            total: 0,
+            trajectory: [
+              {
+                membershipId: 'membership-1',
+                subjectAssignmentId: 'group-1',
+                subjectName: 'Geografía e Historia',
+                courseName: '2º ESO',
+                groupName: 'Grupo B',
+                effectiveFrom: '2026-09-01',
+                effectiveTo: '2027-01-10',
+                status: 'ended',
+                teachers: [
+                  {
+                    teacherId: 'teacher-1',
+                    displayName: 'Ada Lovelace',
+                    role: 'primary',
+                    effectiveFrom: '2026-09-01',
+                    effectiveTo: '2026-11-03',
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      if (url.startsWith('/academic-records/statistics/')) {
+        return Promise.resolve({ data: { totalRecords: 0, averageGPA: null } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(<ExpedienteViewer studentId="st1" />);
+    fireEvent.click(screen.getByTestId('year-y1'));
+
+    await waitFor(() => expect(screen.getByText('Trayectoria de asignaturas y grupos')).toBeInTheDocument());
+    expect(screen.getByText('Geografía e Historia')).toBeInTheDocument();
+    expect(screen.getByText('2º ESO')).toBeInTheDocument();
+    expect(
+      screen.getByText('Geografía e Historia · 2º ESO')
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Grupo B')).not.toBeInTheDocument();
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+    expect(screen.getByText('01/09/2026 — 03/11/2026')).toBeInTheDocument();
+    expect(screen.getByText('01/09/2026 — 10/01/2027')).toBeInTheDocument();
+    expect(screen.getByText(/Todavía no hay calificaciones registradas/i)).toBeInTheDocument();
+    expect(screen.queryByText('Sin expediente para este año')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nota media (GPA)')).not.toBeInTheDocument();
+  });
+
   it('muestra el GPA con sufijo /100 (escala 0-100)', async () => {
     const apiClient = (await import('@services/apiClient')).default as any;
     await mockGet(apiClient);

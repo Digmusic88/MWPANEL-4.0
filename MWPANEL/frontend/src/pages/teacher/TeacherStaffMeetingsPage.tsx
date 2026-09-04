@@ -23,6 +23,7 @@ import {
   Space,
   Timeline,
   Alert,
+  Pagination,
 } from 'antd';
 import {
   PlusOutlined,
@@ -60,7 +61,11 @@ const TeacherStaffMeetingsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StaffMeetingStatus | undefined>(undefined);
   const [activeTab, setActiveTab] = useState<'active' | 'archived'>('active');
   const [pendingCloseOnly, setPendingCloseOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
   const { data: meetingStats } = useStaffMeetingStats();
+
+  React.useEffect(() => setPage(1), [searchTerm, statusFilter, pendingCloseOnly]);
 
   // State for modals
   const [isFormModalVisible, setIsFormModalVisible] = useState(false);
@@ -79,14 +84,21 @@ const TeacherStaffMeetingsPage: React.FC = () => {
     archived: activeTab,
     pendingClose: pendingCloseOnly || undefined,
     sortOrder: activeTab === 'archived' ? 'DESC' : 'ASC',
-    limit: 50,
+    page,
+    limit: pageSize,
+  });
+
+  const { data: transferableMeetingsData } = useStaffMeetings({
+    archived: 'active',
+    sortOrder: 'ASC',
+    limit: 100,
   });
 
   const {
     data: upcomingMeetings,
     isLoading: upcomingLoading,
     refetch: refetchUpcoming,
-  } = useUpcomingStaffMeetings();
+  } = useUpcomingStaffMeetings(12);
 
   // Mutations
   const createMeeting = useCreateStaffMeeting();
@@ -161,17 +173,13 @@ const TeacherStaffMeetingsPage: React.FC = () => {
     setSearchTerm('');
     setStatusFilter(undefined);
     setPendingCloseOnly(false);
+    setPage(1);
   };
 
   const handleTabChange = (key: string) => {
     setActiveTab(key as 'active' | 'archived');
     clearFilters();
   };
-
-  // Stats
-  const myMeetingsCount = allMeetings.filter(m =>
-    m.createdById === currentUserId || m.attendees?.some(a => a.id === currentUserId)
-  ).length;
 
   // "Próxima" = la siguiente reunión que aún NO ha empezado (futura). findUpcoming
   // incluye también las activas ya vencidas (pendientes de cierre), que no son próximas;
@@ -184,7 +192,7 @@ const TeacherStaffMeetingsPage: React.FC = () => {
       {/* Header */}
       <PageHeader
         title="Reuniones del Claustro"
-        subtitle="Consulta y participa en las reuniones del equipo docente"
+        subtitle="Consulta las reuniones que has convocado o a las que has sido invitado"
         icon={<CalendarOutlined />}
         actions={
           <Button
@@ -203,7 +211,7 @@ const TeacherStaffMeetingsPage: React.FC = () => {
         <Col xs={24} sm={6}>
           <Card>
             <div className="text-center">
-              <div className="text-3xl font-bold text-blue-500">{futureMeetings.length}</div>
+              <div className="text-3xl font-bold text-blue-500">{meetingStats?.upcoming ?? 0}</div>
               <Text type="secondary">Proximas Reuniones</Text>
             </div>
           </Card>
@@ -211,16 +219,16 @@ const TeacherStaffMeetingsPage: React.FC = () => {
         <Col xs={24} sm={6}>
           <Card>
             <div className="text-center">
-              <div className="text-3xl font-bold text-green-500">{myMeetingsCount}</div>
-              <Text type="secondary">Mis Reuniones</Text>
+              <div className="text-3xl font-bold text-green-500">{meetingStats?.scheduled ?? 0}</div>
+              <Text type="secondary">Reuniones activas</Text>
             </div>
           </Card>
         </Col>
         <Col xs={24} sm={6}>
           <Card>
             <div className="text-center">
-              <div className="text-3xl font-bold text-emerald-600">{allMeetings.length}</div>
-              <Text type="secondary">Total Reuniones</Text>
+              <div className="text-3xl font-bold text-emerald-600">{(meetingStats?.completed ?? 0) + (meetingStats?.cancelled ?? 0)}</div>
+              <Text type="secondary">Reuniones archivadas</Text>
             </div>
           </Card>
         </Col>
@@ -352,18 +360,36 @@ const TeacherStaffMeetingsPage: React.FC = () => {
         </Card>
       )}
 
+      {allMeetingsData?.meta && allMeetingsData.meta.total > pageSize && (
+        <div className="flex justify-center" style={{ marginTop: 24 }}>
+          <Pagination
+            current={page}
+            pageSize={pageSize}
+            total={allMeetingsData.meta.total}
+            showSizeChanger
+            pageSizeOptions={[12, 24, 48]}
+            showTotal={(total, range) => `${range[0]}-${range[1]} de ${total} reuniones`}
+            onChange={(nextPage, nextPageSize) => {
+              setPage(nextPageSize !== pageSize ? 1 : nextPage);
+              setPageSize(nextPageSize);
+            }}
+          />
+        </div>
+      )}
+
       {/* Create/Edit Modal */}
       <Modal
         title={selectedMeeting ? 'Editar Reunion' : 'Nueva Reunion'}
         open={isFormModalVisible}
         onCancel={handleFormCancel}
         footer={null}
-        width={700}
+        width={920}
         destroyOnClose
       >
         <StaffMeetingForm
           meeting={selectedMeeting || undefined}
           users={formUsers}
+          availableMeetings={transferableMeetingsData?.data || []}
           onSubmit={handleFormSubmit}
           onCancel={handleFormCancel}
           loading={createMeeting.isPending || updateMeeting.isPending || usersLoading}

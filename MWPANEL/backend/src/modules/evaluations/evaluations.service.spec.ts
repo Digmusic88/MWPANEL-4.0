@@ -86,6 +86,28 @@ describe('EvaluationsService', () => {
     );
   });
 
+  it('lista por defecto solo periodos del curso actual no archivado', async () => {
+    periods.find.mockResolvedValue([]);
+    await service.getAllPeriods();
+    expect(periods.find).toHaveBeenCalledWith({
+      where: {
+        academicYear: { isCurrent: true, isArchived: false },
+      },
+      relations: ['academicYear'],
+      order: { startDate: 'ASC' },
+    });
+  });
+
+  it('permite consultar periodos históricos con un año explícito', async () => {
+    periods.find.mockResolvedValue([]);
+    await service.getAllPeriods('year-history');
+    expect(periods.find).toHaveBeenCalledWith({
+      where: { academicYear: { id: 'year-history' } },
+      relations: ['academicYear'],
+      order: { startDate: 'ASC' },
+    });
+  });
+
   it('crea una evaluación ligada al curso del periodo y promedia solo competencias activas', async () => {
     const student = { id: 's1' };
     const teacher = { id: 't1' };

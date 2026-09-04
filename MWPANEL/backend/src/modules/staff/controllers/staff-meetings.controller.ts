@@ -25,6 +25,7 @@ import { StaffMeetingsService } from '../services/staff-meetings.service';
 import { CreateStaffMeetingDto, CreateAgendaItemDto } from '../dto/create-staff-meeting.dto';
 import { UpdateStaffMeetingDto, UpdateMeetingNotesDto, UpdateAgendaItemDto, ReorderAgendaDto } from '../dto/update-staff-meeting.dto';
 import { StaffMeetingFiltersDto } from '../dto/staff-filters.dto';
+import { CreateAgendaCommentDto, UpdateAgendaCommentDto } from '../dto/agenda-comment.dto';
 
 @Controller('staff/meetings')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -41,28 +42,40 @@ export class StaffMeetingsController {
   }
 
   @Get()
-  findAll(@Query() filters: StaffMeetingFiltersDto) {
-    return this.meetingsService.findAll(filters);
+  findAll(
+    @Query() filters: StaffMeetingFiltersDto,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.meetingsService.findAll(filters, user.id, user.role);
   }
 
   @Get('upcoming')
-  findUpcoming(@Query('limit') limit?: number) {
-    return this.meetingsService.findUpcoming(limit);
+  findUpcoming(
+    @Query('limit') limit: number | undefined,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.meetingsService.findUpcoming(limit, user.id, user.role);
   }
 
   @Get('stats')
-  getStats() {
-    return this.meetingsService.getStats();
+  getStats(@CurrentUser() user: { id: string; role: UserRole }) {
+    return this.meetingsService.getStats(user.id, user.role);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.meetingsService.findOne(id);
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.meetingsService.findOne(id, user.id, user.role);
   }
 
   @Get(':id/tasks')
-  async getMeetingTasks(@Param('id', ParseUUIDPipe) id: string) {
-    const meeting = await this.meetingsService.findOne(id);
+  async getMeetingTasks(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    const meeting = await this.meetingsService.findOne(id, user.id, user.role);
     return meeting.tasks;
   }
 
@@ -110,6 +123,50 @@ export class StaffMeetingsController {
     @CurrentUser() user: { id: string },
   ) {
     return this.meetingsService.updateAgendaItem(id, agendaId, dto, user.id);
+  }
+
+  @Get(':id/agenda/:agendaId/comments')
+  getAgendaComments(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('agendaId', ParseUUIDPipe) agendaId: string,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.meetingsService.getAgendaComments(id, agendaId, user.id, user.role);
+  }
+
+  @Post(':id/agenda/:agendaId/comments')
+  createAgendaComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('agendaId', ParseUUIDPipe) agendaId: string,
+    @Body() dto: CreateAgendaCommentDto,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.meetingsService.createAgendaComment(id, agendaId, dto, user.id, user.role);
+  }
+
+  @Patch(':id/agenda/:agendaId/comments/:commentId')
+  updateAgendaComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('agendaId', ParseUUIDPipe) agendaId: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @Body() dto: UpdateAgendaCommentDto,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.meetingsService.updateAgendaComment(
+      id, agendaId, commentId, dto, user.id, user.role,
+    );
+  }
+
+  @Delete(':id/agenda/:agendaId/comments/:commentId')
+  deleteAgendaComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('agendaId', ParseUUIDPipe) agendaId: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.meetingsService.deleteAgendaComment(
+      id, agendaId, commentId, user.id, user.role,
+    );
   }
 
   @Delete(':id/agenda/:agendaId')

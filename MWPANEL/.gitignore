@@ -1,6 +1,5 @@
 mw-panel 2.zip
 mw-panel.zip
-.auth_response.json
 
 # Dependencies and generated builds
 node_modules/
@@ -11,19 +10,19 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 
-# Generated build copies and historical local artifacts
+# Generated frontend/backend artifacts and rollback copies
 /dist-frontend/
 /frontend-dist/
-/frontend-dist.backup-*/
-/frontend/build-final/
-/frontend/build-temp/
-/frontend/build-calendar-fix/
+/frontend-dist-*/
+/frontend-dist.*/
+/frontend/build-*/
 /frontend/dist-frontend/
 /frontend/frontend/
-/backend/dist-backup/
-/backend/reports/
-/frontend/build-*/
 /frontend/assets/
+/backend/dist*/
+/backend/reports/
+/typequest-dist/
+/mocks-static/
 /temp-backup/
 /mw-panel/
 /design_uploads/
@@ -71,6 +70,7 @@ backups/
 time-machine-backups/
 local-backups/
 uploads/
+logs/
 *.sql.gz
 database-backup-*.sql
 pre-*.sql.gz
@@ -79,9 +79,18 @@ pre-*.sql.gz
 /pablo_grades_*.pdf
 /test_calificaciones.pdf
 /backend/manuals/*.pdf
-/docs/superpowers/
+/backend/manuals/.last-backup-success
 
-# Operational diagnostics can contain short-lived sessions.
+# Operational evidence and ad-hoc diagnostics can contain personal data or sessions
+/evidence/
+/visual-evidence/
+/design_files/
+/design_uploads/
+/reconciliation/
+/backend/debug-*.js
 /decode-jwt.js
 /test-*.js
 /test-*.sh
+**/test-*.js
+**/test-*.sh
+/INSTALL_INFO.txt

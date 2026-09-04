@@ -10,22 +10,22 @@
 
 /**
  * MAPA DE DEPENDENCIAS - AuthService (CRÍTICO MÁXIMO)
- * 
+ *
  * ESTE MÓDULO ES USADO POR:
  * - AuthController (endpoints de login/registro)
  * - JwtAuthGuard (validación de tokens en TODOS los endpoints)
  * - TypeQuest (autenticación compartida)
  * - Frontend (almacenamiento de tokens)
  * - TODOS los módulos protegidos del sistema
- * 
+ *
  * ESTE MÓDULO USA:
  * - JwtService (generación/validación tokens)
  * - UsersService (gestión de usuarios)
  * - TypeQuestStatsService (integración con juego)
  * - bcrypt (encriptación contraseñas)
- * 
+ *
  * MODIFICAR CON EXTREMO CUIDADO: Cambios afectan TODO el sistema
- * 
+ *
  * FUNCIONALIDADES CRÍTICAS:
  * - Login/Logout con JWT + Refresh Token
  * - Validación de contraseñas con bcrypt
@@ -64,13 +64,13 @@ import { PUBLIC_PLATFORM_URL } from '../../common/utils/platform-url';
 // NOTA: Si se modifica, actualizar jwt.strategy.ts y current-user.decorator.ts
 /**
  * ESTRUCTURA DEL PAYLOAD JWT - NO MODIFICAR
- * 
+ *
  * sub: User ID (UUID) - Identificador único del usuario
  * email: Email del usuario - Para validación y logs
  * role: UserRole (admin/teacher/student/family) - Para autorización
  * iat: Issued At - Timestamp de emisión del token
  * exp: Expires At - Timestamp de expiración (añadido por JWT automáticamente)
- * 
+ *
  * USADO EN:
  * - Generación de access tokens (15 min)
  * - Generación de refresh tokens (7 días)
@@ -78,11 +78,11 @@ import { PUBLIC_PLATFORM_URL } from '../../common/utils/platform-url';
  * - Decorador @CurrentUser en controllers
  */
 export interface JwtPayload {
-  sub: string;      // User ID (UUID)
-  email: string;    // Email del usuario
-  role: string;     // UserRole del usuario
-  impBy?: string;   // Admin que inició la impersonación; nunca se elimina al refrescar
-  iat?: number;     // Issued At timestamp
+  sub: string; // User ID (UUID)
+  email: string; // Email del usuario
+  role: string; // UserRole del usuario
+  impBy?: string; // Admin que inició la impersonación; nunca se elimina al refrescar
+  iat?: number; // Issued At timestamp
   exp?: number;
 }
 
@@ -105,7 +105,7 @@ export class AuthService {
     private usersService: UsersService,
     private jwtService: JwtService,
     private configService: ConfigService,
-    private emailService: EmailService,
+    private emailService: EmailService
   ) {}
 
   async validateUser(email: string, password: string): Promise<User | null> {
@@ -117,7 +117,7 @@ export class AuthService {
       .where('LOWER(user.email) = LOWER(:email)', { email })
       .getOne();
 
-    if (user && user.isActive && await user.validatePassword(password)) {
+    if (user && user.isActive && (await user.validatePassword(password))) {
       // Update last login
       await this.usersRepository.update(user.id, {
         lastLoginAt: new Date(),
@@ -133,7 +133,7 @@ export class AuthService {
           .addSelect('teacher.id', 'teacherId')
           .where('user.id = :userId', { userId: user.id })
           .getRawOne();
-        
+
         if (teacher?.teacherId) {
           (user as any).teacherId = teacher.teacherId;
         }
@@ -228,20 +228,20 @@ export class AuthService {
   async logout(refreshToken: string): Promise<void> {
     await this.refreshTokenRepository.update(
       { token: refreshToken },
-      { isRevoked: true, revokedAt: new Date() },
+      { isRevoked: true, revokedAt: new Date() }
     );
   }
 
   async logoutAll(userId: string): Promise<void> {
     await this.refreshTokenRepository.update(
       { user: { id: userId } },
-      { isRevoked: true, revokedAt: new Date() },
+      { isRevoked: true, revokedAt: new Date() }
     );
   }
 
   async changePassword(
     userId: string,
-    changePasswordDto: ChangePasswordDto,
+    changePasswordDto: ChangePasswordDto
   ): Promise<void> {
     const user = await this.usersRepository
       .createQueryBuilder('user')
@@ -255,7 +255,7 @@ export class AuthService {
     }
 
     const isCurrentPasswordValid = await user.validatePassword(
-      changePasswordDto.currentPassword,
+      changePasswordDto.currentPassword
     );
 
     if (!isCurrentPasswordValid) {
@@ -264,19 +264,22 @@ export class AuthService {
 
     // Update password and clear temporary password if exists
     user.password = changePasswordDto.newPassword;
-    
+
     // Clear temporary password since user is setting a new permanent password
     if (user.isPasswordTemporary) {
       user.clearTemporaryPassword();
     }
-    
+
     await this.usersRepository.save(user);
 
     // Revoke all refresh tokens to force re-login
     await this.logoutAll(userId);
   }
 
-  private async generateTokens(user: User, impersonatedBy?: string): Promise<{
+  private async generateTokens(
+    user: User,
+    impersonatedBy?: string
+  ): Promise<{
     accessToken: string;
     refreshToken: string;
   }> {
@@ -296,7 +299,7 @@ export class AuthService {
       {
         secret: this.configService.get<string>('app.jwt.refreshSecret'),
         expiresIn: this.configService.get<string>('app.jwt.refreshExpiresIn'),
-      },
+      }
     );
 
     // Save refresh token to database
@@ -304,7 +307,7 @@ export class AuthService {
       token: refreshTokenValue,
       user,
       expiresAt: new Date(
-        Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days
+        Date.now() + 7 * 24 * 60 * 60 * 1000 // 7 days
       ),
     });
 
@@ -316,11 +319,18 @@ export class AuthService {
     };
   }
 
-  async impersonateUser(adminId: string, targetUserId: string): Promise<AuthResult> {
+  async impersonateUser(
+    adminId: string,
+    targetUserId: string
+  ): Promise<AuthResult> {
     // Verificar que el admin tiene permisos
-    const admin = await this.usersRepository.findOne({ where: { id: adminId } });
+    const admin = await this.usersRepository.findOne({
+      where: { id: adminId },
+    });
     if (!admin || admin.role !== UserRole.ADMIN) {
-      throw new ForbiddenException('Solo administradores pueden impersonar usuarios');
+      throw new ForbiddenException(
+        'Solo administradores pueden impersonar usuarios'
+      );
     }
 
     // Obtener usuario objetivo
@@ -334,7 +344,9 @@ export class AuthService {
     }
 
     if (!targetUser.isActive) {
-      throw new BadRequestException('No se puede impersonar un usuario inactivo');
+      throw new BadRequestException(
+        'No se puede impersonar un usuario inactivo'
+      );
     }
 
     // No permitir impersonar otros administradores
@@ -346,7 +358,9 @@ export class AuthService {
     const tokens = await this.generateTokens(targetUser, adminId);
 
     // Log de auditoría
-    this.logger.log(`Impersonation started: adminId=${adminId} targetUserId=${targetUser.id}`);
+    this.logger.log(
+      `Impersonation started: adminId=${adminId} targetUserId=${targetUser.id}`
+    );
 
     // Actualizar último login del usuario objetivo
     await this.usersRepository.update(targetUser.id, {
@@ -371,7 +385,7 @@ export class AuthService {
   async enrichUserWithRoleReferences(user: User): Promise<User> {
     try {
       // fullName is already available as a getter in UserProfile
-      
+
       // Si es un profesor, obtener también el teacherId
       if (user.role === UserRole.TEACHER) {
         const teacher = await this.usersRepository
@@ -380,7 +394,7 @@ export class AuthService {
           .addSelect('teacher.id', 'teacherId')
           .where('user.id = :userId', { userId: user.id })
           .getRawOne();
-        
+
         if (teacher?.teacherId) {
           (user as any).teacherId = teacher.teacherId;
         }
@@ -394,7 +408,7 @@ export class AuthService {
           .addSelect('student.id', 'studentId')
           .where('user.id = :userId', { userId: user.id })
           .getRawOne();
-        
+
         if (student?.studentId) {
           (user as any).studentId = student.studentId;
         }
@@ -404,11 +418,15 @@ export class AuthService {
       if (user.role === UserRole.FAMILY) {
         const family = await this.usersRepository
           .createQueryBuilder('user')
-          .leftJoin('families', 'family', 'family."primaryContactId" = user.id OR family."secondaryContactId" = user.id')
+          .leftJoin(
+            'families',
+            'family',
+            'family."primaryContactId" = user.id OR family."secondaryContactId" = user.id'
+          )
           .addSelect('family.id', 'familyId')
           .where('user.id = :userId', { userId: user.id })
           .getRawOne();
-        
+
         if (family?.familyId) {
           (user as any).familyId = family.familyId;
         }
@@ -416,7 +434,9 @@ export class AuthService {
 
       return user;
     } catch (error) {
-      this.logger.warn(`No se pudieron enriquecer las referencias de rol: ${error.message}`);
+      this.logger.warn(
+        `No se pudieron enriquecer las referencias de rol: ${error.message}`
+      );
       return user; // Return original user if enrichment fails
     }
   }
@@ -425,7 +445,9 @@ export class AuthService {
    * Forgot password - Genera y envía una contraseña temporal por correo
    * Solo disponible para roles: admin, teacher, family
    */
-  async forgotPassword(forgotPasswordDto: ForgotPasswordDto): Promise<{ message: string }> {
+  async forgotPassword(
+    forgotPasswordDto: ForgotPasswordDto
+  ): Promise<{ message: string }> {
     const { email } = forgotPasswordDto;
 
     // Buscar usuario por email
@@ -437,7 +459,8 @@ export class AuthService {
     // Si no existe el usuario, devolver mensaje genérico (seguridad)
     if (!user) {
       return {
-        message: 'Si el correo existe en el sistema, recibirás un email con la nueva contraseña.',
+        message:
+          'Si el correo existe en el sistema, recibirás un email con la nueva contraseña.',
       };
     }
 
@@ -445,7 +468,7 @@ export class AuthService {
     const allowedRoles = [UserRole.ADMIN, UserRole.TEACHER, UserRole.FAMILY];
     if (!allowedRoles.includes(user.role as UserRole)) {
       throw new ForbiddenException(
-        'La recuperación de contraseña solo está disponible para administradores, profesores y familias.',
+        'La recuperación de contraseña solo está disponible para administradores, profesores y familias.'
       );
     }
 
@@ -476,25 +499,34 @@ export class AuthService {
       await this.emailService.sendEmail({
         to: email,
         subject: 'Recuperación de Contraseña - Mundo World School',
-        htmlContent: this.generatePasswordRecoveryEmailHtml(userName, tempPassword),
+        htmlContent: this.generatePasswordRecoveryEmailHtml(
+          userName,
+          tempPassword
+        ),
         textContent: `Hola ${userName},\n\nHas solicitado recuperar tu contraseña.\n\nTu nueva contraseña temporal es: ${tempPassword}\n\nPor seguridad, deberás cambiarla al iniciar sesión.\n\nSi no solicitaste este cambio, por favor contacta con el administrador.\n\nSaludos,\nEquipo Mundo World School`,
         priority: EmailPriority.HIGH,
         userId: user.id,
       });
     } catch (error) {
       console.error('Error sending password recovery email:', error);
-      throw new BadRequestException('Error al enviar el correo de recuperación.');
+      throw new BadRequestException(
+        'Error al enviar el correo de recuperación.'
+      );
     }
 
     return {
-      message: 'Si el correo existe en el sistema, recibirás un email con la nueva contraseña.',
+      message:
+        'Si el correo existe en el sistema, recibirás un email con la nueva contraseña.',
     };
   }
 
   /**
    * Genera el HTML del correo de recuperación de contraseña
    */
-  private generatePasswordRecoveryEmailHtml(userName: string, tempPassword: string): string {
+  private generatePasswordRecoveryEmailHtml(
+    userName: string,
+    tempPassword: string
+  ): string {
     return `
       <!DOCTYPE html>
       <html>
@@ -574,5 +606,4 @@ export class AuthService {
       </html>
     `;
   }
-
 }

@@ -11,6 +11,8 @@ import { SubjectAssignment } from '../students/entities/subject-assignment.entit
 import { AcademicYear } from '../students/entities/academic-year.entity';
 import { Student } from '../students/entities/student.entity';
 import { FamilyAccessModule } from '../../common/family-access/family-access.module';
+import { TeacherAccessModule } from '../../common/teacher-access/teacher-access.module';
+import { AcademicOrganizationModule } from '../academic-organization/academic-organization.module';
 
 @Module({
   imports: [
@@ -25,6 +27,8 @@ import { FamilyAccessModule } from '../../common/family-access/family-access.mod
       Student,
     ]),
     FamilyAccessModule,
+    TeacherAccessModule,
+    AcademicOrganizationModule,
   ],
   controllers: [SchedulesController],
   providers: [SchedulesService],

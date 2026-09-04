@@ -1398,7 +1398,12 @@ export class LessonsService {
 
   private async getAccessibleWorkspaceIds(userId: string): Promise<string[]> {
     const workspaces = await this.workspaceRepository.find({
-      select: ['id', 'subjectAssignmentId'],
+      // Historical libraries no longer have a live subject assignment. Their
+      // owner is therefore the only authoritative access link and must be
+      // loaded for this second permission check. Omitting it made the
+      // workspace card visible to its teacher while all of its lesson folders
+      // were filtered out as if they belonged to somebody else.
+      select: ['id', 'subjectAssignmentId', 'ownerUserId'],
     });
     const checks = await Promise.all(
       workspaces.map(async (workspace) =>

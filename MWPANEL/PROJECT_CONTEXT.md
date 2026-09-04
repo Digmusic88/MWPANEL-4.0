@@ -1649,6 +1649,39 @@ de otro menor es un fallo crítico aunque visualmente parezca terminada.
   `mw-panel-backend-prod-rollback-20260904-1040-before-message-search` y
   `/opt/mw-panel/frontend-dist.rollback-20260904-1156-global-message-search`.
 
+## 40. Release 2026-09-04: archivo histórico de Biblioteca docente
+
+- La migración del catálogo antiguo estaba completa y no se repitió: producción
+  conserva 137 recursos mediante `legacy_resource_id`, distribuidos en 18
+  bibliotecas y 32 lecciones del curso 2025-2026. Los ficheros de Drive se
+  referencian sin duplicarlos y los recursos inactivos siguen conservados como
+  históricos, aunque no se muestran en la vista activa.
+- La causa de la biblioteca vacía era una segunda comprobación de acceso en
+  `LessonsService.getAccessibleWorkspaceIds`. La consulta cargaba únicamente
+  `id` y `subjectAssignmentId`; al no cargar `ownerUserId`, todas las
+  bibliotecas históricas —que por diseño ya no tienen asignación docente
+  activa— perdían su vínculo de autorización antes de listar las carpetas.
+- La comprobación carga ahora el propietario histórico y mantiene el aislamiento
+  por usuario. Un profesor ve sus propios archivos; el cambio no concede acceso
+  a archivos históricos de otros docentes.
+- El frontend deriva las estadísticas desde las carpetas y recursos que el API
+  ya entrega con `includeStats=true`. Esto corrige el contador engañoso de
+  `0 lecciones` causado por los getters no enumerables de TypeORM.
+- Verificación real con el profesor propietario de la mayor parte del catálogo:
+  9 bibliotecas históricas visibles. En el archivo de Conocimiento del Medio se
+  abren 5 lecciones y la primera (`CCNN - Unidad 1 - La nutrición`) devuelve 13
+  materiales activos. En total permanecen asociados 127 recursos históricos a
+  ese usuario.
+- Pruebas añadidas: permiso de propietario para bibliotecas históricas y
+  normalización de curso/asignatura/contadores. Backend: 3/3; frontend: 1/1.
+  Compilaciones Nest y Vite correctas.
+- Backend activo: `mw-panel-backend:historical-lessons-20260904-1`, saludable y
+  con 0 reinicios. Rollback:
+  `mw-panel-backend-rollback-20260904-lessonarchive`.
+- Frontend activo: entrada `assets/index-SW7Fk8_F.js`, Biblioteca docente
+  `assets/LessonsMainPage-Da2PSSqy.js`. Rollback:
+  `/opt/mw-panel/frontend-dist.rollback-20260904-historical-lessons`.
+
 ---
 
 ### Mantenimiento de este handoff

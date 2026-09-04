@@ -25,7 +25,7 @@ import type { LessonResourceQuiz } from '../types/lessons';
 // Use the centralized apiClient which already has the correct configuration
 const api = apiClient;
 
-const normalizeWorkspace = (raw: any): LessonWorkspace => {
+export const normalizeWorkspace = (raw: any): LessonWorkspace => {
   if (!raw) return raw;
   const assignment = raw.subjectAssignment;
   const academicYear = raw.academicYear
@@ -36,6 +36,23 @@ const normalizeWorkspace = (raw: any): LessonWorkspace => {
   const teacherUser = assignment?.teacher?.user || raw.ownerUser;
   const teacherProfile = teacherUser?.profile;
   const classGroup = raw.classGroup || assignment?.classGroup;
+  const activeFolders = Array.isArray(raw.folders)
+    ? raw.folders.filter((folder: any) => folder?.isActive !== false)
+    : [];
+  const derivedStats = Array.isArray(raw.folders)
+    ? activeFolders.reduce((stats: any, folder: any) => {
+        const activeResources = Array.isArray(folder.resources)
+          ? folder.resources.filter((resource: any) => resource?.isActive !== false)
+          : [];
+        stats.totalFolders += 1;
+        stats.totalResources += activeResources.length;
+        activeResources.forEach((resource: any) => {
+          const type = resource?.type || 'unknown';
+          stats.resourcesByType[type] = (stats.resourcesByType[type] || 0) + 1;
+        });
+        return stats;
+      }, { totalFolders: 0, totalResources: 0, resourcesByType: {} as Record<string, number> })
+    : undefined;
   return {
     ...raw,
     subject: raw.subject || assignment?.subject || raw.historicalSubject,
@@ -51,6 +68,11 @@ const normalizeWorkspace = (raw: any): LessonWorkspace => {
       name: [teacherProfile?.firstName, teacherProfile?.lastName].filter(Boolean).join(' ') || teacherUser.email,
       email: teacherUser.email || '',
     } : undefined),
+    // TypeORM getters are not enumerable in the raw JSON response. The API
+    // still includes folders/resources when includeStats=true, so derive the
+    // exact active totals here instead of showing every imported archive as
+    // “0 lecciones”.
+    stats: raw.stats || derivedStats,
   };
 };
 

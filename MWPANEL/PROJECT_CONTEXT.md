@@ -1706,6 +1706,20 @@ de otro menor es un fallo crítico aunque visualmente parezca terminada.
   plataforma lo bloquea correctamente; no se relajó CSP para acomodar código
   inyectado por extensiones.
 
+## 42. Ajuste visual 2026-09-04: contraste del día actual
+
+- El número del día actual del calendario académico se fuerza a blanco sobre el
+  círculo terracota `--calendar-today`. La regla usa prioridad explícita porque
+  Ant Design aplicaba después el verde del estado seleccionado y reducía mucho
+  el contraste.
+- El ajuste es compartido por la página completa y los widgets de calendario,
+  incluidos sus tamaños móvil y de escritorio. No modifica días seleccionados,
+  eventos ni interacción táctil.
+- Prueba de interacción del calendario y build Vite correctos. Frontend activo:
+  `assets/index-DTpBX44k.js`; estilos activos:
+  `assets/calendar-modern-JsXe2sf0.css`. Rollback:
+  `/opt/mw-panel/frontend-dist.rollback-20260904-calendar-today-contrast`.
+
 ---
 
 ### Mantenimiento de este handoff

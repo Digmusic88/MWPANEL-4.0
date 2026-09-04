@@ -144,7 +144,9 @@
   place-items: center;
   border-radius: 50%;
   background: var(--calendar-today);
-  color: #fff;
+  /* Ant Design aplica después el verde de selección con una regla propia.
+     Forzamos el contraste del número sobre el círculo terracota. */
+  color: #fff !important;
 }
 
 .calendar-cell-events {
